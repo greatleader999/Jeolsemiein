@@ -287,6 +287,15 @@ function seedInitialDataIfNeeded() {
   var now = new Date().toISOString();
 
   if (readSheetAsObjects('Config_Company').length === 0) {
+    var ownerEmail = '';
+    if (typeof Session !== 'undefined' && Session.getEffectiveUser && Session.getEffectiveUser()) {
+      ownerEmail = String(Session.getEffectiveUser().getEmail() || '').trim().toLowerCase();
+    }
+    var defaultAdmin = ownerEmail || 'cfo@perfact-tax.co.kr';
+    var defaultAllowed = ownerEmail
+      ? (ownerEmail + ':CEO:대표자')
+      : 'cfo@perfact-tax.co.kr:CEO:김대표,acc.park@gmail.com:ACCOUNTANT:박경리,tax.lee@gmail.com:TAX_ACCOUNTANT:이세무';
+
     replaceSheetData('Config_Company', [
       { key: 'entity_type', value: 'CORP', description: '사업자 형태 (CORP | SOLE)', updated_at: now },
       { key: 'company_name', value: '(주)퍼펙트텍', description: '회사명', updated_at: now },
@@ -301,8 +310,9 @@ function seedInitialDataIfNeeded() {
       { key: 'target_op_margin_pct', value: '15.0', description: '목표 영업이익률(%)', updated_at: now },
       { key: 'vehicle_count', value: '2', description: '업무용 승용차 보유 대수', updated_at: now },
       { key: 'vehicle_log_written', value: 'N', description: '승용차 운행기록부 작성 여부 (Y | N)', updated_at: now },
-      { key: 'admin_email', value: 'cfo@perfact-tax.co.kr', description: '관리자 브리핑 수신 이메일', updated_at: now },
-      { key: 'allowed_emails', value: 'cfo@perfact-tax.co.kr:CEO:김대표,acc.park@gmail.com:ACCOUNTANT:박경리,tax.lee@gmail.com:TAX_ACCOUNTANT:이세무', description: '허용 사내 및 개인 Gmail 화이트리스트', updated_at: now }
+      { key: 'strict_workspace_auth', value: 'N', description: '사내 Workspace 도메인 강제 여부 (개인 Google Sites 사용 시 N)', updated_at: now },
+      { key: 'admin_email', value: defaultAdmin, description: '관리자 브리핑 수신 이메일', updated_at: now },
+      { key: 'allowed_emails', value: defaultAllowed, description: '허용 사내 및 개인 Gmail 화이트리스트', updated_at: now }
     ]);
   }
 

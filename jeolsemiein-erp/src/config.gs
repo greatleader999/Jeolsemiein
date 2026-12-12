@@ -169,22 +169,36 @@ function parseAllowedUsers(raw) {
 
 /**
  * 현재 Google 로그인 사용자가 사내 도메인 또는 허용된 개인 Gmail 화이트리스트에 포함되는지 검증한다.
+ * - 일반 개인 @gmail.com 배포(executeAs: USER_DEPLOYING) + 개인 Google Sites iframe 환경에서는
+ *   Google 보안 정책상 getActiveUser().getEmail()이 빈 문자열을 반환할 수 있으므로,
+ *   strict_workspace_auth !== 'Y' 인 경우 배포자 본인(getEffectiveUser)으로 안전하게 폴백한다.
  * @param {string} [overrideEmail]
  * @param {Object} [companyConfigMap]
+ * @param {Object} [sessionMock] 테스트 주입용 GAS Session 목 객체
  * @returns {{authorized: boolean, email: string, role: string, name: string, kind: string}}
  */
-function assertAuthorizedUser(overrideEmail, companyConfigMap) {
-  var email = overrideEmail || '';
-  if (!email && typeof Session !== 'undefined') {
-    email = Session.getActiveUser().getEmail() || '';
-  }
-  email = String(email || '').trim().toLowerCase();
+function assertAuthorizedUser(overrideEmail, companyConfigMap, sessionMock) {
+  var sess = sessionMock || (typeof Session !== 'undefined' ? Session : null);
   var cfg = getLlmConfig();
   var comp = companyConfigMap || (typeof getCompanyConfigMap === 'function' ? getCompanyConfigMap() : {});
+  var strictWorkspace = String(comp.strict_workspace_auth || 'N').toUpperCase() === 'Y';
+
+  var activeEmail = overrideEmail || '';
+  if (!activeEmail && sess && typeof sess.getActiveUser === 'function') {
+    activeEmail = sess.getActiveUser().getEmail() || '';
+  }
+  var effectiveEmail = (sess && typeof sess.getEffectiveUser === 'function')
+    ? (sess.getEffectiveUser().getEmail() || '')
+    : '';
+
+  var email = String(activeEmail || '').trim().toLowerCase();
+  if (!email && !strictWorkspace && effectiveEmail) {
+    email = String(effectiveEmail).trim().toLowerCase();
+  }
+
   var allowed = parseAllowedUsers(comp.allowed_emails || '');
 
   if (!email) {
-    // 개발/테스트 환경 또는 익명 차단
     throw new Error('UNAUTHORIZED: Google 계정 이메일을 확인할 수 없습니다.');
   }
 
@@ -218,7 +232,7 @@ function assertAuthorizedUser(overrideEmail, companyConfigMap) {
   }
 
   // 최초 부트스트랩: 배포자 본인 이메일 허용
-  if (typeof Session !== 'undefined' && Session.getEffectiveUser().getEmail().toLowerCase() === email) {
+  if (effectiveEmail && String(effectiveEmail).trim().toLowerCase() === email) {
     return {
       authorized: true,
       email: email,

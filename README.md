@@ -7,8 +7,7 @@
 
 ## 주요 구성
 - **[`jeolsemiein-erp/`](./jeolsemiein-erp/)**: Google Apps Script 백엔드·세무/급여 엔진·6개 탭 프론트엔드 SPA 및 Vitest 단위 테스트
-- **[`절세미인_개발_작업지시서.md`](./절세미인_개발_작업지시서.md)**: 아키텍처, 8개 시트 스키마, LLM JSON 계약 및 검증 체크리스트
-- **[`절세미인설계도.txt`](./절세미인설계도.txt)**: 초기 시스템 설계 기준서
+- **[`jeolsemiein-erp/README.md`](./jeolsemiein-erp/README.md)**: 상세 기능, GAS(`clasp`) 배포 및 Google Sites 연동 안내
 
 ## 빠른 시작 (로컬 테스트 & 미리보기)
 ```bash

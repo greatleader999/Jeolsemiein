@@ -21,3 +21,7 @@ client_secret*.json
 npm-debug.log*
 .DS_Store
 Thumbs.db
+
+# Local-only internal design & work-order documents
+절세미인_개발_작업지시서.md
+절세미인설계도.txt

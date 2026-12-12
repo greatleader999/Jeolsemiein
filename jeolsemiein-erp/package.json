@@ -9,6 +9,7 @@
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit",
     "build:preview": "node scripts/build-preview.mjs",
+    "setup": "node scripts/auto-install.mjs",
     "gas:push": "clasp push",
     "gas:deploy": "clasp deploy"
   },

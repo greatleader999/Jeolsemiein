@@ -65,6 +65,7 @@ function withScriptLock(fn) {
 
 /**
  * 바인딩 또는 PropertiesService.SPREADSHEET_ID 기반 스프레드시트를 반환한다.
+ * 독립 웹 앱 최초 실행 시 바인딩된 시트가 없으면 자동으로 새 스프레드시트를 생성해 연결한다.
  * @returns {GoogleAppsScript.Spreadsheet.Spreadsheet}
  */
 function getSpreadsheet_() {
@@ -74,10 +75,27 @@ function getSpreadsheet_() {
     return SpreadsheetApp.openById(ssId);
   }
   var active = SpreadsheetApp.getActiveSpreadsheet();
-  if (!active) {
-    throw new Error('SPREADSHEET_NOT_FOUND: ScriptProperties에 SPREADSHEET_ID를 설정하거나 시트에 바인딩하세요.');
+  if (active) {
+    if (props) props.setProperty('SPREADSHEET_ID', active.getId());
+    return active;
   }
-  return active;
+  if (typeof SpreadsheetApp !== 'undefined' && typeof SpreadsheetApp.create === 'function') {
+    var created = SpreadsheetApp.create('절세미인 (節稅美人) — 관리회계 DB');
+    if (props && created && created.getId) {
+      props.setProperty('SPREADSHEET_ID', created.getId());
+    }
+    return created;
+  }
+  throw new Error('SPREADSHEET_NOT_FOUND: ScriptProperties에 SPREADSHEET_ID를 설정하거나 시트에 바인딩하세요.');
+}
+
+/**
+ * 현재 연결된 스프레드시트 ID를 반환한다.
+ * @returns {string}
+ */
+function getSpreadsheetId() {
+  var ss = getSpreadsheet_();
+  return ss && ss.getId ? ss.getId() : '';
 }
 
 /**
@@ -380,10 +398,38 @@ function seedInitialDataIfNeeded() {
   }
 }
 
+/**
+ * 최초 웹 앱 접속 시 스프레드시트 자동 생성 + 8개 시트 스키마 + 본인 Gmail admin/allowed 자동 등록을 멱등 실행한다.
+ * @returns {{ok: boolean, spreadsheetId: string, initializedNow: boolean}}
+ */
+function ensureAutoProvisioned() {
+  var props = typeof PropertiesService !== 'undefined' ? PropertiesService.getScriptProperties() : null;
+  if (props && props.getProperty('AUTO_PROVISIONED_V1') === 'Y' && props.getProperty('SPREADSHEET_ID')) {
+    return {
+      ok: true,
+      spreadsheetId: props.getProperty('SPREADSHEET_ID'),
+      initializedNow: false
+    };
+  }
+  var schemaRes = ensureSheetSchemas();
+  seedInitialDataIfNeeded();
+  var ssId = getSpreadsheetId();
+  if (props && ssId) {
+    props.setProperty('AUTO_PROVISIONED_V1', 'Y');
+  }
+  return {
+    ok: true,
+    spreadsheetId: ssId,
+    initializedNow: true,
+    schemas: schemaRes
+  };
+}
+
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     SHEET_SCHEMAS: SHEET_SCHEMAS,
     withScriptLock: withScriptLock,
+    getSpreadsheetId: getSpreadsheetId,
     ensureSheetSchemas: ensureSheetSchemas,
     readSheetAsObjects: readSheetAsObjects,
     appendRows: appendRows,
@@ -392,6 +438,7 @@ if (typeof module !== 'undefined' && module.exports) {
     saveCompanyConfigMap: saveCompanyConfigMap,
     getActiveTaxRates: getActiveTaxRates,
     getSimplifiedTaxRows: getSimplifiedTaxRows,
-    seedInitialDataIfNeeded: seedInitialDataIfNeeded
+    seedInitialDataIfNeeded: seedInitialDataIfNeeded,
+    ensureAutoProvisioned: ensureAutoProvisioned
   };
 }

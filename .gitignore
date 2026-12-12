@@ -4,9 +4,10 @@ jeolsemiein-erp/node_modules/
 dist/
 jeolsemiein-erp/dist/
 
-# Secrets & Google OAuth / clasp credentials (NEVER commit to Public GitHub)
+# Secrets & Google OAuth / personal clasp project IDs (NEVER commit to Public GitHub)
 .clasprc.json
 **/.clasprc.json
+jeolsemiein-erp/.clasp.json
 client_secret*.json
 **/client_secret*.json
 *credentials*.json

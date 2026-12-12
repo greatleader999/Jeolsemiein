@@ -4,6 +4,7 @@
  */
 
 function doGet(e) {
+  ensureAutoProvisioned();
   var user = assertAuthorizedUser();
   var tmpl = HtmlService.createTemplateFromFile('client/index');
   tmpl.activeUserJson = JSON.stringify(user);
@@ -90,10 +91,14 @@ function testAllProviders() {
 // ==================== 클라이언트(google.script.run) 노출 API ====================
 
 function apiGetBootstrapData() {
+  var prov = ensureAutoProvisioned();
   var user = assertAuthorizedUser();
   var company = getCompanyConfigMap();
+  var ssId = prov && prov.spreadsheetId ? prov.spreadsheetId : '';
   return {
     user: user,
+    spreadsheetId: ssId,
+    spreadsheetUrl: ssId ? ('https://docs.google.com/spreadsheets/d/' + ssId) : '',
     settings: getMaskedSettings(company),
     txRows: readSheetAsObjects('Tx_Ledger'),
     employees: readSheetAsObjects('Master_Employees'),

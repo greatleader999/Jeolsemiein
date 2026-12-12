@@ -41,7 +41,9 @@
       briefcase: '<rect width="20" height="14" x="2" y="7" rx="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/>',
       shield: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>',
       star: '<polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>',
-      smile: '<circle cx="12" cy="12" r="10"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><line x1="9" y1="9" x2="9.01" y2="9"/><line x1="15" y1="9" x2="15.01" y2="9"/>'
+      smile: '<circle cx="12" cy="12" r="10"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><line x1="9" y1="9" x2="9.01" y2="9"/><line x1="15" y1="9" x2="15.01" y2="9"/>',
+      copy: '<rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>',
+      external: '<path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/>'
     };
 
     function svgIcon(name, size = 18) {
@@ -1065,6 +1067,7 @@
         companyProfile.targetOpMarginPct = Math.round(v * 10) / 10;
         const cfg = document.getElementById('cfg-target-margin');
         if (cfg) cfg.value = companyProfile.targetOpMarginPct;
+        saveBrowserLocalState();
         renderDashboard();
         showToast(`목표 영업이익률이 ${companyProfile.targetOpMarginPct.toFixed(1)}%로 변경되었습니다`);
       }
@@ -1327,12 +1330,12 @@
             <td class="py-2.5 px-3 text-right tabular-nums whitespace-nowrap">${fmt(r.supply)}</td>
             <td class="py-2.5 px-3 text-right tabular-nums whitespace-nowrap">${fmt(r.vat)}</td>
             <td class="py-2.5 px-3 whitespace-nowrap">
-              <select onchange="ledgerRows[${idx}].acct = this.value; renderDashboard();" aria-label="계정과목" class="px-2 py-1 rounded-md bg-[var(--content)] border border-[var(--border)] text-xs max-w-[165px]">
+              <select onchange="ledgerRows[${idx}].acct = this.value; saveBrowserLocalState(); renderDashboard();" aria-label="계정과목" class="px-2 py-1 rounded-md bg-[var(--content)] border border-[var(--border)] text-xs max-w-[165px]">
                 ${acctOptionsHtml(r.acct)}
               </select>
             </td>
             <td class="py-2.5 px-3 text-center whitespace-nowrap">
-              <button onclick="ledgerRows[${idx}].deduct = ledgerRows[${idx}].deduct === 'Y' ? 'N' : 'Y'; renderLedger(); renderDashboard();"
+              <button onclick="ledgerRows[${idx}].deduct = ledgerRows[${idx}].deduct === 'Y' ? 'N' : 'Y'; saveBrowserLocalState(); renderLedger(); renderDashboard();"
                 data-tip-title="부가세 공제 전환" data-tip="클릭하면 매입세액 공제 가능(Y)과 불공제(N) 상태를 즉시 전환합니다."
                 class="px-2.5 py-1 rounded-md font-medium transition-colors focus-ring ${r.deduct === 'Y' ? 'bg-[var(--success)]/15 text-[var(--success)]' : 'bg-[var(--error)]/15 text-[var(--error)]'}">
                 ${r.deduct === 'Y' ? '공제' : '불공제'}
@@ -1344,7 +1347,7 @@
             <td class="py-2.5 px-4 text-center whitespace-nowrap">
               ${r.confirmed === 'Y'
                 ? `<span data-tip-title="확정 완료" data-tip="검증이 끝나 예상 세액 계산에 공식 반영된 전표입니다." class="inline-flex items-center justify-center w-8 h-8 rounded-lg text-[var(--success)]">${svgIcon('check')}</span>`
-                : `<button onclick="ledgerRows[${idx}].confirmed='Y'; renderLedger(); showToast('${r.id} 전표가 확정되었습니다');" data-tip-title="전표 확정" data-tip="분류된 계정과목과 공제 여부를 최종 확정하여 결산에 반영합니다." class="btn-primary w-8 h-8 rounded-lg inline-flex items-center justify-center focus-ring">${svgIcon('check')}</button>`}
+                : `<button onclick="ledgerRows[${idx}].confirmed='Y'; saveBrowserLocalState(); renderLedger(); showToast('${r.id} 전표가 확정되었습니다');" data-tip-title="전표 확정" data-tip="분류된 계정과목과 공제 여부를 최종 확정하여 결산에 반영합니다." class="btn-primary w-8 h-8 rounded-lg inline-flex items-center justify-center focus-ring">${svgIcon('check')}</button>`}
             </td>
           </tr>`;
       }).join('');
@@ -1361,6 +1364,7 @@
           c++;
         }
       });
+      if (c > 0) saveBrowserLocalState();
       renderLedger();
       showToast(c > 0 ? `${c}건의 세무·회계 계정과목과 공제 여부가 자동 분류되었습니다` : '분류 대기 중인 내역이 없습니다');
     }
@@ -1527,7 +1531,7 @@
               <div class="font-medium tabular-nums">${fmt(g.benefit)} <span class="text-[var(--muted-foreground)]">(${g.treatment})</span></div>
               <div class="text-[var(--muted-foreground)] tabular-nums mt-0.5">마감 ${g.deadline}</div>
             </div>
-            <button onclick="grants[${i}].apply = !grants[${i}].apply; renderGrants(); renderDashboard(); renderHeaderActions(currentTab); showToast('지원사업 반영 상태가 대시보드에 적용되었습니다');"
+            <button onclick="grants[${i}].apply = !grants[${i}].apply; saveBrowserLocalState(); renderGrants(); renderDashboard(); renderHeaderActions(currentTab); showToast('지원사업 반영 상태가 대시보드에 적용되었습니다');"
               data-tip-title="대시보드 손익 반영" data-tip="켜면 이 지원사업의 예상 혜택과 세무 효과를 경영 대시보드 순이익에 합산합니다."
               class="h-8 px-3 rounded-lg inline-flex items-center gap-1.5 font-medium focus-ring ${g.apply ? 'btn-primary' : 'btn-secondary'}">
               ${svgIcon(g.apply ? 'check' : 'sliders', 16)}
@@ -1628,6 +1632,7 @@
       activeRates.unshift({
         id: item.id, key: item.key, cat: item.cat, period: `${item.effFrom} ~ 9999-12-31`, val: item.newVal, basis: item.basis
       });
+      saveBrowserLocalState();
       renderTaxRates();
       showToast(`${item.id} 승인 완료: 기존 버전 종료일(${closeDate}) 마감 후 적용되었습니다`);
     }
@@ -1875,6 +1880,7 @@
         renderTaxRates();
         showToast(`${fd.get('id')} 요율이 기준표에 추가되었습니다`);
       }
+      saveBrowserLocalState();
       closeEntryModal();
     }
 
@@ -2221,6 +2227,7 @@
       currentUser.avatarIcon = iconId;
       currentUser.avatarImg = '';
       syncCurrentUserToPreset();
+      saveBrowserLocalState();
       renderAuthState();
       renderPopoverContent();
       renderAvatarPicker();
@@ -2230,6 +2237,7 @@
       currentUser.color = color;
       currentUser.avatarImg = '';
       syncCurrentUserToPreset();
+      saveBrowserLocalState();
       renderAuthState();
       renderPopoverContent();
       renderAvatarPicker();
@@ -2242,6 +2250,7 @@
       reader.onload = (ev) => {
         currentUser.avatarImg = ev.target.result;
         syncCurrentUserToPreset();
+        saveBrowserLocalState();
         renderAuthState();
         renderPopoverContent();
         renderAvatarPicker();
@@ -2327,6 +2336,7 @@
       const target = PRESET_ACCOUNTS.find(a => a.email === email);
       if (!target) return;
       currentUser = { ...target };
+      saveBrowserLocalState();
       renderAuthState();
       closeAccountPopover();
       showToast(`${currentUser.name} (${currentUser.email}) 계정으로 전환되었습니다`);
@@ -2347,6 +2357,7 @@
       if (existIdx >= 0) PRESET_ACCOUNTS[existIdx] = newUser;
       else PRESET_ACCOUNTS.push(newUser);
       currentUser = newUser;
+      saveBrowserLocalState();
       renderAuthState();
       closeAccountPopover();
       showToast(`${email} (${newUser.kind} · ${role}) 로그인 완료`);
@@ -2364,6 +2375,7 @@
       const isGmail = email.toLowerCase().endsWith('@gmail.com');
       currentUser = { name, email, role, kind: isGmail ? '개인 Gmail' : 'Google', color: '#0F766E' };
       if (!PRESET_ACCOUNTS.some(a => a.email === email)) PRESET_ACCOUNTS.push(currentUser);
+      saveBrowserLocalState();
       renderAuthState();
       showToast(`${name} (${email}) 로그인 완료`);
     }
@@ -2371,6 +2383,7 @@
     function logoutUser() {
       const prev = currentUser ? currentUser.email : '';
       currentUser = null;
+      saveBrowserLocalState();
       renderAuthState();
       showToast(`${prev} 로그아웃되었습니다`);
     }
@@ -2409,6 +2422,7 @@
         if (!isNaN(c) && c >= 0 && c <= 50) companyProfile.vehicleCount = c;
       }
       if (carLogEl) companyProfile.vehicleLogWritten = (carLogEl.value === 'true');
+      saveBrowserLocalState();
       renderDashboard();
       renderPayrollSim();
       showToast(`세무·목표 설정 반영: 목표이익률 ${companyProfile.targetOpMarginPct}% · ${companyProfile.isSme ? '중소기업' : '일반기업'} · 차량 ${companyProfile.vehicleCount}대`);
@@ -2763,6 +2777,7 @@
 
     function updateCompanyName(val) {
       companyProfile.name = val.trim();
+      saveBrowserLocalState();
       renderCompanyBrand();
     }
 
@@ -2772,6 +2787,7 @@
       const reader = new FileReader();
       reader.onload = (ev) => {
         companyProfile.logoImg = ev.target.result;
+        saveBrowserLocalState();
         renderCompanyBrand();
         showToast('회사 로고가 재무제표 헤더에 반영되었습니다');
       };
@@ -2780,6 +2796,7 @@
 
     function resetCompanyLogo() {
       companyProfile.logoImg = '';
+      saveBrowserLocalState();
       renderCompanyBrand();
       showToast('회사 로고가 기본 뱃지로 초기화되었습니다');
     }
@@ -2787,11 +2804,15 @@
     function saveCompanyProfile() {
       const nameInput = document.getElementById('cfg-company-name');
       if (nameInput) companyProfile.name = nameInput.value.trim();
+      const adminInput = document.getElementById('cfg-admin-email');
+      if (adminInput) companyProfile.adminEmail = adminInput.value.trim();
+      saveBrowserLocalState();
       renderCompanyBrand();
       if (hasGasRuntime) {
         runGas('apiSaveCompanyProfile', {
           company_name: companyProfile.name,
           company_logo: companyProfile.logoImg,
+          admin_email: companyProfile.adminEmail || (currentUser ? currentUser.email : ''),
           entity_type: companyProfile.bizType === 'INDIVIDUAL' ? 'SOLE' : 'CORP',
           tax_type: companyProfile.vatType === 'SIMPLIFIED' ? '간이과세자' : (companyProfile.vatType === 'EXEMPT' ? '면세사업자' : '일반과세자'),
           is_sme: companyProfile.isSme ? 'Y' : 'N',
@@ -2803,11 +2824,152 @@
       showToast(`'${companyProfile.name}' 기업 정보 및 로고가 저장되었습니다`);
     }
 
+    // ==================== 13. 웹브라우저 localStorage 영속화 · Google Sites 설치 도우미 ====================
+    const BROWSER_STATE_KEY = 'JEOLSEMIEIN_BROWSER_STATE_V1';
+    const DEFAULT_PAGES_URL = 'https://greatleader999.github.io/Jeolsemiein/';
+
+    function saveBrowserLocalState() {
+      if (hasGasRuntime || typeof localStorage === 'undefined') return;
+      try {
+        const payload = {
+          companyProfile,
+          currentUser,
+          presetAccounts: PRESET_ACCOUNTS,
+          ledgerRows,
+          employeesSample,
+          grants,
+          activeRates,
+          draftRates,
+          savedAt: new Date().toISOString()
+        };
+        localStorage.setItem(BROWSER_STATE_KEY, JSON.stringify(payload));
+      } catch (_err) {}
+    }
+
+    function syncCompanyInputsFromProfile() {
+      const setVal = (id, v) => { const el = document.getElementById(id); if (el && v !== undefined && v !== null) el.value = String(v); };
+      setVal('cfg-company-name', companyProfile.name);
+      setVal('cfg-biz-type', companyProfile.bizType);
+      setVal('cfg-vat-type', companyProfile.vatType);
+      setVal('cfg-is-sme', companyProfile.isSme ? 'true' : 'false');
+      setVal('cfg-target-margin', companyProfile.targetOpMarginPct);
+      setVal('cfg-vehicle-count', companyProfile.vehicleCount);
+      setVal('cfg-vehicle-log', companyProfile.vehicleLogWritten ? 'true' : 'false');
+      if (companyProfile.adminEmail) setVal('cfg-admin-email', companyProfile.adminEmail);
+    }
+
+    function loadBrowserLocalState() {
+      if (hasGasRuntime || typeof localStorage === 'undefined') return;
+      try {
+        const raw = localStorage.getItem(BROWSER_STATE_KEY);
+        if (!raw) return;
+        const parsed = JSON.parse(raw);
+        if (parsed.companyProfile && typeof parsed.companyProfile === 'object') {
+          Object.assign(companyProfile, parsed.companyProfile);
+        }
+        if (parsed.currentUser !== undefined) {
+          currentUser = parsed.currentUser;
+        }
+        if (Array.isArray(parsed.presetAccounts) && parsed.presetAccounts.length > 0) {
+          PRESET_ACCOUNTS.splice(0, PRESET_ACCOUNTS.length, ...parsed.presetAccounts);
+        }
+        if (Array.isArray(parsed.ledgerRows)) {
+          ledgerRows.splice(0, ledgerRows.length, ...parsed.ledgerRows);
+        }
+        if (Array.isArray(parsed.employeesSample)) {
+          employeesSample.splice(0, employeesSample.length, ...parsed.employeesSample);
+        }
+        if (Array.isArray(parsed.grants)) {
+          grants.splice(0, grants.length, ...parsed.grants);
+        }
+        if (Array.isArray(parsed.activeRates)) {
+          activeRates.splice(0, activeRates.length, ...parsed.activeRates);
+        }
+        if (Array.isArray(parsed.draftRates)) {
+          draftRates.splice(0, draftRates.length, ...parsed.draftRates);
+        }
+        syncCompanyInputsFromProfile();
+      } catch (_err) {}
+    }
+
+    function resetBrowserLocalState() {
+      if (typeof localStorage !== 'undefined') {
+        if (!confirm('웹브라우저에 저장된 전표·임직원·설정 데이터를 초기 샘플 상태로 되돌리시겠습니까?')) return;
+        localStorage.removeItem(BROWSER_STATE_KEY);
+      }
+      location.reload();
+    }
+
+    function getRecommendedEmbedUrl() {
+      const inp = document.getElementById('cfg-deploy-url');
+      const typed = inp ? inp.value.trim() : '';
+      if (typed && /^https?:\/\//i.test(typed)) return typed;
+      if (typeof location !== 'undefined' && /^https?:\/\//i.test(location.href)) {
+        return location.href.split('#')[0];
+      }
+      return DEFAULT_PAGES_URL;
+    }
+
+    function renderDeploymentHelper(spreadsheetUrl = '') {
+      const badge = document.getElementById('runtime-mode-badge');
+      if (badge) {
+        badge.textContent = hasGasRuntime
+          ? 'Google Apps Script · Google Sheets 실시간 연동'
+          : '웹브라우저 단독 실행 · 자동 저장 활성';
+      }
+      const urlInput = document.getElementById('cfg-deploy-url');
+      if (urlInput && !urlInput.value) {
+        urlInput.value = (typeof location !== 'undefined' && /^https?:\/\//i.test(location.href))
+          ? location.href.split('#')[0]
+          : DEFAULT_PAGES_URL;
+      }
+      const sheetLink = document.getElementById('gas-sheet-link');
+      if (sheetLink && spreadsheetUrl) {
+        sheetLink.href = spreadsheetUrl;
+        sheetLink.classList.remove('hidden');
+      }
+    }
+
+    async function copyTextToClipboard_(text) {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(text);
+        return;
+      }
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      ta.remove();
+    }
+
+    async function copyCurrentWebUrl() {
+      const targetUrl = getRecommendedEmbedUrl();
+      await copyTextToClipboard_(targetUrl);
+      showToast(`Google Sites [URL로 삽입] 주소 복사 완료: ${targetUrl}`);
+    }
+
+    async function copyGoogleSitesEmbedHtml() {
+      const targetUrl = getRecommendedEmbedUrl();
+      const htmlSnippet = `<iframe src="${targetUrl}" title="절세미인 (節稅美人) 관리회계·절세 ERP" style="width:100%;min-height:920px;border:0;border-radius:12px;" loading="lazy" allow="clipboard-write"></iframe>`;
+      await copyTextToClipboard_(htmlSnippet);
+      showToast('Google Sites [삽입 → 임베드 코드]용 반응형 HTML이 복사되었습니다 (Ctrl+V 하세요)');
+    }
+
+    function openGoogleSitesBuilder() {
+      window.open('https://sites.google.com/new', '_blank', 'noopener,noreferrer');
+      showToast('개인 Google Sites 편집기를 열었습니다. 우측 [삽입 → 임베드]에 Ctrl+V 하세요');
+    }
+
     window.addEventListener('DOMContentLoaded', async () => {
+      loadBrowserLocalState();
       renderNavigation();
       hydrateIcons();
       renderAuthState();
       renderCompanyBrand();
+      renderDeploymentHelper();
       syncAiUiFromConfig();
       setDashPeriodType('YEAR');
       setDartScope('CONSOLIDATED');
@@ -2830,8 +2992,27 @@
               kind: boot.user.kind,
               color: '#0F766E'
             };
+            if (!PRESET_ACCOUNTS.some(a => a.email === currentUser.email)) {
+              PRESET_ACCOUNTS.unshift({ ...currentUser, avatarIcon: '', avatarImg: '' });
+            }
             renderAuthState();
           }
+          if (boot && boot.settings) {
+            const s = boot.settings;
+            if (s.company_name) companyProfile.name = s.company_name;
+            if (s.company_logo) companyProfile.logoImg = s.company_logo;
+            if (s.entity_type) companyProfile.bizType = s.entity_type === 'SOLE' ? 'INDIVIDUAL' : 'CORP';
+            if (s.tax_type) companyProfile.vatType = s.tax_type === '간이과세자' ? 'SIMPLIFIED' : (s.tax_type === '면세사업자' ? 'EXEMPT' : 'GENERAL');
+            if (s.is_sme) companyProfile.isSme = (s.is_sme !== 'N');
+            if (s.target_op_margin_pct) companyProfile.targetOpMarginPct = Number(s.target_op_margin_pct) || 15.0;
+            if (s.vehicle_count !== undefined) companyProfile.vehicleCount = Number(s.vehicle_count) || 0;
+            if (s.vehicle_log_written) companyProfile.vehicleLogWritten = (s.vehicle_log_written === 'Y');
+            if (s.admin_email) companyProfile.adminEmail = s.admin_email;
+            syncCompanyInputsFromProfile();
+            renderCompanyBrand();
+            renderDashboard();
+          }
+          renderDeploymentHelper(boot && boot.spreadsheetUrl ? boot.spreadsheetUrl : '');
         } catch (err) {
           showToast('Google Sheets 동기화 대기 중 (로컬 시드 데이터로 표시됩니다)');
         }

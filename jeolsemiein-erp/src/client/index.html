@@ -352,6 +352,52 @@
 
             <div id="dart-table-wrap" class="overflow-x-auto"></div>
           </div>
+
+          <!-- 내 Google Sites · 웹브라우저 즉시 실행 / 임베드 도우미 -->
+          <div class="p-5 rounded-xl bg-[var(--card)] border border-[var(--border)] space-y-4 text-xs">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex flex-wrap items-center gap-2">
+                <h2 class="text-sm font-semibold">내 Google Sites · 웹브라우저 연결 도우미</h2>
+                <span id="runtime-mode-badge" class="px-2 py-0.5 rounded-md bg-[var(--content)] border border-[var(--border)] text-[var(--primary)] font-medium">실행 모드 확인 중</span>
+              </div>
+              <div class="flex flex-wrap items-center gap-2">
+                <a id="gas-sheet-link" href="#" target="_blank" rel="noopener noreferrer" class="hidden btn-secondary px-2.5 py-1.5 rounded-lg inline-flex items-center gap-1.5 font-medium focus-ring"
+                  data-tip-title="내 Google Sheets DB 열기" data-tip="자동 생성·연결된 개인 Google Sheets 원장 파일로 바로 이동합니다.">
+                  <span data-icon="external"></span><span>내 Google Sheets 열기</span>
+                </a>
+                <button type="button" onclick="resetBrowserLocalState()" data-tip-title="브라우저 저장 초기화" data-tip="웹브라우저에 저장된 전표·설정 데이터를 초기 샘플 상태로 되돌립니다."
+                  class="btn-secondary px-2.5 py-1.5 rounded-lg inline-flex items-center gap-1.5 font-medium focus-ring">
+                  <span data-icon="refresh"></span><span>로컬 저장 초기화</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-1 lg:grid-cols-12 gap-3 items-end">
+              <label class="lg:col-span-6 space-y-1.5 block">
+                <span class="text-[var(--muted-foreground)]">배포된 웹 앱 / GitHub Pages URL (Google Sites 삽입용)</span>
+                <input id="cfg-deploy-url" type="url" placeholder="https://greatleader999.github.io/Jeolsemiein/ 또는 GAS /exec URL" class="w-full px-3 py-2 rounded-lg bg-[var(--content)] border border-[var(--border)] tabular-nums" />
+              </label>
+              <div class="lg:col-span-6 flex flex-wrap items-center gap-2">
+                <button type="button" onclick="copyGoogleSitesEmbedHtml()" data-tip-title="Google Sites 임베드 HTML 복사" data-tip="Google Sites [삽입 → 임베드 코드]에 붙여넣을 반응형 iframe HTML을 복사합니다."
+                  class="btn-primary h-9 px-3.5 rounded-lg inline-flex items-center gap-1.5 font-medium focus-ring">
+                  <span data-icon="copy"></span><span>Sites 임베드 HTML 복사</span>
+                </button>
+                <button type="button" onclick="copyCurrentWebUrl()" data-tip-title="웹 URL 복사" data-tip="Google Sites [삽입 → URL로 삽입]에 바로 붙여넣을 주소를 복사합니다."
+                  class="btn-secondary h-9 px-3 rounded-lg inline-flex items-center gap-1.5 font-medium focus-ring">
+                  <span data-icon="copy"></span><span>URL 복사</span>
+                </button>
+                <button type="button" onclick="openGoogleSitesBuilder()" data-tip-title="개인 Google Sites 열기" data-tip="새 탭에서 Google Sites 편집기를 엽니다. 삽입 → 임베드에 Ctrl+V 하세요."
+                  class="btn-secondary h-9 px-3 rounded-lg inline-flex items-center gap-1.5 font-medium focus-ring">
+                  <span data-icon="external"></span><span>Google Sites 열기</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="pl-2.5 border-l-2 border-[var(--card-border)] text-[var(--muted-foreground)] space-y-0.5">
+              <div>▸ 웹브라우저 단독 실행 시 입력한 전표·직원·회사 설정은 브라우저(<code class="text-[var(--foreground)]">localStorage</code>)에 자동 저장됩니다</div>
+              <div>↳ 개인 Google Sites에 넣으려면 위 <span class="text-[var(--foreground)] font-medium">Sites 임베드 HTML 복사</span> 또는 <span class="text-[var(--foreground)] font-medium">URL 복사</span> 후 Google Sites <span class="text-[var(--foreground)] font-medium">삽입 → 임베드</span>에 붙여넣고 게시하세요</div>
+            </div>
+          </div>
         </section>
 
         <!-- ==================== 2. 매입·매출·비용 관리 ==================== -->
@@ -400,6 +446,52 @@
               </thead>
               <tbody id="ledger-tbody" class="divide-y divide-[var(--card-border)]"></tbody>
             </table>
+          </div>
+
+          <!-- 내 Google Sites · 웹브라우저 즉시 실행 / 임베드 도우미 -->
+          <div class="p-5 rounded-xl bg-[var(--card)] border border-[var(--border)] space-y-4 text-xs">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex flex-wrap items-center gap-2">
+                <h2 class="text-sm font-semibold">내 Google Sites · 웹브라우저 연결 도우미</h2>
+                <span id="runtime-mode-badge" class="px-2 py-0.5 rounded-md bg-[var(--content)] border border-[var(--border)] text-[var(--primary)] font-medium">실행 모드 확인 중</span>
+              </div>
+              <div class="flex flex-wrap items-center gap-2">
+                <a id="gas-sheet-link" href="#" target="_blank" rel="noopener noreferrer" class="hidden btn-secondary px-2.5 py-1.5 rounded-lg inline-flex items-center gap-1.5 font-medium focus-ring"
+                  data-tip-title="내 Google Sheets DB 열기" data-tip="자동 생성·연결된 개인 Google Sheets 원장 파일로 바로 이동합니다.">
+                  <span data-icon="external"></span><span>내 Google Sheets 열기</span>
+                </a>
+                <button type="button" onclick="resetBrowserLocalState()" data-tip-title="브라우저 저장 초기화" data-tip="웹브라우저에 저장된 전표·설정 데이터를 초기 샘플 상태로 되돌립니다."
+                  class="btn-secondary px-2.5 py-1.5 rounded-lg inline-flex items-center gap-1.5 font-medium focus-ring">
+                  <span data-icon="refresh"></span><span>로컬 저장 초기화</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-1 lg:grid-cols-12 gap-3 items-end">
+              <label class="lg:col-span-6 space-y-1.5 block">
+                <span class="text-[var(--muted-foreground)]">배포된 웹 앱 / GitHub Pages URL (Google Sites 삽입용)</span>
+                <input id="cfg-deploy-url" type="url" placeholder="https://greatleader999.github.io/Jeolsemiein/ 또는 GAS /exec URL" class="w-full px-3 py-2 rounded-lg bg-[var(--content)] border border-[var(--border)] tabular-nums" />
+              </label>
+              <div class="lg:col-span-6 flex flex-wrap items-center gap-2">
+                <button type="button" onclick="copyGoogleSitesEmbedHtml()" data-tip-title="Google Sites 임베드 HTML 복사" data-tip="Google Sites [삽입 → 임베드 코드]에 붙여넣을 반응형 iframe HTML을 복사합니다."
+                  class="btn-primary h-9 px-3.5 rounded-lg inline-flex items-center gap-1.5 font-medium focus-ring">
+                  <span data-icon="copy"></span><span>Sites 임베드 HTML 복사</span>
+                </button>
+                <button type="button" onclick="copyCurrentWebUrl()" data-tip-title="웹 URL 복사" data-tip="Google Sites [삽입 → URL로 삽입]에 바로 붙여넣을 주소를 복사합니다."
+                  class="btn-secondary h-9 px-3 rounded-lg inline-flex items-center gap-1.5 font-medium focus-ring">
+                  <span data-icon="copy"></span><span>URL 복사</span>
+                </button>
+                <button type="button" onclick="openGoogleSitesBuilder()" data-tip-title="개인 Google Sites 열기" data-tip="새 탭에서 Google Sites 편집기를 엽니다. 삽입 → 임베드에 Ctrl+V 하세요."
+                  class="btn-secondary h-9 px-3 rounded-lg inline-flex items-center gap-1.5 font-medium focus-ring">
+                  <span data-icon="external"></span><span>Google Sites 열기</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="pl-2.5 border-l-2 border-[var(--card-border)] text-[var(--muted-foreground)] space-y-0.5">
+              <div>▸ 웹브라우저 단독 실행 시 입력한 전표·직원·회사 설정은 브라우저(<code class="text-[var(--foreground)]">localStorage</code>)에 자동 저장됩니다</div>
+              <div>↳ 개인 Google Sites에 넣으려면 위 <span class="text-[var(--foreground)] font-medium">Sites 임베드 HTML 복사</span> 또는 <span class="text-[var(--foreground)] font-medium">URL 복사</span> 후 Google Sites <span class="text-[var(--foreground)] font-medium">삽입 → 임베드</span>에 붙여넣고 게시하세요</div>
+            </div>
           </div>
         </section>
 
@@ -525,6 +617,52 @@
               <tbody id="payroll-tbody" class="divide-y divide-[var(--card-border)]"></tbody>
             </table>
           </div>
+
+          <!-- 내 Google Sites · 웹브라우저 즉시 실행 / 임베드 도우미 -->
+          <div class="p-5 rounded-xl bg-[var(--card)] border border-[var(--border)] space-y-4 text-xs">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex flex-wrap items-center gap-2">
+                <h2 class="text-sm font-semibold">내 Google Sites · 웹브라우저 연결 도우미</h2>
+                <span id="runtime-mode-badge" class="px-2 py-0.5 rounded-md bg-[var(--content)] border border-[var(--border)] text-[var(--primary)] font-medium">실행 모드 확인 중</span>
+              </div>
+              <div class="flex flex-wrap items-center gap-2">
+                <a id="gas-sheet-link" href="#" target="_blank" rel="noopener noreferrer" class="hidden btn-secondary px-2.5 py-1.5 rounded-lg inline-flex items-center gap-1.5 font-medium focus-ring"
+                  data-tip-title="내 Google Sheets DB 열기" data-tip="자동 생성·연결된 개인 Google Sheets 원장 파일로 바로 이동합니다.">
+                  <span data-icon="external"></span><span>내 Google Sheets 열기</span>
+                </a>
+                <button type="button" onclick="resetBrowserLocalState()" data-tip-title="브라우저 저장 초기화" data-tip="웹브라우저에 저장된 전표·설정 데이터를 초기 샘플 상태로 되돌립니다."
+                  class="btn-secondary px-2.5 py-1.5 rounded-lg inline-flex items-center gap-1.5 font-medium focus-ring">
+                  <span data-icon="refresh"></span><span>로컬 저장 초기화</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-1 lg:grid-cols-12 gap-3 items-end">
+              <label class="lg:col-span-6 space-y-1.5 block">
+                <span class="text-[var(--muted-foreground)]">배포된 웹 앱 / GitHub Pages URL (Google Sites 삽입용)</span>
+                <input id="cfg-deploy-url" type="url" placeholder="https://greatleader999.github.io/Jeolsemiein/ 또는 GAS /exec URL" class="w-full px-3 py-2 rounded-lg bg-[var(--content)] border border-[var(--border)] tabular-nums" />
+              </label>
+              <div class="lg:col-span-6 flex flex-wrap items-center gap-2">
+                <button type="button" onclick="copyGoogleSitesEmbedHtml()" data-tip-title="Google Sites 임베드 HTML 복사" data-tip="Google Sites [삽입 → 임베드 코드]에 붙여넣을 반응형 iframe HTML을 복사합니다."
+                  class="btn-primary h-9 px-3.5 rounded-lg inline-flex items-center gap-1.5 font-medium focus-ring">
+                  <span data-icon="copy"></span><span>Sites 임베드 HTML 복사</span>
+                </button>
+                <button type="button" onclick="copyCurrentWebUrl()" data-tip-title="웹 URL 복사" data-tip="Google Sites [삽입 → URL로 삽입]에 바로 붙여넣을 주소를 복사합니다."
+                  class="btn-secondary h-9 px-3 rounded-lg inline-flex items-center gap-1.5 font-medium focus-ring">
+                  <span data-icon="copy"></span><span>URL 복사</span>
+                </button>
+                <button type="button" onclick="openGoogleSitesBuilder()" data-tip-title="개인 Google Sites 열기" data-tip="새 탭에서 Google Sites 편집기를 엽니다. 삽입 → 임베드에 Ctrl+V 하세요."
+                  class="btn-secondary h-9 px-3 rounded-lg inline-flex items-center gap-1.5 font-medium focus-ring">
+                  <span data-icon="external"></span><span>Google Sites 열기</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="pl-2.5 border-l-2 border-[var(--card-border)] text-[var(--muted-foreground)] space-y-0.5">
+              <div>▸ 웹브라우저 단독 실행 시 입력한 전표·직원·회사 설정은 브라우저(<code class="text-[var(--foreground)]">localStorage</code>)에 자동 저장됩니다</div>
+              <div>↳ 개인 Google Sites에 넣으려면 위 <span class="text-[var(--foreground)] font-medium">Sites 임베드 HTML 복사</span> 또는 <span class="text-[var(--foreground)] font-medium">URL 복사</span> 후 Google Sites <span class="text-[var(--foreground)] font-medium">삽입 → 임베드</span>에 붙여넣고 게시하세요</div>
+            </div>
+          </div>
         </section>
 
         <!-- ==================== 4. 지원사업 매칭 ==================== -->
@@ -571,6 +709,52 @@
               </thead>
               <tbody id="active-rates-tbody" class="divide-y divide-[var(--card-border)]"></tbody>
             </table>
+          </div>
+
+          <!-- 내 Google Sites · 웹브라우저 즉시 실행 / 임베드 도우미 -->
+          <div class="p-5 rounded-xl bg-[var(--card)] border border-[var(--border)] space-y-4 text-xs">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex flex-wrap items-center gap-2">
+                <h2 class="text-sm font-semibold">내 Google Sites · 웹브라우저 연결 도우미</h2>
+                <span id="runtime-mode-badge" class="px-2 py-0.5 rounded-md bg-[var(--content)] border border-[var(--border)] text-[var(--primary)] font-medium">실행 모드 확인 중</span>
+              </div>
+              <div class="flex flex-wrap items-center gap-2">
+                <a id="gas-sheet-link" href="#" target="_blank" rel="noopener noreferrer" class="hidden btn-secondary px-2.5 py-1.5 rounded-lg inline-flex items-center gap-1.5 font-medium focus-ring"
+                  data-tip-title="내 Google Sheets DB 열기" data-tip="자동 생성·연결된 개인 Google Sheets 원장 파일로 바로 이동합니다.">
+                  <span data-icon="external"></span><span>내 Google Sheets 열기</span>
+                </a>
+                <button type="button" onclick="resetBrowserLocalState()" data-tip-title="브라우저 저장 초기화" data-tip="웹브라우저에 저장된 전표·설정 데이터를 초기 샘플 상태로 되돌립니다."
+                  class="btn-secondary px-2.5 py-1.5 rounded-lg inline-flex items-center gap-1.5 font-medium focus-ring">
+                  <span data-icon="refresh"></span><span>로컬 저장 초기화</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-1 lg:grid-cols-12 gap-3 items-end">
+              <label class="lg:col-span-6 space-y-1.5 block">
+                <span class="text-[var(--muted-foreground)]">배포된 웹 앱 / GitHub Pages URL (Google Sites 삽입용)</span>
+                <input id="cfg-deploy-url" type="url" placeholder="https://greatleader999.github.io/Jeolsemiein/ 또는 GAS /exec URL" class="w-full px-3 py-2 rounded-lg bg-[var(--content)] border border-[var(--border)] tabular-nums" />
+              </label>
+              <div class="lg:col-span-6 flex flex-wrap items-center gap-2">
+                <button type="button" onclick="copyGoogleSitesEmbedHtml()" data-tip-title="Google Sites 임베드 HTML 복사" data-tip="Google Sites [삽입 → 임베드 코드]에 붙여넣을 반응형 iframe HTML을 복사합니다."
+                  class="btn-primary h-9 px-3.5 rounded-lg inline-flex items-center gap-1.5 font-medium focus-ring">
+                  <span data-icon="copy"></span><span>Sites 임베드 HTML 복사</span>
+                </button>
+                <button type="button" onclick="copyCurrentWebUrl()" data-tip-title="웹 URL 복사" data-tip="Google Sites [삽입 → URL로 삽입]에 바로 붙여넣을 주소를 복사합니다."
+                  class="btn-secondary h-9 px-3 rounded-lg inline-flex items-center gap-1.5 font-medium focus-ring">
+                  <span data-icon="copy"></span><span>URL 복사</span>
+                </button>
+                <button type="button" onclick="openGoogleSitesBuilder()" data-tip-title="개인 Google Sites 열기" data-tip="새 탭에서 Google Sites 편집기를 엽니다. 삽입 → 임베드에 Ctrl+V 하세요."
+                  class="btn-secondary h-9 px-3 rounded-lg inline-flex items-center gap-1.5 font-medium focus-ring">
+                  <span data-icon="external"></span><span>Google Sites 열기</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="pl-2.5 border-l-2 border-[var(--card-border)] text-[var(--muted-foreground)] space-y-0.5">
+              <div>▸ 웹브라우저 단독 실행 시 입력한 전표·직원·회사 설정은 브라우저(<code class="text-[var(--foreground)]">localStorage</code>)에 자동 저장됩니다</div>
+              <div>↳ 개인 Google Sites에 넣으려면 위 <span class="text-[var(--foreground)] font-medium">Sites 임베드 HTML 복사</span> 또는 <span class="text-[var(--foreground)] font-medium">URL 복사</span> 후 Google Sites <span class="text-[var(--foreground)] font-medium">삽입 → 임베드</span>에 붙여넣고 게시하세요</div>
+            </div>
           </div>
         </section>
 
@@ -652,7 +836,7 @@
                 </label>
                 <label class="space-y-1.5 block sm:col-span-2">
                   <span class="text-[var(--muted-foreground)]">주간 브리핑 · 승인 알림 이메일</span>
-                  <input type="email" value="cfo@perfact-tax.co.kr" class="w-full px-3 py-2 rounded-lg bg-[var(--content)] border border-[var(--border)]" />
+                  <input id="cfg-admin-email" type="email" value="cfo@perfact-tax.co.kr" class="w-full px-3 py-2 rounded-lg bg-[var(--content)] border border-[var(--border)]" />
                 </label>
               </div>
             </div>
@@ -722,6 +906,52 @@
                   <div>↳ 역할(대표자·경리담당·인사담당·외부 세무사)별 접근 권한 분리</div>
                 </div>
               </div>
+            </div>
+          </div>
+
+          <!-- 내 Google Sites · 웹브라우저 즉시 실행 / 임베드 도우미 -->
+          <div class="p-5 rounded-xl bg-[var(--card)] border border-[var(--border)] space-y-4 text-xs">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex flex-wrap items-center gap-2">
+                <h2 class="text-sm font-semibold">내 Google Sites · 웹브라우저 연결 도우미</h2>
+                <span id="runtime-mode-badge" class="px-2 py-0.5 rounded-md bg-[var(--content)] border border-[var(--border)] text-[var(--primary)] font-medium">실행 모드 확인 중</span>
+              </div>
+              <div class="flex flex-wrap items-center gap-2">
+                <a id="gas-sheet-link" href="#" target="_blank" rel="noopener noreferrer" class="hidden btn-secondary px-2.5 py-1.5 rounded-lg inline-flex items-center gap-1.5 font-medium focus-ring"
+                  data-tip-title="내 Google Sheets DB 열기" data-tip="자동 생성·연결된 개인 Google Sheets 원장 파일로 바로 이동합니다.">
+                  <span data-icon="external"></span><span>내 Google Sheets 열기</span>
+                </a>
+                <button type="button" onclick="resetBrowserLocalState()" data-tip-title="브라우저 저장 초기화" data-tip="웹브라우저에 저장된 전표·설정 데이터를 초기 샘플 상태로 되돌립니다."
+                  class="btn-secondary px-2.5 py-1.5 rounded-lg inline-flex items-center gap-1.5 font-medium focus-ring">
+                  <span data-icon="refresh"></span><span>로컬 저장 초기화</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-1 lg:grid-cols-12 gap-3 items-end">
+              <label class="lg:col-span-6 space-y-1.5 block">
+                <span class="text-[var(--muted-foreground)]">배포된 웹 앱 / GitHub Pages URL (Google Sites 삽입용)</span>
+                <input id="cfg-deploy-url" type="url" placeholder="https://greatleader999.github.io/Jeolsemiein/ 또는 GAS /exec URL" class="w-full px-3 py-2 rounded-lg bg-[var(--content)] border border-[var(--border)] tabular-nums" />
+              </label>
+              <div class="lg:col-span-6 flex flex-wrap items-center gap-2">
+                <button type="button" onclick="copyGoogleSitesEmbedHtml()" data-tip-title="Google Sites 임베드 HTML 복사" data-tip="Google Sites [삽입 → 임베드 코드]에 붙여넣을 반응형 iframe HTML을 복사합니다."
+                  class="btn-primary h-9 px-3.5 rounded-lg inline-flex items-center gap-1.5 font-medium focus-ring">
+                  <span data-icon="copy"></span><span>Sites 임베드 HTML 복사</span>
+                </button>
+                <button type="button" onclick="copyCurrentWebUrl()" data-tip-title="웹 URL 복사" data-tip="Google Sites [삽입 → URL로 삽입]에 바로 붙여넣을 주소를 복사합니다."
+                  class="btn-secondary h-9 px-3 rounded-lg inline-flex items-center gap-1.5 font-medium focus-ring">
+                  <span data-icon="copy"></span><span>URL 복사</span>
+                </button>
+                <button type="button" onclick="openGoogleSitesBuilder()" data-tip-title="개인 Google Sites 열기" data-tip="새 탭에서 Google Sites 편집기를 엽니다. 삽입 → 임베드에 Ctrl+V 하세요."
+                  class="btn-secondary h-9 px-3 rounded-lg inline-flex items-center gap-1.5 font-medium focus-ring">
+                  <span data-icon="external"></span><span>Google Sites 열기</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="pl-2.5 border-l-2 border-[var(--card-border)] text-[var(--muted-foreground)] space-y-0.5">
+              <div>▸ 웹브라우저 단독 실행 시 입력한 전표·직원·회사 설정은 브라우저(<code class="text-[var(--foreground)]">localStorage</code>)에 자동 저장됩니다</div>
+              <div>↳ 개인 Google Sites에 넣으려면 위 <span class="text-[var(--foreground)] font-medium">Sites 임베드 HTML 복사</span> 또는 <span class="text-[var(--foreground)] font-medium">URL 복사</span> 후 Google Sites <span class="text-[var(--foreground)] font-medium">삽입 → 임베드</span>에 붙여넣고 게시하세요</div>
             </div>
           </div>
         </section>

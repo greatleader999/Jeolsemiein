@@ -25,7 +25,28 @@
 
 ### 방법 B. 웹브라우저 즉시 실행 · GitHub Pages로 Google Sites에 바로 넣기 (Apps Script 설치 없음)
 - **로컬 PC에서 바로 실행**: [`절세미인_웹브라우저_바로실행.html`](./절세미인_웹브라우저_바로실행.html) 파일을 웹브라우저로 열면 서버·계정 설정 없이 바로 동작하며, 입력한 전표·직원·회사 설정은 브라우저(`localStorage`)에 자동 저장됩니다.
-- **GitHub Pages + 내 Google Sites 연결**: 이 저장소를 포크한 뒤 **GitHub `Settings → Pages` → Source: `Deploy from a branch` (`main` / `/docs`)** 를 선택하면 즉시 전용 웹 URL이 생성됩니다. 앱 내 **환경설정 → `Sites 임베드 HTML 복사` / `URL 복사`** 버튼으로 본인 Google Sites에 바로 삽입할 수 있습니다. ([상세 가이드](./jeolsemiein-erp/README.md))
+- **내 Google Sites에 웹버전 바로 심기** (아래 순서대로 진행)
+
+  **[1단계] GitHub Pages 켜기** *(포크한 본인 저장소 기준, 최초 1회)*
+  1. 본인 저장소(예: `https://github.com/<내GitHub아이디>/Jeolsemiein`)로 이동합니다.
+  2. 상단 탭 **Settings** 를 누릅니다.
+  3. 왼쪽 메뉴에서 **Pages** 를 누릅니다.
+     - 메뉴의 **"Code and automation"** 그룹 안에 있습니다.
+  4. **Build and deployment → Source** 를 **`Deploy from a branch`** 로 선택합니다.
+  5. **Branch** 를 **`main`**, 폴더를 **`/docs`** 로 고른 뒤 **Save** 를 누릅니다.
+  6. 1~2분 뒤 같은 Pages 화면 상단에 아래와 같이 표시됩니다.
+     - `Your site is live at https://<내GitHub아이디>.github.io/Jeolsemiein/`
+     - 이 주소가 **실제 생성된 내 웹 URL** 입니다. (표시되기 전에는 404가 정상입니다.)
+     - 진행 상황은 저장소의 **Actions** 탭에서 확인할 수 있습니다.
+
+  **[2단계] 내 Google Sites에 붙이기**
+  1. [Google Sites](https://sites.google.com) 에서 본인 사이트를 열고 편집 모드로 들어갑니다.
+  2. 우측 **삽입 → URL로 삽입** 을 선택합니다.
+  3. 1단계에서 확인한 URL을 붙여넣고 **삽입** 을 누릅니다.
+     - 또는 앱 내 **환경설정 → `Sites 임베드 HTML 복사`** 버튼으로 복사한 뒤 **삽입 → 임베드 코드** 에 `Ctrl+V` 해도 됩니다.
+  4. 화면 크기를 전체 너비로 조정하고 우측 상단 **게시** 를 누르면 완료입니다.
+
+  > GitHub Pages는 **공개(Public) 저장소** 에서 무료로 사용할 수 있습니다. ([상세 가이드](./jeolsemiein-erp/README.md))
 
 ## 빠른 시작 (로컬 테스트 & 미리보기)
 ```bash

@@ -95,8 +95,11 @@ function apiGetBootstrapData() {
   var user = assertAuthorizedUser();
   var company = getCompanyConfigMap();
   var ssId = prov && prov.spreadsheetId ? prov.spreadsheetId : '';
+  var webAppUrl = '';
+  try { webAppUrl = ScriptApp.getService().getUrl() || ''; } catch (err) { webAppUrl = ''; }
   return {
     user: user,
+    webAppUrl: webAppUrl,
     spreadsheetId: ssId,
     spreadsheetUrl: ssId ? ('https://docs.google.com/spreadsheets/d/' + ssId) : '',
     settings: getMaskedSettings(company),

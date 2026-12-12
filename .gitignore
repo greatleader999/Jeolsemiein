@@ -8,6 +8,9 @@ jeolsemiein-erp/dist/
 .clasprc.json
 **/.clasprc.json
 jeolsemiein-erp/.clasp.json
+MY_JEOLSEMIEIN_LINKS.txt
+docs/
+절세미인_웹브라우저_바로실행.html
 client_secret*.json
 **/client_secret*.json
 *credentials*.json

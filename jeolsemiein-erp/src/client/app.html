@@ -2826,7 +2826,7 @@
 
     // ==================== 13. 웹브라우저 localStorage 영속화 · Google Sites 설치 도우미 ====================
     const BROWSER_STATE_KEY = 'JEOLSEMIEIN_BROWSER_STATE_V1';
-    const DEFAULT_PAGES_URL = 'https://greatleader999.github.io/Jeolsemiein/';
+    let deployedWebAppUrl = '';
 
     function saveBrowserLocalState() {
       if (hasGasRuntime || typeof localStorage === 'undefined') return;
@@ -2904,13 +2904,11 @@
       const inp = document.getElementById('cfg-deploy-url');
       const typed = inp ? inp.value.trim() : '';
       if (typed && /^https?:\/\//i.test(typed)) return typed;
-      if (typeof location !== 'undefined' && /^https?:\/\//i.test(location.href)) {
-        return location.href.split('#')[0];
-      }
-      return DEFAULT_PAGES_URL;
+      return deployedWebAppUrl;
     }
 
-    function renderDeploymentHelper(spreadsheetUrl = '') {
+    function renderDeploymentHelper(spreadsheetUrl = '', webAppUrl = '') {
+      if (webAppUrl) deployedWebAppUrl = webAppUrl;
       const badge = document.getElementById('runtime-mode-badge');
       if (badge) {
         badge.textContent = hasGasRuntime
@@ -2918,10 +2916,8 @@
           : '웹브라우저 단독 실행 · 자동 저장 활성';
       }
       const urlInput = document.getElementById('cfg-deploy-url');
-      if (urlInput && !urlInput.value) {
-        urlInput.value = (typeof location !== 'undefined' && /^https?:\/\//i.test(location.href))
-          ? location.href.split('#')[0]
-          : DEFAULT_PAGES_URL;
+      if (urlInput && !urlInput.value && deployedWebAppUrl) {
+        urlInput.value = deployedWebAppUrl;
       }
       const sheetLink = document.getElementById('gas-sheet-link');
       if (sheetLink && spreadsheetUrl) {
@@ -2947,12 +2943,14 @@
 
     async function copyCurrentWebUrl() {
       const targetUrl = getRecommendedEmbedUrl();
+      if (!targetUrl) { showToast('웹 앱 URL을 아직 확인하지 못했습니다. 설치 창에 표시된 /exec URL을 입력하세요'); return; }
       await copyTextToClipboard_(targetUrl);
       showToast(`Google Sites [URL로 삽입] 주소 복사 완료: ${targetUrl}`);
     }
 
     async function copyGoogleSitesEmbedHtml() {
       const targetUrl = getRecommendedEmbedUrl();
+      if (!targetUrl) { showToast('웹 앱 URL을 아직 확인하지 못했습니다. 설치 창에 표시된 /exec URL을 입력하세요'); return; }
       const htmlSnippet = `<iframe src="${targetUrl}" title="절세미인 (節稅美人) 관리회계·절세 ERP" style="width:100%;min-height:920px;border:0;border-radius:12px;" loading="lazy" allow="clipboard-write"></iframe>`;
       await copyTextToClipboard_(htmlSnippet);
       showToast('Google Sites [삽입 → 임베드 코드]용 반응형 HTML이 복사되었습니다 (Ctrl+V 하세요)');
@@ -3012,7 +3010,7 @@
             renderCompanyBrand();
             renderDashboard();
           }
-          renderDeploymentHelper(boot && boot.spreadsheetUrl ? boot.spreadsheetUrl : '');
+          renderDeploymentHelper(boot && boot.spreadsheetUrl ? boot.spreadsheetUrl : '', boot && boot.webAppUrl ? boot.webAppUrl : '');
         } catch (err) {
           showToast('Google Sheets 동기화 대기 중 (로컬 시드 데이터로 표시됩니다)');
         }

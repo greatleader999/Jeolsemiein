@@ -1,12 +1,15 @@
 #!/usr/bin/env node
 /**
- * 절세미인 (節稅美人) 원클릭 자동 설치 · 배포 스크립트
+ * Jeolsemiein one-click installer.
  *
- * 1. 개인 Gmail OAuth 로그인 (`clasp login`)
- * 2. 본인 계정에 Google Sheets + Google Apps Script 프로젝트 자동 생성 (`clasp create --type sheets`)
- * 3. `rootDir: "src"` 보정 후 전체 소스 푸시 (`clasp push -f`)
- * 4. 웹 앱 배포(`/exec` URL 발급) — 첫 접속 시 `ensureAutoProvisioned()`가 8개 시트 및 본인 Gmail `admin_email`·`allowed_emails`를 자동 등록
- * 5. 클립보드에 Google Sites 임베드 HTML 복사 + 웹 앱 & 개인 Google Sites(`sites.google.com/new`) 브라우저 자동 실행
+ * 1. Installs npm dependencies (clasp).
+ * 2. Signs in with the user's personal Gmail (`clasp login`).
+ * 3. Creates a Google Sheets file + bound Apps Script project in the user's own Drive.
+ * 4. Pushes the source and deploys it as a Web App (`/exec` URL).
+ * 5. Copies the Google Sites embed code to the clipboard and opens the Web App and Google Sites.
+ *
+ * On the first visit to the Web App, `ensureAutoProvisioned()` creates the 8 sheets and registers
+ * the signed-in Gmail as `admin_email` and `allowed_emails` automatically.
  */
 
 import fs from 'node:fs';
@@ -20,62 +23,42 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const projectDir = path.resolve(__dirname, '..');
 const repoRoot = path.resolve(projectDir, '..');
 const claspJsonPath = path.join(projectDir, '.clasp.json');
-const claspExamplePath = path.join(projectDir, '.clasp.example.json');
+const srcManifestPath = path.join(projectDir, 'src', 'appsscript.json');
+const installInfoPath = path.join(repoRoot, 'MY_JEOLSEMIEIN_LINKS.txt');
 const isWin = process.platform === 'win32';
 const npxCmd = isWin ? 'npx.cmd' : 'npx';
 const npmCmd = isWin ? 'npm.cmd' : 'npm';
+const PLACEHOLDER_ID = 'REPLACE_WITH_GAS_SCRIPT_ID';
 
-function logStep(step, msg) {
-  console.log(`\n[${step}] ${msg}`);
+function step(n, total, msg) {
+  console.log(`\n[${n}/${total}] ${msg}`);
 }
 
-function runInherit(cmd, args, cwd = projectDir) {
-  const res = spawnSync(cmd, args, {
-    cwd,
-    stdio: 'inherit',
-    shell: isWin
-  });
+function runInherit(cmd, args) {
+  const res = spawnSync(cmd, args, { cwd: projectDir, stdio: 'inherit', shell: isWin });
   return res.status === 0;
 }
 
-function runCapture(cmd, args, cwd = projectDir) {
-  const res = spawnSync(cmd, args, {
-    cwd,
-    encoding: 'utf8',
-    shell: isWin
-  });
-  return {
-    ok: res.status === 0,
-    stdout: String(res.stdout || ''),
-    stderr: String(res.stderr || '')
-  };
+function runCapture(cmd, args) {
+  const res = spawnSync(cmd, args, { cwd: projectDir, encoding: 'utf8', shell: isWin });
+  return { ok: res.status === 0, out: String(res.stdout || '') + '\n' + String(res.stderr || '') };
 }
 
 function openInBrowser(url) {
   try {
-    if (isWin) {
-      spawnSync('cmd', ['/c', 'start', '', url], { stdio: 'ignore', shell: false });
-    } else if (process.platform === 'darwin') {
-      spawnSync('open', [url], { stdio: 'ignore' });
-    } else {
-      spawnSync('xdg-open', [url], { stdio: 'ignore' });
-    }
+    if (isWin) spawnSync('cmd', ['/c', 'start', '', url], { stdio: 'ignore' });
+    else if (process.platform === 'darwin') spawnSync('open', [url], { stdio: 'ignore' });
+    else spawnSync('xdg-open', [url], { stdio: 'ignore' });
   } catch {
-    // non-fatal
+    // Opening the browser is optional.
   }
 }
 
 function copyToClipboard(text) {
   try {
-    if (isWin) {
-      execSync('clip', { input: text });
-      return true;
-    }
-    if (process.platform === 'darwin') {
-      execSync('pbcopy', { input: text });
-      return true;
-    }
-    execSync('xclip -selection clipboard', { input: text });
+    if (isWin) execSync('clip', { input: text });
+    else if (process.platform === 'darwin') execSync('pbcopy', { input: text });
+    else execSync('xclip -selection clipboard', { input: text });
     return true;
   } catch {
     return false;
@@ -83,13 +66,10 @@ function copyToClipboard(text) {
 }
 
 function hasClaspAuth() {
-  const homeRc = path.join(os.homedir(), '.clasprc.json');
-  const localRc = path.join(projectDir, '.clasprc.json');
-  return fs.existsSync(homeRc) || fs.existsSync(localRc);
+  return fs.existsSync(path.join(os.homedir(), '.clasprc.json'));
 }
 
 function readClaspConfig() {
-  if (!fs.existsSync(claspJsonPath)) return null;
   try {
     return JSON.parse(fs.readFileSync(claspJsonPath, 'utf8'));
   } catch {
@@ -103,145 +83,150 @@ function writeClaspConfig(scriptId, parentId) {
   fs.writeFileSync(claspJsonPath, JSON.stringify(cfg, null, 2) + '\n', 'utf8');
 }
 
+function isApiDisabledError(text) {
+  return /Apps Script API|usersettings/i.test(text);
+}
+
 async function main() {
-  console.log('==============================================================');
-  console.log('  절세미인 (節稅美人) — 개인 Gmail · Google Sites 원클릭 설치');
-  console.log('==============================================================');
+  const TOTAL = 5;
+  console.log('Jeolsemiein installer started.');
 
   const nodeMajor = Number(process.versions.node.split('.')[0] || 0);
   if (nodeMajor < 18) {
-    console.error(`Node.js 18 이상이 필요합니다. (현재: ${process.version})`);
+    console.error(`Node.js 18 or newer is required. Current version: ${process.version}`);
     process.exit(1);
   }
 
-  // 1. 의존성 설치 및 브라우저 실행 번들 생성
-  logStep('1/6', '필수 패키지 확인 및 웹브라우저 단독 실행 파일 생성 중...');
-  if (!fs.existsSync(path.join(projectDir, 'node_modules'))) {
-    if (!runInherit(npmCmd, ['install'])) {
-      console.error('npm install에 실패했습니다.');
+  const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+
+  // 1. Dependencies
+  step(1, TOTAL, 'Installing required tools (first run only, about 1 minute)...');
+  if (!fs.existsSync(path.join(projectDir, 'node_modules', '@google', 'clasp'))) {
+    if (!runInherit(npmCmd, ['install', '--no-audit', '--no-fund'])) {
+      console.error('Could not install the required tools. Check your internet connection and try again.');
       process.exit(1);
     }
   }
-  runInherit(npmCmd, ['run', 'build:preview']);
 
-  // 2. 개인 Gmail 로그인 (clasp login)
-  const forceLogin = process.argv.includes('--relogin');
-  logStep('2/6', 'Google 계정(개인 Gmail) 인증 확인 중...');
-  if (forceLogin || !hasClaspAuth()) {
-    console.log('브라우저 창이 열리면 절세미인을 설치할 개인 @gmail.com 계정으로 로그인하고 권한을 허용해 주세요.');
+  // 2. Google sign-in
+  step(2, TOTAL, 'Signing in to Google with your personal Gmail...');
+  if (process.argv.includes('--relogin') || !hasClaspAuth()) {
+    console.log('A browser window will open. Choose your personal @gmail.com account and click "Allow".');
     if (!runInherit(npxCmd, ['clasp', 'login'])) {
-      console.error('Google 계정 로그인(clasp login)이 완료되지 않았습니다.');
+      console.error('Google sign-in was not completed. Run the installer again.');
       process.exit(1);
     }
   } else {
-    console.log('기존 clasp 인증(.clasprc.json)이 확인되었습니다. 다른 Gmail로 바꾸려면 --relogin 옵션을 사용하세요.');
+    console.log('Already signed in. To use a different Gmail, run: Jeolsemiein_Install.bat --relogin');
   }
 
-  // 3. Google Sheets + Apps Script 프로젝트 자동 생성
-  logStep('3/6', '본인 Google Drive에 관리회계 시트 및 Apps Script 생성 중...');
-  let claspCfg = readClaspConfig();
-  if (!claspCfg || !claspCfg.scriptId || claspCfg.scriptId === 'REPLACE_WITH_GAS_SCRIPT_ID') {
-    const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+  // 3. Create Google Sheets + Apps Script project
+  step(3, TOTAL, 'Creating your Google Sheets file and Apps Script project in your Google Drive...');
+  let cfg = readClaspConfig();
+  if (!cfg || !cfg.scriptId || cfg.scriptId === PLACEHOLDER_ID) {
+    if (fs.existsSync(claspJsonPath)) fs.unlinkSync(claspJsonPath);
+    // `clasp create` may overwrite src/appsscript.json, so keep our manifest and restore it afterwards.
+    const manifestBackup = fs.readFileSync(srcManifestPath, 'utf8');
     let created = false;
-    for (let attempt = 0; attempt < 2; attempt++) {
+    for (let attempt = 1; attempt <= 3 && !created; attempt++) {
       const res = runCapture(npxCmd, [
-        'clasp',
-        'create',
-        '--type',
-        'sheets',
-        '--title',
-        '절세미인 (節稅美人) — 관리회계 DB',
-        '--rootDir',
-        'src'
+        'clasp', 'create', '--type', 'sheets', '--title', 'Jeolsemiein DB', '--rootDir', 'src'
       ]);
-      const combined = res.stdout + '\n' + res.stderr;
       if (res.ok) {
         created = true;
         break;
       }
-      if (combined.includes('Apps Script API') || combined.includes('usersettings')) {
-        console.log('\n[안내] Google Apps Script API 스위치가 꺼져 있습니다.');
-        console.log('방금 열리는 브라우저 화면에서 "Google Apps Script API"를 [사용]으로 켜신 뒤 Enter를 누르세요.');
+      if (isApiDisabledError(res.out)) {
+        console.log('\n[Action needed] The "Google Apps Script API" switch is OFF in your Google account.');
+        console.log('A browser page will open. Turn "Google Apps Script API" ON, wait 1 minute, then come back here.');
         openInBrowser('https://script.google.com/home/usersettings');
-        await rl.question('스위치를 켠 뒤 Enter 키를 눌러 계속 진행하세요... ');
+        await rl.question('Press Enter after you turn it ON... ');
       } else {
-        console.error(combined);
+        console.error(res.out);
         break;
       }
     }
-    rl.close();
-
+    fs.writeFileSync(srcManifestPath, manifestBackup, 'utf8');
     if (!created) {
-      if (fs.existsSync(claspExamplePath) && !fs.existsSync(claspJsonPath)) {
-        fs.copyFileSync(claspExamplePath, claspJsonPath);
-      }
-      console.error('Google Sheets/Apps Script 프로젝트 자동 생성에 실패했습니다. 위 오류를 확인한 뒤 다시 실행해 주세요.');
+      console.error('Could not create the Google Sheets / Apps Script project. Read the message above and run the installer again.');
       process.exit(1);
     }
-
-    // clasp create는 rootDir를 덮어쓰거나 루트 appsscript.json을 만들 수 있으므로 src 기준으로 보정
-    claspCfg = readClaspConfig();
-    if (claspCfg && claspCfg.scriptId) {
-      writeClaspConfig(claspCfg.scriptId, claspCfg.parentId);
-    }
-    const strayRootManifest = path.join(projectDir, 'appsscript.json');
-    const srcManifest = path.join(projectDir, 'src', 'appsscript.json');
-    if (fs.existsSync(strayRootManifest) && fs.existsSync(srcManifest)) {
-      // rootDir: "src"가 우선 사용되므로 루트에 새로 생긴 기본 매니페스트는 정리하지 않아도 되지만 혼동 방지를 위해 유지/안내
+    cfg = readClaspConfig();
+    if (!cfg || !cfg.scriptId) {
+      console.error('The project was created, but .clasp.json is missing. Run the installer again.');
+      process.exit(1);
     }
   } else {
-    writeClaspConfig(claspCfg.scriptId, claspCfg.parentId);
-    console.log(`기존 연결된 Apps Script 프로젝트를 사용합니다 (scriptId: ${claspCfg.scriptId})`);
+    console.log(`Using your existing project (scriptId: ${cfg.scriptId}).`);
   }
+  writeClaspConfig(cfg.scriptId, cfg.parentId);
 
-  // 4. 코드 푸시
-  logStep('4/6', '절세미인 백엔드(.gs) 및 6개 탭 UI(.html) 업로드 중...');
-  if (!runInherit(npxCmd, ['clasp', 'push', '-f'])) {
-    console.error('clasp push에 실패했습니다.');
+  // 4. Push + deploy
+  step(4, TOTAL, 'Uploading the app and publishing it as your private Web App...');
+  let pushed = runInherit(npxCmd, ['clasp', 'push', '-f']);
+  if (!pushed) {
+    console.log('Upload failed once. If the "Google Apps Script API" switch was just turned on, it can take a minute.');
+    openInBrowser('https://script.google.com/home/usersettings');
+    await rl.question('Make sure the switch is ON, then press Enter to retry... ');
+    pushed = runInherit(npxCmd, ['clasp', 'push', '-f']);
+  }
+  if (!pushed) {
+    console.error('Could not upload the app. Run the installer again.');
     process.exit(1);
   }
 
-  // 5. 웹 앱 배포 및 URL 추출
-  logStep('5/6', 'Google 웹 앱 배포 및 개인 URL 생성 중...');
-  const deployRes = runCapture(npxCmd, ['clasp', 'deploy', '-d', '절세미인 자동 설치 배포']);
-  console.log(deployRes.stdout);
-  if (!deployRes.ok) {
-    console.error(deployRes.stderr);
-    console.error('웹 앱 배포에 실패했습니다. Apps Script 편집기에서 직접 배포할 수 있습니다.');
+  const dep = runCapture(npxCmd, ['clasp', 'deploy', '-d', 'Jeolsemiein auto install']);
+  const depMatch = dep.out.match(/-\s+(AKfy[A-Za-z0-9_-]+)\s+@/) || dep.out.match(/-\s+([A-Za-z0-9_-]{30,})\s+@/);
+  if (!dep.ok || !depMatch) {
+    console.error(dep.out);
+    console.error('Could not publish the Web App. Run the installer again.');
     process.exit(1);
   }
+  const webAppUrl = `https://script.google.com/macros/s/${depMatch[1]}/exec`;
+  const editorUrl = `https://script.google.com/d/${cfg.scriptId}/edit`;
+  const sheetUrl = cfg.parentId ? `https://docs.google.com/spreadsheets/d/${cfg.parentId}/edit` : '';
 
-  const depMatch = (deployRes.stdout + '\n' + deployRes.stderr).match(/-\s+([A-Za-z0-9_-]{20,})\s+@/);
-  const deploymentId = depMatch ? depMatch[1] : '';
-  const webAppUrl = deploymentId
-    ? `https://script.google.com/macros/s/${deploymentId}/exec`
-    : `https://script.google.com/d/${readClaspConfig()?.scriptId || ''}/edit`;
+  // 5. Save links, copy embed code, open browser
+  step(5, TOTAL, 'Finishing up...');
+  const embedHtml = `<iframe src="${webAppUrl}" title="Jeolsemiein" style="width:100%;min-height:920px;border:0;" allow="clipboard-write"></iframe>`;
+  const copied = copyToClipboard(webAppUrl);
 
-  const embedHtml = `<iframe src="${webAppUrl}" title="절세미인 (節稅美人) 관리회계·절세 ERP" style="width:100%;min-height:920px;border:0;border-radius:12px;" allow="clipboard-write"></iframe>`;
-  const copied = copyToClipboard(embedHtml);
+  const info = [
+    'Jeolsemiein - My links',
+    `Created: ${new Date().toISOString()}`,
+    '',
+    `Web App (open this):      ${webAppUrl}`,
+    sheetUrl ? `Google Sheets (database): ${sheetUrl}` : '',
+    `Apps Script editor:       ${editorUrl}`,
+    '',
+    'Google Sites embed code (Insert > Embed > Embed code):',
+    embedHtml,
+    ''
+  ].filter((l) => l !== null).join(os.EOL);
+  fs.writeFileSync(installInfoPath, info, 'utf8');
 
-  // 6. 자동 실행 & Google Sites 연결 안내
-  logStep('6/6', '설치 완료! 개인 Gmail 자동 등록 및 Google Sites 연결을 실행합니다...');
-  console.log('--------------------------------------------------------------');
-  console.log(`1) 배포된 내 웹 앱 URL : ${webAppUrl}`);
-  console.log(`2) 로컬 브라우저 즉시 실행: ${path.join(repoRoot, '절세미인_웹브라우저_바로실행.html')}`);
-  if (copied) {
-    console.log('3) Google Sites [임베드 코드]가 클립보드에 자동 복사되었습니다!');
-  }
-  console.log('--------------------------------------------------------------');
-  console.log('[자동 등록 안내]');
-  console.log('• 잠시 후 열리는 웹 앱 URL에 본인 Gmail로 최초 1회 권한 승인만 누르면,');
-  console.log('  8개 시트 생성 + admin_email + allowed_emails에 본인 Gmail이 자동 등록됩니다.');
-  console.log('[개인 Google Sites 마무리 (1회 붙여넣기)]');
-  console.log('• 신규 Google Sites는 Google 정책상 외부 API로 위젯을 직접 삽입할 수 없습니다.');
-  console.log('• 함께 열리는 Google Sites 창에서 우측 [삽입 → 임베드 → 임베드 코드]에');
-  console.log('  Ctrl+V 로 붙여넣고 [게시]를 누르면 내 Google Sites에서 바로 동작합니다.');
+  console.log('==============================================================');
+  console.log(' INSTALLATION COMPLETE');
+  console.log('==============================================================');
+  console.log(` Web App URL : ${webAppUrl}`);
+  if (sheetUrl) console.log(` Sheets      : ${sheetUrl}`);
+  console.log(` Saved to    : ${installInfoPath}`);
+  if (copied) console.log(' The Web App URL is copied to your clipboard.');
+  console.log('');
+  console.log(' Next (one time only, in the browser that opens now):');
+  console.log('  1. Click "Review permissions" and choose the same Gmail.');
+  console.log('  2. If you see "Google hasn\'t verified this app": click "Advanced"');
+  console.log('     > "Go to Jeolsemiein (unsafe)" > "Allow". This app is your own copy.');
+  console.log('  3. The app opens. Your sheets are created and your Gmail is registered');
+  console.log('     as admin automatically.');
+  console.log('  4. In Google Sites: Insert > Embed > By URL > paste (Ctrl+V) > Insert > Publish.');
+  console.log('==============================================================');
 
+  rl.close();
   openInBrowser(webAppUrl);
-  openInBrowser('https://sites.google.com/new');
 }
 
 main().catch((err) => {
-  console.error('설치 중 오류가 발생했습니다:', err);
+  console.error('Unexpected error during installation:', err);
   process.exit(1);
 });

@@ -1,62 +1,98 @@
 # 절세미인 (節稅美人)
 
-> **Perfect Tax and Accounting Solutions for SMEs and Sole Proprietors**  
-> 종업원 20명 내외의 중소기업(법인) 및 자영업자(개인사업자)를 위한 **Google Workspace(개인 Google Sites · Google Apps Script · Google Sheets) 기반 관리회계 및 절세 의사결정 시스템**
+> **Perfect Tax and Accounting Solutions for SMEs and Sole Proprietors**
+> 종업원 20명 내외 중소기업(법인)과 자영업자(개인사업자)를 위한 관리회계·절세 의사결정 시스템입니다.
+> 본인의 Google 계정(Google Sheets + Google Apps Script) 안에서만 동작합니다.
+
+**English guide → [README.en.md](./README.en.md)**
 
 ---
 
-## 주요 구성
-- **[`jeolsemiein-erp/`](./jeolsemiein-erp/)**: Google Apps Script 백엔드·세무/급여 엔진·6개 탭 프론트엔드 SPA 및 Vitest 단위 테스트
-- **[`jeolsemiein-erp/README.md`](./jeolsemiein-erp/README.md)**: 개인 Google Sites 5분 무설치 배포 가이드, 개발자용 `clasp` CLI 배포 및 전체 기능 안내
+## 설치 방법 (원클릭 자동 설치)
 
-## 가장 쉬운 시작 방법 (2가지 중 선택)
+준비물은 **Windows PC**와 **개인 Gmail 계정** 두 가지입니다. 나머지는 설치 파일이 자동으로 처리합니다.
 
-이 저장소에는 제작자의 개인 Google Sites나 시트 ID가 전혀 하드코딩되어 있지 않습니다. 포크·다운로드 후 아래 **방법 A** 또는 **방법 B**로 바로 사용하실 수 있습니다.
+### 1단계. 코드 내려받기
+1. 이 저장소 화면에서 초록색 **`<> Code`** 버튼을 누릅니다.
+2. 맨 아래 **`Download ZIP`** 을 누릅니다.
+   - `Jeolsemiein-main.zip` 파일이 다운로드 폴더에 저장됩니다.
 
-### 방법 A. 원클릭 자동 설치 · 내 Google Sheets + 개인 Google Sites 연동
-- **Windows**: 루트의 [`절세미인_자동설치_실행하기.bat`](./절세미인_자동설치_실행하기.bat) 더블클릭
-- **macOS / Linux**: `./install.sh` 실행 (또는 `cd jeolsemiein-erp && npm run setup`)
-- **자동으로 처리되는 작업**:
-  1. 개인 `@gmail.com` 로그인 (`clasp login`)
-  2. 본인 Google Drive에 **`절세미인 (節稅美人) — 관리회계 DB`** Google Sheets 및 Apps Script 자동 생성
-  3. 전체 소스 푸시 및 웹 앱(`/exec`) 자동 배포 + 첫 접속 시 8개 시트와 **`admin_email`·`allowed_emails`에 본인 Gmail 자동 등록**
-  4. **Google Sites 임베드 HTML**을 클립보드에 자동 복사하고 개인 Google Sites 편집기(`sites.google.com/new`) 열기 → 우측 **삽입 → 임베드 코드**에 `Ctrl+V` 후 게시하면 완료!
-  > *(참고: 최신 Google Sites(2016+)는 외부 API로 페이지 위젯을 직접 삽입하는 기능을 제공하지 않아 최초 1회 `Ctrl+V` 붙여넣기로 연결합니다.)*
+### 2단계. 원하는 폴더에 압축 풀기
+1. 설치할 폴더를 정합니다. (예: `C:\Jeolsemiein`)
+2. ZIP 파일을 마우스 오른쪽 버튼으로 누르고 **`압축 풀기...`** → 위 폴더를 선택합니다.
+   - 압축을 풀면 그 안에 **`Jeolsemiein-main`** 폴더가 생깁니다.
+   - 폴더 이름은 `Jeolsemiein` 으로 바꿔도 됩니다. (이름과 상관없이 동작합니다.)
+   - ⚠ ZIP을 연 상태에서 바로 실행하지 말고, **반드시 압축을 푼 뒤** 실행하세요.
 
-### 방법 B. 웹브라우저 즉시 실행 · GitHub Pages로 Google Sites에 바로 넣기 (Apps Script 설치 없음)
-- **로컬 PC에서 바로 실행**: [`절세미인_웹브라우저_바로실행.html`](./절세미인_웹브라우저_바로실행.html) 파일을 웹브라우저로 열면 서버·계정 설정 없이 바로 동작하며, 입력한 전표·직원·회사 설정은 브라우저(`localStorage`)에 자동 저장됩니다.
-- **내 Google Sites에 웹버전 바로 심기** (아래 순서대로 진행)
+### 3단계. 설치 파일 실행
+1. 압축을 푼 폴더 안의 **`Jeolsemiein_Install.bat`** 을 더블클릭합니다.
+2. 파란 창 **"Windows의 PC 보호"** 가 나오면:
+   - **`추가 정보`** → **`실행`** 을 누릅니다.
+   - 인터넷에서 받은 파일이라 처음 한 번 나오는 정상 안내입니다.
+3. 검은 설치 창이 열리고 자동으로 진행됩니다.
+   - Node.js가 없으면 **자동 설치**됩니다. (권한 확인 창이 나오면 `예`)
+   - 필요한 도구를 자동으로 내려받습니다. (처음 1회, 약 1분)
 
-  **[1단계] GitHub Pages 켜기** *(포크한 본인 저장소 기준, 최초 1회)*
-  1. 본인 저장소(예: `https://github.com/<내GitHub아이디>/Jeolsemiein`)로 이동합니다.
-  2. 상단 탭 **Settings** 를 누릅니다.
-  3. 왼쪽 메뉴에서 **Pages** 를 누릅니다.
-     - 메뉴의 **"Code and automation"** 그룹 안에 있습니다.
-  4. **Build and deployment → Source** 를 **`Deploy from a branch`** 로 선택합니다.
-  5. **Branch** 를 **`main`**, 폴더를 **`/docs`** 로 고른 뒤 **Save** 를 누릅니다.
-  6. 1~2분 뒤 같은 Pages 화면 상단에 아래와 같이 표시됩니다.
-     - `Your site is live at https://<내GitHub아이디>.github.io/Jeolsemiein/`
-     - 이 주소가 **실제 생성된 내 웹 URL** 입니다. (표시되기 전에는 404가 정상입니다.)
-     - 진행 상황은 저장소의 **Actions** 탭에서 확인할 수 있습니다.
+### 4단계. 개인 Gmail로 로그인
+1. 브라우저가 자동으로 열리면 **개인 `@gmail.com` 계정**을 선택합니다.
+2. 권한 요청 화면에서 **`허용`** 을 누릅니다.
+3. 브라우저에 로그인 완료 메시지가 나오면 설치 창으로 돌아옵니다.
 
-  **[2단계] 내 Google Sites에 붙이기**
-  1. [Google Sites](https://sites.google.com) 에서 본인 사이트를 열고 편집 모드로 들어갑니다.
-  2. 우측 **삽입 → URL로 삽입** 을 선택합니다.
-  3. 1단계에서 확인한 URL을 붙여넣고 **삽입** 을 누릅니다.
-     - 또는 앱 내 **환경설정 → `Sites 임베드 HTML 복사`** 버튼으로 복사한 뒤 **삽입 → 임베드 코드** 에 `Ctrl+V` 해도 됩니다.
-  4. 화면 크기를 전체 너비로 조정하고 우측 상단 **게시** 를 누르면 완료입니다.
+### 5단계. 자동 진행 (기다리기만 하면 됩니다)
+설치 창에서 아래 작업이 자동으로 진행됩니다.
+- 내 Google Drive에 **`Jeolsemiein DB`** Google Sheets 생성
+- 앱 코드 업로드 및 **내 전용 웹 앱 주소(`/exec`) 발급**
+- 주소를 클립보드에 복사하고, 같은 폴더에 **`MY_JEOLSEMIEIN_LINKS.txt`** 로 저장
 
-  > GitHub Pages는 **공개(Public) 저장소** 에서 무료로 사용할 수 있습니다. ([상세 가이드](./jeolsemiein-erp/README.md))
+> **설치 창에 `[Action needed]` 가 보이면** (처음 사용하는 계정만 해당)
+> 1. 자동으로 열린 페이지에서 **`Google Apps Script API`** 스위치를 **사용(ON)** 으로 켭니다.
+> 2. 1분 정도 기다린 뒤 설치 창에서 **`Enter`** 를 누르면 이어서 진행됩니다.
 
-## 빠른 시작 (로컬 테스트 & 미리보기)
+### 6단계. 최초 1회 권한 승인
+설치가 끝나면 내 웹 앱이 브라우저에서 자동으로 열립니다.
+1. **`권한 검토`** 를 누르고 같은 Gmail 계정을 선택합니다.
+2. **"Google에서 확인하지 않은 앱"** 화면이 나오면:
+   - 왼쪽 아래 **`고급`** → **`Jeolsemiein(으)로 이동(안전하지 않음)`** → **`허용`**
+   - 본인 계정에 설치된 본인 소유의 앱이라 나오는 정상 안내입니다.
+3. 앱이 열리면 자동으로 처리됩니다.
+   - 8개 시트와 2026년 기준 세율·4대보험 기본값 생성
+   - 로그인한 Gmail이 **관리자(`admin_email`)** 와 **허용 계정(`allowed_emails`)** 에 자동 등록
+
+### 7단계. 내 Google Sites에 넣기 (선택)
+웹 앱 주소만으로도 바로 사용할 수 있습니다. 회사 포털처럼 쓰려면 아래 순서대로 하세요.
+1. [sites.google.com](https://sites.google.com) 접속 → **`빈 사이트`** 를 눌러 새 사이트를 만듭니다.
+2. 오른쪽 **`삽입`** 탭 → **`삽입`(`<>` 아이콘)** → **`URL`** 탭을 누릅니다.
+3. 클립보드의 웹 앱 주소를 **`Ctrl+V`** 로 붙여넣고 **`삽입`** 을 누릅니다.
+   - 주소를 잊었으면 `MY_JEOLSEMIEIN_LINKS.txt` 를 열어 확인합니다.
+4. 상자 모서리를 끌어 화면을 크게 늘립니다.
+5. 오른쪽 위 **`게시`** → 사이트 주소 입력 → **`게시`**
+6. 보안 설정: **`게시` 옆 ▼ → `게시 설정`** 에서 볼 수 있는 사람을 **본인·직원 계정으로만** 제한합니다.
+
+> 최신 Google Sites는 Google 정책상 외부 프로그램이 페이지 내용을 자동으로 넣을 수 없어서, 이 단계만 직접 붙여넣어야 합니다.
+
+---
+
+## 자주 묻는 질문
+
+| 상황 | 해결 방법 |
+|---|---|
+| 다른 Gmail로 설치하고 싶어요 | 명령 창에서 `Jeolsemiein_Install.bat --relogin` 실행 |
+| 설치 창이 오류로 멈췄어요 | 메시지를 확인한 뒤 `Jeolsemiein_Install.bat` 을 다시 실행 (이미 끝난 단계는 건너뜀) |
+| Node.js 자동 설치가 안 돼요 | 열리는 [nodejs.org](https://nodejs.org) 에서 LTS 설치 후 다시 실행 |
+| macOS / Linux 사용자예요 | 터미널에서 `./install.sh` 실행 (Node.js 18 이상 필요) |
+
+---
+
+## 보안 및 라이선스
+- 이 저장소에는 API 키, 인증 파일, 개인 시트 ID, 주민등록번호가 **포함되어 있지 않습니다**.
+- 모든 데이터는 **본인 Google Drive의 본인 Google Sheets** 에만 저장됩니다.
+- AI 기능의 API 키는 사용자가 앱 **환경설정** 에서 직접 등록합니다. (BYOK)
+- 라이선스: **Apache-2.0**
+
+## 개발자용
 ```bash
 cd jeolsemiein-erp
 npm install
-npm test              # Vitest 단위 테스트 실행
-npm run typecheck     # TypeScript 타입 검증
-npm run build:preview # dist/index.html 생성
+npm test            # 단위 테스트
+npm run typecheck   # 타입 검사
 ```
-
-## 보안 및 무상(Apache-2.0) 배포 안내 (BYOK)
-- 본 저장소에는 API 키, OAuth 인증 파일(`client_secret*.json`), 주민등록번호 등 개인식별정보가 **전혀 포함되어 있지 않습니다**.
-- 사용자는 본인의 Google 계정(Apps Script + Google Sheets)과 본인의 Gemini/OpenAI/Claude 및 공공데이터/법제처 API 키를 GAS `ScriptProperties` 또는 설정 탭에 직접 등록하여 사용합니다.

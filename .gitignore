@@ -1,0 +1,23 @@
+# Dependencies & Build outputs
+node_modules/
+jeolsemiein-erp/node_modules/
+dist/
+jeolsemiein-erp/dist/
+
+# Secrets & Google OAuth / clasp credentials (NEVER commit to Public GitHub)
+.clasprc.json
+**/.clasprc.json
+client_secret*.json
+**/client_secret*.json
+*credentials*.json
+**/*credentials*.json
+.env
+.env.*
+**/.env
+**/.env.*
+
+# Logs & OS files
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db

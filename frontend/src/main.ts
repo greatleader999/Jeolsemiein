@@ -1959,6 +1959,7 @@ function buildEmployeeModalFieldsHtml(emp?: any): string {
       <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">직종 구분</span>
         <select name="rawType" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]">
           <option value="REGULAR" ${rawType === 'REGULAR' ? 'selected' : ''}>일반 근로자</option>
+          <option value="EXECUTIVE" ${rawType === 'EXECUTIVE' ? 'selected' : ''}>임원</option>
           <option value="CORP_CEO" ${rawType === 'CORP_CEO' ? 'selected' : ''}>법인 대표이사</option>
           <option value="SOLE_OWNER" ${rawType === 'SOLE_OWNER' ? 'selected' : ''}>개인 대표</option>
           <option value="CONTRACT" ${rawType === 'CONTRACT' ? 'selected' : ''}>계약직</option>

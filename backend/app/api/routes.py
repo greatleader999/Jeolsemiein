@@ -128,7 +128,7 @@ class CsvImportRequest(BaseModel):
 
 class EmployeeCreateRequest(BaseModel):
     name: str
-    rawType: Literal["REGULAR", "CORP_CEO", "SOLE_OWNER", "CONTRACT"] = "REGULAR"
+    rawType: Literal["REGULAR", "EXECUTIVE", "CORP_CEO", "SOLE_OWNER", "CONTRACT"] = "REGULAR"
     youth: Literal["Y", "N", "y", "n"] = "N"
     dep: int = Field(default=1, ge=1, le=20)
     base: int = Field(ge=0)
@@ -141,7 +141,7 @@ class EmployeeCreateRequest(BaseModel):
 
 class EmployeeUpdateRequest(BaseModel):
     name: str
-    rawType: Literal["REGULAR", "CORP_CEO", "SOLE_OWNER", "CONTRACT"] = "REGULAR"
+    rawType: Literal["REGULAR", "EXECUTIVE", "CORP_CEO", "SOLE_OWNER", "CONTRACT"] = "REGULAR"
     youth: Literal["Y", "N", "y", "n"] = "N"
     dep: int = Field(default=1, ge=1, le=20)
     base: int = Field(ge=0)
@@ -936,6 +936,7 @@ def create_employee(
         emp_id = f"EMP{next_num:03d}"
     label = {
         "REGULAR": "일반 근로",
+        "EXECUTIVE": "임원",
         "CORP_CEO": "법인 대표",
         "SOLE_OWNER": "개인 대표",
         "CONTRACT": "계약직",
@@ -979,6 +980,7 @@ def update_employee(
         raise HTTPException(status_code=404, detail="임직원을 찾을 수 없습니다.")
     label = {
         "REGULAR": "일반 근로",
+        "EXECUTIVE": "임원",
         "CORP_CEO": "법인 대표",
         "SOLE_OWNER": "개인 대표",
         "CONTRACT": "계약직",

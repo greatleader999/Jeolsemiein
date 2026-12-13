@@ -59,8 +59,8 @@ function Find-Psql {
 $psqlExe = Find-Psql
 if (-not $psqlExe) {
     if (Get-Command winget -ErrorAction SilentlyContinue) {
-        Write-Host "Installing PostgreSQL 16 via winget..."
-        winget install -e --id PostgreSQL.PostgreSQL.16 --accept-source-agreements --accept-package-agreements
+        Write-Host "Installing PostgreSQL 16 via winget (initial superuser 'postgres' password: 000000)..."
+        winget install -e --id PostgreSQL.PostgreSQL.16 --accept-source-agreements --accept-package-agreements --override "--mode unattended --superpassword 000000 --serverport 5432"
         $psqlExe = Find-Psql
     }
     if (-not $psqlExe) {
@@ -87,20 +87,36 @@ $ErrorActionPreference = $prevPref
 if ($pgProbeExit -ne 0) {
     Write-Host "Provisioning PostgreSQL role/database 'jeolsemiein'..."
     $authed = $false
-    for ($attempt = 1; $attempt -le 5; $attempt++) {
-        $superPw = Read-Host "Enter your local PostgreSQL 'postgres' superuser password (attempt $attempt/5, only needed once)" -AsSecureString
-        $plainPw = [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($superPw))
-        $env:PGPASSWORD = $plainPw
-        $prevPref2 = $ErrorActionPreference
-        $ErrorActionPreference = 'Continue'
-        $null = & $psqlExe -U postgres -h localhost -tAc "SELECT 1;" 2>$null
-        $pgAuthExit = $LASTEXITCODE
-        $ErrorActionPreference = $prevPref2
-        if ($pgAuthExit -eq 0) {
-            $authed = $true
-            break
+    $usedDefaultSuperPw = $false
+
+    # Check initial default password '000000' automatically first
+    $env:PGPASSWORD = "000000"
+    $prevPrefDef = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    $null = & $psqlExe -U postgres -h localhost -tAc "SELECT 1;" 2>$null
+    $defAuthExit = $LASTEXITCODE
+    $ErrorActionPreference = $prevPrefDef
+    if ($defAuthExit -eq 0) {
+        $authed = $true
+        $usedDefaultSuperPw = $true
+    }
+
+    if (-not $authed) {
+        for ($attempt = 1; $attempt -le 5; $attempt++) {
+            $superPw = Read-Host "Enter your local PostgreSQL 'postgres' superuser password (attempt $attempt/5, default if fresh: 000000)" -AsSecureString
+            $plainPw = [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($superPw))
+            $env:PGPASSWORD = $plainPw
+            $prevPref2 = $ErrorActionPreference
+            $ErrorActionPreference = 'Continue'
+            $null = & $psqlExe -U postgres -h localhost -tAc "SELECT 1;" 2>$null
+            $pgAuthExit = $LASTEXITCODE
+            $ErrorActionPreference = $prevPref2
+            if ($pgAuthExit -eq 0) {
+                $authed = $true
+                break
+            }
+            Write-Host "[Warning] Could not sign in as PostgreSQL user 'postgres'. Try again." -ForegroundColor Yellow
         }
-        Write-Host "[Warning] Could not sign in as PostgreSQL user 'postgres'. Try again." -ForegroundColor Yellow
     }
     if (-not $authed) {
         $env:PGPASSWORD = ""
@@ -114,6 +130,20 @@ if ($pgProbeExit -ne 0) {
     $dbExists = ([string](& $psqlExe -U postgres -h localhost -tAc "SELECT 1 FROM pg_database WHERE datname='jeolsemiein';")).Trim()
     if ($dbExists -ne "1") {
         & $psqlExe -U postgres -h localhost -c "CREATE DATABASE jeolsemiein OWNER jeolsemiein;"
+    }
+
+    if ($usedDefaultSuperPw) {
+        Write-Host ""
+        Write-Host "[Security] Local PostgreSQL 'postgres' superuser is using the initial password '000000'." -ForegroundColor Cyan
+        $newSuperSecure = Read-Host "Enter a new password for PostgreSQL user 'postgres' (press Enter to keep 000000)" -AsSecureString
+        $newSuperPlain = [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($newSuperSecure))
+        if ($newSuperPlain) {
+            $escapedPw = $newSuperPlain.Replace("'", "''")
+            & $psqlExe -U postgres -h localhost -c "ALTER USER postgres WITH PASSWORD '$escapedPw';"
+            Write-Host "[OK] Updated PostgreSQL 'postgres' superuser password." -ForegroundColor Green
+        } else {
+            Write-Host "[Notice] Keeping initial '000000' password. You can change it later with: ALTER USER postgres WITH PASSWORD '...';" -ForegroundColor Yellow
+        }
     }
     $env:PGPASSWORD = ""
 }

@@ -18,7 +18,7 @@
 ### Option B. Windows 11 Without Docker (`Start_Jeolsemiein_Win11.bat`)
 1. Double-click **`Start_Jeolsemiein_Win11.bat`** in the extracted folder.
 2. The setup script automatically:
-   - Installs Python 3.12 and PostgreSQL 16 via `winget` if missing
+   - Installs Python 3.12 and PostgreSQL 16 via `winget` if missing *(fresh PostgreSQL sets initial `postgres` password to `000000` and prompts you to change it)*
    - Provisions the `jeolsemiein` database/user and seeds default data
    - Launches FastAPI (`uvicorn`) bound to `0.0.0.0:8000`
    - Opens **`http://localhost:8000`** in your browser

@@ -20,7 +20,7 @@
 #### 방법 B. Docker 미사용 Windows 11 일반 사용자 (`Start_Jeolsemiein_Win11.bat`)
 1. 압축을 푼 폴더에서 **`Start_Jeolsemiein_Win11.bat`** 을 더블클릭합니다.
 2. 설치 스크립트가 자동으로 처리합니다:
-   - Python 3.12 · PostgreSQL 16 미설치 시 `winget`으로 자동 설치
+   - Python 3.12 · PostgreSQL 16 미설치 시 `winget`으로 자동 설치 *(신규 설치 시 `postgres` 초기 비밀번호 `000000` 적용 후 변경 안내)*
    - PostgreSQL `jeolsemiein` DB 및 계정 생성 + 테이블 및 2026년 기본 세율 데이터 적재
    - FastAPI 서버 `0.0.0.0:8000` 기동 및 브라우저 새 탭에 **`http://localhost:8000`** 자동 오픈
 
@@ -83,7 +83,7 @@ Choose either **Option A (Docker)** or **Option B (Windows 11 without Docker)**.
 #### Option B. Windows 11 Without Docker (`Start_Jeolsemiein_Win11.bat`)
 1. Double-click **`Start_Jeolsemiein_Win11.bat`** in the extracted folder.
 2. The setup script automatically:
-   - Installs Python 3.12 and PostgreSQL 16 via `winget` if not already installed
+   - Installs Python 3.12 and PostgreSQL 16 via `winget` if not already installed *(fresh PostgreSQL uses initial `postgres` password `000000` and prompts you to change it)*
    - Creates the `jeolsemiein` PostgreSQL database/role and seeds initial 2026 tax & payroll tables
    - Starts FastAPI (`uvicorn`) bound to `0.0.0.0:8000` and opens **`http://localhost:8000`** in your browser
 

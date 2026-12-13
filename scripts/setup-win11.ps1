@@ -270,6 +270,11 @@ if (Test-Path $EnvFile) {
     }
 }
 
+# Stop any stale Jeolsemiein process holding port 8000 before launching
+Get-CimInstance Win32_Process -Filter "Name = 'python.exe' OR Name = 'uvicorn.exe'" -ErrorAction SilentlyContinue |
+    Where-Object { $_.CommandLine -and $_.CommandLine -like "*app.main:app*" } |
+    ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+
 $browserWaitCmd = @'
 for ($i=0; $i -lt 60; $i++) {
     try {

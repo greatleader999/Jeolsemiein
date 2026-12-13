@@ -625,3 +625,35 @@ def test_ledger_import_csv_xlsx_xls_html_and_manual_cancellations():
         assert m_row["type"] == "매출"
         assert m_row["supply"] == -800000
         assert m_row["evidence"] == "수정세금계산서(취소)"
+
+        # 6. 소수점 통화 문자열("120,000.00") 및 공급자/공급받는자 동시 존재 HOMETAX_CANCEL 회귀 검증
+        edge_csv = (
+            "작성일자,구분,공급자 상호,공급받는자 상호,품목명,공급가액,세액\n"
+            '2026-12-10,매출,(주)퍼펙트텍,(주)바이어취소,계약해제 수정,"120,000.00","12,000.00"\n'
+        ).encode("utf-8")
+        res_cancel = client.post(
+            "/api/ledger/import-file",
+            data={"sourceType": "HOMETAX_CANCEL"},
+            files={"file": ("hometax_cancel_both_cols.csv", edge_csv, "text/csv")},
+        )
+        assert res_cancel.status_code == 200
+        c_row = res_cancel.json()["rows"][0]
+        assert c_row["type"] == "매출"
+        assert c_row["vendor"] == "(주)바이어취소"
+        assert c_row["supply"] == -120000
+        assert c_row["vat"] == -12000
+
+        # 7. 간이과세자 매입취소(수정세금계산서) 부가세 매입공제 차감 검증
+        from app.services.tax_service import aggregate_period_ledger
+
+        stats = aggregate_period_ledger(
+            [
+                {"date": "2026-12-01", "type": "매출", "evidence": "전자세금계산서", "supply": 100_000_000, "vat": 10_000_000, "acct": "용역·상품매출", "deduct": "Y"},
+                {"date": "2026-12-05", "type": "매입", "evidence": "전자세금계산서", "supply": 10_000_000, "vat": 1_000_000, "acct": "원재료·상품매입", "deduct": "Y"},
+                {"date": "2026-12-08", "type": "매입", "evidence": "수정세금계산서(취소)", "supply": -4_000_000, "vat": -400_000, "acct": "원재료·상품매입", "deduct": "Y"},
+            ],
+            months=[11],
+        )
+        assert stats["deductiblePurchaseGross"] == 6_600_000
+        simp = calculate_vat_estimate(stats, vat_type="SIMPLIFIED", entity_type="INDIVIDUAL")
+        assert simp["vatIn"] == 33_000  # 6,600,000 * 0.5%

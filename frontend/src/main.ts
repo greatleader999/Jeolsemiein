@@ -410,7 +410,7 @@ function getSelectedPeriodStats() {
     if (r.type === '매출') {
       revenue += sup;
       vatOut += v;
-      if (['법인카드', '현금영수증', 'CORP_CARD', 'CASH_RECEIPT'].includes(r.evidence)) {
+      if (['법인카드', '법인카드(취소)', '현금영수증', 'CORP_CARD', 'CASH_RECEIPT'].includes(r.evidence)) {
         cardSalesGross += sup + v;
       }
     } else {
@@ -418,7 +418,7 @@ function getSelectedPeriodStats() {
       totalCost += costAmt;
       if (r.deduct === 'Y') {
         vatIn += v;
-        if (['전자세금계산서', '법인카드', '현금영수증'].includes(r.evidence)) {
+        if (['전자세금계산서', '수정세금계산서(취소)', '법인카드', '법인카드(취소)', '현금영수증'].includes(r.evidence)) {
           deductiblePurchaseGross += sup + v;
         }
       }
@@ -445,14 +445,15 @@ function getSelectedPeriodStats() {
       estVat = 0;
       simplifiedExempt = true;
     } else {
-      simplifiedOut = Math.round((revenue + vatOut) * 0.3 * 0.1);
-      simplifiedCredit = Math.round(deductiblePurchaseGross * 0.005);
+      simplifiedOut = Math.max(0, Math.round((revenue + vatOut) * 0.3 * 0.1));
+      simplifiedCredit = Math.round(Math.max(0, deductiblePurchaseGross) * 0.005);
       estVat = floor10(Math.max(0, simplifiedOut - simplifiedCredit));
     }
   } else {
     const annualGrossEst = (revenue + vatOut) * (12 / chosen.months.length);
-    if (companyProfile.bizType === 'INDIVIDUAL' && annualGrossEst <= 1000000000 && cardSalesGross > 0) {
-      cardIssuanceCredit = Math.min(Math.round(10000000 * (chosen.months.length / 12)), Math.round(cardSalesGross * 0.013));
+    const positiveCardSales = Math.max(0, cardSalesGross);
+    if (companyProfile.bizType === 'INDIVIDUAL' && annualGrossEst <= 1000000000 && positiveCardSales > 0) {
+      cardIssuanceCredit = Math.min(Math.round(10000000 * (chosen.months.length / 12)), Math.round(positiveCardSales * 0.013));
     }
     estVat = Math.max(0, vatOut - vatIn - cardIssuanceCredit);
   }
@@ -1708,11 +1709,14 @@ function autoSuggestDeduct(form: any): void {
   const ev = form.evidence.value;
   const acct = form.acct.value;
   const hint = document.getElementById('tax-hint-box')!;
-  if (ev === '간이영수증·현금' || acct === '접대비' || acct === '차량유지비' || acct === '차량 렌트(임차료)') {
+  if (ev === '간이영수증·현금' || ev === '계좌이체·은행' || acct === '접대비' || acct === '차량유지비' || acct === '차량 렌트(임차료)') {
     form.deduct.value = 'N';
     if (ev === '간이영수증·현금') {
       form.vat.value = 0;
       hint.textContent = '↳ 간이영수증·현금은 부가세 불공제 처리되며, 건당 3만원 초과 시 증빙불비가산세(2%) 유의';
+    } else if (ev === '계좌이체·은행') {
+      form.vat.value = 0;
+      hint.textContent = '↳ 은행 계좌이체는 세금계산서·현금영수증 별도 수취 시에만 매입세액 공제가 가능합니다';
     } else {
       hint.textContent = `↳ '${acct}' 항목은 세법상 매입세액 불공제 대상으로 자동 설정되었습니다`;
     }

@@ -137,7 +137,7 @@ def aggregate_period_ledger(tx_rows: list[dict[str, Any]], months: list[int] | N
         if t == "매출":
             revenue += sup
             vat_out += v
-            if ev in {"법인카드", "현금영수증", "CORP_CARD", "CASH_RECEIPT"}:
+            if ev in {"법인카드", "법인카드(취소)", "현금영수증", "CORP_CARD", "CASH_RECEIPT"}:
                 card_sales_gross += sup + v
         else:
             is_non_deduct = deduct == "N"
@@ -145,7 +145,16 @@ def aggregate_period_ledger(tx_rows: list[dict[str, Any]], months: list[int] | N
             total_cost += cost_amt
             if not is_non_deduct:
                 vat_in += v
-                if ev in {"전자세금계산서", "법인카드", "현금영수증", "TAX_INVOICE", "CORP_CARD", "CASH_RECEIPT"}:
+                if ev in {
+                    "전자세금계산서",
+                    "수정세금계산서(취소)",
+                    "법인카드",
+                    "법인카드(취소)",
+                    "현금영수증",
+                    "TAX_INVOICE",
+                    "CORP_CARD",
+                    "CASH_RECEIPT",
+                }:
                     deduct_purchase_gross += sup + v
             else:
                 non_deduct_vat += v
@@ -191,14 +200,15 @@ def calculate_vat_estimate(stats: dict[str, Any], vat_type: str = "GENERAL", ent
         annualized = (stats["revenue"] + stats["vatOut"]) * (12.0 / months_count)
         if annualized < 48_000_000:
             return {"vatOut": stats["vatOut"], "vatIn": 0, "cardCredit": 0, "estVat": 0, "vatMode": "SIMPLIFIED", "exempted": True}
-        s_out = int(round((stats["revenue"] + stats["vatOut"]) * 0.30 * 0.1))
-        s_cred = int(round(stats.get("deductiblePurchaseGross", 0) * 0.005))
+        s_out = max(0, int(round((stats["revenue"] + stats["vatOut"]) * 0.30 * 0.1)))
+        s_cred = int(round(max(0, stats.get("deductiblePurchaseGross", 0)) * 0.005))
         return {"vatOut": s_out, "vatIn": s_cred, "cardCredit": 0, "estVat": floor10(max(0, s_out - s_cred)), "vatMode": "SIMPLIFIED", "exempted": False}
 
     card_credit = 0
     annual_gross = (stats["revenue"] + stats["vatOut"]) * (12.0 / months_count)
-    if is_indiv and annual_gross <= 1_000_000_000 and stats.get("cardSalesGross", 0) > 0:
-        card_credit = min(int(round(10_000_000 * (months_count / 12.0))), int(round(stats["cardSalesGross"] * 0.013)))
+    card_sales = max(0, stats.get("cardSalesGross", 0))
+    if is_indiv and annual_gross <= 1_000_000_000 and card_sales > 0:
+        card_credit = min(int(round(10_000_000 * (months_count / 12.0))), int(round(card_sales * 0.013)))
 
     est_vat = max(0, stats["vatOut"] - stats["vatIn"] - card_credit)
     return {"vatOut": stats["vatOut"], "vatIn": stats["vatIn"], "cardCredit": card_credit, "estVat": est_vat, "vatMode": "GENERAL"}

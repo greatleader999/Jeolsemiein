@@ -54,9 +54,12 @@ def _normalize_date(raw: Any) -> str:
 
 
 def _clean_int(raw: Any) -> int:
-    s = "".join(ch for ch in str(raw or "0") if ch.isdigit() or ch == "-")
+    s = str(raw or "0").replace(",", "").strip()
+    m = re.search(r"-?\d+(?:\.\d+)?", s)
+    if not m:
+        return 0
     try:
-        return int(s) if s and s != "-" else 0
+        return int(round(float(m.group(0))))
     except ValueError:
         return 0
 
@@ -299,10 +302,17 @@ def import_tabular_rows(db: Session, rows: list[list[str]], source_type: str = "
         row_map: dict[str, str] = {}
         for c_idx, h_key in enumerate(headers):
             if h_key and c_idx < len(raw_cells):
-                row_map[h_key] = raw_cells[c_idx].strip()
+                val = raw_cells[c_idx].strip()
+                if h_key not in row_map or not row_map[h_key]:
+                    row_map[h_key] = val
+                else:
+                    suffix = 2
+                    while f"{h_key}_{suffix}" in row_map:
+                        suffix += 1
+                    row_map[f"{h_key}_{suffix}"] = val
 
         raw_joined = " ".join(row_map.values())
-        if any(skip in raw_joined for skip in ("합계", "총계", "소계")) and not re.search(r"\d{4}[./-]\d{1,2}[./-]\d{1,2}", raw_joined):
+        if any(skip in raw_joined for skip in ("합계", "총계", "소계")) and not re.search(r"(\d{4}[./-]\d{1,2}[./-]\d{1,2}|\b\d{8}\b)", raw_joined):
             continue
 
         raw_date = _pick(row_map, "작성일자", "발급일자", "승인일자", "이용일자", "거래일자", "거래일시", "date", "tx_date", "일자")
@@ -371,7 +381,10 @@ def import_tabular_rows(db: Session, rows: list[list[str]], source_type: str = "
                 vendor = _pick(row_map, "공급받는자상호", "공급받는자", "거래처명", "거래처", "vendor") or vendor
                 default_type = "매출"
             elif src == "HOMETAX_CANCEL":
-                if "매입" in status_txt or _pick(row_map, "공급자상호", "공급자"):
+                if "매출" in status_txt:
+                    vendor = _pick(row_map, "공급받는자상호", "공급받는자", "거래처명", "거래처", "vendor") or vendor
+                    default_type = "매출"
+                elif "매입" in status_txt or _pick(row_map, "공급자상호", "공급자"):
                     vendor = _pick(row_map, "공급자상호", "공급자", "거래처명", "거래처", "vendor") or vendor
                     default_type = "매입"
                 else:

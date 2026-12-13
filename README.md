@@ -1,23 +1,23 @@
-# 절세미인 (節稅美人)
+## 절세미인 (節稅美人)
 
 > **Perfect Tax and Accounting Solutions for SMEs and Sole Proprietors**  
 > 종업원 20명 내외 중소기업(법인) 및 자영업자(개인사업자)를 위한 오픈소스 관리회계·절세 의사결정 시스템입니다.  
 > **Python (FastAPI + SQLAlchemy 2.0 + PostgreSQL)** 백엔드 + **HTML · TypeScript · TailwindCSS (Vite)** 프론트엔드로 동작하며, 사내 서버에 설치해 여러 직원이 내부망(LAN) URL로 동시에 접속할 수 있습니다.
 
-**English guide → [README.en.md](./README.en.md)**
+**[English Guide ↓](#english-guide)** · [README.en.md](./README.en.md)
 
 ---
 
-## 설치 및 실행 방법 (PostgreSQL 단일 DB · 2가지 방식)
+### 설치 및 실행 방법 (PostgreSQL 단일 DB · 2가지 방식)
 
 사용 환경에 따라 **방법 A (Docker 사용)** 또는 **방법 B (Docker 미사용 · Windows 11)** 중 하나만 실행하면 됩니다.
 
-### 방법 A. Docker 사용자 (`Start_Jeolsemiein_Docker.bat`)
+#### 방법 A. Docker 사용자 (`Start_Jeolsemiein_Docker.bat`)
 1. Docker Desktop이 실행 중인지 확인합니다.
 2. 압축을 푼 폴더에서 **`Start_Jeolsemiein_Docker.bat`** 을 더블클릭합니다. (macOS/Linux는 `./start-docker.sh`)
 3. `PostgreSQL 16` 컨테이너와 FastAPI + 프론트엔드 컨테이너가 자동으로 기동되고, 브라우저 새 탭에 **`http://localhost:8000`** 로그인 화면이 열립니다.
 
-### 방법 B. Docker 미사용 Windows 11 일반 사용자 (`Start_Jeolsemiein_Win11.bat`)
+#### 방법 B. Docker 미사용 Windows 11 일반 사용자 (`Start_Jeolsemiein_Win11.bat`)
 1. 압축을 푼 폴더에서 **`Start_Jeolsemiein_Win11.bat`** 을 더블클릭합니다.
 2. 설치 스크립트가 자동으로 처리합니다:
    - Python 3.12 · PostgreSQL 16 미설치 시 `winget`으로 자동 설치
@@ -26,7 +26,7 @@
 
 ---
 
-## 로그인 및 사내 다중 접속 안내
+### 로그인 및 사내 다중 접속 안내
 - **기본 관리자 계정**: `admin@jeolsemiein.local` / `jeolsemiein2026!` *(로그인 화면의 `기본 관리자 채우기` 클릭 가능)*
 - **전등(램프) 로그인**: 상단 전등 줄을 클릭해 조명을 켜고 끌 수 있으며, `계정 만들기`로 직원·세무사 계정을 바로 추가할 수 있습니다.
 - **Sign in with Google**: `.env` 파일에 `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`을 등록하면 Google OAuth 로그인이 자동 활성화됩니다. *(내부망 `http://<IP>:8000` 환경에서는 로컬 이메일 로그인을 사용하세요.)*
@@ -34,11 +34,11 @@
 
 ---
 
-## 개발 및 기여 가이드 (Local Development & Contributing)
+### 개발 및 기여 가이드 (Local Development & Contributing)
 
 누구나 소스를 자유롭게 살펴보고 기능 개선·세율 업데이트·버그 수정 PR을 보낼 수 있습니다.
 
-### 1. 백엔드 실행 및 테스트 (`backend/`)
+#### 1. 백엔드 실행 및 테스트 (`backend/`)
 ```bash
 cd backend
 python -m venv .venv
@@ -48,7 +48,7 @@ pytest tests -v
 uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 ```
 
-### 2. 프론트엔드 개발 서버 및 빌드 (`frontend/`)
+#### 2. 프론트엔드 개발 서버 및 빌드 (`frontend/`)
 ```bash
 cd frontend
 npm install
@@ -57,12 +57,62 @@ npm run dev     # Vite 개발 서버 (http://localhost:5173, /api -> :8000 프�
 npm run build   # frontend/dist 정적 번들 생성
 ```
 
-### 3. 기여 원칙
+#### 3. 기여 원칙
 - 세무·급여·4대보험 계산 수식은 반드시 백엔드 `backend/app/services/`에 결정론적 Python 함수로 작성하고 `backend/tests/`에 단위 테스트를 추가하세요.
 - 주민등록번호 등 고유식별정보 컬럼은 DB 스키마에 추가하지 않습니다.
 - 라이선스: **Apache-2.0**
 
 ---
 
-## 기존 Google Apps Script 버전
-Google Workspace(Google Sheets + Google Apps Script) 버전은 [`jeolsemiein-erp/`](./jeolsemiein-erp/) 폴더에 별도 보관되어 있습니다.
+## English Guide
+
+> **Jeolsemiein (節稅美人) — Open-Source SME & Sole Proprietor Tax ERP**  
+> Built with **Python (FastAPI + SQLAlchemy 2.0 + PostgreSQL)** and **HTML + TypeScript + TailwindCSS (Vite)**.  
+> Designed for single-server installation with concurrent multi-user LAN access via any web browser.
+
+### Installation & Quick Start (Unified PostgreSQL)
+
+Choose either **Option A (Docker)** or **Option B (Windows 11 without Docker)**.
+
+#### Option A. Docker Users (`Start_Jeolsemiein_Docker.bat`)
+1. Make sure Docker Desktop is running.
+2. Double-click **`Start_Jeolsemiein_Docker.bat`** in the extracted folder (on macOS/Linux, run `./start-docker.sh`).
+3. `PostgreSQL 16` and the FastAPI + frontend container start automatically, and **`http://localhost:8000`** opens in a new browser tab.
+
+#### Option B. Windows 11 Without Docker (`Start_Jeolsemiein_Win11.bat`)
+1. Double-click **`Start_Jeolsemiein_Win11.bat`** in the extracted folder.
+2. The setup script automatically:
+   - Installs Python 3.12 and PostgreSQL 16 via `winget` if not already installed
+   - Creates the `jeolsemiein` PostgreSQL database/role and seeds initial 2026 tax & payroll tables
+   - Starts FastAPI (`uvicorn`) bound to `0.0.0.0:8000` and opens **`http://localhost:8000`** in your browser
+
+---
+
+### Sign-In & Multi-User LAN Access
+- **Default Admin Account**: `admin@jeolsemiein.local` / `jeolsemiein2026!` *(or click `기본 관리자 채우기` on the login card)*
+- **Interactive Lamp Login**: Click the hanging lamp pull-cord to toggle lighting; register additional staff/accountant logins via `계정 만들기`.
+- **Sign in with Google**: Set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` in `.env` to enable Google OAuth 2.0. *(For intranet `http://<LAN_IP>:8000` setups, use local email/password login.)*
+- **Multi-User Intranet**: Allow inbound TCP port `8000` on the host PC firewall and share `http://<HOST_LAN_IP>:8000` with team members on the same network.
+
+---
+
+### Local Development & Contributing
+
+Contributions (tax-law updates, bug fixes, UI improvements, PRs) are welcome under the **Apache-2.0** license.
+
+```bash
+# 1. Backend (FastAPI + SQLAlchemy + pytest)
+cd backend
+python -m venv .venv
+.\.venv\Scripts\activate   # macOS/Linux: source .venv/bin/activate
+pip install -r requirements.txt
+pytest tests -v
+uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
+
+# 2. Frontend (Vite + TypeScript + TailwindCSS)
+cd frontend
+npm install
+npm run typecheck
+npm run dev     # http://localhost:5173 (proxies /api -> :8000)
+npm run build   # builds frontend/dist
+```

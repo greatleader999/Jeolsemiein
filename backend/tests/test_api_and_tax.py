@@ -159,3 +159,119 @@ def test_api_auth_bootstrap_ledger_and_rate_approval():
         app_res = client.post("/api/tax-rates/NPS_2026_07/approve")
         assert app_res.status_code == 200
         assert app_res.json()["closedDate"] == "2026-06-30"
+
+
+def test_gmail_register_and_google_oauth_flow(monkeypatch):
+    from urllib.parse import parse_qs, urlparse
+    import httpx as real_httpx
+
+    class DummyResp:
+        def __init__(self, payload):
+            self._payload = payload
+
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return self._payload
+
+    class DummyAsyncClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc, tb):
+            return False
+
+        async def post(self, url, data=None, **kwargs):
+            assert "oauth2.googleapis.com/token" in url
+            assert data["code"] == "mock_auth_code"
+            return DummyResp({"access_token": "mock_access_tok"})
+
+        async def get(self, url, headers=None, **kwargs):
+            assert "googleapis.com/oauth2/v3/userinfo" in url
+            return DummyResp(
+                {
+                    "sub": "google_sub_12345",
+                    "email": "ceo.oauth@gmail.com",
+                    "name": "구글대표",
+                    "picture": "https://example.com/avatar.png",
+                }
+            )
+
+    monkeypatch.setattr(real_httpx, "AsyncClient", DummyAsyncClient)
+
+    with TestClient(app, follow_redirects=False) as client:
+        # 1. 개인 @gmail.com 신규 등록 -> 로그인 상태 확인 -> 로그아웃 -> 재로그인
+        reg = client.post(
+            "/api/auth/register",
+            json={
+                "email": "myshop.user@gmail.com",
+                "password": "mypassword123",
+                "name": "자영업자",
+                "role": "대표자",
+            },
+        )
+        assert reg.status_code == 200
+        assert reg.json()["user"]["kind"] == "개인 Gmail"
+
+        me = client.get("/api/auth/me")
+        assert me.status_code == 200 and me.json()["user"]["email"] == "myshop.user@gmail.com"
+
+        out = client.post("/api/auth/logout")
+        assert out.status_code == 200
+        assert client.get("/api/auth/me").json()["authenticated"] is False
+
+        relogin = client.post(
+            "/api/auth/login",
+            json={"email": "myshop.user@gmail.com", "password": "mypassword123"},
+        )
+        assert relogin.status_code == 200
+
+        # 2. 설정 API를 통해 Google OAuth Client ID / Secret 등록 -> 활성화 확인
+        cfg_res = client.put(
+            "/api/auth/google/config",
+            json={
+                "clientId": "test-client-id.apps.googleusercontent.com",
+                "clientSecret": "test-client-secret-9999",
+                "redirectUri": "",
+            },
+        )
+        assert cfg_res.status_code == 200
+        assert cfg_res.json()["enabled"] is True
+
+        st = client.get("/api/auth/google/status")
+        assert st.status_code == 200
+        assert st.json()["enabled"] is True
+
+        # 3. Sign in with Google 시작 -> 동적 redirect_uri와 HMAC state 확인
+        start = client.get("/api/auth/google/start")
+        assert start.status_code in (302, 307)
+        loc = start.headers["location"]
+        assert loc.startswith("https://accounts.google.com/o/oauth2/v2/auth?")
+        q = parse_qs(urlparse(loc).query)
+        assert q["redirect_uri"][0].endswith("/api/auth/google/callback")
+        state = q["state"][0]
+
+        # 4. 사용자가 Google 동의 화면에서 취소(access_denied) 시 깔끔한 리디렉션 확인
+        denied = client.get("/api/auth/google/callback?error=access_denied")
+        assert denied.status_code in (302, 307)
+        assert "google_error=access_denied" in denied.headers["location"]
+
+        # 5. 정상 OAuth 콜백 -> 세션 쿠키 발급 -> /api/auth/me & /api/bootstrap 확인
+        client.post("/api/auth/logout")
+        cb = client.get(f"/api/auth/google/callback?code=mock_auth_code&state={state}")
+        assert cb.status_code in (302, 307)
+        assert cb.headers["location"] == "/"
+
+        me_google = client.get("/api/auth/me")
+        assert me_google.status_code == 200
+        assert me_google.json()["authenticated"] is True
+        assert me_google.json()["user"]["email"] == "ceo.oauth@gmail.com"
+        assert me_google.json()["user"]["kind"] == "개인 Gmail"
+
+        boot_google = client.get("/api/bootstrap")
+        assert boot_google.status_code == 200
+        assert boot_google.json()["serverInfo"]["googleOAuthEnabled"] is True

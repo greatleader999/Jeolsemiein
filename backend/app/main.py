@@ -16,7 +16,7 @@ from app.database import get_session_factory, init_db
 from app.seed import seed_initial_data
 
 ROOT_DIR = Path(__file__).resolve().parents[2]
-FRONTEND_DIST = Path(os.environ.get("JEOLSEMIEIN_FRONTEND_DIR", str(ROOT_DIR / "frontend" / "dist")))
+FRONTEND_DIST = Path(os.environ.get("JEOLSEMIEIN_FRONTEND_DIR", str(ROOT_DIR / "frontend" / "dist"))).resolve()
 
 
 @asynccontextmanager
@@ -32,7 +32,7 @@ def create_app() -> FastAPI:
     app = FastAPI(title="절세미인 (節稅美人) ERP API", version="2.0.0", lifespan=lifespan)
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=["*"],
+        allow_origin_regex=r"https?://.*",
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
@@ -49,9 +49,10 @@ def create_app() -> FastAPI:
             return {"detail": "Not found"}
         index_file = FRONTEND_DIST / "index.html"
         if index_file.is_file():
-            candidate = FRONTEND_DIST / full_path
-            if full_path and candidate.is_file():
-                return FileResponse(str(candidate))
+            if full_path:
+                candidate = (FRONTEND_DIST / full_path).resolve()
+                if candidate.is_relative_to(FRONTEND_DIST) and candidate.is_file():
+                    return FileResponse(str(candidate))
             return FileResponse(str(index_file))
         return {
             "app": "Jeolsemiein ERP Backend",

@@ -6,8 +6,9 @@ import json
 import os
 from datetime import datetime, timezone
 from typing import Any
+from urllib.parse import quote
 
-from fastapi import APIRouter, Cookie, Depends, HTTPException, Query, Response, status
+from fastapi import APIRouter, Cookie, Depends, HTTPException, Query, Request, Response, status
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
@@ -22,6 +23,7 @@ from app.services.auth_service import (
     build_google_auth_url,
     create_session_token,
     exchange_google_code,
+    get_google_oauth_credentials,
     hash_password,
     serialize_user,
     verify_oauth_state,
@@ -146,6 +148,12 @@ class AiChatRequest(BaseModel):
     aiConfig: dict[str, Any] = {}
 
 
+class GoogleOAuthConfigRequest(BaseModel):
+    clientId: str = ""
+    clientSecret: str = ""
+    redirectUri: str = ""
+
+
 def _set_session_cookie(response: Response, token: str, remember: bool = True) -> None:
     kwargs: dict[str, Any] = {
         "key": SESSION_COOKIE_NAME,
@@ -165,29 +173,71 @@ def health_check():
     return {"status": "ok" if ok else "error", "database": detail}
 
 
+def _derive_google_redirect_uri(request: Request) -> str:
+    return f"{str(request.base_url).rstrip('/')}/api/auth/google/callback"
+
+
 @router.get("/auth/google/status")
-def google_oauth_status():
-    settings = get_settings()
-    return {"enabled": bool(settings.google_client_id and settings.google_client_secret)}
+def google_oauth_status(request: Request, db: Session = Depends(get_db)):
+    creds = get_google_oauth_credentials(db, default_redirect_uri=_derive_google_redirect_uri(request))
+    return {
+        "enabled": bool(creds["client_id"] and creds["client_secret"]),
+        "redirectUri": creds["redirect_uri"],
+    }
+
+
+@router.put("/auth/google/config")
+def save_google_oauth_config(
+    req: GoogleOAuthConfigRequest,
+    _user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    updates = {
+        "google_client_id": req.clientId.strip(),
+        "google_redirect_uri": req.redirectUri.strip(),
+    }
+    secret = req.clientSecret.strip()
+    if secret and "****" not in secret:
+        updates["google_client_secret"] = secret
+    for k, v in updates.items():
+        row = db.query(CompanyConfig).filter(CompanyConfig.key == k).first()
+        if row:
+            row.value = v
+        else:
+            db.add(CompanyConfig(key=k, value=v, description=k))
+    db.commit()
+    creds = get_google_oauth_credentials(db)
+    return {
+        "enabled": bool(creds["client_id"] and creds["client_secret"]),
+        "clientId": creds["client_id"],
+        "maskedClientSecret": mask_secret(creds["client_secret"]),
+    }
 
 
 @router.get("/auth/google/start")
-def google_oauth_start():
-    url = build_google_auth_url()
+def google_oauth_start(request: Request, db: Session = Depends(get_db)):
+    url = build_google_auth_url(db, default_redirect_uri=_derive_google_redirect_uri(request))
     if not url:
-        raise HTTPException(status_code=400, detail="GOOGLE_CLIENT_ID가 설정되지 않았습니다. 환경설정 또는 .env에서 등록하세요.")
+        return RedirectResponse(url="/?google_error=" + quote("GOOGLE_CLIENT_ID가 설정되지 않았습니다. 로그인 후 설정 탭 또는 .env에서 등록하세요."))
     return RedirectResponse(url=url)
 
 
 @router.get("/auth/google/callback")
 async def google_oauth_callback(
-    code: str = Query(...),
-    state: str = Query(...),
+    request: Request,
+    code: str | None = Query(default=None),
+    state: str | None = Query(default=None),
+    error: str | None = Query(default=None),
     db: Session = Depends(get_db),
 ):
-    if not verify_oauth_state(state):
-        raise HTTPException(status_code=400, detail="OAuth state 검증에 실패했습니다.")
-    user = await exchange_google_code(db, code)
+    if error:
+        return RedirectResponse(url="/?google_error=" + quote(error))
+    if not code or not verify_oauth_state(state):
+        return RedirectResponse(url="/?google_error=" + quote("invalid_oauth_state"))
+    try:
+        user = await exchange_google_code(db, code, default_redirect_uri=_derive_google_redirect_uri(request))
+    except Exception:
+        return RedirectResponse(url="/?google_error=" + quote("google_token_exchange_failed"))
     token = create_session_token(user.id, user.email)
     resp = RedirectResponse(url="/")
     _set_session_cookie(resp, token, remember=True)
@@ -324,6 +374,7 @@ def bootstrap(user: User = Depends(get_current_user), db: Session = Depends(get_
 
     ok, dialect = check_db_health()
     settings = get_settings()
+    g_creds = get_google_oauth_credentials(db)
     return {
         "user": serialize_user(user),
         "usersCount": db.query(User).count(),
@@ -336,11 +387,14 @@ def bootstrap(user: User = Depends(get_current_user), db: Session = Depends(get_
         "serverInfo": {
             "dbConnected": ok,
             "dbDialect": dialect,
-            "googleOAuthEnabled": bool(settings.google_client_id and settings.google_client_secret),
+            "googleOAuthEnabled": bool(g_creds["client_id"] and g_creds["client_secret"]),
+            "googleClientId": g_creds["client_id"],
+            "googleRedirectUri": g_creds["redirect_uri"],
             "maskedKeys": {
                 "gemini": mask_secret(settings.gemini_api_key),
                 "openai": mask_secret(settings.openai_api_key),
                 "claude": mask_secret(settings.claude_api_key),
+                "googleSecret": mask_secret(g_creds["client_secret"]),
             },
         },
     }

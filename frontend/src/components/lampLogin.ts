@@ -142,4 +142,18 @@ export function initLampLogin(callbacks: LampLoginCallbacks): void {
   }
 
   syncLampVisual();
+
+  const urlParams = new URLSearchParams(window.location.search);
+  const gErr = urlParams.get('google_error');
+  if (gErr) {
+    const reasonMap: Record<string, string> = {
+      access_denied: 'Google 로그인이 사용자에 의해 취소되었습니다.',
+      invalid_oauth_state: 'Google 로그인 보안 상태(state)가 만료되었습니다. 다시 시도해 주세요.',
+      google_token_exchange_failed: 'Google 인증 토큰 확인에 실패했습니다. Client ID/Secret 및 리디렉션 URI를 확인하세요.'
+    };
+    callbacks.onToast(reasonMap[gErr] || gErr);
+    urlParams.delete('google_error');
+    const cleanQuery = urlParams.toString();
+    window.history.replaceState({}, '', window.location.pathname + (cleanQuery ? '?' + cleanQuery : ''));
+  }
 }

@@ -15,7 +15,7 @@ import httpx
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
-from app.models import User
+from app.models import CompanyConfig, User
 
 SESSION_COOKIE_NAME = "jeolsemiein_session"
 SESSION_TTL_SECONDS = 60 * 60 * 24 * 7  # 7 days
@@ -108,13 +108,37 @@ def verify_oauth_state(state: str | None) -> bool:
         return False
 
 
-def build_google_auth_url() -> str | None:
+def get_google_oauth_credentials(db: Session | None, default_redirect_uri: str = "") -> dict[str, str]:
     settings = get_settings()
-    if not settings.google_client_id or not settings.google_client_secret:
+    cid = (settings.google_client_id or "").strip()
+    csec = (settings.google_client_secret or "").strip()
+    ruri = (settings.google_redirect_uri or "").strip()
+
+    if db is not None:
+        rows = {
+            r.key: r.value
+            for r in db.query(CompanyConfig)
+            .filter(CompanyConfig.key.in_(["google_client_id", "google_client_secret", "google_redirect_uri"]))
+            .all()
+        }
+        cid = cid or str(rows.get("google_client_id") or "").strip()
+        csec = csec or str(rows.get("google_client_secret") or "").strip()
+        ruri = ruri or str(rows.get("google_redirect_uri") or "").strip()
+
+    return {
+        "client_id": cid,
+        "client_secret": csec,
+        "redirect_uri": ruri or default_redirect_uri or "http://localhost:8000/api/auth/google/callback",
+    }
+
+
+def build_google_auth_url(db: Session | None = None, default_redirect_uri: str = "") -> str | None:
+    creds = get_google_oauth_credentials(db, default_redirect_uri=default_redirect_uri)
+    if not creds["client_id"] or not creds["client_secret"]:
         return None
     params = {
-        "client_id": settings.google_client_id,
-        "redirect_uri": settings.google_redirect_uri,
+        "client_id": creds["client_id"],
+        "redirect_uri": creds["redirect_uri"],
         "response_type": "code",
         "scope": "openid email profile",
         "access_type": "online",
@@ -124,16 +148,18 @@ def build_google_auth_url() -> str | None:
     return "https://accounts.google.com/o/oauth2/v2/auth?" + urlencode(params)
 
 
-async def exchange_google_code(db: Session, code: str) -> User:
-    settings = get_settings()
+async def exchange_google_code(db: Session, code: str, default_redirect_uri: str = "") -> User:
+    creds = get_google_oauth_credentials(db, default_redirect_uri=default_redirect_uri)
+    if not creds["client_id"] or not creds["client_secret"]:
+        raise ValueError("Google OAuth Client ID or Secret is not configured.")
     async with httpx.AsyncClient(timeout=15.0) as client:
         token_resp = await client.post(
             "https://oauth2.googleapis.com/token",
             data={
                 "code": code,
-                "client_id": settings.google_client_id,
-                "client_secret": settings.google_client_secret,
-                "redirect_uri": settings.google_redirect_uri,
+                "client_id": creds["client_id"],
+                "client_secret": creds["client_secret"],
+                "redirect_uri": creds["redirect_uri"],
                 "grant_type": "authorization_code",
             },
         )

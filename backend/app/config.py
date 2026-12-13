@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import os
 from functools import lru_cache
+from pathlib import Path
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+REPO_ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
 
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
-        env_file=".env",
+        env_file=(str(REPO_ENV_FILE), ".env"),
         env_file_encoding="utf-8",
         extra="ignore",
     )
@@ -21,10 +24,10 @@ class Settings(BaseSettings):
     app_host: str = "0.0.0.0"
     app_port: int = 8000
 
-    # Optional Sign in with Google (OAuth 2.0)
+    # Optional Sign in with Google (OAuth 2.0) - empty redirect URI derives dynamically from request origin
     google_client_id: str = ""
     google_client_secret: str = ""
-    google_redirect_uri: str = "http://localhost:8000/api/auth/google/callback"
+    google_redirect_uri: str = ""
 
     # Optional AI provider API keys (BYOK)
     ai_default_provider: str = "gemini"

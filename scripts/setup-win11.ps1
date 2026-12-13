@@ -86,14 +86,32 @@ $ErrorActionPreference = $prevPref
 
 if ($pgProbeExit -ne 0) {
     Write-Host "Provisioning PostgreSQL role/database 'jeolsemiein'..."
-    $superPw = Read-Host "Enter your local PostgreSQL 'postgres' superuser password (only needed once)" -AsSecureString
-    $plainPw = [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($superPw))
-    $env:PGPASSWORD = $plainPw
-    $roleExists = (& $psqlExe -U postgres -h localhost -tAc "SELECT 1 FROM pg_roles WHERE rolname='jeolsemiein';").Trim()
+    $authed = $false
+    for ($attempt = 1; $attempt -le 3; $attempt++) {
+        $superPw = Read-Host "Enter your local PostgreSQL 'postgres' superuser password (attempt $attempt/3, only needed once)" -AsSecureString
+        $plainPw = [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($superPw))
+        $env:PGPASSWORD = $plainPw
+        $prevPref2 = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        $null = & $psqlExe -U postgres -h localhost -tAc "SELECT 1;" 2>$null
+        $pgAuthExit = $LASTEXITCODE
+        $ErrorActionPreference = $prevPref2
+        if ($pgAuthExit -eq 0) {
+            $authed = $true
+            break
+        }
+        Write-Host "[Warning] Could not sign in as PostgreSQL user 'postgres'. Try again." -ForegroundColor Yellow
+    }
+    if (-not $authed) {
+        $env:PGPASSWORD = ""
+        throw "PostgreSQL 'postgres' authentication failed 3 times."
+    }
+
+    $roleExists = ([string](& $psqlExe -U postgres -h localhost -tAc "SELECT 1 FROM pg_roles WHERE rolname='jeolsemiein';")).Trim()
     if ($roleExists -ne "1") {
         & $psqlExe -U postgres -h localhost -c "CREATE USER jeolsemiein WITH PASSWORD 'jeolsemiein2026';"
     }
-    $dbExists = (& $psqlExe -U postgres -h localhost -tAc "SELECT 1 FROM pg_database WHERE datname='jeolsemiein';").Trim()
+    $dbExists = ([string](& $psqlExe -U postgres -h localhost -tAc "SELECT 1 FROM pg_database WHERE datname='jeolsemiein';")).Trim()
     if ($dbExists -ne "1") {
         & $psqlExe -U postgres -h localhost -c "CREATE DATABASE jeolsemiein OWNER jeolsemiein;"
     }
@@ -117,6 +135,9 @@ if (-not (Test-Path (Join-Path $FrontendDist 'index.html'))) {
     Push-Location $FrontendDir
     try {
         npm ci --no-audit --no-fund
+        if ($LASTEXITCODE -ne 0) {
+            npm install --no-audit --no-fund
+        }
         npm run build
     } finally {
         Pop-Location
@@ -154,18 +175,19 @@ if (Test-Path $EnvFile) {
     }
 }
 
-Start-Job -ScriptBlock {
-    for ($i = 0; $i -lt 30; $i++) {
-        try {
-            $r = Invoke-WebRequest -UseBasicParsing http://127.0.0.1:8000/api/health -TimeoutSec 2
-            if ($r.StatusCode -eq 200) {
-                Start-Process "http://localhost:8000"
-                break
-            }
-        } catch {}
-        Start-Sleep -Seconds 1
-    }
-} | Out-Null
+$browserWaitCmd = @'
+for ($i=0; $i -lt 30; $i++) {
+    try {
+        $r = Invoke-WebRequest -UseBasicParsing http://127.0.0.1:8000/api/health -TimeoutSec 2
+        if ($r.StatusCode -eq 200) {
+            Start-Process cmd.exe -ArgumentList '/c','start','','http://localhost:8000' -WindowStyle Hidden
+            break
+        }
+    } catch {}
+    Start-Sleep -Seconds 1
+}
+'@
+Start-Process powershell -WindowStyle Hidden -ArgumentList '-NoProfile', '-Command', $browserWaitCmd | Out-Null
 
 Push-Location $BackendDir
 try {

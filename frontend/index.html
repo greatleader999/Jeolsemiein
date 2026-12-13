@@ -838,7 +838,24 @@
               </div>
             </div>
 
+            <div class="grid grid-cols-1 lg:grid-cols-12 gap-3 pt-2 border-t border-[var(--card-border)] items-end">
+              <label class="lg:col-span-5 space-y-1.5 block">
+                <span class="text-[var(--muted-foreground)]">Google OAuth Client ID (선택 · Sign in with Google 활성화용)</span>
+                <input id="cfg-google-client-id" type="text" placeholder="xxx.apps.googleusercontent.com" class="w-full px-3 py-2 rounded-lg bg-[var(--content)] border border-[var(--border)] tabular-nums" />
+              </label>
+              <label class="lg:col-span-5 space-y-1.5 block">
+                <span class="text-[var(--muted-foreground)]">Google OAuth Client Secret (선택)</span>
+                <input id="cfg-google-client-secret" type="password" placeholder="등록 시 Sign in with Google 즉시 활성화" class="w-full px-3 py-2 rounded-lg bg-[var(--content)] border border-[var(--border)]" />
+              </label>
+              <div class="lg:col-span-2 flex justify-end">
+                <button type="button" onclick="saveGoogleOAuthConfig()" class="btn-secondary w-full h-9 px-3 rounded-lg inline-flex items-center justify-center gap-1.5 font-medium focus-ring">
+                  <span data-icon="lock"></span><span>OAuth 저장</span>
+                </button>
+              </div>
+            </div>
+
             <div class="pl-2.5 border-l-2 border-[var(--card-border)] text-[var(--muted-foreground)] space-y-0.5">
+              <div>▸ Google Cloud Console 리디렉션 URI: <code id="server-google-callback" class="text-[var(--foreground)]">/api/auth/google/callback</code></div>
               <div>▸ 같은 사내 네트워크(Wi-Fi / LAN)의 직원 PC·태블릿·모바일에서 서버 IP(<code class="text-[var(--foreground)]">:8000</code>)로 동시 접속할 수 있습니다</div>
               <div>↳ 백엔드 세무·급여·AI 엔진은 오픈소스 Python(FastAPI + SQLAlchemy + PostgreSQL) 서버에서 실행됩니다</div>
             </div>

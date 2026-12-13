@@ -1,9 +1,7 @@
 # Dependencies & Build outputs
 node_modules/
-jeolsemiein-erp/node_modules/
 frontend/node_modules/
 dist/
-jeolsemiein-erp/dist/
 frontend/dist/
 backend/.venv/
 backend/__pycache__/
@@ -12,13 +10,7 @@ backend/__pycache__/
 *.pyo
 *.db
 
-# Secrets & Google OAuth / personal clasp project IDs (NEVER commit to Public GitHub)
-.clasprc.json
-**/.clasprc.json
-jeolsemiein-erp/.clasp.json
-MY_JEOLSEMIEIN_LINKS.txt
-docs/
-절세미인_웹브라우저_바로실행.html
+# Secrets & credentials (NEVER commit to Public GitHub)
 client_secret*.json
 **/client_secret*.json
 *credentials*.json

@@ -1,9 +1,0 @@
-node_modules/
-tests/
-scripts/
-dist/
-rules/
-.agents/
-*.md
-*.ts
-!src/**

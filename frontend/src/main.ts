@@ -2202,6 +2202,28 @@ function downloadDbBackup(): void {
   showToast('PostgreSQL 백업 JSON 다운로드를 시작합니다');
 }
 
+async function saveGoogleOAuthConfig(): Promise<void> {
+  const clientId = ((document.getElementById('cfg-google-client-id') as HTMLInputElement)?.value || '').trim();
+  const clientSecret = ((document.getElementById('cfg-google-client-secret') as HTMLInputElement)?.value || '').trim();
+  try {
+    const res = await apiPut<{ enabled: boolean; maskedClientSecret: string }>('/api/auth/google/config', {
+      clientId,
+      clientSecret,
+      redirectUri: ''
+    });
+    const gEl = document.getElementById('server-google-status');
+    if (gEl) gEl.textContent = res.enabled ? 'OAuth 활성화됨' : '미설정 (로컬 로그인 사용)';
+    const secInp = document.getElementById('cfg-google-client-secret') as HTMLInputElement | null;
+    if (secInp && res.maskedClientSecret) {
+      secInp.value = '';
+      secInp.placeholder = `등록됨 (${res.maskedClientSecret})`;
+    }
+    showToast(res.enabled ? 'Sign in with Google OAuth가 활성화되었습니다' : 'Google OAuth 설정이 저장되었습니다');
+  } catch (err: any) {
+    showToast(err?.message || 'Google OAuth 설정 저장 실패');
+  }
+}
+
 function exportFinancialReportCsv(): void {
   const rpt = lastFinancialReport || {};
   const lines = [
@@ -2362,6 +2384,12 @@ async function loadAuthenticatedApp(): Promise<void> {
   if (cntEl) cntEl.textContent = `${boot.usersCount || 1}명`;
   const gEl = document.getElementById('server-google-status');
   if (gEl) gEl.textContent = srv.googleOAuthEnabled ? 'OAuth 활성화됨' : '미설정 (로컬 로그인 사용)';
+  const gCbEl = document.getElementById('server-google-callback');
+  if (gCbEl) gCbEl.textContent = `${window.location.origin}/api/auth/google/callback`;
+  const gCidEl = document.getElementById('cfg-google-client-id') as HTMLInputElement | null;
+  if (gCidEl && srv.googleClientId) gCidEl.value = srv.googleClientId;
+  const gSecEl = document.getElementById('cfg-google-client-secret') as HTMLInputElement | null;
+  if (gSecEl && srv.maskedKeys?.googleSecret) gSecEl.placeholder = `등록됨 (${srv.maskedKeys.googleSecret})`;
 
   syncCompanyInputs();
   renderNavigation();
@@ -2431,6 +2459,7 @@ Object.assign(window, {
   updateBizTaxConfig,
   saveCompanyProfile,
   downloadDbBackup,
+  saveGoogleOAuthConfig,
   exportFinancialReportCsv,
   saveAiApiConfig,
   toggleAiApiDrawer,

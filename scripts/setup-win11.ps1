@@ -69,6 +69,62 @@ if (-not $psqlExe) {
     }
 }
 
+function Reset-LocalPostgresToInitialPassword {
+    param([string]$PsqlPath)
+
+    $pgBinDir = Split-Path $PsqlPath -Parent
+    $pgRootDir = Split-Path $pgBinDir -Parent
+    $pgHba = Join-Path $pgRootDir 'data\pg_hba.conf'
+    if (-not (Test-Path $pgHba)) {
+        $candHba = Get-ChildItem "C:\Program Files\PostgreSQL\*\data\pg_hba.conf" -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -First 1
+        if ($candHba) { $pgHba = $candHba.FullName }
+    }
+    if (-not $pgHba -or -not (Test-Path $pgHba)) {
+        throw "Could not locate PostgreSQL pg_hba.conf."
+    }
+    $pgSvc = Get-Service -Name "postgresql*" -ErrorAction SilentlyContinue | Select-Object -First 1
+    $svcName = if ($pgSvc) { $pgSvc.Name } else { "postgresql-x64-16" }
+
+    $tmpResetScript = Join-Path $env:TEMP ("jeolsemiein_pg_init_" + [guid]::NewGuid().ToString("N") + ".ps1")
+    $scriptBody = @"
+`$ErrorActionPreference = 'Stop'
+`$hba = '$($pgHba.Replace("'", "''"))'
+`$bak = "`$hba.jeolsemiein.bak"
+`$psql = '$($PsqlPath.Replace("'", "''"))'
+`$svc = '$($svcName.Replace("'", "''"))'
+Copy-Item -Path `$hba -Destination `$bak -Force
+try {
+    `$lines = Get-Content -Path `$hba
+    `$updated = `$lines | ForEach-Object {
+        if (`$_ -match '^\s*host\s+\S+\s+\S+\s+(127\.0\.0\.1/32|::1/128)\s+\S+') {
+            `$_ -replace '\s+(scram-sha-256|md5|password)\s*$', ' trust'
+        } else { `$_ }
+    }
+    Set-Content -Path `$hba -Value `$updated -Encoding ASCII
+    Restart-Service -Name `$svc -Force
+    Start-Sleep -Seconds 2
+    & `$psql -w -U postgres -h localhost -c "ALTER USER postgres WITH PASSWORD '000000';" | Out-Null
+} finally {
+    if (Test-Path `$bak) {
+        Copy-Item -Path `$bak -Destination `$hba -Force
+        Remove-Item -Path `$bak -Force -ErrorAction SilentlyContinue
+    }
+    Restart-Service -Name `$svc -Force
+    Start-Sleep -Seconds 2
+}
+"@
+    Set-Content -Path $tmpResetScript -Value $scriptBody -Encoding UTF8
+    try {
+        Write-Host "Requesting Administrator approval once to initialize local PostgreSQL 'postgres' password to '000000'..." -ForegroundColor Cyan
+        $proc = Start-Process powershell -Verb RunAs -Wait -PassThru -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $tmpResetScript)
+        if ($proc.ExitCode -ne 0) {
+            throw "Elevated PostgreSQL initialization failed (exit $($proc.ExitCode))."
+        }
+    } finally {
+        Remove-Item -Path $tmpResetScript -Force -ErrorAction SilentlyContinue
+    }
+}
+
 # Ensure PostgreSQL Windows service is running
 $pgService = Get-Service -Name "postgresql*" -ErrorAction SilentlyContinue | Select-Object -First 1
 if ($pgService -and $pgService.Status -ne 'Running') {
@@ -80,70 +136,101 @@ if ($pgService -and $pgService.Status -ne 'Running') {
 $env:PGPASSWORD = if ($env:PGPASSWORD) { $env:PGPASSWORD } else { "jeolsemiein2026" }
 $prevPref = $ErrorActionPreference
 $ErrorActionPreference = 'Continue'
-$null = & $psqlExe -U jeolsemiein -h localhost -d jeolsemiein -tAc "SELECT 1;" 2>$null
+$null = & $psqlExe -w -U jeolsemiein -h localhost -d jeolsemiein -tAc "SELECT 1;" 2>$null
 $pgProbeExit = $LASTEXITCODE
 $ErrorActionPreference = $prevPref
 
 if ($pgProbeExit -ne 0) {
     Write-Host "Provisioning PostgreSQL role/database 'jeolsemiein'..."
     $authed = $false
-    $usedDefaultSuperPw = $false
+    $isInitialZero = $false
 
-    # Check initial default password '000000' automatically first
-    $env:PGPASSWORD = "000000"
-    $prevPrefDef = $ErrorActionPreference
-    $ErrorActionPreference = 'Continue'
-    $null = & $psqlExe -U postgres -h localhost -tAc "SELECT 1;" 2>$null
-    $defAuthExit = $LASTEXITCODE
-    $ErrorActionPreference = $prevPrefDef
-    if ($defAuthExit -eq 0) {
-        $authed = $true
-        $usedDefaultSuperPw = $true
+    function Test-PostgresAuth([string]$pw) {
+        $env:PGPASSWORD = $pw
+        $prev = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        $null = & $psqlExe -w -U postgres -h localhost -tAc "SELECT 1;" 2>$null
+        $code = $LASTEXITCODE
+        $ErrorActionPreference = $prev
+        return ($code -eq 0)
     }
 
-    if (-not $authed) {
+    if (Test-PostgresAuth "000000") {
+        $isInitialZero = $true
+    } else {
+        Write-Host ""
+        Write-Host "[Notice] Local PostgreSQL already exists with an unset or custom 'postgres' password (so '000000' was not accepted)." -ForegroundColor Yellow
+        $choice = Read-Host "Press [R] (or Enter) to initialize 'postgres' password to '000000', or [M] to enter your existing password manually"
+        if (-not $choice -or $choice -match '^[rR]') {
+            Reset-LocalPostgresToInitialPassword -PsqlPath $psqlExe
+            if (Test-PostgresAuth "000000") {
+                $isInitialZero = $true
+                Write-Host "[OK] Local PostgreSQL 'postgres' initial password is now set to '000000'." -ForegroundColor Green
+            }
+        }
+    }
+
+    if ($isInitialZero) {
         for ($attempt = 1; $attempt -le 5; $attempt++) {
-            $superPw = Read-Host "Enter your local PostgreSQL 'postgres' superuser password (attempt $attempt/5, default if fresh: 000000)" -AsSecureString
+            $initPw = Read-Host "Enter initial PostgreSQL 'postgres' password (000000) [attempt $attempt/5]" -AsSecureString
+            $initPlain = [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($initPw))
+            if ($initPlain -eq "000000" -and (Test-PostgresAuth "000000")) {
+                $authed = $true
+                break
+            }
+            Write-Host "[Warning] Initial password is '000000'. Please enter 000000 to verify and continue." -ForegroundColor Yellow
+        }
+        if (-not $authed) {
+            $env:PGPASSWORD = ""
+            throw "Initial PostgreSQL password verification failed 5 times."
+        }
+
+        Write-Host ""
+        Write-Host "[Security] Please change the initial PostgreSQL 'postgres' password ('000000') now." -ForegroundColor Cyan
+        $newSuperPlain = ""
+        while ($true) {
+            $s1 = Read-Host "Enter NEW password for PostgreSQL 'postgres' superuser (cannot stay 000000)" -AsSecureString
+            $p1 = [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($s1))
+            if ([string]::IsNullOrWhiteSpace($p1) -or $p1 -eq "000000") {
+                Write-Host "[Warning] Please enter a new password different from '000000'." -ForegroundColor Yellow
+                continue
+            }
+            $s2 = Read-Host "Confirm NEW PostgreSQL 'postgres' password" -AsSecureString
+            $p2 = [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($s2))
+            if ($p1 -ne $p2) {
+                Write-Host "[Warning] Passwords did not match. Try again." -ForegroundColor Yellow
+                continue
+            }
+            $newSuperPlain = $p1
+            break
+        }
+        $escapedPw = $newSuperPlain.Replace("'", "''")
+        $null = & $psqlExe -w -U postgres -h localhost -c "ALTER USER postgres WITH PASSWORD '$escapedPw';"
+        $env:PGPASSWORD = $newSuperPlain
+        Write-Host "[OK] PostgreSQL 'postgres' password updated." -ForegroundColor Green
+    } else {
+        for ($attempt = 1; $attempt -le 5; $attempt++) {
+            $superPw = Read-Host "Enter your existing PostgreSQL 'postgres' superuser password [attempt $attempt/5]" -AsSecureString
             $plainPw = [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($superPw))
-            $env:PGPASSWORD = $plainPw
-            $prevPref2 = $ErrorActionPreference
-            $ErrorActionPreference = 'Continue'
-            $null = & $psqlExe -U postgres -h localhost -tAc "SELECT 1;" 2>$null
-            $pgAuthExit = $LASTEXITCODE
-            $ErrorActionPreference = $prevPref2
-            if ($pgAuthExit -eq 0) {
+            if (Test-PostgresAuth $plainPw) {
                 $authed = $true
                 break
             }
             Write-Host "[Warning] Could not sign in as PostgreSQL user 'postgres'. Try again." -ForegroundColor Yellow
         }
-    }
-    if (-not $authed) {
-        $env:PGPASSWORD = ""
-        throw "PostgreSQL 'postgres' authentication failed 5 times."
-    }
-
-    $roleExists = ([string](& $psqlExe -U postgres -h localhost -tAc "SELECT 1 FROM pg_roles WHERE rolname='jeolsemiein';")).Trim()
-    if ($roleExists -ne "1") {
-        & $psqlExe -U postgres -h localhost -c "CREATE USER jeolsemiein WITH PASSWORD 'jeolsemiein2026';"
-    }
-    $dbExists = ([string](& $psqlExe -U postgres -h localhost -tAc "SELECT 1 FROM pg_database WHERE datname='jeolsemiein';")).Trim()
-    if ($dbExists -ne "1") {
-        & $psqlExe -U postgres -h localhost -c "CREATE DATABASE jeolsemiein OWNER jeolsemiein;"
-    }
-
-    if ($usedDefaultSuperPw) {
-        Write-Host ""
-        Write-Host "[Security] Local PostgreSQL 'postgres' superuser is using the initial password '000000'." -ForegroundColor Cyan
-        $newSuperSecure = Read-Host "Enter a new password for PostgreSQL user 'postgres' (press Enter to keep 000000)" -AsSecureString
-        $newSuperPlain = [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($newSuperSecure))
-        if ($newSuperPlain) {
-            $escapedPw = $newSuperPlain.Replace("'", "''")
-            & $psqlExe -U postgres -h localhost -c "ALTER USER postgres WITH PASSWORD '$escapedPw';"
-            Write-Host "[OK] Updated PostgreSQL 'postgres' superuser password." -ForegroundColor Green
-        } else {
-            Write-Host "[Notice] Keeping initial '000000' password. You can change it later with: ALTER USER postgres WITH PASSWORD '...';" -ForegroundColor Yellow
+        if (-not $authed) {
+            $env:PGPASSWORD = ""
+            throw "PostgreSQL 'postgres' authentication failed 5 times."
         }
+    }
+
+    $roleExists = ([string](& $psqlExe -w -U postgres -h localhost -tAc "SELECT 1 FROM pg_roles WHERE rolname='jeolsemiein';")).Trim()
+    if ($roleExists -ne "1") {
+        & $psqlExe -w -U postgres -h localhost -c "CREATE USER jeolsemiein WITH PASSWORD 'jeolsemiein2026';"
+    }
+    $dbExists = ([string](& $psqlExe -w -U postgres -h localhost -tAc "SELECT 1 FROM pg_database WHERE datname='jeolsemiein';")).Trim()
+    if ($dbExists -ne "1") {
+        & $psqlExe -w -U postgres -h localhost -c "CREATE DATABASE jeolsemiein OWNER jeolsemiein;"
     }
     $env:PGPASSWORD = ""
 }
@@ -185,16 +272,31 @@ if (-not (Test-Path $VenvPython)) {
 }
 & $VenvPip install -q -r (Join-Path $BackendDir 'requirements.txt')
 
-# 6. Open browser & start Uvicorn on 0.0.0.0:8000 for LAN multi-user access
+# Register uninstaller in Windows Control Panel -> Programs and Features (HKCU)
+$uninstallRegPath = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\JeolsemieinERP'
+$uninstallScript = Join-Path $Root 'scripts\uninstall-win11.ps1'
+try {
+    New-Item -Path $uninstallRegPath -Force | Out-Null
+    Set-ItemProperty -Path $uninstallRegPath -Name 'DisplayName' -Value '절세미인 (Jeolsemiein ERP)'
+    Set-ItemProperty -Path $uninstallRegPath -Name 'DisplayVersion' -Value '2.0.0'
+    Set-ItemProperty -Path $uninstallRegPath -Name 'Publisher' -Value 'Jeolsemiein Open Source'
+    Set-ItemProperty -Path $uninstallRegPath -Name 'InstallLocation' -Value $Root
+    Set-ItemProperty -Path $uninstallRegPath -Name 'UninstallString' -Value "powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$uninstallScript`""
+    Set-ItemProperty -Path $uninstallRegPath -Name 'NoModify' -Value 1 -Type DWord
+    Set-ItemProperty -Path $uninstallRegPath -Name 'NoRepair' -Value 1 -Type DWord
+} catch {}
+
+# 6. Open browser to login screen & start Uvicorn on 0.0.0.0:8000 for LAN multi-user access
 $lanIp = (Get-NetIPAddress -AddressFamily IPv4 -InterfaceAlias "Wi-Fi*","Ethernet*","이더넷*" -ErrorAction SilentlyContinue |
     Where-Object { $_.IPAddress -notlike "169.254.*" -and $_.IPAddress -ne "127.0.0.1" } |
     Select-Object -First 1 -ExpandProperty IPAddress)
 if (-not $lanIp) { $lanIp = "localhost" }
 
 Write-Host "[6/6] Starting Jeolsemiein ERP Server..."
-Write-Host "  Local URL : http://localhost:8000"
-Write-Host "  LAN URL   : http://${lanIp}:8000 (share within company network)"
-Write-Host "  Backend   : $BackendDir"
+Write-Host "  Local Login : http://localhost:8000/?login=1"
+Write-Host "  LAN URL     : http://${lanIp}:8000 (share within company network)"
+Write-Host "  Uninstall   : Windows 제어판 > 프로그램 제거 -> '절세미인 (Jeolsemiein ERP)'"
+Write-Host "  Backend     : $BackendDir"
 
 $env:JEOLSEMIEIN_FRONTEND_DIR = $FrontendDist
 if (Test-Path $EnvFile) {
@@ -206,11 +308,11 @@ if (Test-Path $EnvFile) {
 }
 
 $browserWaitCmd = @'
-for ($i=0; $i -lt 30; $i++) {
+for ($i=0; $i -lt 60; $i++) {
     try {
         $r = Invoke-WebRequest -UseBasicParsing http://127.0.0.1:8000/api/health -TimeoutSec 2
         if ($r.StatusCode -eq 200) {
-            Start-Process cmd.exe -ArgumentList '/c','start','','http://localhost:8000' -WindowStyle Hidden
+            Start-Process "http://localhost:8000/?login=1"
             break
         }
     } catch {}

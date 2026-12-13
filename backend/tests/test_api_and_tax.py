@@ -470,3 +470,45 @@ def test_security_backup_redaction_id_uniqueness_and_api_404():
         )
         assert ai.status_code == 200
         assert "폴백" in ai.json()["source"]
+
+
+def test_google_quick_login_and_password_protection():
+    """Verify Sign in with Google quick-login works when OAuth is unconfigured and blocks password bypass."""
+    from app.database import get_session_factory
+    from app.models import CompanyConfig
+
+    with TestClient(app) as client:
+        # 1. Google OAuth가 설정된 상태에서는 quick-login 차단 (400)
+        blocked_oauth = client.post(
+            "/api/auth/google/quick-login",
+            json={"email": "new.gmail@gmail.com", "name": "신규지메일"},
+        )
+        assert blocked_oauth.status_code == 400
+
+        # 2. OAuth 키 미설정 상태 시뮬레이션 -> quick-login으로 개인 Gmail 즉시 로그인
+        SessionFactory = get_session_factory()
+        with SessionFactory() as db:
+            db.query(CompanyConfig).filter(
+                CompanyConfig.key.in_(["google_client_id", "google_client_secret"])
+            ).delete(synchronize_session=False)
+            db.commit()
+
+        client.post("/api/auth/logout")
+        ok = client.post(
+            "/api/auth/google/quick-login",
+            json={"email": "instant.user@gmail.com", "name": "즉시로그인"},
+        )
+        assert ok.status_code == 200
+        assert ok.json()["user"]["email"] == "instant.user@gmail.com"
+        assert ok.json()["user"]["kind"] == "개인 Gmail"
+
+        me = client.get("/api/auth/me")
+        assert me.status_code == 200
+        assert me.json()["authenticated"] is True
+
+        # 3. 비밀번호가 이미 설정된 계정은 quick-login 우회 차단 (409)
+        bypass = client.post(
+            "/api/auth/google/quick-login",
+            json={"email": "admin@jeolsemiein.local"},
+        )
+        assert bypass.status_code == 409

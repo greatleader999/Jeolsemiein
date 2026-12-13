@@ -14,6 +14,7 @@ export function initLampLogin(callbacks: LampLoginCallbacks): void {
   const form = document.getElementById('lamp-login-form') as HTMLFormElement | null;
   const registerForm = document.getElementById('lamp-register-form') as HTMLFormElement | null;
   const resetForm = document.getElementById('lamp-reset-form') as HTMLFormElement | null;
+  const gmailQuickForm = document.getElementById('lamp-gmail-quick-form') as HTMLFormElement | null;
   const attemptBanner = document.getElementById('login-attempt-banner');
   const resetDeliveryMsg = document.getElementById('reset-delivery-msg');
   const googleBtn = document.getElementById('btn-google-signin');
@@ -21,16 +22,18 @@ export function initLampLogin(callbacks: LampLoginCallbacks): void {
   const toggleResetBtn = document.getElementById('btn-toggle-reset');
   const backLoginBtn = document.getElementById('btn-back-login');
   const backFromResetBtn = document.getElementById('btn-back-from-reset');
+  const backFromGmailBtn = document.getElementById('btn-back-from-gmail');
   const sendResetCodeBtn = document.getElementById('btn-send-reset-code') as HTMLButtonElement | null;
   const fillDemoBtn = document.getElementById('btn-fill-demo');
 
   let isLit = true;
   let googleEnabled = false;
 
-  const showAuthPanel = (panel: 'login' | 'register' | 'reset') => {
+  const showAuthPanel = (panel: 'login' | 'register' | 'reset' | 'gmail') => {
     form?.classList.toggle('hidden', panel !== 'login');
     registerForm?.classList.toggle('hidden', panel !== 'register');
     resetForm?.classList.toggle('hidden', panel !== 'reset');
+    gmailQuickForm?.classList.toggle('hidden', panel !== 'gmail');
   };
 
   const syncLampVisual = () => {
@@ -65,7 +68,7 @@ export function initLampLogin(callbacks: LampLoginCallbacks): void {
       if (hint) {
         hint.textContent = googleEnabled
           ? 'Google OAuth 연결됨 — 클릭 시 Google 계정 선택 창으로 이동합니다'
-          : '사내 LAN 모드 — 환경설정(.env)에 Google Client ID 등록 시 OAuth 활성화';
+          : '클릭 후 개인 @gmail.com 입력만으로 바로 로그인 가능 (OAuth 설정 시 자동 전환)';
       }
     })
     .catch(() => {});
@@ -76,13 +79,13 @@ export function initLampLogin(callbacks: LampLoginCallbacks): void {
         window.location.href = '/api/auth/google/start';
         return;
       }
-      showAuthPanel('register');
-      const emailInp = document.getElementById('reg-email') as HTMLInputElement | null;
+      showAuthPanel('gmail');
+      const emailInp = document.getElementById('gmail-quick-email') as HTMLInputElement | null;
       if (emailInp) {
-        emailInp.placeholder = 'myname@gmail.com (개인 Gmail 바로 등록)';
+        const curEmail = ((document.getElementById('login-email') as HTMLInputElement)?.value || '').trim();
+        if (curEmail.includes('@')) emailInp.value = curEmail;
         emailInp.focus();
       }
-      callbacks.onToast('사내/로컬 모드: 개인 @gmail.com을 등록하거나 Google OAuth Client ID를 .env에 설정하세요.');
     });
   }
 
@@ -110,6 +113,10 @@ export function initLampLogin(callbacks: LampLoginCallbacks): void {
 
   if (backFromResetBtn) {
     backFromResetBtn.addEventListener('click', () => showAuthPanel('login'));
+  }
+
+  if (backFromGmailBtn) {
+    backFromGmailBtn.addEventListener('click', () => showAuthPanel('login'));
   }
 
   if (fillDemoBtn) {
@@ -148,6 +155,22 @@ export function initLampLogin(callbacks: LampLoginCallbacks): void {
           attemptBanner.classList.remove('hidden');
         }
         callbacks.onToast(msg);
+      }
+    });
+  }
+
+  if (gmailQuickForm) {
+    gmailQuickForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const email = ((document.getElementById('gmail-quick-email') as HTMLInputElement)?.value || '').trim();
+      const name = ((document.getElementById('gmail-quick-name') as HTMLInputElement)?.value || '').trim();
+      try {
+        const res = await apiPost<{ user: any }>('/api/auth/google/quick-login', { email, name });
+        gmailQuickForm.reset();
+        showAuthPanel('login');
+        await callbacks.onSuccess(res.user);
+      } catch (err: any) {
+        callbacks.onToast(err?.message || 'Gmail 로그인에 실패했습니다.');
       }
     });
   }
@@ -224,6 +247,22 @@ export function initLampLogin(callbacks: LampLoginCallbacks): void {
           resetDeliveryMsg.classList.remove('hidden');
         }
         callbacks.onToast(msg);
+      }
+    });
+  }
+
+  if (gmailQuickForm) {
+    gmailQuickForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const email = ((document.getElementById('gmail-quick-email') as HTMLInputElement)?.value || '').trim();
+      const name = ((document.getElementById('gmail-quick-name') as HTMLInputElement)?.value || '').trim();
+      try {
+        const res = await apiPost<{ user: any }>('/api/auth/google/quick-login', { email, name });
+        gmailQuickForm.reset();
+        showAuthPanel('login');
+        await callbacks.onSuccess(res.user);
+      } catch (err: any) {
+        callbacks.onToast(err?.message || 'Gmail 로그인에 실패했습니다.');
       }
     });
   }

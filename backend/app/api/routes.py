@@ -158,6 +158,11 @@ class GoogleOAuthConfigRequest(BaseModel):
     redirectUri: str = ""
 
 
+class GoogleQuickLoginRequest(BaseModel):
+    email: str
+    name: str = ""
+
+
 class GmailSmtpConfigRequest(BaseModel):
     smtpUser: str = ""
     smtpAppPassword: str = ""
@@ -239,6 +244,51 @@ def google_oauth_start(request: Request, db: Session = Depends(get_db)):
     if not url:
         return RedirectResponse(url="/?google_error=" + quote("GOOGLE_CLIENT_ID가 설정되지 않았습니다. 로그인 후 설정 탭 또는 .env에서 등록하세요."))
     return RedirectResponse(url=url)
+
+
+@router.post("/auth/google/quick-login")
+def google_quick_login(
+    req: GoogleQuickLoginRequest,
+    response: Response,
+    db: Session = Depends(get_db),
+):
+    creds = get_google_oauth_credentials(db)
+    if creds["client_id"] and creds["client_secret"]:
+        raise HTTPException(
+            status_code=400,
+            detail="Google OAuth가 이미 활성화되어 있습니다. 'Sign in with Google' OAuth 인증을 사용하세요.",
+        )
+
+    email = req.email.strip().lower()
+    if "@" not in email or not email.split("@", 1)[0] or "." not in email.split("@", 1)[1]:
+        raise HTTPException(status_code=400, detail="올바른 Gmail 또는 이메일 주소를 입력하세요.")
+
+    user = db.query(User).filter(User.email == email).first()
+    if user:
+        if not user.is_active:
+            raise HTTPException(status_code=403, detail="비활성화된 계정입니다.")
+        if user.password_hash:
+            raise HTTPException(
+                status_code=409,
+                detail="이미 비밀번호가 설정된 계정입니다. 일반 로그인 또는 '비밀번호 찾기 (Gmail)'를 이용하세요.",
+            )
+    else:
+        user = User(
+            email=email,
+            name=req.name.strip() or email.split("@")[0],
+            role="대표자",
+            kind=("개인 Gmail" if email.endswith("@gmail.com") else "Google"),
+            password_hash="",
+            avatar_color="#0F766E",
+            is_active=True,
+        )
+        db.add(user)
+        db.commit()
+        db.refresh(user)
+
+    token = create_session_token(user.id, user.email)
+    _set_session_cookie(response, token, remember=True)
+    return {"user": serialize_user(user)}
 
 
 @router.get("/auth/google/callback")

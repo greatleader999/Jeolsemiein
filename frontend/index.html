@@ -197,6 +197,32 @@
           </button>
         </div>
       </form>
+
+      <!-- Gmail 즉시 로그인 폼 (OAuth Client ID 미설정 로컬/사내 환경용) -->
+      <form id="lamp-gmail-quick-form" class="hidden space-y-3 text-xs">
+        <div class="rounded-xl px-3 py-2 bg-[#25272D] border border-[#3B3E47] text-[#D6D3D1] text-[11px] leading-snug">
+          개인 <strong class="text-[#E5A93C]">@gmail.com</strong> 주소만 입력하면 별도 비밀번호 설정 없이 바로 절세미인에 로그인됩니다.
+        </div>
+        <div class="space-y-1">
+          <label for="gmail-quick-email" class="block text-[#D6D3D1] font-medium">개인 Gmail 주소</label>
+          <input id="gmail-quick-email" type="email" required placeholder="myname@gmail.com"
+            class="w-full h-10 px-3.5 rounded-xl bg-[#25272D] border border-[#3B3E47] text-[#F8FAFC] placeholder-[#9CA3AF] focus:outline-none focus:border-[#E5A93C]" />
+        </div>
+        <div class="space-y-1">
+          <label for="gmail-quick-name" class="block text-[#D6D3D1] font-medium">표시 이름 (선택)</label>
+          <input id="gmail-quick-name" type="text" placeholder="미입력 시 이메일 아이디 자동 사용"
+            class="w-full h-9 px-3 rounded-xl bg-[#25272D] border border-[#3B3E47] text-[#F8FAFC] placeholder-[#9CA3AF] focus:outline-none focus:border-[#E5A93C]" />
+        </div>
+        <button type="submit"
+          class="w-full h-10 rounded-xl font-semibold text-sm text-[#111827] bg-gradient-to-r from-[#DF9F32] to-[#E9B957] hover:opacity-95 transition">
+          Gmail로 바로 로그인
+        </button>
+        <div class="text-center text-[#9CA3AF]">
+          <button type="button" id="btn-back-from-gmail" class="text-[#E5A93C] hover:underline font-medium">
+            ← 로그인 화면으로 돌아가기
+          </button>
+        </div>
+      </form>
     </div>
     <p class="relative z-10 mt-5 text-[11px] text-[#9CA3AF] text-center">
       절세미인 (節稅美人) · PostgreSQL 사내 다중 접속 지원 · 위 전등 줄을 당겨 조명을 조절하세요

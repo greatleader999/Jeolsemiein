@@ -2527,6 +2527,18 @@ window.addEventListener('DOMContentLoaded', async () => {
     onToast: showToast
   });
 
+  const urlParams = new URLSearchParams(window.location.search);
+  const forceLogin = urlParams.get('login') === '1';
+  if (forceLogin) {
+    urlParams.delete('login');
+    const cleanQuery = urlParams.toString();
+    window.history.replaceState({}, '', window.location.pathname + (cleanQuery ? '?' + cleanQuery : ''));
+    await apiPost('/api/auth/logout').catch(() => {});
+    currentUser = null;
+    renderAuthState();
+    return;
+  }
+
   try {
     const me = await apiGet<{ authenticated: boolean; user: any }>('/api/auth/me');
     if (me.authenticated && me.user) {

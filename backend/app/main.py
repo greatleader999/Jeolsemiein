@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import secrets
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -12,20 +13,40 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.api.routes import router as api_router
-from app.database import get_session_factory, init_db
+from app.database import get_engine, get_session_factory, init_db
 from app.seed import seed_initial_data
 
 ROOT_DIR = Path(__file__).resolve().parents[2]
 FRONTEND_DIST = Path(os.environ.get("JEOLSEMIEIN_FRONTEND_DIR", str(ROOT_DIR / "frontend" / "dist"))).resolve()
+LOGS_DIR = ROOT_DIR / "backend" / "logs"
 
 
 @asynccontextmanager
-async def lifespan(_app: FastAPI):
+async def lifespan(app: FastAPI):
     init_db()
     SessionFactory = get_session_factory()
     with SessionFactory() as db:
         seed_initial_data(db)
-    yield
+
+    shutdown_token = secrets.token_hex(24)
+    app.state.shutdown_token = shutdown_token
+    wrote_runtime_files = not os.environ.get("JEOLSEMIEIN_TEST_DB_URL", "").strip()
+    token_file = LOGS_DIR / "shutdown.token"
+    pid_file = LOGS_DIR / "server.pid"
+    if wrote_runtime_files:
+        LOGS_DIR.mkdir(parents=True, exist_ok=True)
+        token_file.write_text(shutdown_token, encoding="utf-8")
+        pid_file.write_text(str(os.getpid()), encoding="utf-8")
+    try:
+        yield
+    finally:
+        get_engine().dispose()
+        if wrote_runtime_files:
+            for p in (token_file, pid_file):
+                try:
+                    p.unlink(missing_ok=True)
+                except OSError:
+                    pass
 
 
 def create_app() -> FastAPI:

@@ -970,3 +970,49 @@ def test_register_sets_password_on_google_user_and_account_management(monkeypatc
     finally:
         get_engine().dispose()
         get_settings.cache_clear()
+
+
+def test_graceful_shutdown_saves_backup_and_enforces_token(monkeypatch):
+    """Verify /api/system/shutdown requires valid X-Shutdown-Token and writes secret-redacted JSON snapshot."""
+    import json
+
+    monkeypatch.setenv("JEOLSEMIEIN_TEST_DB_URL", "sqlite:///:memory:")
+    from app.config import get_settings
+    from app.database import get_engine
+
+    get_settings.cache_clear()
+
+    try:
+        with TestClient(app) as client:
+            # 1. 토큰 누락 또는 오입력 시 403 차단
+            no_tok = client.post("/api/system/shutdown")
+            assert no_tok.status_code == 403
+
+            wrong_tok = client.post("/api/system/shutdown", headers={"X-Shutdown-Token": "wrong-token"})
+            assert wrong_tok.status_code == 403
+
+            # 2. 민감 비밀키가 저장된 상태에서도 안전 백업 스냅샷에서는 제외되는지 검증
+            client.post("/api/auth/login", json={"email": "admin@jeolsemiein.local", "password": "jeolsemiein2026!"})
+            client.put(
+                "/api/auth/google/config",
+                json={"clientId": "cid-shutdown-test", "clientSecret": "super-secret-shutdown", "redirectUri": ""},
+            )
+
+            valid_token = getattr(app.state, "shutdown_token", "")
+            assert valid_token
+
+            ok_shut = client.post("/api/system/shutdown", headers={"X-Shutdown-Token": valid_token})
+            assert ok_shut.status_code == 200
+            data = ok_shut.json()
+            assert data["ok"] is True
+            assert data["ledgerCount"] >= 1
+
+            snap_file = Path(data["backupPath"])
+            assert snap_file.is_file()
+            snap = json.loads(snap_file.read_text(encoding="utf-8"))
+            assert "google_client_secret" not in snap["company"]
+            assert "smtp_gmail_app_password" not in snap["company"]
+            assert len(snap["ledger"]) == data["ledgerCount"]
+    finally:
+        get_engine().dispose()
+        get_settings.cache_clear()

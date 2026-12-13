@@ -2,20 +2,24 @@
 
 from __future__ import annotations
 
+import hmac
 import json
+import os
 import re
+import signal
+import threading
 from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import quote
 
-from fastapi import APIRouter, Cookie, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile, status
+from fastapi import APIRouter, Cookie, Depends, File, Form, Header, HTTPException, Query, Request, Response, UploadFile, status
 from fastapi.responses import HTMLResponse, RedirectResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.config import get_settings, mask_secret
-from app.database import check_db_health, get_db
+from app.database import check_db_health, get_db, get_engine
 from app.models import CompanyConfig, ConfigTaxRate, GrantMatched, MasterEmployee, TxLedger, User
 from app.services.auth_service import (
     SESSION_COOKIE_NAME,
@@ -992,12 +996,8 @@ async def ai_chat(
 SECRET_CONFIG_KEYS = {"google_client_secret", "smtp_gmail_app_password"}
 
 
-@router.get("/backup/export")
-def export_backup(
-    _user: User = Depends(get_current_user),
-    db: Session = Depends(get_db),
-):
-    snapshot = {
+def _build_backup_snapshot(db: Session) -> dict[str, Any]:
+    return {
         "exportedAt": datetime.now(timezone.utc).isoformat(),
         "company": {
             c.key: c.value
@@ -1014,9 +1014,61 @@ def export_backup(
             for g in db.query(GrantMatched).all()
         ],
     }
+
+
+@router.get("/backup/export")
+def export_backup(
+    _user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    snapshot = _build_backup_snapshot(db)
     body = json.dumps(snapshot, ensure_ascii=False, indent=2)
     return Response(
         content=body,
         media_type="application/json",
         headers={"Content-Disposition": 'attachment; filename="jeolsemiein-backup.json"'},
     )
+
+
+def _terminate_self() -> None:
+    try:
+        get_engine().dispose()
+    except Exception:
+        pass
+    try:
+        os.kill(os.getpid(), signal.SIGINT)
+    except Exception:
+        os._exit(0)
+
+
+@router.post("/system/shutdown")
+def graceful_shutdown(
+    request: Request,
+    x_shutdown_token: str = Header(default="", alias="X-Shutdown-Token"),
+    db: Session = Depends(get_db),
+):
+    client_host = (request.client.host if request.client else "").strip().lower()
+    if client_host not in {"127.0.0.1", "::1", "localhost", "testclient"}:
+        raise HTTPException(status_code=403, detail="로컬 호스트에서만 안전 종료를 호출할 수 있습니다.")
+
+    expected_token = str(getattr(request.app.state, "shutdown_token", "") or "")
+    if not expected_token or not x_shutdown_token or not hmac.compare_digest(x_shutdown_token, expected_token):
+        raise HTTPException(status_code=403, detail="유효하지 않은 종료 토큰입니다.")
+
+    db.commit()
+    snapshot = _build_backup_snapshot(db)
+    logs_dir = Path(__file__).resolve().parents[2] / "logs"
+    logs_dir.mkdir(parents=True, exist_ok=True)
+    backup_path = logs_dir / "last_shutdown_backup.json"
+    backup_path.write_text(json.dumps(snapshot, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    if client_host != "testclient":
+        timer = threading.Timer(0.25, _terminate_self)
+        timer.daemon = True
+        timer.start()
+
+    return {
+        "ok": True,
+        "backupPath": str(backup_path),
+        "ledgerCount": len(snapshot["ledger"]),
+    }

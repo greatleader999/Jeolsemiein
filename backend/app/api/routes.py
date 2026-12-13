@@ -5,10 +5,11 @@ from __future__ import annotations
 import json
 import re
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
-from fastapi import APIRouter, Cookie, Depends, HTTPException, Query, Request, Response, status
+from fastapi import APIRouter, Cookie, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile, status
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
@@ -38,6 +39,7 @@ from app.services.ledger_service import (
     add_ledger_entry,
     classify_pending_transactions,
     import_csv_transactions,
+    import_ledger_file,
     serialize_ledger_row,
     update_ledger_entry,
 )
@@ -101,8 +103,8 @@ class LedgerCreateRequest(BaseModel):
     type: str
     vendor: str
     desc: str = ""
-    supply: int = Field(ge=0)
-    vat: int = Field(ge=0)
+    supply: int
+    vat: int
     acct: str = "관리비"
     deduct: str = "Y"
 
@@ -598,6 +600,36 @@ def import_ledger_csv(
 ):
     rows = import_csv_transactions(db, req.csvText, req.sourceType)
     return {"imported": len(rows), "rows": rows}
+
+
+ALLOWED_IMPORT_EXTENSIONS = {".csv", ".xls", ".xlsx", ".txt"}
+MAX_IMPORT_BYTES = 10 * 1024 * 1024
+
+
+@router.post("/ledger/import-file")
+async def import_ledger_uploaded_file(
+    file: UploadFile = File(...),
+    sourceType: str = Form("HOMETAX_PURCHASE"),
+    _user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    filename = file.filename or "upload.csv"
+    ext = Path(filename).suffix.lower()
+    if ext not in ALLOWED_IMPORT_EXTENSIONS:
+        raise HTTPException(
+            status_code=400,
+            detail="지원하지 않는 파일 형식입니다. CSV, XLS, XLSX 파일만 업로드하세요.",
+        )
+    content = await file.read()
+    if len(content) > MAX_IMPORT_BYTES:
+        raise HTTPException(status_code=413, detail="파일 크기가 10MB 제한을 초과했습니다.")
+    if not content:
+        raise HTTPException(status_code=400, detail="빈 파일입니다.")
+    try:
+        rows = import_ledger_file(db, content, filename, source_type=sourceType)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"파일 분석 중 오류가 발생했습니다: {exc.__class__.__name__}") from exc
+    return {"imported": len(rows), "filename": filename, "sourceType": sourceType, "rows": rows}
 
 
 @router.post("/ledger/classify")

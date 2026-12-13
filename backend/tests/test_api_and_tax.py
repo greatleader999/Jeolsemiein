@@ -519,3 +519,109 @@ def test_google_quick_login_and_password_protection():
             json={"email": "admin@jeolsemiein.local"},
         )
         assert bypass.status_code == 409
+
+
+def test_ledger_import_csv_xlsx_xls_html_and_manual_cancellations():
+    """Verify .xlsx, CP949 bank .csv, HTML-table .xls, Hometax issue/receive/cancel, and manual cancellation."""
+    import io
+    import openpyxl
+
+    with TestClient(app) as client:
+        login = client.post(
+            "/api/auth/login",
+            json={"email": "admin@jeolsemiein.local", "password": "jeolsemiein2026!"},
+        )
+        assert login.status_code == 200
+
+        # 1. 실제 XLSX 파일 업로드: 국세청 전자세금계산서 발행(매출) + 안내 배너 상단 2행 스킵 테스트
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        ws.append(["국세청 홈택스 전자세금계산서 발행내역"])
+        ws.append(["조회기간: 2026-12-01 ~ 2026-12-31"])
+        ws.append(["작성일자", "공급받는자 상호", "품목명", "공급가액", "세액", "비고"])
+        ws.append(["2026.12.02", "(주)테라소프트", "SaaS 라이선스 매출", 2000000, 200000, "정상"])
+        ws.append(["2026.12.03", "(주)취소상사", "계약해제 수정세금계산서", -500000, -50000, "취소"])
+        xlsx_buf = io.BytesIO()
+        wb.save(xlsx_buf)
+        wb.close()
+
+        res_xlsx = client.post(
+            "/api/ledger/import-file",
+            data={"sourceType": "HOMETAX_SALES"},
+            files={
+                "file": (
+                    "hometax_sales.xlsx",
+                    xlsx_buf.getvalue(),
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                )
+            },
+        )
+        assert res_xlsx.status_code == 200
+        rows_xlsx = res_xlsx.json()["rows"]
+        assert len(rows_xlsx) == 2
+        assert rows_xlsx[0]["type"] == "매출" and rows_xlsx[0]["supply"] == 2000000
+        assert rows_xlsx[1]["type"] == "매출" and rows_xlsx[1]["supply"] == -500000
+        assert rows_xlsx[1]["evidence"] == "수정세금계산서(취소)"
+
+        # 2. 국세청 수신(매입) CSV 업로드
+        recv_csv = "작성일자,공급자 상호,품목명,공급가액,세액\n2026-12-04,(주)클라우드원,GPU 서버 이용료,1200000,120000\n".encode("utf-8-sig")
+        res_recv = client.post(
+            "/api/ledger/import-file",
+            data={"sourceType": "HOMETAX_PURCHASE"},
+            files={"file": ("hometax_buy.csv", recv_csv, "text/csv")},
+        )
+        assert res_recv.status_code == 200
+        assert res_recv.json()["rows"][0]["type"] == "매입"
+
+        # 3. CP949 인코딩 한국 은행 거래내역 CSV 업로드 (입금액 -> 매출, 출금액 -> 비용)
+        bank_csv = "거래일자,보낸분/받는분,적요,입금액,출금액\n2026-12-05,(주)알파고객,용역대금 입금,3000000,0\n2026-12-06,강남관리사무소,사무실 관리비 이체,0,450000\n".encode("cp949")
+        res_bank = client.post(
+            "/api/ledger/import-file",
+            data={"sourceType": "BANK"},
+            files={"file": ("shinhan_bank.csv", bank_csv, "text/csv")},
+        )
+        assert res_bank.status_code == 200
+        bank_rows = res_bank.json()["rows"]
+        assert len(bank_rows) == 2
+        assert bank_rows[0]["type"] == "매출" and bank_rows[0]["evidence"] == "계좌이체·은행"
+        assert bank_rows[1]["type"] == "비용" and bank_rows[1]["supply"] == 450000
+
+        # 4. 한국 카드사 HTML 테이블 .xls 업로드 (정상 승인 + 승인취소)
+        card_html_xls = (
+            "<html><body><table>"
+            "<tr><th>이용일자</th><th>가맹점명</th><th>사용내역</th><th>이용금액</th><th>승인상태</th></tr>"
+            "<tr><td>2026-12-07</td><td>스타벅스코리아</td><td>팀 회의 음료</td><td>22000</td><td>정상</td></tr>"
+            "<tr><td>2026-12-08</td><td>SK렌터카</td><td>출장 차량 취소</td><td>110000</td><td>승인취소</td></tr>"
+            "</table></body></html>"
+        ).encode("utf-8")
+        res_card = client.post(
+            "/api/ledger/import-file",
+            data={"sourceType": "CARD"},
+            files={"file": ("corp_card.xls", card_html_xls, "application/vnd.ms-excel")},
+        )
+        assert res_card.status_code == 200
+        card_rows = res_card.json()["rows"]
+        assert len(card_rows) == 2
+        assert card_rows[0]["supply"] == 20000 and card_rows[0]["vat"] == 2000
+        assert card_rows[1]["supply"] == -100000 and card_rows[1]["evidence"] == "법인카드(취소)"
+
+        # 5. 개별 수동 매출취소 전표 입력 검증
+        res_manual = client.post(
+            "/api/ledger",
+            json={
+                "date": "2026-12-09",
+                "evidence": "전자세금계산서",
+                "type": "매출취소",
+                "vendor": "(주)수동취소",
+                "desc": "수동 매출 취소 입력",
+                "supply": 800000,
+                "vat": 80000,
+                "acct": "용역·상품매출",
+                "deduct": "Y",
+            },
+        )
+        assert res_manual.status_code == 200
+        m_row = res_manual.json()["row"]
+        assert m_row["type"] == "매출"
+        assert m_row["supply"] == -800000
+        assert m_row["evidence"] == "수정세금계산서(취소)"

@@ -1,11 +1,14 @@
-"""Ledger CRUD, CSV import, and rule-based AI auto-classification service."""
+"""Ledger CRUD, CSV/XLS/XLSX import (Banks, Corporate Cards, Hometax), and auto-classification."""
 
 from __future__ import annotations
 
 import csv
 import io
+import re
 import secrets
-from datetime import date
+from datetime import date, datetime
+from html.parser import HTMLParser
+from pathlib import Path
 from typing import Any
 
 from sqlalchemy.orm import Session
@@ -37,21 +40,66 @@ def _next_unique_tx_id(db: Session, prefix: str, seq: int) -> str:
     return candidate
 
 
+def _normalize_date(raw: Any) -> str:
+    s = str(raw or "").strip()
+    if not s:
+        return date.today().isoformat()
+    m = re.search(r"(\d{4})[./-](\d{1,2})[./-](\d{1,2})", s)
+    if m:
+        return f"{int(m.group(1)):04d}-{int(m.group(2)):02d}-{int(m.group(3)):02d}"
+    m8 = re.match(r"^(\d{4})(\d{2})(\d{2})\b", s)
+    if m8:
+        return f"{m8.group(1)}-{m8.group(2)}-{m8.group(3)}"
+    return date.today().isoformat()
+
+
+def _clean_int(raw: Any) -> int:
+    s = "".join(ch for ch in str(raw or "0") if ch.isdigit() or ch == "-")
+    try:
+        return int(s) if s and s != "-" else 0
+    except ValueError:
+        return 0
+
+
 def add_ledger_entry(db: Session, data: dict[str, Any]) -> dict[str, Any]:
-    tx_date = str(data.get("date") or date.today().isoformat())[:10]
+    tx_date = _normalize_date(data.get("date"))
+    raw_type = str(data.get("type") or "비용").strip()
+    evidence = str(data.get("evidence") or "법인카드").strip()
+    acct = str(data.get("acct") or "관리비").strip()
+    supply = int(data.get("supply") or 0)
+    vat = int(data.get("vat") or 0)
+
+    if raw_type == "매출취소":
+        tx_type = "매출"
+        supply = -abs(supply)
+        vat = -abs(vat)
+        if "취소" not in evidence:
+            evidence = "수정세금계산서(취소)"
+        acct = "용역·상품매출"
+    elif raw_type == "매입취소":
+        tx_type = "매입"
+        supply = -abs(supply)
+        vat = -abs(vat)
+        if "취소" not in evidence:
+            evidence = "수정세금계산서(취소)"
+        if acct == "관리비":
+            acct = "원재료·상품매입"
+    else:
+        tx_type = raw_type
+
     count = db.query(TxLedger).count()
     explicit_id = str(data.get("id") or "").strip()
     tx_id = explicit_id or _next_unique_tx_id(db, f"TX{tx_date.replace('-', '')[2:8]}", count + 101)
     row = TxLedger(
         tx_id=tx_id,
         tx_date=tx_date,
-        evidence_type=str(data.get("evidence") or "법인카드"),
-        tx_type=str(data.get("type") or "비용"),
+        evidence_type=evidence,
+        tx_type=tx_type,
         vendor=str(data.get("vendor") or ""),
         description=str(data.get("desc") or ""),
-        supply_amt=int(data.get("supply") or 0),
-        vat_amt=int(data.get("vat") or 0),
-        account_code=str(data.get("acct") or "관리비"),
+        supply_amt=supply,
+        vat_amt=vat,
+        account_code=acct,
         vat_deductible=str(data.get("deduct") or "Y").upper()[:1],
         ai_confidence=float(data.get("conf") if data.get("conf") is not None else 1.0),
         confirmed=str(data.get("confirmed") or "Y").upper()[:1],
@@ -79,44 +127,309 @@ def update_ledger_entry(db: Session, tx_id: str, patch: dict[str, Any]) -> dict[
     return serialize_ledger_row(row)
 
 
-def _clean_int(raw: Any) -> int:
-    s = "".join(ch for ch in str(raw or "0") if ch.isdigit() or ch == "-")
-    try:
-        return int(s) if s and s != "-" else 0
-    except ValueError:
-        return 0
+def _decode_bytes(raw: bytes) -> str:
+    for enc in ("utf-8-sig", "cp949", "euc-kr"):
+        try:
+            return raw.decode(enc)
+        except UnicodeDecodeError:
+            continue
+    return raw.decode("utf-8", errors="replace")
 
 
-def import_csv_transactions(db: Session, csv_text: str, source_type: str = "HOMETAX") -> list[dict[str, Any]]:
-    text = (csv_text or "").strip()
-    if not text:
+class _HtmlTableParser(HTMLParser):
+    """Extracts rows and cell text from HTML-formatted .xls exports used by Korean banks/Hometax."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.rows: list[list[str]] = []
+        self._cur_row: list[str] | None = None
+        self._cur_cell: list[str] | None = None
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        t = tag.lower()
+        if t == "tr":
+            self._cur_row = []
+        elif t in {"td", "th"} and self._cur_row is not None:
+            self._cur_cell = []
+
+    def handle_data(self, data: str) -> None:
+        if self._cur_cell is not None:
+            self._cur_cell.append(data)
+
+    def handle_endtag(self, tag: str) -> None:
+        t = tag.lower()
+        if t in {"td", "th"} and self._cur_row is not None and self._cur_cell is not None:
+            text = re.sub(r"\s+", " ", "".join(self._cur_cell)).strip()
+            self._cur_row.append(text)
+            self._cur_cell = None
+        elif t == "tr" and self._cur_row is not None:
+            if any(c for c in self._cur_row):
+                self.rows.append(self._cur_row)
+            self._cur_row = None
+
+
+def _cell_to_str(val: Any) -> str:
+    if val is None:
+        return ""
+    if isinstance(val, (datetime, date)):
+        return val.strftime("%Y-%m-%d")
+    if isinstance(val, float):
+        return str(int(val)) if val.is_integer() else str(val)
+    return str(val).strip()
+
+
+def parse_tabular_file(file_bytes: bytes, filename: str) -> list[list[str]]:
+    """Parse CSV, TXT, XLS (binary or HTML-table), or XLSX bytes into normalized 2D string rows."""
+    ext = Path(filename or "upload.csv").suffix.lower()
+    if ext == ".xlsx":
+        import openpyxl
+
+        wb = openpyxl.load_workbook(io.BytesIO(file_bytes), data_only=True, read_only=True)
+        try:
+            for ws in wb.worksheets:
+                rows = [[_cell_to_str(c) for c in row] for row in ws.iter_rows(values_only=True)]
+                rows = [r for r in rows if any(c for c in r)]
+                if rows:
+                    return rows
+            return []
+        finally:
+            wb.close()
+
+    if ext == ".xls":
+        head = file_bytes[:1024].lstrip().lower()
+        if head.startswith(b"<") or b"<table" in head or b"<html" in head:
+            parser = _HtmlTableParser()
+            parser.feed(_decode_bytes(file_bytes))
+            return parser.rows
+
+        import xlrd
+
+        book = xlrd.open_workbook(file_contents=file_bytes)
+        sheet = book.sheet_by_index(0)
+        rows: list[list[str]] = []
+        for rx in range(sheet.nrows):
+            row_vals: list[str] = []
+            for cx in range(sheet.ncols):
+                cell = sheet.cell(rx, cx)
+                if cell.ctype == xlrd.XL_CELL_DATE:
+                    dt = xlrd.xldate_as_datetime(cell.value, book.datemode)
+                    row_vals.append(dt.strftime("%Y-%m-%d"))
+                else:
+                    row_vals.append(_cell_to_str(cell.value))
+            if any(c for c in row_vals):
+                rows.append(row_vals)
+        return rows
+
+    text = _decode_bytes(file_bytes)
+    reader = csv.reader(io.StringIO(text))
+    return [[str(c).strip() for c in r] for r in reader if any(str(c).strip() for c in r)]
+
+
+HEADER_TOKENS = (
+    "작성일자",
+    "발급일자",
+    "승인일자",
+    "이용일자",
+    "거래일자",
+    "거래일시",
+    "일자",
+    "공급가액",
+    "출금액",
+    "입금액",
+    "찾으신금액",
+    "맡기신금액",
+    "이용금액",
+    "승인금액",
+    "가맹점",
+    "거래처",
+    "공급자",
+    "공급받는자",
+    "date",
+    "tx_date",
+    "supply",
+    "vendor",
+)
+
+
+def _find_header_row_index(rows: list[list[str]]) -> int:
+    best_idx = 0
+    best_score = -1
+    for idx, row in enumerate(rows[:15]):
+        compact_cells = [re.sub(r"\s+", "", c).lower() for c in row if c]
+        score = sum(
+            1
+            for cell in compact_cells
+            if any(tok in cell for tok in HEADER_TOKENS)
+        )
+        if score > best_score:
+            best_score = score
+            best_idx = idx
+    return best_idx
+
+
+def _pick(row_map: dict[str, str], *keys: str) -> str:
+    for k in keys:
+        norm = re.sub(r"\s+", "", k).lower()
+        if norm in row_map and row_map[norm]:
+            return row_map[norm]
+    for k in keys:
+        norm = re.sub(r"\s+", "", k).lower()
+        for col, val in row_map.items():
+            if norm in col and val:
+                return val
+    return ""
+
+
+def import_tabular_rows(db: Session, rows: list[list[str]], source_type: str = "HOMETAX_PURCHASE") -> list[dict[str, Any]]:
+    """Map parsed 2D rows from Banks, Corporate Cards, or Hometax into TxLedger records."""
+    if len(rows) < 2:
         return []
-    reader = csv.DictReader(io.StringIO(text))
-    ev_default = {
-        "HOMETAX": "전자세금계산서",
-        "CARD": "법인카드",
-        "BANK": "계약서·기타",
-        "CASH": "간이영수증·현금",
-    }.get(source_type.upper(), "전자세금계산서")
+
+    hdr_idx = _find_header_row_index(rows)
+    headers = [re.sub(r"\s+", "", h).lower() for h in rows[hdr_idx]]
+    data_rows = rows[hdr_idx + 1 :]
+    src = (source_type or "HOMETAX_PURCHASE").upper()
 
     base_count = db.query(TxLedger).count() + 1
     created: list[TxLedger] = []
-    for idx, raw_row in enumerate(reader):
-        lower_map = {str(k or "").strip().lower(): str(v or "").strip() for k, v in raw_row.items()}
-        tx_date = (lower_map.get("date") or lower_map.get("tx_date") or lower_map.get("일자") or date.today().isoformat())[:10]
-        supply = _clean_int(lower_map.get("supply") or lower_map.get("supply_amt") or lower_map.get("공급가액") or lower_map.get("금액"))
-        vat = _clean_int(lower_map.get("vat") or lower_map.get("vat_amt") or lower_map.get("부가세"))
+
+    for idx, raw_cells in enumerate(data_rows):
+        if not any(c.strip() for c in raw_cells):
+            continue
+        row_map: dict[str, str] = {}
+        for c_idx, h_key in enumerate(headers):
+            if h_key and c_idx < len(raw_cells):
+                row_map[h_key] = raw_cells[c_idx].strip()
+
+        raw_joined = " ".join(row_map.values())
+        if any(skip in raw_joined for skip in ("합계", "총계", "소계")) and not re.search(r"\d{4}[./-]\d{1,2}[./-]\d{1,2}", raw_joined):
+            continue
+
+        raw_date = _pick(row_map, "작성일자", "발급일자", "승인일자", "이용일자", "거래일자", "거래일시", "date", "tx_date", "일자")
+        tx_date = _normalize_date(raw_date)
+        status_txt = _pick(row_map, "승인상태", "상태", "구분", "매입매출구분", "비고", "계산서종류", "수정사유", "type")
+        vendor = _pick(row_map, "공급받는자상호", "공급자상호", "가맹점명", "가맹점", "거래처명", "거래처", "상호", "보낸분/받는분", "받는분", "의뢰인", "vendor")
+        desc = _pick(row_map, "품목명", "적요", "기재사항", "사용내역", "거래내용", "내용", "description", "desc")
+        acct = _pick(row_map, "계정과목", "acct") or "미분류"
+
+        if src == "BANK":
+            in_amt = _clean_int(_pick(row_map, "입금액", "맡기신금액", "입금"))
+            out_amt = _clean_int(_pick(row_map, "출금액", "찾으신금액", "지급금액", "출금"))
+            if in_amt == 0 and out_amt == 0:
+                fallback_amt = _clean_int(_pick(row_map, "거래금액", "금액", "supply", "supply_amt"))
+                if fallback_amt == 0:
+                    continue
+                if "입금" in status_txt or fallback_amt > 0 and "출금" not in status_txt and _pick(row_map, "type") == "매출":
+                    in_amt = abs(fallback_amt)
+                else:
+                    out_amt = abs(fallback_amt)
+
+            if in_amt > 0:
+                tx_type = "매출"
+                supply = in_amt
+                vat = _clean_int(_pick(row_map, "부가세", "세액", "vat", "vat_amt"))
+                acct_row = acct if acct != "미분류" else "용역·상품매출"
+                deduct = "Y"
+            else:
+                tx_type = "비용"
+                supply = out_amt
+                vat = _clean_int(_pick(row_map, "부가세", "세액", "vat", "vat_amt"))
+                acct_row = acct
+                deduct = "Y" if vat > 0 else "N"
+            evidence = _pick(row_map, "증빙", "evidence") or "계좌이체·은행"
+            vendor = vendor or desc or "은행 계좌거래"
+
+        elif src == "CARD":
+            is_cancel = ("취소" in status_txt) or ("취소" in desc)
+            raw_supply = _clean_int(_pick(row_map, "공급가액", "supply", "supply_amt"))
+            raw_vat = _clean_int(_pick(row_map, "부가세", "세액", "vat", "vat_amt"))
+            gross = _clean_int(_pick(row_map, "이용금액", "승인금액", "결제금액", "합계금액", "금액"))
+            if raw_supply == 0 and gross == 0:
+                continue
+            if raw_supply == 0 and gross != 0:
+                sign = -1 if gross < 0 else 1
+                abs_gross = abs(gross)
+                raw_supply = round(abs_gross / 1.1) * sign
+                raw_vat = (abs_gross - round(abs_gross / 1.1)) * sign
+            if is_cancel or raw_supply < 0:
+                supply = -abs(raw_supply)
+                vat = -abs(raw_vat)
+                evidence = "법인카드(취소)"
+            else:
+                supply = raw_supply
+                vat = raw_vat
+                evidence = _pick(row_map, "증빙", "evidence") or "법인카드"
+            tx_type = _pick(row_map, "구분", "type") or "비용"
+            if tx_type not in {"매출", "매입", "비용"}:
+                tx_type = "비용"
+            acct_row = acct
+            deduct = "Y" if vat != 0 else "N"
+            vendor = vendor or "법인카드 가맹점"
+
+        elif src in {"HOMETAX_SALES", "HOMETAX_PURCHASE", "HOMETAX_CANCEL", "HOMETAX"}:
+            if src == "HOMETAX_SALES":
+                vendor = _pick(row_map, "공급받는자상호", "공급받는자", "거래처명", "거래처", "vendor") or vendor
+                default_type = "매출"
+            elif src == "HOMETAX_CANCEL":
+                if "매입" in status_txt or _pick(row_map, "공급자상호", "공급자"):
+                    vendor = _pick(row_map, "공급자상호", "공급자", "거래처명", "거래처", "vendor") or vendor
+                    default_type = "매입"
+                else:
+                    vendor = _pick(row_map, "공급받는자상호", "공급받는자", "거래처명", "거래처", "vendor") or vendor
+                    default_type = "매출"
+            else:
+                vendor = _pick(row_map, "공급자상호", "공급자", "거래처명", "거래처", "vendor") or vendor
+                default_type = "매입"
+
+            raw_type_col = _pick(row_map, "type", "구분", "매입매출구분")
+            if raw_type_col in {"매출", "매입", "비용"}:
+                tx_type = raw_type_col
+            else:
+                tx_type = default_type
+
+            supply = _clean_int(_pick(row_map, "공급가액", "supply", "supply_amt", "금액"))
+            vat = _clean_int(_pick(row_map, "세액", "부가세", "vat", "vat_amt"))
+            if supply == 0 and vat == 0:
+                continue
+
+            is_cancel = (
+                src == "HOMETAX_CANCEL"
+                or supply < 0
+                or any(tok in f"{status_txt} {desc}" for tok in ("취소", "수정", "해제", "환입"))
+            )
+            if is_cancel:
+                supply = -abs(supply)
+                vat = -abs(vat)
+                evidence = "수정세금계산서(취소)"
+            else:
+                evidence = _pick(row_map, "증빙", "evidence") or "전자세금계산서"
+
+            acct_row = acct if acct != "미분류" else ("용역·상품매출" if tx_type == "매출" else "미분류")
+            deduct = "Y" if vat != 0 else "N"
+            vendor = vendor or "국세청 거래처"
+
+        else:  # CASH / BANK fallback
+            supply = _clean_int(_pick(row_map, "공급가액", "금액", "supply", "supply_amt"))
+            vat = _clean_int(_pick(row_map, "부가세", "세액", "vat", "vat_amt"))
+            if supply == 0 and vat == 0:
+                continue
+            tx_type = _pick(row_map, "type", "구분") or "비용"
+            evidence = _pick(row_map, "evidence", "증빙") or "간이영수증·현금"
+            acct_row = acct
+            deduct = "Y" if (vat > 0 and evidence != "간이영수증·현금") else "N"
+            vendor = vendor or "미확인 거래처"
+
         row = TxLedger(
             tx_id=_next_unique_tx_id(db, f"TX{tx_date.replace('-', '')[2:8]}-IMP", base_count + idx),
             tx_date=tx_date,
-            evidence_type=lower_map.get("evidence") or lower_map.get("증빙") or ev_default,
-            tx_type=lower_map.get("type") or lower_map.get("구분") or "비용",
-            vendor=lower_map.get("vendor") or lower_map.get("거래처") or lower_map.get("가맹점") or "미확인 거래처",
-            description=lower_map.get("desc") or lower_map.get("description") or lower_map.get("적요") or "",
+            evidence_type=evidence,
+            tx_type=tx_type,
+            vendor=vendor[:200],
+            description=desc[:500],
             supply_amt=supply,
             vat_amt=vat,
-            account_code=lower_map.get("acct") or lower_map.get("계정과목") or "미분류",
-            vat_deductible=("Y" if vat > 0 and ev_default != "간이영수증·현금" else "N"),
+            account_code=acct_row[:80],
+            vat_deductible=deduct,
             ai_confidence=0.0,
             confirmed="N",
         )
@@ -129,11 +442,32 @@ def import_csv_transactions(db: Session, csv_text: str, source_type: str = "HOME
     return [serialize_ledger_row(r) for r in created]
 
 
+def import_ledger_file(
+    db: Session,
+    file_bytes: bytes,
+    filename: str,
+    source_type: str = "HOMETAX_PURCHASE",
+) -> list[dict[str, Any]]:
+    rows = parse_tabular_file(file_bytes, filename)
+    return import_tabular_rows(db, rows, source_type=source_type)
+
+
+def import_csv_transactions(db: Session, csv_text: str, source_type: str = "HOMETAX") -> list[dict[str, Any]]:
+    text = (csv_text or "").strip()
+    if not text:
+        return []
+    return import_ledger_file(db, text.encode("utf-8"), "upload.csv", source_type=source_type)
+
+
 def classify_pending_transactions(db: Session) -> list[dict[str, Any]]:
     pending = db.query(TxLedger).filter(TxLedger.account_code == "미분류").all()
     for r in pending:
         text = f"{r.vendor} {r.description}"
-        if "코레일" in text or "출장" in text or "항공" in text or "KTX" in text:
+        if r.tx_type == "매출":
+            r.account_code = "용역·상품매출"
+            r.vat_deductible = "Y"
+            r.ai_confidence = 0.96
+        elif "코레일" in text or "출장" in text or "항공" in text or "KTX" in text:
             r.account_code = "출장비(여비교통비)"
             r.vat_deductible = "N"
             r.ai_confidence = 0.93
@@ -161,6 +495,10 @@ def classify_pending_transactions(db: Session) -> list[dict[str, Any]]:
             r.account_code = "직원복지(복리후생비)"
             r.vat_deductible = "Y"
             r.ai_confidence = 0.90
+        elif r.tx_type == "매입" or "클라우드" in text or "외주" in text or "원재료" in text:
+            r.account_code = "원재료·상품매입" if r.tx_type == "매입" else "지급수수료"
+            r.vat_deductible = "N" if r.evidence_type == "간이영수증·현금" else "Y"
+            r.ai_confidence = 0.91
         else:
             r.account_code = "관리비"
             r.vat_deductible = "N" if r.evidence_type == "간이영수증·현금" else "Y"

@@ -1,5 +1,5 @@
 import './styles/main.css';
-import { apiGet, apiPatch, apiPost, apiPut } from './api/client';
+import { apiGet, apiPatch, apiPost, apiPostForm, apiPut } from './api/client';
 import { initLampLogin } from './components/lampLogin';
 
 // ==================== 1. 통일된 18px Lucide 라인 아이콘 (stroke 1.5) ====================
@@ -1564,20 +1564,29 @@ function openEntryModal(mode: string): void {
   const form = document.getElementById('modal-form')!;
 
   if (mode === 'ledger') {
-    title.textContent = '비용 · 매입 · 매출 수동 입력';
+    title.textContent = '매출 · 매입 · 비용 · 취소 개별 입력';
     const acctOpt = ACCOUNT_GROUPS.map((g) => `<optgroup label="${g.group}">${g.items.filter((i) => i !== '미분류').map((a) => `<option>${a}</option>`).join('')}</optgroup>`).join('');
     form.innerHTML = `
-      <div class="pl-2.5 border-l-2 border-[var(--card-border)] text-[var(--muted-foreground)]">↳ 세금계산서·법인카드·현금영수증 비용을 PostgreSQL 원장에 등록합니다</div>
+      <div class="pl-2.5 border-l-2 border-[var(--card-border)] text-[var(--muted-foreground)]">↳ 세금계산서(발행·수신·취소), 법인카드, 은행이체, 현금영수증 개별 입력</div>
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">거래 구분</span>
-          <select name="type" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]">
-            <option value="비용">비용 (판관비·경비)</option><option value="매입">매입 (원재료·상품)</option><option value="매출">매출</option>
+          <select name="type" onchange="if(this.value.includes('취소')){this.form.evidence.value='수정세금계산서(취소)';} autoSuggestDeduct(this.form);" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]">
+            <option value="비용">비용 (판관비·경비)</option>
+            <option value="매입">매입 (원재료·상품)</option>
+            <option value="매출">매출</option>
+            <option value="매출취소">매출취소 (수정세금계산서)</option>
+            <option value="매입취소">매입취소 (수정세금계산서)</option>
           </select>
         </label>
         <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">증빙 유형</span>
           <select name="evidence" onchange="autoSuggestDeduct(this.form)" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]">
-            <option value="법인카드">법인카드</option><option value="전자세금계산서">전자세금계산서</option>
-            <option value="현금영수증">현금영수증</option><option value="간이영수증·현금">간이영수증·현금</option><option value="계약서·기타">계약서·기타</option>
+            <option value="법인카드">법인카드</option>
+            <option value="전자세금계산서">전자세금계산서</option>
+            <option value="수정세금계산서(취소)">수정세금계산서(취소)</option>
+            <option value="계좌이체·은행">계좌이체·은행</option>
+            <option value="현금영수증">현금영수증</option>
+            <option value="간이영수증·현금">간이영수증·현금</option>
+            <option value="계약서·기타">계약서·기타</option>
           </select>
         </label>
       </div>
@@ -1592,15 +1601,15 @@ function openEntryModal(mode: string): void {
       <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">거래처 / 가맹점명</span>
         <input name="vendor" type="text" placeholder="예: (주)한국렌탈, 코레일, 청담한우" required class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" />
       </label>
-      <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">적요 (사용 내역)</span>
-        <input name="desc" type="text" placeholder="예: 영업팀 차량 렌트료 / 워크숍 식대" required class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" />
+      <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">적요 (사용·취소 내역)</span>
+        <input name="desc" type="text" placeholder="예: 영업팀 차량 렌트료 / 워크숍 식대 / 계약 해제 취소" required class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" />
       </label>
       <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
         <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">공급가액</span>
-          <input name="supply" type="number" min="0" value="300000" required oninput="this.form.vat.value = this.form.evidence.value==='간이영수증·현금' ? 0 : Math.round(Number(this.value)*0.1)" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] tabular-nums" />
+          <input name="supply" type="number" value="300000" required oninput="this.form.vat.value = (this.form.evidence.value==='간이영수증·현금' || this.form.evidence.value==='계좌이체·은행') ? 0 : Math.round(Number(this.value)*0.1)" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] tabular-nums" />
         </label>
         <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">부가세</span>
-          <input name="vat" type="number" min="0" value="30000" required class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] tabular-nums" />
+          <input name="vat" type="number" value="30000" required class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] tabular-nums" />
         </label>
         <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">부가세 공제</span>
           <select name="deduct" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]">
@@ -1614,22 +1623,24 @@ function openEntryModal(mode: string): void {
         <button type="submit" class="btn-primary h-9 px-4 rounded-lg font-medium">원장에 등록</button>
       </div>`;
   } else if (mode === 'import') {
-    title.textContent = 'CSV 일괄 가져오기';
+    title.textContent = '은행·법인카드·국세청 파일 일괄 가져오기 (CSV · XLS · XLSX)';
     form.innerHTML = `
       <div class="pl-2.5 border-l-2 border-[var(--card-border)] space-y-1 text-[var(--muted-foreground)]">
-        <div>▸ 국세청 홈택스·법인카드·은행 CSV 파일을 올리거나 샘플 가져오기를 실행합니다</div>
-        <div>↳ 미분류로 적재된 항목은 상단 '자동 분류'로 일괄 정리됩니다</div>
+        <div>▸ 은행 거래내역, 법인카드 사용/취소, 국세청 세금계산서(발행·수신·취소) <strong>CSV · XLS · XLSX</strong> 파일을 그대로 업로드합니다</div>
+        <div>↳ 업로드된 항목은 '자동 분류' 버튼으로 계정과목과 공제 여부를 일괄 정리할 수 있습니다</div>
       </div>
-      <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">자료 출처 선택</span>
+      <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">자료 출처 · 구분 선택</span>
         <select name="sourceType" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]">
-          <option value="HOMETAX">국세청 홈택스 (전자세금계산서 · 현금영수증 CSV)</option>
-          <option value="CARD">법인카드사 이용내역 명세서 (CSV)</option>
-          <option value="BANK">은행 통장 입출금 거래내역 (CSV)</option>
+          <option value="HOMETAX_SALES">국세청 전자세금계산서 — 발행 (매출)</option>
+          <option value="HOMETAX_PURCHASE">국세청 전자세금계산서 — 수신 (매입)</option>
+          <option value="HOMETAX_CANCEL">국세청 전자세금계산서 — 취소 · 수정 (마이너스)</option>
+          <option value="CARD">법인카드 사용 · 승인취소 명세서</option>
+          <option value="BANK">은행 계좌 입출금 거래내역</option>
           <option value="CASH">현금 · 간이영수증 지출결의서 시트</option>
         </select>
       </label>
-      <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">CSV 파일 선택 (선택 안 하면 출처별 샘플 등록)</span>
-        <input name="csvFile" type="file" accept=".csv,.txt" class="w-full px-2.5 py-2 rounded-lg bg-[var(--content)] border border-[var(--border)]" />
+      <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">파일 선택 (.csv, .xls, .xlsx — 미선택 시 출처별 샘플 적재)</span>
+        <input name="csvFile" type="file" accept=".csv,.xls,.xlsx,.txt" class="w-full px-2.5 py-2 rounded-lg bg-[var(--content)] border border-[var(--border)]" />
       </label>
       <div class="pt-2 flex justify-end gap-2">
         <button type="button" onclick="closeEntryModal()" class="btn-secondary h-9 px-3 rounded-lg font-medium">취소</button>
@@ -1735,25 +1746,33 @@ async function submitEntryModal(e: Event): Promise<void> {
       renderDashboard();
       showToast('입력한 비용·전표가 PostgreSQL 원장에 등록되었습니다');
     } else if (modalMode === 'import') {
-      const src = String(fd.get('sourceType') || 'HOMETAX');
+      const src = String(fd.get('sourceType') || 'HOMETAX_PURCHASE');
       const fileInput = formEl.querySelector('input[name="csvFile"]') as HTMLInputElement | null;
-      let csvText = '';
+      let res: { imported: number; rows: any[] };
       if (fileInput?.files && fileInput.files[0]) {
-        csvText = await fileInput.files[0].text();
+        const upForm = new FormData();
+        upForm.append('file', fileInput.files[0]);
+        upForm.append('sourceType', src);
+        res = await apiPostForm<{ imported: number; rows: any[] }>('/api/ledger/import-file', upForm);
       } else {
         const samples: Record<string, string> = {
-          HOMETAX: 'date,evidence,type,vendor,desc,supply,vat\n2026-12-12,전자세금계산서,비용,(주)오피스렌탈,복합기·서버랙 월 장비 렌트,420000,42000\n2026-12-12,현금영수증,비용,배달의민족(비즈),야근 임직원 석식 지원,165000,16500',
-          CARD: 'date,evidence,type,vendor,desc,supply,vat\n2026-12-12,법인카드,비용,네이버 검색광고,연말 프로모션 판촉비,600000,60000\n2026-12-12,법인카드,비용,SK렌터카,지방 출장 단기 차량 렌트,240000,24000',
-          BANK: 'date,evidence,type,vendor,desc,supply,vat\n2026-12-12,계약서·기타,비용,강남빌딩관리단,12월 사무실 관리비 이체,950000,95000',
-          CASH: 'date,evidence,type,vendor,desc,supply,vat\n2026-12-12,간이영수증·현금,비용,현금지출(영수증),고객사 방문 퀵서비스·주차비,28000,0'
+          HOMETAX_SALES:
+            '작성일자,공급받는자 상호,품목명,공급가액,세액\n2026-12-12,(주)클라우드파트너스,AI 세무 모듈 연간 구독,5000000,500000',
+          HOMETAX_PURCHASE:
+            '작성일자,공급자 상호,품목명,공급가액,세액\n2026-12-12,(주)오피스렌탈,복합기·서버랙 월 장비 렌트,420000,42000\n2026-12-12,메가존클라우드,클라우드 서버 호스팅,850000,85000',
+          HOMETAX_CANCEL:
+            '작성일자,구분,공급받는자 상호,품목명,공급가액,세액\n2026-12-12,매출,계약해제거래처,용역 계약 취소 수정세금계산서,-1000000,-100000',
+          CARD: '이용일자,가맹점명,사용내역,공급가액,부가세,승인상태\n2026-12-12,네이버 검색광고,연말 프로모션 판촉비,600000,60000,정상\n2026-12-12,SK렌터카,지방 출장 차량 렌트 취소,-240000,-24000,승인취소',
+          BANK: '거래일자,보낸분/받는분,적요,입금액,출금액\n2026-12-12,(주)한빛솔루션,정기 용역대금 입금,3300000,0\n2026-12-12,강남빌딩관리단,12월 사무실 관리비 이체,0,950000',
+          CASH: '일자,증빙,구분,거래처,적요,공급가액,부가세\n2026-12-12,간이영수증·현금,비용,현금지출(영수증),고객사 방문 퀵서비스·주차비,28000,0'
         };
-        csvText = samples[src] || samples.HOMETAX;
+        const csvText = samples[src] || samples.HOMETAX_PURCHASE;
+        res = await apiPost<{ imported: number; rows: any[] }>('/api/ledger/import-csv', { csvText, sourceType: src });
       }
-      const res = await apiPost<{ imported: number; rows: any[] }>('/api/ledger/import-csv', { csvText, sourceType: src });
       res.rows.forEach((r) => ledgerRows.unshift(r));
       renderLedger();
       renderDashboard();
-      showToast(`${res.imported}건이 PostgreSQL 미분류로 가져와졌습니다. '자동 분류'를 누르세요`);
+      showToast(`${res.imported}건이 PostgreSQL 원장으로 가져와졌습니다.`);
     } else if (modalMode === 'employee') {
       const res = await apiPost<{ employee: any }>('/api/employees', {
         name: fd.get('name'),

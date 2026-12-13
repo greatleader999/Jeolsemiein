@@ -544,10 +544,13 @@
               </button>
             </div>
             <div class="flex flex-wrap items-center gap-2">
-              <select id="evidence-filter" onchange="renderLedger()" data-tip-title="증빙 유형 필터" data-tip="세금계산서, 법인카드, 현금영수증, 간이영수증 등 증빙 종류별로 필터링합니다." class="px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] text-xs focus-ring">
+              <select id="evidence-filter" onchange="renderLedger()" data-tip-title="증빙 유형 필터" data-tip="세금계산서, 법인카드, 계좌이체, 현금영수증, 취소 등 증빙 종류별로 필터링합니다." class="px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] text-xs focus-ring">
                 <option value="ALL">증빙 전체</option>
                 <option value="전자세금계산서">전자세금계산서</option>
+                <option value="수정세금계산서(취소)">수정세금계산서(취소)</option>
                 <option value="법인카드">법인카드</option>
+                <option value="법인카드(취소)">법인카드(취소)</option>
+                <option value="계좌이체·은행">계좌이체·은행</option>
                 <option value="현금영수증">현금영수증</option>
                 <option value="간이영수증·현금">간이영수증·현금</option>
               </select>

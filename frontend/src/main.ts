@@ -154,6 +154,7 @@ let taxChecksExpanded = false;
 let activeKpiDrawer: string | null = null;
 let rateCatFilter = 'ALL';
 let modalMode: string | null = null;
+let editingEmployeeId: string | null = null;
 
 let companyProfile = {
   name: '(주)퍼펙트텍',
@@ -1383,9 +1384,17 @@ function getActiveInsuranceRates() {
 
 function renderPayrollSim(): void {
   const slider = document.getElementById('bonus-slider') as HTMLInputElement | null;
-  if (!slider || employeesSample.length === 0) return;
+  if (!slider) return;
   const B = Number(slider.value);
   document.getElementById('bonus-display')!.textContent = fmt(B);
+  if (employeesSample.length === 0) {
+    document.getElementById('payroll-tbody')!.innerHTML =
+      '<tr><td colspan="7" class="py-6 px-4 text-center text-[var(--muted-foreground)]">등록된 임직원이 없습니다. 상단 \'+ 직원 등록\'으로 추가하세요.</td></tr>';
+    document.getElementById('sim-ins-delta')!.textContent = fmt(0);
+    document.getElementById('sim-tax-saving')!.textContent = fmt(0);
+    document.getElementById('sim-net-cashout')!.textContent = fmt(0);
+    return;
+  }
 
   const ins = getActiveInsuranceRates();
   const headCount = Math.max(20, employeesSample.length);
@@ -1420,8 +1429,8 @@ function renderPayrollSim(): void {
       sampleInsWeighted += bonusMode === 'STAFF_ONLY' ? (isOwner ? 0 : empDelta * scaleStaff) : empDelta * scaleAll;
       const typeDisplay = isIndiv && isOwner ? '개인대표 (경비불산입)' : e.type;
 
-      return `<tr>
-        <td class="py-2.5 px-4 whitespace-nowrap"><span class="tabular-nums text-[var(--muted-foreground)]">${escHtml(e.id)}</span> ${escHtml(e.name)}</td>
+      return `<tr onclick="openEditEmployeeModal('${escHtml(e.id)}')" title="클릭하여 임직원 정보 수정 또는 삭제" class="cursor-pointer hover:bg-[var(--content)]/80 transition-colors">
+        <td class="py-2.5 px-4 whitespace-nowrap"><span class="tabular-nums text-[var(--muted-foreground)]">${escHtml(e.id)}</span> <span class="font-medium">${escHtml(e.name)}</span></td>
         <td class="py-2.5 px-3 whitespace-nowrap">${escHtml(typeDisplay)}</td>
         <td class="py-2.5 px-3 whitespace-nowrap">${e.youth === 'Y' ? '청년' : '일반'} · ${e.dep}명</td>
         <td class="py-2.5 px-3 text-right tabular-nums whitespace-nowrap">${fmt(e.base)}</td>
@@ -1697,7 +1706,7 @@ function openEntryModal(mode: string): void {
         <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">성명</span><input name="name" required placeholder="예: 김신입" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" /></label>
         <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">직종 구분</span>
           <select name="rawType" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]">
-            <option value="REGULAR">일반 근로자</option><option value="CORP_CEO">법인 대표이사</option><option value="CONTRACT">계약직</option>
+            <option value="REGULAR">일반 근로자</option><option value="CORP_CEO">법인 대표이사</option><option value="SOLE_OWNER">개인 대표</option><option value="CONTRACT">계약직</option>
           </select>
         </label>
       </div>
@@ -1742,9 +1751,73 @@ function openEntryModal(mode: string): void {
 }
 
 function closeEntryModal(): void {
+  editingEmployeeId = null;
   const modal = document.getElementById('entry-modal')!;
   modal.classList.add('hidden');
   modal.classList.remove('flex');
+}
+
+function openEditEmployeeModal(empId: string): void {
+  const emp = employeesSample.find((e) => e.id === empId);
+  if (!emp) return;
+  modalMode = 'employee_edit';
+  editingEmployeeId = emp.id;
+  const modal = document.getElementById('entry-modal')!;
+  const title = document.getElementById('modal-title')!;
+  const form = document.getElementById('modal-form')!;
+
+  title.textContent = `임직원 급여 정보 편집 (${emp.id})`;
+  form.innerHTML = `
+    <div class="pl-2.5 border-l-2 border-[var(--card-border)] text-[var(--muted-foreground)]">↳ 변경 내용은 즉시 PostgreSQL 급여 마스터와 4대보험 시뮬레이션에 반영됩니다</div>
+    <div class="grid grid-cols-2 gap-3">
+      <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">성명</span><input name="name" required value="${escHtml(emp.name)}" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" /></label>
+      <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">직종 구분</span>
+        <select name="rawType" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]">
+          <option value="REGULAR" ${emp.rawType === 'REGULAR' ? 'selected' : ''}>일반 근로자</option>
+          <option value="CORP_CEO" ${emp.rawType === 'CORP_CEO' ? 'selected' : ''}>법인 대표이사</option>
+          <option value="SOLE_OWNER" ${emp.rawType === 'SOLE_OWNER' ? 'selected' : ''}>개인 대표</option>
+          <option value="CONTRACT" ${emp.rawType === 'CONTRACT' ? 'selected' : ''}>계약직</option>
+        </select>
+      </label>
+    </div>
+    <div class="grid grid-cols-2 gap-3">
+      <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">청년 여부</span>
+        <select name="youth" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]">
+          <option value="Y" ${emp.youth === 'Y' ? 'selected' : ''}>청년 (만 15~34세)</option>
+          <option value="N" ${emp.youth !== 'Y' ? 'selected' : ''}>일반</option>
+        </select>
+      </label>
+      <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">부양가족 수 (본인 포함)</span><input name="dep" type="number" min="1" max="20" value="${Number(emp.dep) || 1}" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] tabular-nums" /></label>
+    </div>
+    <div class="grid grid-cols-2 gap-3">
+      <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">월 급여총액</span><input name="base" type="number" min="0" value="${Number(emp.base) || 0}" required class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] tabular-nums" /></label>
+      <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">비과세 식대</span><input name="meal" type="number" min="0" value="${Number(emp.meal) || 0}" required class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] tabular-nums" /></label>
+    </div>
+    <div class="pt-2 flex items-center justify-between gap-2">
+      <button type="button" onclick="deleteEditingEmployee()" class="btn-secondary h-9 px-3 rounded-lg font-medium text-[var(--error)]">삭제</button>
+      <div class="flex items-center gap-2">
+        <button type="button" onclick="closeEntryModal()" class="btn-secondary h-9 px-3 rounded-lg font-medium">취소</button>
+        <button type="submit" class="btn-primary h-9 px-4 rounded-lg font-medium">수정 저장</button>
+      </div>
+    </div>`;
+  modal.classList.remove('hidden');
+  modal.classList.add('flex');
+}
+
+async function deleteEditingEmployee(): Promise<void> {
+  if (!editingEmployeeId) return;
+  const emp = employeesSample.find((e) => e.id === editingEmployeeId);
+  const label = emp ? `${emp.name} (${emp.id})` : editingEmployeeId;
+  if (!window.confirm(`${label} 임직원을 급여 마스터에서 삭제하시겠습니까?`)) return;
+  try {
+    await apiDelete(`/api/employees/${encodeURIComponent(editingEmployeeId)}`);
+    employeesSample = employeesSample.filter((e) => e.id !== editingEmployeeId);
+    closeEntryModal();
+    renderPayrollSim();
+    showToast(`${label} 임직원이 삭제되었습니다`);
+  } catch (err: any) {
+    showToast(err?.message || '임직원 삭제 중 오류가 발생했습니다');
+  }
 }
 
 function autoSuggestDeduct(form: any): void {
@@ -1840,6 +1913,19 @@ async function submitEntryModal(e: Event): Promise<void> {
       employeesSample.unshift(res.employee);
       renderPayrollSim();
       showToast(`${res.employee.name} 님이 PostgreSQL 급여 마스터에 저장되었습니다`);
+    } else if (modalMode === 'employee_edit' && editingEmployeeId) {
+      const res = await apiPut<{ employee: any }>(`/api/employees/${encodeURIComponent(editingEmployeeId)}`, {
+        name: fd.get('name'),
+        rawType: fd.get('rawType'),
+        youth: fd.get('youth'),
+        dep: Number(fd.get('dep')),
+        base: Number(fd.get('base')),
+        meal: Number(fd.get('meal'))
+      });
+      const idx = employeesSample.findIndex((emp) => emp.id === editingEmployeeId);
+      if (idx >= 0) employeesSample[idx] = res.employee;
+      renderPayrollSim();
+      showToast(`${res.employee.name} 님 급여 정보가 수정되었습니다`);
     } else if (modalMode === 'rate') {
       const res = await apiPost<{ rate: any }>('/api/tax-rates', {
         id: fd.get('id'),
@@ -2688,6 +2774,8 @@ Object.assign(window, {
   setRateFilter,
   approveDraft,
   openEntryModal,
+  openEditEmployeeModal,
+  deleteEditingEmployee,
   closeEntryModal,
   autoSuggestDeduct,
   submitEntryModal,

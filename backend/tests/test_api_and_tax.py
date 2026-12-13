@@ -1016,3 +1016,61 @@ def test_graceful_shutdown_saves_backup_and_enforces_token(monkeypatch):
     finally:
         get_engine().dispose()
         get_settings.cache_clear()
+
+
+def test_employee_edit_and_delete(monkeypatch):
+    """Verify PUT/DELETE /api/employees/{emp_id} CRUD and domain validation."""
+    monkeypatch.setenv("JEOLSEMIEIN_TEST_DB_URL", "sqlite:///:memory:")
+    from app.config import get_settings
+    from app.database import get_engine
+
+    get_settings.cache_clear()
+
+    try:
+        with TestClient(app) as client:
+            login = client.post(
+                "/api/auth/login",
+                json={"email": "admin@jeolsemiein.local", "password": "jeolsemiein2026!"},
+            )
+            assert login.status_code == 200
+
+            created = client.post(
+                "/api/employees",
+                json={"name": "김편집", "rawType": "REGULAR", "youth": "Y", "dep": 1, "base": 3600000, "meal": 200000},
+            )
+            assert created.status_code == 200
+            emp_id = created.json()["employee"]["id"]
+
+            updated = client.put(
+                f"/api/employees/{emp_id}",
+                json={"name": "김수정", "rawType": "CONTRACT", "youth": "n", "dep": 3, "base": 4200000, "meal": 200000},
+            )
+            assert updated.status_code == 200
+            emp_u = updated.json()["employee"]
+            assert emp_u["name"] == "김수정"
+            assert emp_u["type"] == "계약직"
+            assert emp_u["youth"] == "N"
+            assert emp_u["dep"] == 3
+            assert emp_u["base"] == 4200000
+
+            bad_meal = client.put(
+                f"/api/employees/{emp_id}",
+                json={"name": "김수정", "rawType": "CONTRACT", "youth": "N", "dep": 1, "base": 150000, "meal": 200000},
+            )
+            assert bad_meal.status_code == 400
+
+            missing_put = client.put(
+                "/api/employees/EMP99999",
+                json={"name": "없는사람", "rawType": "REGULAR", "youth": "N", "dep": 1, "base": 3000000, "meal": 200000},
+            )
+            assert missing_put.status_code == 404
+
+            deleted = client.delete(f"/api/employees/{emp_id}")
+            assert deleted.status_code == 200
+            assert deleted.json()["ok"] is True
+
+            re_delete = client.delete(f"/api/employees/{emp_id}")
+            assert re_delete.status_code == 404
+    finally:
+        get_engine().dispose()
+        get_settings.cache_clear()

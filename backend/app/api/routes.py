@@ -135,6 +135,15 @@ class EmployeeCreateRequest(BaseModel):
     meal: int = Field(ge=0, default=200000)
 
 
+class EmployeeUpdateRequest(BaseModel):
+    name: str
+    rawType: Literal["REGULAR", "CORP_CEO", "SOLE_OWNER", "CONTRACT"] = "REGULAR"
+    youth: Literal["Y", "N", "y", "n"] = "N"
+    dep: int = Field(default=1, ge=1, le=20)
+    base: int = Field(ge=0)
+    meal: int = Field(ge=0, default=200000)
+
+
 class BonusSimRequest(BaseModel):
     bonusTotal: int = Field(ge=0)
     distributionMode: str = "PROPORTIONAL"
@@ -898,6 +907,64 @@ def create_employee(
             "meal": int(emp.non_tax_meal),
         }
     }
+
+
+@router.put("/employees/{emp_id}")
+def update_employee(
+    emp_id: str,
+    req: EmployeeUpdateRequest,
+    _user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    clean_name = req.name.strip()
+    if not clean_name:
+        raise HTTPException(status_code=400, detail="직원 성명을 입력하세요.")
+    if req.meal > req.base:
+        raise HTTPException(status_code=400, detail="비과세 식대는 월 급여총액을 초과할 수 없습니다.")
+    emp = db.query(MasterEmployee).filter(MasterEmployee.emp_id == emp_id).first()
+    if not emp:
+        raise HTTPException(status_code=404, detail="임직원을 찾을 수 없습니다.")
+    label = {
+        "REGULAR": "일반 근로",
+        "CORP_CEO": "법인 대표",
+        "SOLE_OWNER": "개인 대표",
+        "CONTRACT": "계약직",
+    }.get(req.rawType, "일반 근로")
+    emp.name = clean_name
+    emp.raw_type = req.rawType
+    emp.employment_type = label
+    emp.is_youth = req.youth.upper()
+    emp.dependents_count = req.dep
+    emp.base_salary = req.base
+    emp.non_tax_meal = req.meal
+    db.commit()
+    db.refresh(emp)
+    return {
+        "employee": {
+            "id": emp.emp_id,
+            "name": emp.name,
+            "type": emp.employment_type,
+            "rawType": emp.raw_type,
+            "youth": emp.is_youth,
+            "dep": emp.dependents_count,
+            "base": int(emp.base_salary),
+            "meal": int(emp.non_tax_meal),
+        }
+    }
+
+
+@router.delete("/employees/{emp_id}")
+def delete_employee(
+    emp_id: str,
+    _user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    emp = db.query(MasterEmployee).filter(MasterEmployee.emp_id == emp_id).first()
+    if not emp:
+        raise HTTPException(status_code=404, detail="임직원을 찾을 수 없습니다.")
+    db.delete(emp)
+    db.commit()
+    return {"ok": True, "id": emp_id}
 
 
 @router.post("/payroll/simulate")

@@ -242,7 +242,7 @@ function renderHeaderActions(tabId: string): void {
         ${svgIcon('plus')}<span>비용·전표 입력</span>
       </button>
       <button onclick="openEntryModal('import')" class="btn-secondary h-9 px-3 rounded-lg inline-flex items-center gap-1.5 text-xs font-medium focus-ring">
-        ${svgIcon('upload')}<span>CSV·엑셀 가져오기</span>
+        ${svgIcon('upload')}<span>CSV·엑셀 자료 입력</span>
       </button>
       <button onclick="runAiClassify()" class="btn-primary h-9 px-3.5 rounded-lg inline-flex items-center gap-1.5 text-xs font-medium focus-ring">
         ${svgIcon('wand')}<span>자동 분류</span>

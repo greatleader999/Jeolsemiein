@@ -6,10 +6,32 @@ $FrontendDist = Join-Path $FrontendDir 'dist'
 $EnvFile = Join-Path $Root '.env'
 $EnvExample = Join-Path $Root '.env.example'
 
-Write-Host "[1/6] Checking .env configuration..."
-if (-not (Test-Path $EnvFile) -and (Test-Path $EnvExample)) {
-    Copy-Item $EnvExample $EnvFile
+function New-RandomToken([int]$Len = 24) {
+    $chars = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'
+    $bytes = New-Object byte[] $Len
+    [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
+    return -join ($bytes | ForEach-Object { $chars[$_ % $chars.Length] })
 }
+
+Write-Host "[1/6] Checking .env configuration (zero-password auto setup)..."
+if (-not (Test-Path $EnvFile) -and (Test-Path $EnvExample)) {
+    $autoDbPw = New-RandomToken 24
+    $autoSecret = New-RandomToken 32
+    $rawEnv = Get-Content $EnvExample -Raw
+    $rawEnv = $rawEnv -replace '(?m)^POSTGRES_PASSWORD=.*$', "POSTGRES_PASSWORD=$autoDbPw"
+    $rawEnv = $rawEnv -replace '(?m)^DATABASE_URL=.*$', "DATABASE_URL=postgresql+psycopg://jeolsemiein:$autoDbPw@localhost:5432/jeolsemiein"
+    $rawEnv = $rawEnv -replace '(?m)^APP_SECRET_KEY=.*$', "APP_SECRET_KEY=$autoSecret"
+    Set-Content -Path $EnvFile -Value $rawEnv -Encoding UTF8
+}
+
+if (Test-Path $EnvFile) {
+    Get-Content $EnvFile | ForEach-Object {
+        if ($_ -match '^\s*([^#=]+?)\s*=\s*(.*)\s*$') {
+            [System.Environment]::SetEnvironmentVariable($matches[1], $matches[2], 'Process')
+        }
+    }
+}
+$dbPass = if ($env:POSTGRES_PASSWORD) { $env:POSTGRES_PASSWORD } else { "jeolsemiein2026" }
 
 # 2. Check real Python 3.10+ (skip Windows Store AppExecutionAlias stub)
 Write-Host "[2/6] Checking Python..."
@@ -59,8 +81,8 @@ function Find-Psql {
 $psqlExe = Find-Psql
 if (-not $psqlExe) {
     if (Get-Command winget -ErrorAction SilentlyContinue) {
-        Write-Host "Installing PostgreSQL 16 via winget (initial superuser 'postgres' password: 000000)..."
-        winget install -e --id PostgreSQL.PostgreSQL.16 --accept-source-agreements --accept-package-agreements --override "--mode unattended --superpassword 000000 --serverport 5432"
+        Write-Host "Installing PostgreSQL 16 via winget (automatic background provisioning)..."
+        winget install -e --id PostgreSQL.PostgreSQL.16 --accept-source-agreements --accept-package-agreements --override "--mode unattended --superpassword $dbPass --serverport 5432"
         $psqlExe = Find-Psql
     }
     if (-not $psqlExe) {
@@ -69,8 +91,8 @@ if (-not $psqlExe) {
     }
 }
 
-function Reset-LocalPostgresToInitialPassword {
-    param([string]$PsqlPath)
+function Provision-LocalPostgresElevated {
+    param([string]$PsqlPath, [string]$AppDbPass)
 
     $pgBinDir = Split-Path $PsqlPath -Parent
     $pgRootDir = Split-Path $pgBinDir -Parent
@@ -85,7 +107,8 @@ function Reset-LocalPostgresToInitialPassword {
     $pgSvc = Get-Service -Name "postgresql*" -ErrorAction SilentlyContinue | Select-Object -First 1
     $svcName = if ($pgSvc) { $pgSvc.Name } else { "postgresql-x64-16" }
 
-    $tmpResetScript = Join-Path $env:TEMP ("jeolsemiein_pg_init_" + [guid]::NewGuid().ToString("N") + ".ps1")
+    $tmpProvision = Join-Path $env:TEMP ("jeolsemiein_pg_prov_" + [guid]::NewGuid().ToString("N") + ".ps1")
+    $escPass = $AppDbPass.Replace("'", "''")
     $scriptBody = @"
 `$ErrorActionPreference = 'Stop'
 `$hba = '$($pgHba.Replace("'", "''"))'
@@ -103,7 +126,16 @@ try {
     Set-Content -Path `$hba -Value `$updated -Encoding ASCII
     Restart-Service -Name `$svc -Force
     Start-Sleep -Seconds 2
-    & `$psql -w -U postgres -h localhost -c "ALTER USER postgres WITH PASSWORD '000000';" | Out-Null
+    `$roleExists = ([string](& `$psql -w -U postgres -h localhost -tAc "SELECT 1 FROM pg_roles WHERE rolname='jeolsemiein';")).Trim()
+    if (`$roleExists -ne "1") {
+        & `$psql -w -U postgres -h localhost -c "CREATE USER jeolsemiein WITH PASSWORD '$escPass';" | Out-Null
+    } else {
+        & `$psql -w -U postgres -h localhost -c "ALTER USER jeolsemiein WITH PASSWORD '$escPass';" | Out-Null
+    }
+    `$dbExists = ([string](& `$psql -w -U postgres -h localhost -tAc "SELECT 1 FROM pg_database WHERE datname='jeolsemiein';")).Trim()
+    if (`$dbExists -ne "1") {
+        & `$psql -w -U postgres -h localhost -c "CREATE DATABASE jeolsemiein OWNER jeolsemiein;" | Out-Null
+    }
 } finally {
     if (Test-Path `$bak) {
         Copy-Item -Path `$bak -Destination `$hba -Force
@@ -113,15 +145,15 @@ try {
     Start-Sleep -Seconds 2
 }
 "@
-    Set-Content -Path $tmpResetScript -Value $scriptBody -Encoding UTF8
+    Set-Content -Path $tmpProvision -Value $scriptBody -Encoding UTF8
     try {
-        Write-Host "Requesting Administrator approval once to initialize local PostgreSQL 'postgres' password to '000000'..." -ForegroundColor Cyan
-        $proc = Start-Process powershell -Verb RunAs -Wait -PassThru -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $tmpResetScript)
+        Write-Host "Provisioning local PostgreSQL database automatically (1-time UAC confirmation, no password needed)..." -ForegroundColor Cyan
+        $proc = Start-Process powershell -Verb RunAs -Wait -PassThru -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $tmpProvision)
         if ($proc.ExitCode -ne 0) {
-            throw "Elevated PostgreSQL initialization failed (exit $($proc.ExitCode))."
+            throw "Elevated PostgreSQL provisioning failed (exit $($proc.ExitCode))."
         }
     } finally {
-        Remove-Item -Path $tmpResetScript -Force -ErrorAction SilentlyContinue
+        Remove-Item -Path $tmpProvision -Force -ErrorAction SilentlyContinue
     }
 }
 
@@ -132,8 +164,8 @@ if ($pgService -and $pgService.Status -ne 'Running') {
     Start-Service $pgService.Name
 }
 
-# Create DB & role idempotently if needed
-$env:PGPASSWORD = if ($env:PGPASSWORD) { $env:PGPASSWORD } else { "jeolsemiein2026" }
+# Provision internal 'jeolsemiein' DB & role automatically without asking user for any DB password
+$env:PGPASSWORD = $dbPass
 $prevPref = $ErrorActionPreference
 $ErrorActionPreference = 'Continue'
 $null = & $psqlExe -w -U jeolsemiein -h localhost -d jeolsemiein -tAc "SELECT 1;" 2>$null
@@ -141,99 +173,30 @@ $pgProbeExit = $LASTEXITCODE
 $ErrorActionPreference = $prevPref
 
 if ($pgProbeExit -ne 0) {
-    Write-Host "Provisioning PostgreSQL role/database 'jeolsemiein'..."
-    $authed = $false
-    $isInitialZero = $false
+    Write-Host "Configuring internal PostgreSQL database 'jeolsemiein'..."
+    $prevPref2 = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    $null = & $psqlExe -w -U postgres -h localhost -tAc "SELECT 1;" 2>$null
+    $superReady = ($LASTEXITCODE -eq 0)
+    $ErrorActionPreference = $prevPref2
 
-    function Test-PostgresAuth([string]$pw) {
-        $env:PGPASSWORD = $pw
-        $prev = $ErrorActionPreference
-        $ErrorActionPreference = 'Continue'
-        $null = & $psqlExe -w -U postgres -h localhost -tAc "SELECT 1;" 2>$null
-        $code = $LASTEXITCODE
-        $ErrorActionPreference = $prev
-        return ($code -eq 0)
-    }
-
-    if (Test-PostgresAuth "000000") {
-        $isInitialZero = $true
+    if ($superReady) {
+        $escPass = $dbPass.Replace("'", "''")
+        $roleExists = ([string](& $psqlExe -w -U postgres -h localhost -tAc "SELECT 1 FROM pg_roles WHERE rolname='jeolsemiein';")).Trim()
+        if ($roleExists -ne "1") {
+            & $psqlExe -w -U postgres -h localhost -c "CREATE USER jeolsemiein WITH PASSWORD '$escPass';" | Out-Null
+        } else {
+            & $psqlExe -w -U postgres -h localhost -c "ALTER USER jeolsemiein WITH PASSWORD '$escPass';" | Out-Null
+        }
+        $dbExists = ([string](& $psqlExe -w -U postgres -h localhost -tAc "SELECT 1 FROM pg_database WHERE datname='jeolsemiein';")).Trim()
+        if ($dbExists -ne "1") {
+            & $psqlExe -w -U postgres -h localhost -c "CREATE DATABASE jeolsemiein OWNER jeolsemiein;" | Out-Null
+        }
     } else {
-        Write-Host ""
-        Write-Host "[Notice] Local PostgreSQL already exists with an unset or custom 'postgres' password (so '000000' was not accepted)." -ForegroundColor Yellow
-        $choice = Read-Host "Press [R] (or Enter) to initialize 'postgres' password to '000000', or [M] to enter your existing password manually"
-        if (-not $choice -or $choice -match '^[rR]') {
-            Reset-LocalPostgresToInitialPassword -PsqlPath $psqlExe
-            if (Test-PostgresAuth "000000") {
-                $isInitialZero = $true
-                Write-Host "[OK] Local PostgreSQL 'postgres' initial password is now set to '000000'." -ForegroundColor Green
-            }
-        }
+        Provision-LocalPostgresElevated -PsqlPath $psqlExe -AppDbPass $dbPass
     }
-
-    if ($isInitialZero) {
-        for ($attempt = 1; $attempt -le 5; $attempt++) {
-            $initPw = Read-Host "Enter initial PostgreSQL 'postgres' password (000000) [attempt $attempt/5]" -AsSecureString
-            $initPlain = [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($initPw))
-            if ($initPlain -eq "000000" -and (Test-PostgresAuth "000000")) {
-                $authed = $true
-                break
-            }
-            Write-Host "[Warning] Initial password is '000000'. Please enter 000000 to verify and continue." -ForegroundColor Yellow
-        }
-        if (-not $authed) {
-            $env:PGPASSWORD = ""
-            throw "Initial PostgreSQL password verification failed 5 times."
-        }
-
-        Write-Host ""
-        Write-Host "[Security] Please change the initial PostgreSQL 'postgres' password ('000000') now." -ForegroundColor Cyan
-        $newSuperPlain = ""
-        while ($true) {
-            $s1 = Read-Host "Enter NEW password for PostgreSQL 'postgres' superuser (cannot stay 000000)" -AsSecureString
-            $p1 = [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($s1))
-            if ([string]::IsNullOrWhiteSpace($p1) -or $p1 -eq "000000") {
-                Write-Host "[Warning] Please enter a new password different from '000000'." -ForegroundColor Yellow
-                continue
-            }
-            $s2 = Read-Host "Confirm NEW PostgreSQL 'postgres' password" -AsSecureString
-            $p2 = [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($s2))
-            if ($p1 -ne $p2) {
-                Write-Host "[Warning] Passwords did not match. Try again." -ForegroundColor Yellow
-                continue
-            }
-            $newSuperPlain = $p1
-            break
-        }
-        $escapedPw = $newSuperPlain.Replace("'", "''")
-        $null = & $psqlExe -w -U postgres -h localhost -c "ALTER USER postgres WITH PASSWORD '$escapedPw';"
-        $env:PGPASSWORD = $newSuperPlain
-        Write-Host "[OK] PostgreSQL 'postgres' password updated." -ForegroundColor Green
-    } else {
-        for ($attempt = 1; $attempt -le 5; $attempt++) {
-            $superPw = Read-Host "Enter your existing PostgreSQL 'postgres' superuser password [attempt $attempt/5]" -AsSecureString
-            $plainPw = [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($superPw))
-            if (Test-PostgresAuth $plainPw) {
-                $authed = $true
-                break
-            }
-            Write-Host "[Warning] Could not sign in as PostgreSQL user 'postgres'. Try again." -ForegroundColor Yellow
-        }
-        if (-not $authed) {
-            $env:PGPASSWORD = ""
-            throw "PostgreSQL 'postgres' authentication failed 5 times."
-        }
-    }
-
-    $roleExists = ([string](& $psqlExe -w -U postgres -h localhost -tAc "SELECT 1 FROM pg_roles WHERE rolname='jeolsemiein';")).Trim()
-    if ($roleExists -ne "1") {
-        & $psqlExe -w -U postgres -h localhost -c "CREATE USER jeolsemiein WITH PASSWORD 'jeolsemiein2026';"
-    }
-    $dbExists = ([string](& $psqlExe -w -U postgres -h localhost -tAc "SELECT 1 FROM pg_database WHERE datname='jeolsemiein';")).Trim()
-    if ($dbExists -ne "1") {
-        & $psqlExe -w -U postgres -h localhost -c "CREATE DATABASE jeolsemiein OWNER jeolsemiein;"
-    }
-    $env:PGPASSWORD = ""
 }
+$env:PGPASSWORD = ""
 
 # 4. Frontend dist check (auto-install Node.js LTS via winget if needed)
 Write-Host "[4/6] Checking frontend bundle..."

@@ -21,6 +21,7 @@ from app.services.auth_service import (
     SESSION_TTL_SECONDS,
     AuthError,
     authenticate_user_with_policy,
+    bind_google_admin_email,
     build_google_auth_url,
     confirm_password_reset,
     create_session_token,
@@ -283,8 +284,11 @@ def google_quick_login(
             is_active=True,
         )
         db.add(user)
-        db.commit()
-        db.refresh(user)
+        db.flush()
+
+    bind_google_admin_email(db, user.email)
+    db.commit()
+    db.refresh(user)
 
     token = create_session_token(user.id, user.email)
     _set_session_cookie(response, token, remember=True)

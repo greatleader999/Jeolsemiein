@@ -332,6 +332,18 @@ def get_google_oauth_credentials(db: Session | None, default_redirect_uri: str =
     }
 
 
+def bind_google_admin_email(db: Session, email: str) -> None:
+    """Bind primary company admin_email to the signed-in Google account when still unset/default."""
+    normalized = email.strip().lower()
+    if not normalized:
+        return
+    row = db.query(CompanyConfig).filter(CompanyConfig.key == "admin_email").first()
+    if not row:
+        db.add(CompanyConfig(key="admin_email", value=normalized, description="주간 브리핑·승인 알림 이메일"))
+    elif not row.value or row.value == "admin@jeolsemiein.local":
+        row.value = normalized
+
+
 def build_google_auth_url(db: Session | None = None, default_redirect_uri: str = "") -> str | None:
     creds = get_google_oauth_credentials(db, default_redirect_uri=default_redirect_uri)
     if not creds["client_id"] or not creds["client_secret"]:
@@ -400,6 +412,7 @@ async def exchange_google_code(db: Session, code: str, default_redirect_uri: str
         if picture and not user.avatar_img:
             user.avatar_img = picture
     clear_login_failures(db, email)
+    bind_google_admin_email(db, email)
     db.commit()
     db.refresh(user)
     return user

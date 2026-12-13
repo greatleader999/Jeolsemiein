@@ -485,12 +485,15 @@ def test_google_quick_login_and_password_protection():
         )
         assert blocked_oauth.status_code == 400
 
-        # 2. OAuth 키 미설정 상태 시뮬레이션 -> quick-login으로 개인 Gmail 즉시 로그인
+        # 2. OAuth 키 미설정 상태 및 기본 admin_email 초기화 -> quick-login 시 admin_email 자동 연결 검증
         SessionFactory = get_session_factory()
         with SessionFactory() as db:
             db.query(CompanyConfig).filter(
                 CompanyConfig.key.in_(["google_client_id", "google_client_secret"])
             ).delete(synchronize_session=False)
+            adm = db.query(CompanyConfig).filter(CompanyConfig.key == "admin_email").first()
+            if adm:
+                adm.value = "admin@jeolsemiein.local"
             db.commit()
 
         client.post("/api/auth/logout")
@@ -505,6 +508,10 @@ def test_google_quick_login_and_password_protection():
         me = client.get("/api/auth/me")
         assert me.status_code == 200
         assert me.json()["authenticated"] is True
+
+        boot = client.get("/api/bootstrap")
+        assert boot.status_code == 200
+        assert boot.json()["companyProfile"]["adminEmail"] == "instant.user@gmail.com"
 
         # 3. 비밀번호가 이미 설정된 계정은 quick-login 우회 차단 (409)
         bypass = client.post(

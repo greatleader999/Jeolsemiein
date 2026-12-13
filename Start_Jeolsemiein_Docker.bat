@@ -24,7 +24,10 @@ if errorlevel 1 (
   exit /b 1
 )
 
-if not exist ".env" if exist ".env.example" copy /y ".env.example" ".env" >nul
+if not exist ".env" if exist ".env.example" (
+  copy /y ".env.example" ".env" >nul
+  powershell -NoProfile -Command "$c='abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'; $rng=[System.Security.Cryptography.RandomNumberGenerator]::Create(); $b1=New-Object byte[] 24; $b2=New-Object byte[] 32; $rng.GetBytes($b1); $rng.GetBytes($b2); $p=-join($b1|ForEach-Object{$c[$_%$c.Length]}); $s=-join($b2|ForEach-Object{$c[$_%$c.Length]}); $raw=Get-Content '.env' -Raw; $raw=$raw -replace '(?m)^POSTGRES_PASSWORD=.*$',('POSTGRES_PASSWORD='+$p) -replace '(?m)^DATABASE_URL=.*$',('DATABASE_URL=postgresql+psycopg://jeolsemiein:'+$p+'@localhost:5432/jeolsemiein') -replace '(?m)^APP_SECRET_KEY=.*$',('APP_SECRET_KEY='+$s); Set-Content -Path '.env' -Value $raw -Encoding UTF8"
+)
 
 echo [1/3] Starting PostgreSQL 16 + Jeolsemiein (FastAPI backend)...
 docker compose up -d --build
@@ -40,8 +43,8 @@ if errorlevel 1 (
   echo [Warning] Server took longer than expected. Opening browser anyway...
 )
 
-echo [3/3] Opening http://localhost:8000 in a new browser tab...
-start "" "http://localhost:8000"
+echo [3/3] Opening http://localhost:8000/?login=1 in a new browser tab...
+start "" "http://localhost:8000/?login=1"
 echo.
 echo Multi-user LAN access: share http://^<YOUR_PC_IP^>:8000 with staff on the same network.
 pause

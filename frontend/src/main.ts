@@ -1366,6 +1366,26 @@ function isEmpActiveInMonth(e: any, year: number, month: number): boolean {
   return true;
 }
 
+function calcMonthProration(e: any, year: number, month: number): { workedDays: number; daysInMonth: number; ratio: number } {
+  const daysInMonth = new Date(year, month, 0).getDate();
+  const targetYm = `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}`;
+  let startDay = 1;
+  const hireRaw = String(e.hireDate || '').trim();
+  if (hireRaw.length >= 10 && hireRaw.slice(0, 7) === targetYm) {
+    const d = parseInt(hireRaw.slice(8, 10), 10);
+    if (!isNaN(d)) startDay = Math.max(1, Math.min(daysInMonth, d));
+  }
+  let endDay = daysInMonth;
+  const resignRaw = String(e.resignDate || '').trim();
+  if (resignRaw.length >= 10 && resignRaw.slice(0, 7) === targetYm) {
+    const d = parseInt(resignRaw.slice(8, 10), 10);
+    if (!isNaN(d)) endDay = Math.max(1, Math.min(daysInMonth, d));
+  }
+  const workedDays = Math.max(0, endDay - startDay + 1);
+  const ratio = workedDays >= daysInMonth ? 1 : workedDays / daysInMonth;
+  return { workedDays, daysInMonth, ratio };
+}
+
 function getMonthActiveEmployees(year: number, month: number): any[] {
   return employeesSample.filter((e) => isEmpActiveInMonth(e, year, month));
 }
@@ -1523,8 +1543,22 @@ function renderPayrollSim(): void {
 
   const ins = getActiveInsuranceRates();
   const isIndiv = companyProfile.bizType === 'INDIVIDUAL';
-  const totalBase = monthEmps.reduce((s, e) => s + (Number(e.base) || 0), 0);
-  const staffCount = monthEmps.filter((e) => e.rawType !== 'CORP_CEO' && e.rawType !== 'SOLE_OWNER').length;
+  const monthCalc = monthEmps.map((e) => {
+    const isOwner = e.rawType === 'CORP_CEO' || e.rawType === 'SOLE_OWNER';
+    const rawBase = Number(e.base) || 0;
+    const rawNonTax =
+      (Number(e.meal) || 0) +
+      (Number(e.carAllowance) || 0) +
+      (Number(e.childcareAllowance) || 0) +
+      (Number(e.researchAllowance) || 0);
+    const { workedDays, daysInMonth } = calcMonthProration(e, yearNum, payrollMonth);
+    const isProrated = workedDays < daysInMonth;
+    const base = isProrated ? floor10(Math.floor((rawBase * workedDays) / daysInMonth)) : rawBase;
+    const nonTaxTotal = isProrated ? Math.min(base, floor10(Math.floor((rawNonTax * workedDays) / daysInMonth))) : rawNonTax;
+    return { e, isOwner, rawBase, base, nonTaxTotal, workedDays, daysInMonth, isProrated };
+  });
+  const totalBase = monthCalc.reduce((s, item) => s + item.base, 0);
+  const staffCount = monthCalc.filter((item) => !item.isOwner).length;
 
   let companyBase = 0;
   let companyNonTax = 0;
@@ -1535,29 +1569,22 @@ function renderPayrollSim(): void {
   let ownerBonusTotal = 0;
 
   // Simulation scaling for top macro tax-saving KPIs
-  const headCount = Math.max(20, monthEmps.length);
-  const staffHeadCount = Math.max(1, headCount - (monthEmps.length - staffCount));
-  const scaleAll = headCount / monthEmps.length;
+  const headCount = Math.max(20, monthCalc.length);
+  const staffHeadCount = Math.max(1, headCount - (monthCalc.length - staffCount));
+  const scaleAll = headCount / monthCalc.length;
   const scaleStaff = staffCount > 0 ? staffHeadCount / staffCount : 1;
   let simBonusInsWeighted = 0;
 
-  document.getElementById('payroll-tbody')!.innerHTML = monthEmps
-    .map((e) => {
-      const isOwner = e.rawType === 'CORP_CEO' || e.rawType === 'SOLE_OWNER';
+  document.getElementById('payroll-tbody')!.innerHTML = monthCalc
+    .map(({ e, isOwner, rawBase, base, nonTaxTotal, workedDays, daysInMonth, isProrated }) => {
       const skipSoleOwner = isIndiv && isOwner;
-      const base = Number(e.base) || 0;
-      const nonTaxTotal =
-        (Number(e.meal) || 0) +
-        (Number(e.carAllowance) || 0) +
-        (Number(e.childcareAllowance) || 0) +
-        (Number(e.researchAllowance) || 0);
       const monthlyTaxable = Math.max(0, base - nonTaxTotal);
 
       let monthBonus = 0;
       if (bonusMode === 'INDIVIDUAL') monthBonus = Number(e.customBonus) || 0;
       else if (bonusMode === 'PROPORTIONAL' && totalBase > 0) monthBonus = Math.round(B * (base / totalBase));
       else if (bonusMode === 'STAFF_ONLY') monthBonus = isOwner || staffCount <= 0 ? 0 : Math.round(B / staffCount);
-      else monthBonus = Math.round(B / monthEmps.length);
+      else monthBonus = Math.round(B / monthCalc.length);
       if (isOwner) ownerBonusTotal += monthBonus;
 
       // Employer 4대보험 (당월 급여 + 상여 합산, backend calculate_monthly_payroll_settlement와 동일 수식)
@@ -1613,11 +1640,14 @@ function renderPayrollSim(): void {
       const newBadge = isNewThisMonth
         ? '<span class="ml-1 px-1.5 py-0.5 rounded bg-[var(--success)]/15 text-[var(--success)] text-[10px] font-medium">입사</span>'
         : '';
+      const prorationBadge = isProrated
+        ? `<span class="ml-1 px-1.5 py-0.5 rounded bg-[var(--warning)]/15 text-[var(--warning)] text-[10px] font-medium" title="일할계산: 월 ${fmt(rawBase)} × ${workedDays}/${daysInMonth}일">일할 ${workedDays}/${daysInMonth}</span>`
+        : '';
 
       return `<tr onclick="openEditEmployeeModal('${escHtml(e.id)}')" title="클릭하여 임직원 급여·비과세·보너스·입사/퇴사일 수정" class="cursor-pointer hover:bg-[var(--content)]/80 transition-colors">
-        <td class="py-2.5 px-4 whitespace-nowrap"><span class="tabular-nums text-[var(--muted-foreground)]">${escHtml(e.id)}</span> <span class="font-medium">${escHtml(e.name)}</span>${newBadge}</td>
+        <td class="py-2.5 px-4 whitespace-nowrap"><span class="tabular-nums text-[var(--muted-foreground)]">${escHtml(e.id)}</span> <span class="font-medium">${escHtml(e.name)}</span>${newBadge}${prorationBadge}</td>
         <td class="py-2.5 px-3 whitespace-nowrap">${escHtml(typeDisplay)}</td>
-        <td class="py-2.5 px-3 text-right tabular-nums whitespace-nowrap">${fmt(base)}</td>
+        <td class="py-2.5 px-3 text-right tabular-nums whitespace-nowrap" title="${isProrated ? escHtml(`일할계산: ${fmt(rawBase)} × ${workedDays}/${daysInMonth}일`) : ''}">${fmt(base)}</td>
         <td class="py-2.5 px-3 text-right tabular-nums whitespace-nowrap text-[var(--primary)]" title="${escHtml(nonTaxTitle)}">${fmt(nonTaxTotal)}</td>
         <td class="py-2.5 px-3 text-right tabular-nums font-medium whitespace-nowrap">${fmt(monthBonus)}</td>
         <td class="py-2.5 px-3 text-right tabular-nums whitespace-nowrap text-[var(--muted-foreground)]">${fmt(empDeductTotal)}</td>

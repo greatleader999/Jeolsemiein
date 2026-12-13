@@ -1239,3 +1239,47 @@ def test_monthly_headcount_hire_resign_and_annual_settlement(monkeypatch):
     finally:
         get_engine().dispose()
         get_settings.cache_clear()
+
+
+def test_mid_month_hire_proration_in_payslip_settlement(monkeypatch):
+    """Verify mid-month hire date (2026-05-15 -> 17/31 days) prorates base pay & settlement accurately."""
+    monkeypatch.setenv("JEOLSEMIEIN_TEST_DB_URL", "sqlite:///:memory:")
+    from app.config import get_settings
+    from app.database import get_engine
+
+    get_settings.cache_clear()
+
+    try:
+        with TestClient(app) as client:
+            login = client.post(
+                "/api/auth/login",
+                json={"email": "admin@jeolsemiein.local", "password": "jeolsemiein2026!"},
+            )
+            assert login.status_code == 200
+
+            client.put("/api/payroll/bonus-schedule", json={"month": 12, "mode": "PROPORTIONAL", "total": 0})
+            res = client.post(
+                "/api/employees",
+                json={
+                    "name": "김중도입사",
+                    "rawType": "REGULAR",
+                    "youth": "N",
+                    "dep": 1,
+                    "base": 3100000,
+                    "meal": 200000,
+                    "hireDate": "2026-05-15",
+                },
+            )
+            assert res.status_code == 200
+
+            ann = client.post("/api/payroll/post-year-ledger", json={"year": 2026})
+            assert ann.status_code == 200
+            by_id = {r["id"]: r for r in ann.json()["rows"]}
+
+            # 4월(미입사) 대비 5월(5/15~5/31 = 17/31일): floor10(3,100,000 * 17 / 31) = 1,700,000원만 증가
+            assert by_id["PAY-2026-05"]["supply"] - by_id["PAY-2026-04"]["supply"] == 1_700_000
+            # 6월(만근 30/30일): 3,100,000원 전액 증가
+            assert by_id["PAY-2026-06"]["supply"] - by_id["PAY-2026-04"]["supply"] == 3_100_000
+    finally:
+        get_engine().dispose()
+        get_settings.cache_clear()

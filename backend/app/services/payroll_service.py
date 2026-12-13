@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import calendar
 import math
 import re
 from typing import Any
@@ -194,6 +195,32 @@ def is_employee_active_in_month(emp: dict[str, Any], year: int, month: int) -> b
     return True
 
 
+def calc_month_proration(emp: dict[str, Any], year: int, month: int) -> tuple[int, int, float]:
+    """Calculate worked days, total days in month, and proration ratio for mid-month hire/resignation."""
+    days_in_month = calendar.monthrange(year, month)[1]
+    target_ym = f"{year:04d}-{month:02d}"
+
+    start_day = 1
+    hire_raw = str(emp.get("hireDate") or emp.get("hire_date") or "").strip()
+    if len(hire_raw) >= 10 and hire_raw[:7] == target_ym:
+        try:
+            start_day = max(1, min(days_in_month, int(hire_raw[8:10])))
+        except ValueError:
+            start_day = 1
+
+    end_day = days_in_month
+    resign_raw = str(emp.get("resignDate") or emp.get("resign_date") or "").strip()
+    if len(resign_raw) >= 10 and resign_raw[:7] == target_ym:
+        try:
+            end_day = max(1, min(days_in_month, int(resign_raw[8:10])))
+        except ValueError:
+            end_day = days_in_month
+
+    worked_days = max(0, end_day - start_day + 1)
+    ratio = 1.0 if worked_days >= days_in_month else (worked_days / float(days_in_month))
+    return worked_days, days_in_month, ratio
+
+
 def calculate_monthly_payroll_settlement(
     employees: list[dict[str, Any]],
     bonus_mode: str,
@@ -217,24 +244,50 @@ def calculate_monthly_payroll_settlement(
     def _is_owner(e: dict[str, Any]) -> bool:
         return str(e.get("rawType") or e.get("raw_type") or "").upper() in {"CORP_CEO", "SOLE_OWNER"}
 
-    total_base = sum(int(e.get("base") if e.get("base") is not None else (e.get("base_salary") or 0)) for e in active_emps)
-    staff_count = sum(1 for e in active_emps if not _is_owner(e))
+    prepared: list[dict[str, Any]] = []
+    for e in active_emps:
+        raw_base = int(e.get("base") if e.get("base") is not None else (e.get("base_salary") or 0))
+        meal = int(e.get("meal") if e.get("meal") is not None else (e.get("non_tax_meal") or 0))
+        car_alw = int(e.get("carAllowance") if e.get("carAllowance") is not None else (e.get("non_tax_car") or 0))
+        child_alw = int(e.get("childcareAllowance") if e.get("childcareAllowance") is not None else (e.get("non_tax_childcare") or 0))
+        res_alw = int(e.get("researchAllowance") if e.get("researchAllowance") is not None else (e.get("non_tax_research") or 0))
+        custom_b = int(e.get("customBonus") if e.get("customBonus") is not None else (e.get("custom_bonus") or 0))
+        raw_non_tax = meal + car_alw + child_alw + res_alw
+
+        if year is not None and month is not None:
+            worked_days, days_in_month, _ratio = calc_month_proration(e, year, month)
+            if worked_days < days_in_month:
+                eff_base = floor10((raw_base * worked_days) // days_in_month)
+                eff_non_tax = min(eff_base, floor10((raw_non_tax * worked_days) // days_in_month))
+            else:
+                eff_base = raw_base
+                eff_non_tax = raw_non_tax
+        else:
+            eff_base = raw_base
+            eff_non_tax = raw_non_tax
+
+        prepared.append(
+            {
+                "owner": _is_owner(e),
+                "eff_base": eff_base,
+                "eff_non_tax": eff_non_tax,
+                "custom_b": custom_b,
+            }
+        )
+
+    total_base = sum(item["eff_base"] for item in prepared)
+    staff_count = sum(1 for item in prepared if not item["owner"])
 
     gross_base = 0
     gross_bonus = 0
     deductible_gross = 0
     employer_ins_total = 0
 
-    for e in active_emps:
-        owner = _is_owner(e)
-        base_sal = int(e.get("base") if e.get("base") is not None else (e.get("base_salary") or 0))
-        meal = int(e.get("meal") if e.get("meal") is not None else (e.get("non_tax_meal") or 0))
-        car_alw = int(e.get("carAllowance") if e.get("carAllowance") is not None else (e.get("non_tax_car") or 0))
-        child_alw = int(e.get("childcareAllowance") if e.get("childcareAllowance") is not None else (e.get("non_tax_childcare") or 0))
-        res_alw = int(e.get("researchAllowance") if e.get("researchAllowance") is not None else (e.get("non_tax_research") or 0))
-        custom_b = int(e.get("customBonus") if e.get("customBonus") is not None else (e.get("custom_bonus") or 0))
-
-        non_tax = meal + car_alw + child_alw + res_alw
+    for item in prepared:
+        owner = item["owner"]
+        base_sal = item["eff_base"]
+        non_tax = item["eff_non_tax"]
+        custom_b = item["custom_b"]
         monthly_taxable = max(0, base_sal - non_tax)
 
         if mode == "INDIVIDUAL":
@@ -243,8 +296,8 @@ def calculate_monthly_payroll_settlement(
             bonus = round(B * (base_sal / total_base))
         elif mode == "STAFF_ONLY":
             bonus = 0 if (owner or staff_count <= 0) else round(B / staff_count)
-        elif active_emps:
-            bonus = round(B / len(active_emps))
+        elif prepared:
+            bonus = round(B / len(prepared))
         else:
             bonus = 0
 
@@ -268,7 +321,7 @@ def calculate_monthly_payroll_settlement(
         employer_ins_total += nps_er + nhis_base_er + ltc_er + ei_er + iaci_er
 
     return {
-        "employeeCount": len(active_emps),
+        "employeeCount": len(prepared),
         "grossBase": gross_base,
         "grossBonus": gross_bonus,
         "grossPay": gross_base + gross_bonus,

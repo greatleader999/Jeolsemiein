@@ -103,7 +103,15 @@ def simulate_year_end_bonus(
         owner = is_owner(e)
         base_sal = int(e.get("base") if e.get("base") is not None else (e.get("base_salary") or 0))
         meal = int(e.get("meal") if e.get("meal") is not None else (e.get("non_tax_meal") or 0))
-        if mode == "PROPORTIONAL" and total_base > 0:
+        car_alw = int(e.get("carAllowance") if e.get("carAllowance") is not None else (e.get("non_tax_car") or 0))
+        child_alw = int(e.get("childcareAllowance") if e.get("childcareAllowance") is not None else (e.get("non_tax_childcare") or 0))
+        res_alw = int(e.get("researchAllowance") if e.get("researchAllowance") is not None else (e.get("non_tax_research") or 0))
+        custom_b = int(e.get("customBonus") if e.get("customBonus") is not None else (e.get("custom_bonus") or 0))
+        total_non_tax = meal + car_alw + child_alw + res_alw
+
+        if mode == "INDIVIDUAL":
+            share = custom_b
+        elif mode == "PROPORTIONAL" and total_base > 0:
             share = round((B / scale_all) * (base_sal / total_base))
         elif mode == "STAFF_ONLY":
             share = 0 if owner else round(B / staff_headcount)
@@ -113,7 +121,7 @@ def simulate_year_end_bonus(
         if owner:
             owner_bonus_sum += share
 
-        monthly_taxable = max(0, base_sal - meal)
+        monthly_taxable = max(0, base_sal - total_non_tax)
         skip_ins = is_sole and owner
 
         nps_before = clamp_val(monthly_taxable, ins["nps_min"], ins["nps_max"])
@@ -145,18 +153,19 @@ def simulate_year_end_bonus(
             }
         )
 
+    effective_B = sum(item["share"] for item in breakdown) if mode == "INDIVIDUAL" else B
     ins_delta = floor10(weighted_ins_delta)
-    deductible_bonus = max(0, B - owner_bonus_sum) if is_sole else B
+    deductible_bonus = max(0, effective_B - owner_bonus_sum) if is_sole else effective_B
     p_before = max(0, int(profit_before or 0))
     p_after = max(0, p_before - deductible_bonus - ins_delta)
 
     tax_before = calculate_income_or_corp_tax(p_before, entity_type=entity_type, is_sme=is_sme)["total"]
     tax_after = calculate_income_or_corp_tax(p_after, entity_type=entity_type, is_sme=is_sme)["total"]
     tax_saving = max(0, tax_before - tax_after)
-    net_cash_out = B + ins_delta - tax_saving
+    net_cash_out = effective_B + ins_delta - tax_saving
 
     return {
-        "bonusTotal": B,
+        "bonusTotal": effective_B,
         "deductibleBonus": deductible_bonus,
         "employerInsDelta": ins_delta,
         "profitBefore": p_before,
@@ -166,4 +175,82 @@ def simulate_year_end_bonus(
         "taxSavingEst": tax_saving,
         "netCashOut": net_cash_out,
         "breakdown": breakdown,
+    }
+
+
+def calculate_monthly_payroll_settlement(
+    employees: list[dict[str, Any]],
+    bonus_mode: str,
+    bonus_total: int,
+    entity_type: str = "CORP",
+    active_rates: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Calculate exact monthly company payroll, bonus, and employer 4-insurance for TxLedger settlement."""
+    mode = str(bonus_mode or "PROPORTIONAL").upper()
+    B = max(0, int(bonus_total or 0))
+    is_sole = is_individual_entity(entity_type)
+    ins = _extract_insurance_rates(active_rates)
+
+    active_emps = [e for e in employees if str(e.get("status", "ACTIVE")) == "ACTIVE"]
+
+    def _is_owner(e: dict[str, Any]) -> bool:
+        return str(e.get("rawType") or e.get("raw_type") or "").upper() in {"CORP_CEO", "SOLE_OWNER"}
+
+    total_base = sum(int(e.get("base") if e.get("base") is not None else (e.get("base_salary") or 0)) for e in active_emps)
+    staff_count = sum(1 for e in active_emps if not _is_owner(e))
+
+    gross_base = 0
+    gross_bonus = 0
+    deductible_gross = 0
+    employer_ins_total = 0
+
+    for e in active_emps:
+        owner = _is_owner(e)
+        base_sal = int(e.get("base") if e.get("base") is not None else (e.get("base_salary") or 0))
+        meal = int(e.get("meal") if e.get("meal") is not None else (e.get("non_tax_meal") or 0))
+        car_alw = int(e.get("carAllowance") if e.get("carAllowance") is not None else (e.get("non_tax_car") or 0))
+        child_alw = int(e.get("childcareAllowance") if e.get("childcareAllowance") is not None else (e.get("non_tax_childcare") or 0))
+        res_alw = int(e.get("researchAllowance") if e.get("researchAllowance") is not None else (e.get("non_tax_research") or 0))
+        custom_b = int(e.get("customBonus") if e.get("customBonus") is not None else (e.get("custom_bonus") or 0))
+
+        non_tax = meal + car_alw + child_alw + res_alw
+        monthly_taxable = max(0, base_sal - non_tax)
+
+        if mode == "INDIVIDUAL":
+            bonus = custom_b
+        elif mode == "PROPORTIONAL" and total_base > 0:
+            bonus = round(B * (base_sal / total_base))
+        elif mode == "STAFF_ONLY":
+            bonus = 0 if (owner or staff_count <= 0) else round(B / staff_count)
+        elif active_emps:
+            bonus = round(B / len(active_emps))
+        else:
+            bonus = 0
+
+        gross_base += base_sal
+        gross_bonus += bonus
+        if not (is_sole and owner):
+            deductible_gross += base_sal + bonus
+
+        skip_sole = is_sole and owner
+        nps_base = clamp_val(monthly_taxable, ins["nps_min"], ins["nps_max"])
+        nps_after = clamp_val(monthly_taxable + (bonus / 12.0), ins["nps_min"], ins["nps_max"])
+        nps_er = (
+            0
+            if skip_sole
+            else floor10(nps_base * ins["nps_er"]) + floor10(12 * max(0.0, nps_after - nps_base) * ins["nps_er"])
+        )
+        nhis_base_er = 0 if skip_sole else floor10((monthly_taxable + bonus) * ins["nhis_er"])
+        ltc_er = 0 if skip_sole else floor10(nhis_base_er * ins["ltc_rate"])
+        ei_er = 0 if owner else floor10((monthly_taxable + bonus) * ins["ei_er"])
+        iaci_er = 0 if owner else floor10((monthly_taxable + bonus) * ins["iaci_er"])
+        employer_ins_total += nps_er + nhis_base_er + ltc_er + ei_er + iaci_er
+
+    return {
+        "employeeCount": len(active_emps),
+        "grossBase": gross_base,
+        "grossBonus": gross_bonus,
+        "grossPay": gross_base + gross_bonus,
+        "deductibleGross": deductible_gross,
+        "employerIns": employer_ins_total,
     }

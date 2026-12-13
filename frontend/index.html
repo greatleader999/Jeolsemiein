@@ -586,28 +586,39 @@
         <!-- ==================== 3. 급여·보너스 시뮬레이터 ==================== -->
         <section id="tab-payroll" class="tab-panel hidden space-y-5">
           <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
-            <div class="lg:col-span-5 p-5 rounded-xl bg-[var(--card)] border border-[var(--border)] space-y-5">
-              <div class="flex items-center justify-between">
-                <h2 class="text-sm font-semibold">연말 보너스 조건 설정</h2>
+            <div class="lg:col-span-5 p-5 rounded-xl bg-[var(--card)] border border-[var(--border)] space-y-4">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="flex items-center gap-2">
+                  <h2 class="text-sm font-semibold">보너스 조건 설정</h2>
+                  <select id="bonus-month-select" onchange="onBonusMonthChange(this.value)" aria-label="보너스 지급 월"
+                    class="h-7 px-2 rounded-md bg-[var(--content)] border border-[var(--border)] text-xs font-medium focus-ring">
+                    <option value="1">1월</option><option value="2">2월</option><option value="3">3월</option><option value="4">4월</option>
+                    <option value="5">5월</option><option value="6">6월</option><option value="7">7월</option><option value="8">8월</option>
+                    <option value="9">9월</option><option value="10">10월</option><option value="11">11월</option><option value="12" selected>12월</option>
+                  </select>
+                </div>
                 <span id="bonus-display" class="text-base font-semibold tabular-nums text-[var(--primary)]">40,000,000원</span>
               </div>
               <div class="space-y-2">
-                <input id="bonus-slider" type="range" min="0" max="100000000" step="5000000" value="40000000" oninput="renderPayrollSim()" class="w-full accent-[var(--primary)] cursor-pointer" aria-label="목표 보너스 총액" />
+                <input id="bonus-slider" type="range" min="0" max="100000000" step="5000000" value="40000000" oninput="onBonusSliderInput(this.value)" class="w-full accent-[var(--primary)] cursor-pointer" aria-label="목표 보너스 총액" />
                 <div class="flex justify-between text-xs text-[var(--muted-foreground)] tabular-nums">
                   <span>0원</span><span>5,000만원</span><span>1억원</span>
                 </div>
               </div>
               <div class="space-y-2">
                 <div class="text-xs text-[var(--muted-foreground)]">배분 기준</div>
-                <div class="grid grid-cols-3 gap-2">
-                  <button onclick="setBonusMode('PROPORTIONAL')" id="bmode-PROPORTIONAL" data-tip-title="기본급 비례 배분" data-tip="각 직원의 월 기본급 비중에 맞춰 전 직원에게 보너스를 나눕니다." class="bmode-btn px-2.5 py-2 rounded-lg text-xs font-medium flex items-center justify-center gap-1.5 focus-ring">
+                <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  <button onclick="setBonusMode('PROPORTIONAL')" id="bmode-PROPORTIONAL" data-tip-title="기본급 비례 배분" data-tip="각 직원의 월 기본급 비중에 맞춰 전 직원에게 보너스를 나눕니다." class="bmode-btn px-2 py-2 rounded-lg text-xs font-medium flex items-center justify-center gap-1 focus-ring">
                     <span data-icon="sliders"></span><span>급여 비례</span>
                   </button>
-                  <button onclick="setBonusMode('EQUAL')" id="bmode-EQUAL" data-tip-title="균등 배분" data-tip="임직원 전원에게 동일한 금액으로 나눕니다." class="bmode-btn px-2.5 py-2 rounded-lg text-xs font-medium flex items-center justify-center gap-1.5 focus-ring">
+                  <button onclick="setBonusMode('EQUAL')" id="bmode-EQUAL" data-tip-title="균등 배분" data-tip="임직원 전원에게 동일한 금액으로 나눕니다." class="bmode-btn px-2 py-2 rounded-lg text-xs font-medium flex items-center justify-center gap-1 focus-ring">
                     <span data-icon="payroll"></span><span>균등</span>
                   </button>
-                  <button onclick="setBonusMode('STAFF_ONLY')" id="bmode-STAFF_ONLY" data-tip-title="직원 중심 배분" data-tip="법인 대표이사를 제외한 임직원에게만 지급합니다." class="bmode-btn px-2.5 py-2 rounded-lg text-xs font-medium flex items-center justify-center gap-1.5 focus-ring">
+                  <button onclick="setBonusMode('STAFF_ONLY')" id="bmode-STAFF_ONLY" data-tip-title="직원 중심 배분" data-tip="법인 대표이사를 제외한 임직원에게만 지급합니다." class="bmode-btn px-2 py-2 rounded-lg text-xs font-medium flex items-center justify-center gap-1 focus-ring">
                     <span data-icon="check"></span><span>직원만</span>
+                  </button>
+                  <button onclick="setBonusMode('INDIVIDUAL')" id="bmode-INDIVIDUAL" data-tip-title="개인별 배분" data-tip="임직원 행을 클릭해 개인별로 입력한 보너스 금액을 그대로 적용합니다." class="bmode-btn px-2 py-2 rounded-lg text-xs font-medium flex items-center justify-center gap-1 focus-ring">
+                    <span data-icon="user"></span><span>개인별 배분</span>
                   </button>
                 </div>
               </div>
@@ -625,6 +636,10 @@
                   <span>3억원 (19%)</span>
                 </div>
               </div>
+              <button type="button" onclick="postMonthlyPayrollToLedger()" data-tip-title="회사 급여 · 결산 반영" data-tip="선택한 월의 전체 급여·비과세·보너스 및 사업주 4대보험을 원장(매입·매출·비용)과 경영 대시보드 결산에 반영합니다."
+                class="btn-primary w-full h-9 px-3 rounded-lg text-xs font-medium inline-flex items-center justify-center gap-1.5 focus-ring">
+                <span data-icon="check"></span><span>당월 급여·보너스 결산 반영</span>
+              </button>
             </div>
 
             <div class="lg:col-span-7 flex flex-col justify-between gap-4">
@@ -672,24 +687,41 @@
           <div class="rounded-xl bg-[var(--card)] border border-[var(--border)] overflow-x-auto">
             <div class="px-4 py-3 border-b border-[var(--card-border)] flex flex-wrap items-center justify-between gap-2 text-xs">
               <div class="space-y-0.5">
-                <span class="font-semibold block">임직원 급여·4대보험 시뮬레이션 상세</span>
-                <span class="text-[var(--muted-foreground)] pl-2.5 border-l-2 border-[var(--card-border)] inline-block">↳ 고유식별정보 미수집 · 직종별 4대보험 자동 분기 (행 클릭 시 수정·삭제, '+ 직원 등록'으로 추가)</span>
+                <span class="font-semibold block">월별 급여명세서</span>
+                <span class="text-[var(--muted-foreground)] pl-2.5 border-l-2 border-[var(--card-border)] inline-block">↳ 행 클릭 시 기본급·비과세(식대·차량·보육·연구)·개인별 보너스 수정·삭제</span>
               </div>
-              <button onclick="openEntryModal('employee')" data-tip-title="직원 등록" data-tip="신규 임직원의 기본급·식대·고용유형을 직접 입력해 PostgreSQL에 저장합니다."
-                class="btn-secondary h-8 px-2.5 rounded-lg inline-flex items-center gap-1.5 font-medium focus-ring">
-                <span data-icon="plus"></span><span>직원 등록</span>
-              </button>
+              <div class="flex flex-wrap items-center gap-2">
+                <label class="inline-flex items-center gap-1.5 text-[var(--muted-foreground)]">
+                  <span>조회 월</span>
+                  <select id="payroll-month-select" onchange="setPayrollMonth(Number(this.value))" aria-label="급여명세서 조회 월"
+                    class="h-8 px-2.5 rounded-lg bg-[var(--content)] border border-[var(--border)] text-[var(--foreground)] font-medium focus-ring">
+                    <option value="1">1월</option><option value="2">2월</option><option value="3">3월</option><option value="4">4월</option>
+                    <option value="5">5월</option><option value="6">6월</option><option value="7">7월</option><option value="8">8월</option>
+                    <option value="9">9월</option><option value="10">10월</option><option value="11">11월</option><option value="12" selected>12월</option>
+                  </select>
+                </label>
+                <button type="button" onclick="postMonthlyPayrollToLedger()" data-tip-title="당월 급여 결산 반영" data-tip="선택한 월의 급여·상여와 사업주 4대보험을 매입·매출·비용 원장과 결산에 반영합니다."
+                  class="btn-secondary h-8 px-2.5 rounded-lg inline-flex items-center gap-1.5 font-medium focus-ring">
+                  <span data-icon="check"></span><span>결산 반영</span>
+                </button>
+                <button onclick="openEntryModal('employee')" data-tip-title="직원 등록" data-tip="신규 임직원의 기본급·비과세 수당·고용유형을 직접 입력해 PostgreSQL에 저장합니다."
+                  class="btn-secondary h-8 px-2.5 rounded-lg inline-flex items-center gap-1.5 font-medium focus-ring">
+                  <span data-icon="plus"></span><span>직원 등록</span>
+                </button>
+              </div>
             </div>
+            <div id="payroll-summary-bar" class="px-4 py-2.5 border-b border-[var(--card-border)] bg-[var(--content)]/60 flex flex-wrap items-center justify-between gap-2 text-xs tabular-nums"></div>
             <table class="w-full text-left border-collapse text-xs">
               <thead>
                 <tr class="border-b border-[var(--border)] bg-[var(--content)] text-[var(--muted-foreground)]">
                   <th class="py-2.5 px-4 font-medium whitespace-nowrap">사번 · 성명</th>
                   <th class="py-2.5 px-3 font-medium whitespace-nowrap">직종 구분</th>
-                  <th class="py-2.5 px-3 font-medium whitespace-nowrap">청년 / 부양</th>
                   <th class="py-2.5 px-3 text-right font-medium whitespace-nowrap">월 기본급</th>
-                  <th class="py-2.5 px-3 text-right font-medium whitespace-nowrap">비과세</th>
-                  <th class="py-2.5 px-3 text-right font-medium whitespace-nowrap">배분 보너스</th>
-                  <th class="py-2.5 px-4 text-right font-medium whitespace-nowrap">추가 4대보험</th>
+                  <th class="py-2.5 px-3 text-right font-medium whitespace-nowrap">비과세 합계</th>
+                  <th class="py-2.5 px-3 text-right font-medium whitespace-nowrap">당월 상여</th>
+                  <th class="py-2.5 px-3 text-right font-medium whitespace-nowrap">근로자 공제</th>
+                  <th class="py-2.5 px-3 text-right font-medium whitespace-nowrap">실수령액</th>
+                  <th class="py-2.5 px-4 text-right font-medium whitespace-nowrap">사업주 4대보험</th>
                 </tr>
               </thead>
               <tbody id="payroll-tbody" class="divide-y divide-[var(--card-border)]"></tbody>

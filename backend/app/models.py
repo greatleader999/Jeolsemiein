@@ -74,6 +74,10 @@ class MasterEmployee(Base):
     children_8_20_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     base_salary: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
     non_tax_meal: Mapped[int] = mapped_column(BigInteger, nullable=False, default=200000)
+    non_tax_car: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    non_tax_childcare: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    non_tax_research: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    custom_bonus: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="ACTIVE")
 
 

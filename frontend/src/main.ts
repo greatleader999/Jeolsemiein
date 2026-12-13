@@ -149,7 +149,11 @@ let dashPeriodType: 'MONTH' | 'QUARTER' | 'HALF' | 'YEAR' = 'YEAR';
 let dartScope: 'CONSOLIDATED' | 'SEPARATE' = 'CONSOLIDATED';
 let dartTab = 'SUMMARY';
 let ledgerFilter = 'ALL';
-let bonusMode: 'PROPORTIONAL' | 'EQUAL' | 'STAFF_ONLY' = 'PROPORTIONAL';
+let payrollMonth = 12;
+let payrollBonusSchedule: Record<string, { mode: string; total: number }> = {
+  '12': { mode: 'PROPORTIONAL', total: 40000000 }
+};
+let bonusMode: 'PROPORTIONAL' | 'EQUAL' | 'STAFF_ONLY' | 'INDIVIDUAL' = 'PROPORTIONAL';
 let taxChecksExpanded = false;
 let activeKpiDrawer: string | null = null;
 let rateCatFilter = 'ALL';
@@ -1353,7 +1357,46 @@ async function runAiClassify(): Promise<void> {
 }
 
 // ==================== 8. 급여·보너스 · 지원사업 · 세율 ====================
-function setBonusMode(m: 'PROPORTIONAL' | 'EQUAL' | 'STAFF_ONLY'): void {
+function syncBonusScheduleCurrentMonth(): void {
+  const slider = document.getElementById('bonus-slider') as HTMLInputElement | null;
+  const total =
+    bonusMode === 'INDIVIDUAL'
+      ? employeesSample.reduce((s, e) => s + (Number(e.customBonus) || 0), 0)
+      : Number(slider?.value || 0);
+  payrollBonusSchedule[String(payrollMonth)] = { mode: bonusMode, total };
+}
+
+function setPayrollMonth(m: number): void {
+  const month = Math.min(12, Math.max(1, Number(m) || 12));
+  payrollMonth = month;
+  const pSel = document.getElementById('payroll-month-select') as HTMLSelectElement | null;
+  const bSel = document.getElementById('bonus-month-select') as HTMLSelectElement | null;
+  if (pSel) pSel.value = String(month);
+  if (bSel) bSel.value = String(month);
+
+  const saved = payrollBonusSchedule[String(month)];
+  const slider = document.getElementById('bonus-slider') as HTMLInputElement | null;
+  const targetMode = (saved?.mode as typeof bonusMode) || (bonusMode === 'INDIVIDUAL' ? 'INDIVIDUAL' : 'PROPORTIONAL');
+  const targetTotal = saved ? Number(saved.total || 0) : 0;
+  if (slider) slider.value = String(Math.min(100000000, Math.max(0, targetTotal)));
+  setBonusMode(targetMode, false);
+}
+
+function onBonusMonthChange(val: string): void {
+  setPayrollMonth(Number(val));
+}
+
+function onBonusSliderInput(val: string): void {
+  if (bonusMode === 'INDIVIDUAL') {
+    setBonusMode('PROPORTIONAL', false);
+  }
+  const slider = document.getElementById('bonus-slider') as HTMLInputElement | null;
+  if (slider) slider.value = val;
+  syncBonusScheduleCurrentMonth();
+  renderPayrollSim();
+}
+
+function setBonusMode(m: 'PROPORTIONAL' | 'EQUAL' | 'STAFF_ONLY' | 'INDIVIDUAL', persist = true): void {
   bonusMode = m;
   document.querySelectorAll<HTMLElement>('.bmode-btn').forEach((btn) => {
     const on = btn.id === 'bmode-' + m;
@@ -1361,6 +1404,21 @@ function setBonusMode(m: 'PROPORTIONAL' | 'EQUAL' | 'STAFF_ONLY'): void {
     btn.style.color = on ? 'var(--primary-foreground)' : 'var(--foreground)';
     btn.style.border = on ? '1px solid transparent' : '1px solid var(--border)';
   });
+  const slider = document.getElementById('bonus-slider') as HTMLInputElement | null;
+  if (slider) {
+    if (m === 'INDIVIDUAL') {
+      const sum = employeesSample.reduce((s, e) => s + (Number(e.customBonus) || 0), 0);
+      slider.value = String(Math.min(100000000, sum));
+    }
+  }
+  if (persist) {
+    syncBonusScheduleCurrentMonth();
+    apiPut('/api/payroll/bonus-schedule', {
+      month: payrollMonth,
+      mode: bonusMode,
+      total: Number(payrollBonusSchedule[String(payrollMonth)]?.total || 0)
+    }).catch(() => {});
+  }
   renderPayrollSim();
 }
 
@@ -1379,17 +1437,63 @@ function getActiveInsuranceRates() {
     npsCap = 6370000;
     npsMin = 400000;
   }
-  return { npsRate: parsePct(npsRow, 0.045), npsMin, npsCap, nhisRate: parsePct(nhisRow, 0.03545), nhisAnnualMax: 119150700 * 12, ltcRateOfNhis: 0.1295, eiEmpRate: parsePct(eiRow, 0.0115, /사업주\s*([\d.]+)%/), iaciRate: 0.007 };
+  return {
+    npsRate: parsePct(npsRow, 0.045),
+    npsMin,
+    npsCap,
+    nhisRate: parsePct(nhisRow, 0.03545),
+    nhisAnnualMax: 119150700 * 12,
+    ltcRateOfNhis: 0.1295,
+    eiEmpRate: parsePct(eiRow, 0.0115, /사업주\s*([\d.]+)%/),
+    eiWorkerRate: parsePct(eiRow, 0.009, /근로자\s*([\d.]+)%/),
+    iaciRate: 0.007
+  };
+}
+
+function estimateMonthlyWithholdingTax(monthlyTaxable: number, monthBonus: number, depCount: number, empInsMonthly: number): number {
+  const grossMonthly = Math.max(0, monthlyTaxable + monthBonus);
+  if (grossMonthly <= 1060000) return 0;
+  const ann = grossMonthly * 12;
+  let earnedDed = 0;
+  if (ann <= 5000000) earnedDed = ann * 0.7;
+  else if (ann <= 15000000) earnedDed = 3500000 + (ann - 5000000) * 0.4;
+  else if (ann <= 45000000) earnedDed = 7500000 + (ann - 15000000) * 0.15;
+  else if (ann <= 100000000) earnedDed = 12000000 + (ann - 45000000) * 0.05;
+  else earnedDed = 14750000 + (ann - 100000000) * 0.02;
+
+  const taxBase = Math.max(0, ann - earnedDed - Math.max(1, depCount) * 1500000 - empInsMonthly * 12);
+  let annTax = 0;
+  if (taxBase <= 14000000) annTax = taxBase * 0.06;
+  else if (taxBase <= 50000000) annTax = taxBase * 0.15 - 1260000;
+  else if (taxBase <= 88000000) annTax = taxBase * 0.24 - 5760000;
+  else if (taxBase <= 150000000) annTax = taxBase * 0.35 - 15440000;
+  else annTax = taxBase * 0.38 - 19940000;
+
+  const credit = annTax <= 1300000 ? annTax * 0.55 : Math.min(660000, 715000 + (annTax - 1300000) * 0.3);
+  const monthlyIncomeTax = floor10(Math.max(0, annTax - credit) / 12);
+  const localTax = floor10(monthlyIncomeTax * 0.1);
+  return monthlyIncomeTax + localTax;
+}
+
+function getEffectiveMonthBonusTotal(): number {
+  if (bonusMode === 'INDIVIDUAL') {
+    return employeesSample.reduce((s, e) => s + (Number(e.customBonus) || 0), 0);
+  }
+  const slider = document.getElementById('bonus-slider') as HTMLInputElement | null;
+  return Number(slider?.value || 0);
 }
 
 function renderPayrollSim(): void {
   const slider = document.getElementById('bonus-slider') as HTMLInputElement | null;
   if (!slider) return;
-  const B = Number(slider.value);
+  const B = getEffectiveMonthBonusTotal();
   document.getElementById('bonus-display')!.textContent = fmt(B);
+  const summaryBar = document.getElementById('payroll-summary-bar');
+
   if (employeesSample.length === 0) {
     document.getElementById('payroll-tbody')!.innerHTML =
-      '<tr><td colspan="7" class="py-6 px-4 text-center text-[var(--muted-foreground)]">등록된 임직원이 없습니다. 상단 \'+ 직원 등록\'으로 추가하세요.</td></tr>';
+      '<tr><td colspan="8" class="py-6 px-4 text-center text-[var(--muted-foreground)]">등록된 임직원이 없습니다. 상단 \'+ 직원 등록\'으로 추가하세요.</td></tr>';
+    if (summaryBar) summaryBar.innerHTML = '<span class="text-[var(--muted-foreground)]">당월 등록된 임직원이 없습니다.</span>';
     document.getElementById('sim-ins-delta')!.textContent = fmt(0);
     document.getElementById('sim-tax-saving')!.textContent = fmt(0);
     document.getElementById('sim-net-cashout')!.textContent = fmt(0);
@@ -1397,51 +1501,123 @@ function renderPayrollSim(): void {
   }
 
   const ins = getActiveInsuranceRates();
-  const headCount = Math.max(20, employeesSample.length);
-  const staffHeadCount = Math.max(1, headCount - employeesSample.filter((e) => e.rawType === 'CORP_CEO' || e.rawType === 'SOLE_OWNER').length);
-  const sampleStaff = employeesSample.filter((e) => e.rawType !== 'CORP_CEO' && e.rawType !== 'SOLE_OWNER');
-  const scaleAll = headCount / employeesSample.length;
-  const scaleStaff = sampleStaff.length > 0 ? staffHeadCount / sampleStaff.length : 1;
-  const totalBase = employeesSample.reduce((s, e) => s + e.base, 0);
   const isIndiv = companyProfile.bizType === 'INDIVIDUAL';
-  let sampleInsWeighted = 0;
+  const totalBase = employeesSample.reduce((s, e) => s + (Number(e.base) || 0), 0);
+  const staffCount = employeesSample.filter((e) => e.rawType !== 'CORP_CEO' && e.rawType !== 'SOLE_OWNER').length;
+
+  let companyBase = 0;
+  let companyNonTax = 0;
+  let companyBonus = 0;
+  let companyEmpDeduct = 0;
+  let companyNetPay = 0;
+  let companyErIns = 0;
   let ownerBonusTotal = 0;
+
+  // Simulation scaling for top macro tax-saving KPIs
+  const headCount = Math.max(20, employeesSample.length);
+  const staffHeadCount = Math.max(1, headCount - (employeesSample.length - staffCount));
+  const scaleAll = headCount / employeesSample.length;
+  const scaleStaff = staffCount > 0 ? staffHeadCount / staffCount : 1;
+  let simBonusInsWeighted = 0;
 
   document.getElementById('payroll-tbody')!.innerHTML = employeesSample
     .map((e) => {
       const isOwner = e.rawType === 'CORP_CEO' || e.rawType === 'SOLE_OWNER';
-      let share = 0;
-      if (bonusMode === 'PROPORTIONAL' && totalBase > 0) share = Math.round((B / scaleAll) * (e.base / totalBase));
-      else if (bonusMode === 'STAFF_ONLY') share = isOwner ? 0 : Math.round(B / staffHeadCount);
-      else share = Math.round(B / headCount);
-      if (isOwner) ownerBonusTotal += share;
+      const skipSoleOwner = isIndiv && isOwner;
+      const base = Number(e.base) || 0;
+      const nonTaxTotal =
+        (Number(e.meal) || 0) +
+        (Number(e.carAllowance) || 0) +
+        (Number(e.childcareAllowance) || 0) +
+        (Number(e.researchAllowance) || 0);
+      const monthlyTaxable = Math.max(0, base - nonTaxTotal);
 
-      const monthlyTaxable = Math.max(0, e.base - e.meal);
-      const npsBefore = Math.min(ins.npsCap, Math.max(ins.npsMin, monthlyTaxable));
-      const npsAfter = Math.min(ins.npsCap, Math.max(ins.npsMin, monthlyTaxable + share / 12));
-      const npsDelta = isIndiv && isOwner ? 0 : floor10(12 * Math.max(0, npsAfter - npsBefore) * ins.npsRate);
-      const eligibleNhisShare = Math.max(0, Math.min(share, ins.nhisAnnualMax - monthlyTaxable * 12));
-      const nhisBaseDelta = isIndiv && isOwner ? 0 : floor10(eligibleNhisShare * ins.nhisRate);
-      const ltcDelta = isIndiv && isOwner ? 0 : floor10(nhisBaseDelta * ins.ltcRateOfNhis);
-      const nhisDelta = nhisBaseDelta + ltcDelta;
-      const eiIaci = isOwner ? 0 : floor10(share * ins.eiEmpRate) + floor10(share * ins.iaciRate);
-      const empDelta = npsDelta + nhisDelta + eiIaci;
-      sampleInsWeighted += bonusMode === 'STAFF_ONLY' ? (isOwner ? 0 : empDelta * scaleStaff) : empDelta * scaleAll;
-      const typeDisplay = isIndiv && isOwner ? '개인대표 (경비불산입)' : e.type;
+      let monthBonus = 0;
+      if (bonusMode === 'INDIVIDUAL') monthBonus = Number(e.customBonus) || 0;
+      else if (bonusMode === 'PROPORTIONAL' && totalBase > 0) monthBonus = Math.round(B * (base / totalBase));
+      else if (bonusMode === 'STAFF_ONLY') monthBonus = isOwner || staffCount <= 0 ? 0 : Math.round(B / staffCount);
+      else monthBonus = Math.round(B / employeesSample.length);
+      if (isOwner) ownerBonusTotal += monthBonus;
 
-      return `<tr onclick="openEditEmployeeModal('${escHtml(e.id)}')" title="클릭하여 임직원 정보 수정 또는 삭제" class="cursor-pointer hover:bg-[var(--content)]/80 transition-colors">
+      // Employer 4대보험 (당월 급여 + 상여 합산, backend calculate_monthly_payroll_settlement와 동일 수식)
+      const npsBase = Math.min(ins.npsCap, Math.max(ins.npsMin, monthlyTaxable));
+      const npsAfter = Math.min(ins.npsCap, Math.max(ins.npsMin, monthlyTaxable + monthBonus / 12));
+      const npsEr = skipSoleOwner ? 0 : floor10(npsBase * ins.npsRate) + floor10(12 * Math.max(0, npsAfter - npsBase) * ins.npsRate);
+      const nhisBaseEr = skipSoleOwner ? 0 : floor10((monthlyTaxable + monthBonus) * ins.nhisRate);
+      const ltcEr = skipSoleOwner ? 0 : floor10(nhisBaseEr * ins.ltcRateOfNhis);
+      const eiEr = isOwner ? 0 : floor10((monthlyTaxable + monthBonus) * ins.eiEmpRate);
+      const iaciEr = isOwner ? 0 : floor10((monthlyTaxable + monthBonus) * ins.iaciRate);
+      const erInsTotal = npsEr + nhisBaseEr + ltcEr + eiEr + iaciEr;
+
+      // Worker deductions (국민연금·건강보험·장기요양·고용보험·간이소득세)
+      const empNps = skipSoleOwner ? 0 : floor10(npsBase * ins.npsRate);
+      const empNhis = skipSoleOwner ? 0 : floor10((monthlyTaxable + monthBonus) * ins.nhisRate);
+      const empLtc = skipSoleOwner ? 0 : floor10(empNhis * ins.ltcRateOfNhis);
+      const empEi = isOwner ? 0 : floor10((monthlyTaxable + monthBonus) * ins.eiWorkerRate);
+      const empInsOnly = empNps + empNhis + empLtc + empEi;
+      const empTax = skipSoleOwner ? 0 : estimateMonthlyWithholdingTax(monthlyTaxable, monthBonus, Number(e.dep) || 1, empInsOnly);
+      const empDeductTotal = empInsOnly + empTax;
+      const netPay = Math.max(0, base + monthBonus - empDeductTotal);
+
+      companyBase += base;
+      companyNonTax += nonTaxTotal;
+      companyBonus += monthBonus;
+      companyEmpDeduct += empDeductTotal;
+      companyNetPay += netPay;
+      companyErIns += erInsTotal;
+
+      // Top KPI bonus delta simulation
+      const bonusShareSim =
+        bonusMode === 'INDIVIDUAL'
+          ? monthBonus
+          : bonusMode === 'PROPORTIONAL' && totalBase > 0
+          ? Math.round((B / scaleAll) * (base / totalBase))
+          : bonusMode === 'STAFF_ONLY'
+          ? isOwner
+            ? 0
+            : Math.round(B / staffHeadCount)
+          : Math.round(B / headCount);
+      const simNpsAfter = Math.min(ins.npsCap, Math.max(ins.npsMin, monthlyTaxable + bonusShareSim / 12));
+      const simNpsDelta = skipSoleOwner ? 0 : floor10(12 * Math.max(0, simNpsAfter - npsBase) * ins.npsRate);
+      const simEligibleNhis = Math.max(0, Math.min(bonusShareSim, ins.nhisAnnualMax - monthlyTaxable * 12));
+      const simNhisBase = skipSoleOwner ? 0 : floor10(simEligibleNhis * ins.nhisRate);
+      const simNhisDelta = simNhisBase + (skipSoleOwner ? 0 : floor10(simNhisBase * ins.ltcRateOfNhis));
+      const simEiIaci = isOwner ? 0 : floor10(bonusShareSim * ins.eiEmpRate) + floor10(bonusShareSim * ins.iaciRate);
+      const simDelta = simNpsDelta + simNhisDelta + simEiIaci;
+      simBonusInsWeighted += bonusMode === 'INDIVIDUAL' ? simDelta : bonusMode === 'STAFF_ONLY' ? (isOwner ? 0 : simDelta * scaleStaff) : simDelta * scaleAll;
+
+      const typeDisplay = skipSoleOwner ? '개인대표 (경비불산입)' : e.type;
+      const nonTaxTitle = `식대 ${fmt(e.meal || 0)} · 차량 ${fmt(e.carAllowance || 0)} · 보육 ${fmt(e.childcareAllowance || 0)} · 연구 ${fmt(e.researchAllowance || 0)}`;
+
+      return `<tr onclick="openEditEmployeeModal('${escHtml(e.id)}')" title="클릭하여 임직원 급여·비과세·보너스 수정 또는 삭제" class="cursor-pointer hover:bg-[var(--content)]/80 transition-colors">
         <td class="py-2.5 px-4 whitespace-nowrap"><span class="tabular-nums text-[var(--muted-foreground)]">${escHtml(e.id)}</span> <span class="font-medium">${escHtml(e.name)}</span></td>
         <td class="py-2.5 px-3 whitespace-nowrap">${escHtml(typeDisplay)}</td>
-        <td class="py-2.5 px-3 whitespace-nowrap">${e.youth === 'Y' ? '청년' : '일반'} · ${e.dep}명</td>
-        <td class="py-2.5 px-3 text-right tabular-nums whitespace-nowrap">${fmt(e.base)}</td>
-        <td class="py-2.5 px-3 text-right tabular-nums whitespace-nowrap">${fmt(e.meal)}</td>
-        <td class="py-2.5 px-3 text-right tabular-nums font-medium whitespace-nowrap">${fmt(share)}</td>
-        <td class="py-2.5 px-4 text-right tabular-nums whitespace-nowrap">${fmt(empDelta)}</td>
+        <td class="py-2.5 px-3 text-right tabular-nums whitespace-nowrap">${fmt(base)}</td>
+        <td class="py-2.5 px-3 text-right tabular-nums whitespace-nowrap text-[var(--primary)]" title="${escHtml(nonTaxTitle)}">${fmt(nonTaxTotal)}</td>
+        <td class="py-2.5 px-3 text-right tabular-nums font-medium whitespace-nowrap">${fmt(monthBonus)}</td>
+        <td class="py-2.5 px-3 text-right tabular-nums whitespace-nowrap text-[var(--muted-foreground)]">${fmt(empDeductTotal)}</td>
+        <td class="py-2.5 px-3 text-right tabular-nums font-semibold whitespace-nowrap text-[var(--success)]">${fmt(netPay)}</td>
+        <td class="py-2.5 px-4 text-right tabular-nums whitespace-nowrap">${fmt(erInsTotal)}</td>
       </tr>`;
     })
     .join('');
 
-  const insDelta = floor10(sampleInsWeighted);
+  if (summaryBar) {
+    const companyGross = companyBase + companyBonus;
+    const companyTotalCost = companyGross + companyErIns;
+    summaryBar.innerHTML = `
+      <span class="font-semibold text-[var(--primary)]">${payrollMonth}월 회사 합계 (${employeesSample.length}명)</span>
+      <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-[var(--muted-foreground)]">
+        <span>급여+상여 <strong class="text-[var(--foreground)]">${fmt(companyGross)}</strong></span>
+        <span>비과세 <strong class="text-[var(--primary)]">${fmt(companyNonTax)}</strong></span>
+        <span>근로자 공제 <strong class="text-[var(--foreground)]">${fmt(companyEmpDeduct)}</strong></span>
+        <span>실수령액 <strong class="text-[var(--success)]">${fmt(companyNetPay)}</strong></span>
+        <span>사업주 4대보험 <strong class="text-[var(--foreground)]">${fmt(companyErIns)}</strong></span>
+        <span>총 인건비 <strong class="text-[var(--primary)]">${fmt(companyTotalCost)}</strong></span>
+      </div>`;
+  }
+
+  const insDelta = floor10(simBonusInsWeighted);
   const annualRevAll = ledgerRows.filter((r) => isActiveYearRow(r) && r.type === '매출').reduce((s, r) => s + r.supply, 0);
   const annualCostAll = ledgerRows.filter((r) => isActiveYearRow(r) && r.type !== '매출').reduce((s, r) => s + (r.deduct === 'N' ? r.supply + r.vat : r.supply), 0);
   const deductibleBonus = isIndiv ? Math.max(0, B - Math.round(ownerBonusTotal)) : B;
@@ -1464,16 +1640,54 @@ function renderPayrollSim(): void {
     companyProfile.bizType === 'INDIVIDUAL' ? (isLowBracket ? '8,800만 이하 (6~24%)' : '8,800만 초과 (35%+)') : isLowBracket ? '2억 이하 (9% 구간)' : '2억 초과 (19% 구간)';
 }
 
+async function postMonthlyPayrollToLedger(): Promise<void> {
+  if (employeesSample.length === 0) {
+    showToast('결산에 반영할 임직원이 없습니다');
+    return;
+  }
+  const B = getEffectiveMonthBonusTotal();
+  const yearNum = Number(dashYear) || 2026;
+  try {
+    const res = await apiPost<{
+      ok: boolean;
+      year: number;
+      month: number;
+      grossPay: number;
+      grossBonus: number;
+      employerIns: number;
+      rows: any[];
+      schedule: Record<string, { mode: string; total: number }>;
+    }>('/api/payroll/post-ledger', {
+      year: yearNum,
+      month: payrollMonth,
+      bonusMode,
+      bonusTotal: B
+    });
+    if (res.schedule) payrollBonusSchedule = res.schedule;
+    for (const row of res.rows || []) {
+      const idx = ledgerRows.findIndex((r) => r.id === row.id);
+      if (idx >= 0) ledgerRows[idx] = row;
+      else ledgerRows.unshift(row);
+    }
+    syncYearOptions(String(yearNum));
+    renderLedger();
+    renderDashboard();
+    showToast(`${yearNum}년 ${payrollMonth}월 급여·상여(${fmt(res.grossPay)}) + 사업주 4대보험(${fmt(res.employerIns)})이 원장 및 결산에 반영되었습니다`);
+  } catch (err: any) {
+    showToast(err?.message || '급여 결산 반영 중 오류가 발생했습니다');
+  }
+}
+
 function generateBonusAdvisory(): void {
-  const B = Number((document.getElementById('bonus-slider') as HTMLInputElement).value);
+  const B = getEffectiveMonthBonusTotal();
   const risk = B >= 70000000 ? '높음' : B >= 50000000 ? '보통' : '낮음';
   const badge = document.getElementById('sim-risk-badge')!;
   badge.textContent = `유동성 위험: ${risk}`;
   badge.style.color = risk === '낮음' ? 'var(--success)' : risk === '보통' ? 'var(--warning)' : 'var(--error)';
   document.getElementById('sim-advisory-text')!.innerHTML =
     B <= 45000000
-      ? `<div>▸ 보너스 ${fmt(B)} 지급은 과세표준 2억원 경계(19% 구간) 절감 효과가 뛰어납니다</div><div>↳ 익년 1분기 고정비 유보 여력이 안정적입니다</div><div>↳ 당해 연도 손금 귀속을 위해 12월 말 이전 확정을 권장합니다</div>`
-      : `<div>▸ 보너스 ${fmt(B)} 지급 시 2억원 이하 구간 이후 절세 한계효율이 9%로 낮아집니다</div><div>↳ 현금 유보 유지를 위해 3,500만~4,000만원 선 분할 지급을 검토하세요</div>`;
+      ? `<div>▸ ${payrollMonth}월 보너스 ${fmt(B)} 지급은 과세표준 2억원 경계(19% 구간) 절감 효과가 뛰어납니다</div><div>↳ 익년 1분기 고정비 유보 여력이 안정적입니다</div><div>↳ 당해 연도 손금 귀속을 위해 지급 월 결산 반영을 권장합니다</div>`
+      : `<div>▸ ${payrollMonth}월 보너스 ${fmt(B)} 지급 시 2억원 이하 구간 이후 절세 한계효율이 9%로 낮아집니다</div><div>↳ 현금 유보 유지를 위해 3,500만~4,000만원 선 분할 지급을 검토하세요</div>`;
   showToast('보너스·절세 의사결정 의견이 갱신되었습니다');
 }
 
@@ -1700,30 +1914,7 @@ function openEntryModal(mode: string): void {
       </div>`;
   } else if (mode === 'employee') {
     title.textContent = '임직원 급여 마스터 등록';
-    form.innerHTML = `
-      <div class="pl-2.5 border-l-2 border-[var(--card-border)] text-[var(--muted-foreground)]">↳ 주민등록번호 없이 이름·직종·급여만 PostgreSQL에 등록합니다</div>
-      <div class="grid grid-cols-2 gap-3">
-        <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">성명</span><input name="name" required placeholder="예: 김신입" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" /></label>
-        <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">직종 구분</span>
-          <select name="rawType" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]">
-            <option value="REGULAR">일반 근로자</option><option value="CORP_CEO">법인 대표이사</option><option value="SOLE_OWNER">개인 대표</option><option value="CONTRACT">계약직</option>
-          </select>
-        </label>
-      </div>
-      <div class="grid grid-cols-2 gap-3">
-        <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">청년 여부</span>
-          <select name="youth" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]"><option value="Y">청년 (만 15~34세)</option><option value="N">일반</option></select>
-        </label>
-        <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">부양가족 수 (본인 포함)</span><input name="dep" type="number" min="1" max="11" value="1" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] tabular-nums" /></label>
-      </div>
-      <div class="grid grid-cols-2 gap-3">
-        <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">월 급여총액</span><input name="base" type="number" min="0" value="3500000" required class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] tabular-nums" /></label>
-        <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">비과세 식대</span><input name="meal" type="number" min="0" value="200000" required class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] tabular-nums" /></label>
-      </div>
-      <div class="pt-2 flex justify-end gap-2">
-        <button type="button" onclick="closeEntryModal()" class="btn-secondary h-9 px-3 rounded-lg font-medium">취소</button>
-        <button type="submit" class="btn-primary h-9 px-4 rounded-lg font-medium">직원 추가</button>
-      </div>`;
+    form.innerHTML = buildEmployeeModalFieldsHtml();
   } else if (mode === 'rate') {
     title.textContent = '세율 · 4대보험 요율 직접 추가';
     form.innerHTML = `
@@ -1757,6 +1948,53 @@ function closeEntryModal(): void {
   modal.classList.remove('flex');
 }
 
+function buildEmployeeModalFieldsHtml(emp?: any): string {
+  const isEdit = Boolean(emp);
+  const rawType = emp?.rawType || 'REGULAR';
+  const youth = emp?.youth || 'N';
+  return `
+    <div class="pl-2.5 border-l-2 border-[var(--card-border)] text-[var(--muted-foreground)]">↳ 주민등록번호 없이 급여·비과세 수당(없으면 0)·개인별 보너스를 PostgreSQL에 저장합니다</div>
+    <div class="grid grid-cols-2 gap-3">
+      <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">성명</span><input name="name" required value="${escHtml(emp?.name || '')}" placeholder="예: 김신입" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" /></label>
+      <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">직종 구분</span>
+        <select name="rawType" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]">
+          <option value="REGULAR" ${rawType === 'REGULAR' ? 'selected' : ''}>일반 근로자</option>
+          <option value="CORP_CEO" ${rawType === 'CORP_CEO' ? 'selected' : ''}>법인 대표이사</option>
+          <option value="SOLE_OWNER" ${rawType === 'SOLE_OWNER' ? 'selected' : ''}>개인 대표</option>
+          <option value="CONTRACT" ${rawType === 'CONTRACT' ? 'selected' : ''}>계약직</option>
+        </select>
+      </label>
+    </div>
+    <div class="grid grid-cols-2 gap-3">
+      <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">청년 여부</span>
+        <select name="youth" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]">
+          <option value="Y" ${youth === 'Y' ? 'selected' : ''}>청년 (만 15~34세)</option>
+          <option value="N" ${youth !== 'Y' ? 'selected' : ''}>일반</option>
+        </select>
+      </label>
+      <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">부양가족 수 (본인 포함)</span><input name="dep" type="number" min="1" max="20" value="${Number(emp?.dep) || 1}" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] tabular-nums" /></label>
+    </div>
+    <div class="grid grid-cols-2 gap-3">
+      <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">월 급여총액</span><input name="base" type="number" min="0" value="${emp ? Number(emp.base) || 0 : 3500000}" required class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] tabular-nums" /></label>
+      <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">비과세 식대 (월 20만 한도)</span><input name="meal" type="number" min="0" value="${emp ? Number(emp.meal) || 0 : 200000}" required class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] tabular-nums" /></label>
+    </div>
+    <div class="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+      <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">차량 지원 (자가운전)</span><input name="carAllowance" type="number" min="0" value="${Number(emp?.carAllowance) || 0}" required class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] tabular-nums" /></label>
+      <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">출산·보육수당</span><input name="childcareAllowance" type="number" min="0" value="${Number(emp?.childcareAllowance) || 0}" required class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] tabular-nums" /></label>
+      <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">연구보조비</span><input name="researchAllowance" type="number" min="0" value="${Number(emp?.researchAllowance) || 0}" required class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] tabular-nums" /></label>
+    </div>
+    <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">개인별 보너스 ('개인별 배분' 선택 시 당월 지급액 · 없으면 0)</span>
+      <input name="customBonus" type="number" min="0" value="${Number(emp?.customBonus) || 0}" required class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] tabular-nums" />
+    </label>
+    <div class="pt-2 flex items-center ${isEdit ? 'justify-between' : 'justify-end'} gap-2">
+      ${isEdit ? '<button type="button" onclick="deleteEditingEmployee()" class="btn-secondary h-9 px-3 rounded-lg font-medium text-[var(--error)]">삭제</button>' : ''}
+      <div class="flex items-center gap-2">
+        <button type="button" onclick="closeEntryModal()" class="btn-secondary h-9 px-3 rounded-lg font-medium">취소</button>
+        <button type="submit" class="btn-primary h-9 px-4 rounded-lg font-medium">${isEdit ? '수정 저장' : '직원 추가'}</button>
+      </div>
+    </div>`;
+}
+
 function openEditEmployeeModal(empId: string): void {
   const emp = employeesSample.find((e) => e.id === empId);
   if (!emp) return;
@@ -1766,40 +2004,8 @@ function openEditEmployeeModal(empId: string): void {
   const title = document.getElementById('modal-title')!;
   const form = document.getElementById('modal-form')!;
 
-  title.textContent = `임직원 급여 정보 편집 (${emp.id})`;
-  form.innerHTML = `
-    <div class="pl-2.5 border-l-2 border-[var(--card-border)] text-[var(--muted-foreground)]">↳ 변경 내용은 즉시 PostgreSQL 급여 마스터와 4대보험 시뮬레이션에 반영됩니다</div>
-    <div class="grid grid-cols-2 gap-3">
-      <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">성명</span><input name="name" required value="${escHtml(emp.name)}" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" /></label>
-      <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">직종 구분</span>
-        <select name="rawType" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]">
-          <option value="REGULAR" ${emp.rawType === 'REGULAR' ? 'selected' : ''}>일반 근로자</option>
-          <option value="CORP_CEO" ${emp.rawType === 'CORP_CEO' ? 'selected' : ''}>법인 대표이사</option>
-          <option value="SOLE_OWNER" ${emp.rawType === 'SOLE_OWNER' ? 'selected' : ''}>개인 대표</option>
-          <option value="CONTRACT" ${emp.rawType === 'CONTRACT' ? 'selected' : ''}>계약직</option>
-        </select>
-      </label>
-    </div>
-    <div class="grid grid-cols-2 gap-3">
-      <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">청년 여부</span>
-        <select name="youth" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]">
-          <option value="Y" ${emp.youth === 'Y' ? 'selected' : ''}>청년 (만 15~34세)</option>
-          <option value="N" ${emp.youth !== 'Y' ? 'selected' : ''}>일반</option>
-        </select>
-      </label>
-      <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">부양가족 수 (본인 포함)</span><input name="dep" type="number" min="1" max="20" value="${Number(emp.dep) || 1}" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] tabular-nums" /></label>
-    </div>
-    <div class="grid grid-cols-2 gap-3">
-      <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">월 급여총액</span><input name="base" type="number" min="0" value="${Number(emp.base) || 0}" required class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] tabular-nums" /></label>
-      <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">비과세 식대</span><input name="meal" type="number" min="0" value="${Number(emp.meal) || 0}" required class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] tabular-nums" /></label>
-    </div>
-    <div class="pt-2 flex items-center justify-between gap-2">
-      <button type="button" onclick="deleteEditingEmployee()" class="btn-secondary h-9 px-3 rounded-lg font-medium text-[var(--error)]">삭제</button>
-      <div class="flex items-center gap-2">
-        <button type="button" onclick="closeEntryModal()" class="btn-secondary h-9 px-3 rounded-lg font-medium">취소</button>
-        <button type="submit" class="btn-primary h-9 px-4 rounded-lg font-medium">수정 저장</button>
-      </div>
-    </div>`;
+  title.textContent = `임직원 급여 · 비과세 · 보너스 편집 (${emp.id})`;
+  form.innerHTML = buildEmployeeModalFieldsHtml(emp);
   modal.classList.remove('hidden');
   modal.classList.add('flex');
 }
@@ -1908,7 +2114,11 @@ async function submitEntryModal(e: Event): Promise<void> {
         youth: fd.get('youth'),
         dep: Number(fd.get('dep')),
         base: Number(fd.get('base')),
-        meal: Number(fd.get('meal'))
+        meal: Number(fd.get('meal')),
+        carAllowance: Number(fd.get('carAllowance') || 0),
+        childcareAllowance: Number(fd.get('childcareAllowance') || 0),
+        researchAllowance: Number(fd.get('researchAllowance') || 0),
+        customBonus: Number(fd.get('customBonus') || 0)
       });
       employeesSample.unshift(res.employee);
       renderPayrollSim();
@@ -1920,7 +2130,11 @@ async function submitEntryModal(e: Event): Promise<void> {
         youth: fd.get('youth'),
         dep: Number(fd.get('dep')),
         base: Number(fd.get('base')),
-        meal: Number(fd.get('meal'))
+        meal: Number(fd.get('meal')),
+        carAllowance: Number(fd.get('carAllowance') || 0),
+        childcareAllowance: Number(fd.get('childcareAllowance') || 0),
+        researchAllowance: Number(fd.get('researchAllowance') || 0),
+        customBonus: Number(fd.get('customBonus') || 0)
       });
       const idx = employeesSample.findIndex((emp) => emp.id === editingEmployeeId);
       if (idx >= 0) employeesSample[idx] = res.employee;
@@ -2697,6 +2911,9 @@ async function loadAuthenticatedApp(): Promise<void> {
   Object.assign(companyProfile, boot.companyProfile || {});
   ledgerRows = boot.ledgerRows || [];
   employeesSample = boot.employees || [];
+  if (boot.payrollBonusSchedule) {
+    payrollBonusSchedule = boot.payrollBonusSchedule;
+  }
   grants = boot.grants || [];
   activeRates = boot.activeRates || [];
   draftRates = boot.draftRates || [];
@@ -2733,7 +2950,7 @@ async function loadAuthenticatedApp(): Promise<void> {
   setDartTab('SUMMARY');
   switchTab('dashboard');
   setLedgerFilter('ALL');
-  setBonusMode('PROPORTIONAL');
+  setPayrollMonth(12);
   renderGrants();
   renderDashboard();
   renderTaxRates();
@@ -2768,6 +2985,10 @@ Object.assign(window, {
   patchLedgerItem,
   runAiClassify,
   setBonusMode,
+  setPayrollMonth,
+  onBonusMonthChange,
+  onBonusSliderInput,
+  postMonthlyPayrollToLedger,
   renderPayrollSim,
   generateBonusAdvisory,
   toggleGrantApply,

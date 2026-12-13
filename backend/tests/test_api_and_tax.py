@@ -1074,3 +1074,95 @@ def test_employee_edit_and_delete(monkeypatch):
     finally:
         get_engine().dispose()
         get_settings.cache_clear()
+
+
+def test_payroll_nontax_allowances_individual_bonus_and_ledger_posting(monkeypatch):
+    """Verify car/childcare/research non-tax allowances, individual bonus, schedule, and TxLedger settlement."""
+    monkeypatch.setenv("JEOLSEMIEIN_TEST_DB_URL", "sqlite:///:memory:")
+    from app.config import get_settings
+    from app.database import get_engine
+
+    get_settings.cache_clear()
+
+    try:
+        with TestClient(app) as client:
+            login = client.post(
+                "/api/auth/login",
+                json={"email": "admin@jeolsemiein.local", "password": "jeolsemiein2026!"},
+            )
+            assert login.status_code == 200
+
+            # 1. 비과세 수당 합계 > 월 급여총액 시 400 차단
+            exceed_nontax = client.post(
+                "/api/employees",
+                json={
+                    "name": "과다비과세",
+                    "rawType": "REGULAR",
+                    "youth": "N",
+                    "dep": 1,
+                    "base": 500000,
+                    "meal": 200000,
+                    "carAllowance": 200000,
+                    "childcareAllowance": 200000,
+                    "researchAllowance": 0,
+                    "customBonus": 0,
+                },
+            )
+            assert exceed_nontax.status_code == 400
+
+            # 2. 차량지원·보육·연구비과세 + 개인별 보너스 등록 및 수정
+            created = client.post(
+                "/api/employees",
+                json={
+                    "name": "이연구",
+                    "rawType": "REGULAR",
+                    "youth": "Y",
+                    "dep": 2,
+                    "base": 5000000,
+                    "meal": 200000,
+                    "carAllowance": 200000,
+                    "childcareAllowance": 200000,
+                    "researchAllowance": 200000,
+                    "customBonus": 3000000,
+                },
+            )
+            assert created.status_code == 200
+            emp = created.json()["employee"]
+            assert emp["carAllowance"] == 200000
+            assert emp["childcareAllowance"] == 200000
+            assert emp["researchAllowance"] == 200000
+            assert emp["customBonus"] == 3000000
+
+            # 3. 6월 개인별 배분 스케줄 저장 & 결산 반영 (PAY-2026-06, INS-2026-06 생성)
+            sched = client.put(
+                "/api/payroll/bonus-schedule",
+                json={"month": 6, "mode": "INDIVIDUAL", "total": 3000000},
+            )
+            assert sched.status_code == 200
+            assert sched.json()["schedule"]["6"]["mode"] == "INDIVIDUAL"
+
+            post1 = client.post(
+                "/api/payroll/post-ledger",
+                json={"year": 2026, "month": 6, "bonusMode": "INDIVIDUAL", "bonusTotal": 0},
+            )
+            assert post1.status_code == 200
+            d1 = post1.json()
+            assert d1["grossBonus"] == 3000000
+            ids = {r["id"] for r in d1["rows"]}
+            assert ids == {"PAY-2026-06", "INS-2026-06"}
+
+            # 4. 동일 월 재반영 시 중복 생성 없이 기존 전표 업서트 확인
+            post2 = client.post(
+                "/api/payroll/post-ledger",
+                json={"year": 2026, "month": 6, "bonusMode": "INDIVIDUAL", "bonusTotal": 0},
+            )
+            assert post2.status_code == 200
+            boot = client.get("/api/bootstrap").json()
+            pay_matches = [r for r in boot["ledgerRows"] if r["id"] == "PAY-2026-06"]
+            ins_matches = [r for r in boot["ledgerRows"] if r["id"] == "INS-2026-06"]
+            assert len(pay_matches) == 1
+            assert len(ins_matches) == 1
+            assert boot["payrollBonusSchedule"]["6"]["mode"] == "INDIVIDUAL"
+    finally:
+        get_engine().dispose()
+        get_settings.cache_clear()

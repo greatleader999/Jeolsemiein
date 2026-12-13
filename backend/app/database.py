@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Generator
 
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -65,6 +65,16 @@ def init_db() -> None:
     _ = _models.User  # ensure ORM metadata is registered before create_all
     engine = get_engine()
     Base.metadata.create_all(bind=engine)
+    try:
+        existing_cols = {c["name"] for c in inspect(engine).get_columns("master_employees")}
+        new_emp_cols = ("non_tax_car", "non_tax_childcare", "non_tax_research", "custom_bonus")
+        missing = [col for col in new_emp_cols if col not in existing_cols]
+        if missing:
+            with engine.begin() as conn:
+                for col in missing:
+                    conn.execute(text(f"ALTER TABLE master_employees ADD COLUMN {col} BIGINT NOT NULL DEFAULT 0"))
+    except Exception:
+        pass
 
 
 def check_db_health() -> tuple[bool, str]:

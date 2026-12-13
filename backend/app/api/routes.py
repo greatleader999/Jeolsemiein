@@ -50,7 +50,7 @@ from app.services.ledger_service import (
     update_ledger_entry,
 )
 from app.services.llm_router import answer_jeolse_ai
-from app.services.payroll_service import simulate_year_end_bonus
+from app.services.payroll_service import calculate_monthly_payroll_settlement, simulate_year_end_bonus
 from app.services.rate_service import add_active_rate, approve_draft_rate, serialize_rate
 
 router = APIRouter(prefix="/api")
@@ -133,6 +133,10 @@ class EmployeeCreateRequest(BaseModel):
     dep: int = Field(default=1, ge=1, le=20)
     base: int = Field(ge=0)
     meal: int = Field(ge=0, default=200000)
+    carAllowance: int = Field(ge=0, default=0)
+    childcareAllowance: int = Field(ge=0, default=0)
+    researchAllowance: int = Field(ge=0, default=0)
+    customBonus: int = Field(ge=0, default=0)
 
 
 class EmployeeUpdateRequest(BaseModel):
@@ -142,6 +146,23 @@ class EmployeeUpdateRequest(BaseModel):
     dep: int = Field(default=1, ge=1, le=20)
     base: int = Field(ge=0)
     meal: int = Field(ge=0, default=200000)
+    carAllowance: int = Field(ge=0, default=0)
+    childcareAllowance: int = Field(ge=0, default=0)
+    researchAllowance: int = Field(ge=0, default=0)
+    customBonus: int = Field(ge=0, default=0)
+
+
+class BonusScheduleRequest(BaseModel):
+    month: int = Field(ge=1, le=12)
+    mode: Literal["PROPORTIONAL", "EQUAL", "STAFF_ONLY", "INDIVIDUAL"] = "PROPORTIONAL"
+    total: int = Field(ge=0, default=0)
+
+
+class PayrollPostLedgerRequest(BaseModel):
+    year: int = Field(ge=2020, le=2100)
+    month: int = Field(ge=1, le=12)
+    bonusMode: Literal["PROPORTIONAL", "EQUAL", "STAFF_ONLY", "INDIVIDUAL"] = "PROPORTIONAL"
+    bonusTotal: int = Field(ge=0, default=0)
 
 
 class BonusSimRequest(BaseModel):
@@ -678,18 +699,10 @@ def bootstrap(user: User = Depends(get_current_user), db: Session = Depends(get_
         for r in db.query(TxLedger).order_by(TxLedger.tx_date.desc(), TxLedger.tx_id.desc()).all()
     ]
     employees = [
-        {
-            "id": e.emp_id,
-            "name": e.name,
-            "type": e.employment_type,
-            "rawType": e.raw_type,
-            "youth": e.is_youth,
-            "dep": e.dependents_count,
-            "base": int(e.base_salary),
-            "meal": int(e.non_tax_meal),
-        }
+        _serialize_employee(e)
         for e in db.query(MasterEmployee).order_by(MasterEmployee.emp_id.asc()).all()
     ]
+    bonus_schedule = _load_bonus_schedule(cfg)
     grants = [
         {
             "id": g.grant_id,
@@ -721,6 +734,7 @@ def bootstrap(user: User = Depends(get_current_user), db: Session = Depends(get_
         "companyProfile": company,
         "ledgerRows": ledger,
         "employees": employees,
+        "payrollBonusSchedule": bonus_schedule,
         "grants": grants,
         "activeRates": active_rates,
         "draftRates": draft_rates,
@@ -853,6 +867,50 @@ def classify_ledger(
     return {"classified": len(updated), "rows": updated}
 
 
+def _serialize_employee(emp: MasterEmployee) -> dict[str, Any]:
+    return {
+        "id": emp.emp_id,
+        "name": emp.name,
+        "type": emp.employment_type,
+        "rawType": emp.raw_type,
+        "youth": emp.is_youth,
+        "dep": emp.dependents_count,
+        "base": int(emp.base_salary),
+        "meal": int(emp.non_tax_meal),
+        "carAllowance": int(emp.non_tax_car),
+        "childcareAllowance": int(emp.non_tax_childcare),
+        "researchAllowance": int(emp.non_tax_research),
+        "customBonus": int(emp.custom_bonus),
+    }
+
+
+def _load_bonus_schedule(cfg: dict[str, str]) -> dict[str, dict[str, Any]]:
+    default_sched: dict[str, dict[str, Any]] = {"12": {"mode": "PROPORTIONAL", "total": 40_000_000}}
+    raw = cfg.get("payroll_bonus_schedule", "")
+    if not raw:
+        return default_sched
+    try:
+        parsed = json.loads(raw)
+        if isinstance(parsed, dict):
+            return parsed
+    except Exception:
+        pass
+    return default_sched
+
+
+def _save_bonus_schedule_month(db: Session, month: int, mode: str, total: int) -> dict[str, dict[str, Any]]:
+    row = db.query(CompanyConfig).filter(CompanyConfig.key == "payroll_bonus_schedule").first()
+    sched = _load_bonus_schedule({"payroll_bonus_schedule": row.value} if row else {})
+    sched[str(month)] = {"mode": mode, "total": int(total)}
+    raw = json.dumps(sched, ensure_ascii=False)
+    if row:
+        row.value = raw
+    else:
+        db.add(CompanyConfig(key="payroll_bonus_schedule", value=raw, description="월별 보너스 지급 조건"))
+    db.flush()
+    return sched
+
+
 @router.post("/employees")
 def create_employee(
     req: EmployeeCreateRequest,
@@ -862,8 +920,9 @@ def create_employee(
     clean_name = req.name.strip()
     if not clean_name:
         raise HTTPException(status_code=400, detail="직원 성명을 입력하세요.")
-    if req.meal > req.base:
-        raise HTTPException(status_code=400, detail="비과세 식대는 월 급여총액을 초과할 수 없습니다.")
+    non_tax_sum = req.meal + req.carAllowance + req.childcareAllowance + req.researchAllowance
+    if non_tax_sum > req.base:
+        raise HTTPException(status_code=400, detail="비과세 수당 합계는 월 급여총액을 초과할 수 없습니다.")
     existing_ids = [r[0] for r in db.query(MasterEmployee.emp_id).all()]
     max_num = 0
     for eid in existing_ids:
@@ -891,22 +950,15 @@ def create_employee(
         dependents_count=req.dep,
         base_salary=req.base,
         non_tax_meal=req.meal,
+        non_tax_car=req.carAllowance,
+        non_tax_childcare=req.childcareAllowance,
+        non_tax_research=req.researchAllowance,
+        custom_bonus=req.customBonus,
         status="ACTIVE",
     )
     db.add(emp)
     db.commit()
-    return {
-        "employee": {
-            "id": emp.emp_id,
-            "name": emp.name,
-            "type": emp.employment_type,
-            "rawType": emp.raw_type,
-            "youth": emp.is_youth,
-            "dep": emp.dependents_count,
-            "base": int(emp.base_salary),
-            "meal": int(emp.non_tax_meal),
-        }
-    }
+    return {"employee": _serialize_employee(emp)}
 
 
 @router.put("/employees/{emp_id}")
@@ -919,8 +971,9 @@ def update_employee(
     clean_name = req.name.strip()
     if not clean_name:
         raise HTTPException(status_code=400, detail="직원 성명을 입력하세요.")
-    if req.meal > req.base:
-        raise HTTPException(status_code=400, detail="비과세 식대는 월 급여총액을 초과할 수 없습니다.")
+    non_tax_sum = req.meal + req.carAllowance + req.childcareAllowance + req.researchAllowance
+    if non_tax_sum > req.base:
+        raise HTTPException(status_code=400, detail="비과세 수당 합계는 월 급여총액을 초과할 수 없습니다.")
     emp = db.query(MasterEmployee).filter(MasterEmployee.emp_id == emp_id).first()
     if not emp:
         raise HTTPException(status_code=404, detail="임직원을 찾을 수 없습니다.")
@@ -937,20 +990,13 @@ def update_employee(
     emp.dependents_count = req.dep
     emp.base_salary = req.base
     emp.non_tax_meal = req.meal
+    emp.non_tax_car = req.carAllowance
+    emp.non_tax_childcare = req.childcareAllowance
+    emp.non_tax_research = req.researchAllowance
+    emp.custom_bonus = req.customBonus
     db.commit()
     db.refresh(emp)
-    return {
-        "employee": {
-            "id": emp.emp_id,
-            "name": emp.name,
-            "type": emp.employment_type,
-            "rawType": emp.raw_type,
-            "youth": emp.is_youth,
-            "dep": emp.dependents_count,
-            "base": int(emp.base_salary),
-            "meal": int(emp.non_tax_meal),
-        }
-    }
+    return {"employee": _serialize_employee(emp)}
 
 
 @router.delete("/employees/{emp_id}")
@@ -965,6 +1011,99 @@ def delete_employee(
     db.delete(emp)
     db.commit()
     return {"ok": True, "id": emp_id}
+
+
+@router.put("/payroll/bonus-schedule")
+def save_payroll_bonus_schedule(
+    req: BonusScheduleRequest,
+    _user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    sched = _save_bonus_schedule_month(db, req.month, req.mode, req.total)
+    db.commit()
+    return {"schedule": sched}
+
+
+@router.post("/payroll/post-ledger")
+def post_monthly_payroll_to_ledger(
+    req: PayrollPostLedgerRequest,
+    _user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    cfg = {c.key: c.value for c in db.query(CompanyConfig).all()}
+    emps = [_serialize_employee(e) for e in db.query(MasterEmployee).all()]
+    rates = [
+        {"rule_id": r.rule_id, "rule_key": r.rule_key, "rate_value": r.rate_value, "rate_display": r.rate_display}
+        for r in db.query(ConfigTaxRate).filter(ConfigTaxRate.status == "ACTIVE").all()
+    ]
+    summary = calculate_monthly_payroll_settlement(
+        employees=emps,
+        bonus_mode=req.bonusMode,
+        bonus_total=req.bonusTotal,
+        entity_type=cfg.get("biz_type", "CORP"),
+        active_rates=rates,
+    )
+    sched = _save_bonus_schedule_month(db, req.month, req.bonusMode, summary["grossBonus"] if req.bonusMode == "INDIVIDUAL" else req.bonusTotal)
+    tx_date = f"{req.year:04d}-{req.month:02d}-25"
+
+    def _upsert_tx(tx_id: str, account: str, vendor: str, desc: str, amt: int) -> TxLedger:
+        row = db.query(TxLedger).filter(TxLedger.tx_id == tx_id).first()
+        if row:
+            row.tx_date = tx_date
+            row.evidence_type = "급여대장·원천징수"
+            row.tx_type = "비용"
+            row.vendor = vendor
+            row.description = desc
+            row.supply_amt = amt
+            row.vat_amt = 0
+            row.account_code = account
+            row.vat_deductible = "N"
+            row.confirmed = "Y"
+        else:
+            row = TxLedger(
+                tx_id=tx_id,
+                tx_date=tx_date,
+                evidence_type="급여대장·원천징수",
+                tx_type="비용",
+                vendor=vendor,
+                description=desc,
+                supply_amt=amt,
+                vat_amt=0,
+                account_code=account,
+                vat_deductible="N",
+                ai_confidence=1.0,
+                confirmed="Y",
+            )
+            db.add(row)
+        return row
+
+    pay_row = _upsert_tx(
+        f"PAY-{req.year:04d}-{req.month:02d}",
+        "인건비(급여·상여)",
+        f"{req.year}년 {req.month}월 급여·상여",
+        f"임직원 {summary['employeeCount']}명 기본급({summary['grossBase']:,}원) + 상여({summary['grossBonus']:,}원)",
+        summary["deductibleGross"],
+    )
+    ins_row = _upsert_tx(
+        f"INS-{req.year:04d}-{req.month:02d}",
+        "직원복지(4대보험)",
+        f"{req.year}년 {req.month}월 4대보험(사업주)",
+        f"임직원 {summary['employeeCount']}명 당월 급여·상여 사업주 부담 4대보험",
+        summary["employerIns"],
+    )
+    db.commit()
+    db.refresh(pay_row)
+    db.refresh(ins_row)
+    return {
+        "ok": True,
+        "year": req.year,
+        "month": req.month,
+        "grossPay": summary["grossPay"],
+        "grossBonus": summary["grossBonus"],
+        "employerIns": summary["employerIns"],
+        "rows": [serialize_ledger_row(pay_row), serialize_ledger_row(ins_row)],
+        "schedule": sched,
+    }
 
 
 @router.post("/payroll/simulate")

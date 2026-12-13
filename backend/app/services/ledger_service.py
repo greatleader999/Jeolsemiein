@@ -55,11 +55,17 @@ def _normalize_date(raw: Any) -> str:
 
 def _clean_int(raw: Any) -> int:
     s = str(raw or "0").replace(",", "").strip()
-    m = re.search(r"-?\d+(?:\.\d+)?", s)
+    if not s:
+        return 0
+    neg = False
+    if (s.startswith("(") and s.endswith(")")) or "△" in s or "▲" in s or re.match(r"^-\s*\d", s):
+        neg = True
+    m = re.search(r"\d+(?:\.\d+)?", s)
     if not m:
         return 0
     try:
-        return int(round(float(m.group(0))))
+        val = int(round(float(m.group(0))))
+        return -val if neg else val
     except ValueError:
         return 0
 
@@ -323,13 +329,15 @@ def import_tabular_rows(db: Session, rows: list[list[str]], source_type: str = "
         acct = _pick(row_map, "계정과목", "acct") or "미분류"
 
         if src == "BANK":
-            in_amt = _clean_int(_pick(row_map, "입금액", "맡기신금액", "입금"))
-            out_amt = _clean_int(_pick(row_map, "출금액", "찾으신금액", "지급금액", "출금"))
+            in_amt = abs(_clean_int(_pick(row_map, "입금액", "맡기신금액", "입금")))
+            out_amt = abs(_clean_int(_pick(row_map, "출금액", "찾으신금액", "지급금액", "출금")))
             if in_amt == 0 and out_amt == 0:
                 fallback_amt = _clean_int(_pick(row_map, "거래금액", "금액", "supply", "supply_amt"))
                 if fallback_amt == 0:
                     continue
-                if "입금" in status_txt or fallback_amt > 0 and "출금" not in status_txt and _pick(row_map, "type") == "매출":
+                if fallback_amt < 0 or "출금" in status_txt or "지급" in status_txt:
+                    out_amt = abs(fallback_amt)
+                elif "입금" in status_txt or _pick(row_map, "type") == "매출" or ("거래금액" in row_map and not status_txt):
                     in_amt = abs(fallback_amt)
                 else:
                     out_amt = abs(fallback_amt)
@@ -476,6 +484,7 @@ def classify_pending_transactions(db: Session) -> list[dict[str, Any]]:
     pending = db.query(TxLedger).filter(TxLedger.account_code == "미분류").all()
     for r in pending:
         text = f"{r.vendor} {r.description}"
+        no_vat_ev = r.evidence_type in {"간이영수증·현금", "계좌이체·은행"} or (r.tx_type != "매출" and r.vat_amt == 0)
         if r.tx_type == "매출":
             r.account_code = "용역·상품매출"
             r.vat_deductible = "Y"
@@ -486,7 +495,7 @@ def classify_pending_transactions(db: Session) -> list[dict[str, Any]]:
             r.ai_confidence = 0.93
         elif "장비" in text or "GPU" in text or "서버" in text or "복합기" in text:
             r.account_code = "장비 렌트(리스·임차료)"
-            r.vat_deductible = "Y"
+            r.vat_deductible = "N" if no_vat_ev else "Y"
             r.ai_confidence = 0.95
         elif "렌트" in text or "주유" in text or "주차" in text:
             r.account_code = "차량 렌트(임차료)" if "렌트" in text else "차량유지비"
@@ -498,7 +507,7 @@ def classify_pending_transactions(db: Session) -> list[dict[str, Any]]:
             r.ai_confidence = 0.92
         elif "광고" in text or "판촉" in text or "메타" in text or "네이버" in text:
             r.account_code = "판촉비(광고선전비)"
-            r.vat_deductible = "Y"
+            r.vat_deductible = "N" if no_vat_ev else "Y"
             r.ai_confidence = 0.94
         elif "교보" in text or "도서" in text:
             r.account_code = "도서인쇄비"
@@ -506,15 +515,15 @@ def classify_pending_transactions(db: Session) -> list[dict[str, Any]]:
             r.ai_confidence = 0.95
         elif "식대" in text or "석식" in text or "간식" in text or "스타벅스" in text:
             r.account_code = "직원복지(복리후생비)"
-            r.vat_deductible = "Y"
+            r.vat_deductible = "N" if no_vat_ev else "Y"
             r.ai_confidence = 0.90
         elif r.tx_type == "매입" or "클라우드" in text or "외주" in text or "원재료" in text:
             r.account_code = "원재료·상품매입" if r.tx_type == "매입" else "지급수수료"
-            r.vat_deductible = "N" if r.evidence_type == "간이영수증·현금" else "Y"
+            r.vat_deductible = "N" if no_vat_ev else "Y"
             r.ai_confidence = 0.91
         else:
             r.account_code = "관리비"
-            r.vat_deductible = "N" if r.evidence_type == "간이영수증·현금" else "Y"
+            r.vat_deductible = "N" if no_vat_ev else "Y"
             r.ai_confidence = 0.89
     db.commit()
     return [serialize_ledger_row(r) for r in pending]

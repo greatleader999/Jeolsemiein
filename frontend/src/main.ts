@@ -144,6 +144,7 @@ let includeGrantsInDash = true;
 let currentTab = 'dashboard';
 let sidebarCollapsed = false;
 let mobileNavCollapsed = false;
+let dashYear = '2026';
 let dashPeriodType: 'MONTH' | 'QUARTER' | 'HALF' | 'YEAR' = 'YEAR';
 let dartScope: 'CONSOLIDATED' | 'SEPARATE' = 'CONSOLIDATED';
 let dartTab = 'SUMMARY';
@@ -348,20 +349,50 @@ function calcVehicleLimit(vehicleCount: number, logWritten: boolean, monthsCount
   return { annualLimit, periodLimit, perCar, count };
 }
 
-const PERIOD_OPTIONS: Record<string, Array<{ val: string; label: string; months: number[] }>> = {
-  MONTH: Array.from({ length: 12 }, (_, i) => ({ val: `M${i + 1}`, label: `2026년 ${i + 1}월`, months: [i] })),
-  QUARTER: [
-    { val: 'Q1', label: '2026년 1분기 (1~3월)', months: [0, 1, 2] },
-    { val: 'Q2', label: '2026년 2분기 (4~6월)', months: [3, 4, 5] },
-    { val: 'Q3', label: '2026년 3분기 (7~9월)', months: [6, 7, 8] },
-    { val: 'Q4', label: '2026년 4분기 (10~12월)', months: [9, 10, 11] }
-  ],
-  HALF: [
-    { val: 'H1', label: '2026년 상반기 (1~6월)', months: [0, 1, 2, 3, 4, 5] },
-    { val: 'H2', label: '2026년 하반기 (7~12월)', months: [6, 7, 8, 9, 10, 11] }
-  ],
-  YEAR: [{ val: 'Y2026', label: '2026년 기말 누적 (1~12월)', months: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11] }]
-};
+function getPeriodOptions(yearStr = dashYear): Record<string, Array<{ val: string; label: string; months: number[] }>> {
+  return {
+    MONTH: Array.from({ length: 12 }, (_, i) => ({ val: `M${i + 1}`, label: `${yearStr}년 ${i + 1}월`, months: [i] })),
+    QUARTER: [
+      { val: 'Q1', label: `${yearStr}년 1분기 (1~3월)`, months: [0, 1, 2] },
+      { val: 'Q2', label: `${yearStr}년 2분기 (4~6월)`, months: [3, 4, 5] },
+      { val: 'Q3', label: `${yearStr}년 3분기 (7~9월)`, months: [6, 7, 8] },
+      { val: 'Q4', label: `${yearStr}년 4분기 (10~12월)`, months: [9, 10, 11] }
+    ],
+    HALF: [
+      { val: 'H1', label: `${yearStr}년 상반기 (1~6월)`, months: [0, 1, 2, 3, 4, 5] },
+      { val: 'H2', label: `${yearStr}년 하반기 (7~12월)`, months: [6, 7, 8, 9, 10, 11] }
+    ],
+    YEAR: [{ val: 'Y_ALL', label: `${yearStr}년 기말 누적 (1~12월)`, months: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11] }]
+  };
+}
+
+function isActiveYearRow(r: any): boolean {
+  const y = String(r?.date || '').slice(0, 4);
+  return !y || y === dashYear;
+}
+
+function syncYearOptions(preferYear?: string): void {
+  const years = new Set<string>(['2026']);
+  ledgerRows.forEach((r) => {
+    const y = String(r?.date || '').slice(0, 4);
+    if (/^\d{4}$/.test(y)) years.add(y);
+  });
+  const sorted = Array.from(years).sort((a, b) => b.localeCompare(a));
+  if (preferYear && years.has(preferYear)) {
+    dashYear = preferYear;
+  } else if (!years.has(dashYear)) {
+    dashYear = sorted[0] || '2026';
+  }
+  const ySel = document.getElementById('dash-year-select') as HTMLSelectElement | null;
+  if (ySel) {
+    ySel.innerHTML = sorted.map((y) => `<option value="${y}" ${y === dashYear ? 'selected' : ''}>${y}년</option>`).join('');
+  }
+}
+
+function setDashYear(yearStr: string): void {
+  dashYear = yearStr || '2026';
+  setDashPeriodType(dashPeriodType);
+}
 
 function setDashPeriodType(type: 'MONTH' | 'QUARTER' | 'HALF' | 'YEAR'): void {
   dashPeriodType = type;
@@ -371,14 +402,17 @@ function setDashPeriodType(type: 'MONTH' | 'QUARTER' | 'HALF' | 'YEAR'): void {
     btn.style.color = on ? 'var(--primary-foreground)' : 'var(--muted-foreground)';
   });
   const sel = document.getElementById('dash-period-key') as HTMLSelectElement;
-  const opts = PERIOD_OPTIONS[type];
-  sel.innerHTML = opts.map((o, idx) => `<option value="${o.val}" ${idx === opts.length - 1 ? 'selected' : ''}>${o.label}</option>`).join('');
+  const prevVal = sel?.value;
+  const opts = getPeriodOptions(dashYear)[type];
+  const keepIdx = opts.findIndex((o) => o.val === prevVal);
+  const selIdx = keepIdx >= 0 ? keepIdx : opts.length - 1;
+  sel.innerHTML = opts.map((o, idx) => `<option value="${o.val}" ${idx === selIdx ? 'selected' : ''}>${o.label}</option>`).join('');
   renderDashboard();
 }
 
 function getMonthlyTotals() {
   const buckets = Array.from({ length: 12 }, (_, i) => ({ m: `${i + 1}월`, revWon: 0, costWon: 0, rev: 0, cost: 0 }));
-  ledgerRows.forEach((r) => {
+  ledgerRows.filter(isActiveYearRow).forEach((r) => {
     const mIdx = Number(String(r.date).slice(5, 7)) - 1;
     if (mIdx < 0 || mIdx > 11) return;
     const sup = Number(r.supply) || 0;
@@ -395,12 +429,12 @@ function getMonthlyTotals() {
 
 function getSelectedPeriodStats() {
   const selEl = document.getElementById('dash-period-key') as HTMLSelectElement | null;
-  const opts = PERIOD_OPTIONS[dashPeriodType];
+  const opts = getPeriodOptions(dashYear)[dashPeriodType];
   const chosen = opts.find((o) => o.val === (selEl ? selEl.value : '')) || opts[opts.length - 1];
   const cat = (document.getElementById('dash-category-filter') as HTMLSelectElement | null)?.value || 'ALL';
   const keyword = ((document.getElementById('dash-search-input') as HTMLInputElement | null)?.value || '').trim().toLowerCase();
 
-  const periodRows = ledgerRows.filter((r) => chosen.months.includes(Number(String(r.date).slice(5, 7)) - 1));
+  const periodRows = ledgerRows.filter((r) => isActiveYearRow(r) && chosen.months.includes(Number(String(r.date).slice(5, 7)) - 1));
   let revenue = 0, totalCost = 0, cogs = 0, labor = 0, sales = 0, rent = 0, admin = 0;
   let vatOut = 0, vatIn = 0, deductiblePurchaseGross = 0, cardSalesGross = 0;
 
@@ -495,7 +529,7 @@ function getSelectedPeriodStats() {
 function computeDashboardTaxSummary(stats: any) {
   const rowCost = (r: any) => (r.type !== '매출' && r.deduct === 'N' ? (Number(r.supply) || 0) + (Number(r.vat) || 0) : Number(r.supply) || 0);
   const entUsed = stats.periodRows.filter((r: any) => r.acct === '접대비').reduce((s: number, r: any) => s + rowCost(r), 0);
-  const annualRev = ledgerRows.filter((r) => r.type === '매출').reduce((s, r) => s + r.supply, 0);
+  const annualRev = Math.max(0, ledgerRows.filter((r) => isActiveYearRow(r) && r.type === '매출').reduce((s, r) => s + r.supply, 0));
   const entLimit = calcEntertainmentLimit(annualRev, companyProfile.isSme, stats.monthsCount).periodLimit;
   const entDisallowed = Math.max(0, entUsed - entLimit);
 
@@ -571,7 +605,7 @@ function computeTaxAdjustments(stats: any, taxableBase: number) {
   const periodRows = stats.periodRows;
   const rowCost = (r: any) => (r.type !== '매출' && r.deduct === 'N') ? (Number(r.supply) || 0) + (Number(r.vat) || 0) : (Number(r.supply) || 0);
   const entUsed = periodRows.filter((r: any) => r.acct === '접대비').reduce((s: number, r: any) => s + rowCost(r), 0);
-  const annualRev = ledgerRows.filter((r) => r.type === '매출').reduce((s, r) => s + r.supply, 0);
+  const annualRev = Math.max(0, ledgerRows.filter((r) => isActiveYearRow(r) && r.type === '매출').reduce((s, r) => s + r.supply, 0));
   const ent = calcEntertainmentLimit(annualRev, companyProfile.isSme, stats.monthsCount);
 
   const carUsed = periodRows.filter((r: any) => r.acct === '차량유지비' || r.acct === '차량 렌트(임차료)').reduce((s: number, r: any) => s + rowCost(r), 0);
@@ -590,14 +624,15 @@ function computeTaxAdjustments(stats: any, taxableBase: number) {
   const donationLimit = Math.max(0, Math.round(stats.opProfit * 0.1));
   const isIndivMode = companyProfile.bizType === 'INDIVIDUAL';
   const sincereThreshold = 500000000;
-  const sincerePct = Math.min(100, Math.round((annualRev / sincereThreshold) * 100));
+  const sincerePct = Math.max(0, Math.min(100, Math.round((annualRev / sincereThreshold) * 100)));
+  const clampPct = (v: number) => Math.max(0, Math.min(100, v));
 
   return [
     {
       id: 'ENT',
       title: `접대비 한도 (${companyProfile.isSme ? '중소' : '일반'} · 매출 연동)`,
       valueText: `${fmt(entUsed)} / 한도 ${fmt(ent.periodLimit)}`,
-      pct: ent.periodLimit > 0 ? Math.min(100, (entUsed / ent.periodLimit) * 100) : 0,
+      pct: ent.periodLimit > 0 ? clampPct((entUsed / ent.periodLimit) * 100) : 0,
       colorVar: entUsed > ent.periodLimit ? 'var(--error)' : entUsed > ent.periodLimit * 0.8 ? 'var(--warning)' : 'var(--success)',
       status: entUsed > ent.periodLimit ? '한도 초과 (손금불산입)' : '여유 있음',
       law: isIndivMode ? '소득세법 제35조' : '법인세법 제25조',
@@ -609,7 +644,7 @@ function computeTaxAdjustments(stats: any, taxableBase: number) {
       id: 'VEHICLE',
       title: `업무용 승용차 한도 (${car.count}대 기준)`,
       valueText: `${fmt(carUsed)} / 한도 ${fmt(car.periodLimit)}`,
-      pct: car.periodLimit > 0 ? Math.min(100, (carUsed / car.periodLimit) * 100) : carUsed > 0 ? 100 : 0,
+      pct: car.periodLimit > 0 ? clampPct((carUsed / car.periodLimit) * 100) : carUsed > 0 ? 100 : 0,
       colorVar: carUsed > car.periodLimit ? 'var(--error)' : carUsed > car.periodLimit * 0.85 ? 'var(--warning)' : 'var(--primary)',
       status: car.count === 0 ? '보유 차량 0대' : carUsed > car.periodLimit ? '한도 초과' : companyProfile.vehicleLogWritten ? '운행기록부 적용' : '대당 1,500만 한도',
       law: isIndivMode ? '소득세법 제33조의2' : '법인세법 제27조의2',
@@ -890,10 +925,11 @@ function drawMonthlyChart(): void {
   mTotals.forEach((d, i) => {
     const x0 = padL + i * step + step * 0.16;
     const bw = step * 0.28;
-    const hRev = (d.rev / maxVal) * plotH;
-    const hCost = (d.cost / maxVal) * plotH;
+    const hRev = Math.max(0, (d.rev / maxVal) * plotH);
+    const hCost = Math.max(0, (d.cost / maxVal) * plotH);
     const prof = d.rev - d.cost;
-    const yProf = padT + plotH - (prof / maxVal) * plotH;
+    const rawYProf = padT + plotH - (prof / maxVal) * plotH;
+    const yProf = Math.max(padT + 4, Math.min(padT + plotH - 2, rawYProf));
     const isSel = activeMonths.includes(i);
     pts.push(`${x0 + bw},${yProf}`);
 
@@ -1391,8 +1427,8 @@ function renderPayrollSim(): void {
     .join('');
 
   const insDelta = floor10(sampleInsWeighted);
-  const annualRevAll = ledgerRows.filter((r) => r.type === '매출').reduce((s, r) => s + r.supply, 0);
-  const annualCostAll = ledgerRows.filter((r) => r.type !== '매출').reduce((s, r) => s + (r.deduct === 'N' ? r.supply + r.vat : r.supply), 0);
+  const annualRevAll = ledgerRows.filter((r) => isActiveYearRow(r) && r.type === '매출').reduce((s, r) => s + r.supply, 0);
+  const annualCostAll = ledgerRows.filter((r) => isActiveYearRow(r) && r.type !== '매출').reduce((s, r) => s + (r.deduct === 'N' ? r.supply + r.vat : r.supply), 0);
   const deductibleBonus = isIndiv ? Math.max(0, B - Math.round(ownerBonusTotal)) : B;
   const profitBefore = Math.max(0, annualRevAll - annualCostAll);
   const profitAfter = Math.max(0, profitBefore - deductibleBonus - insDelta);
@@ -1746,8 +1782,9 @@ async function submitEntryModal(e: Event): Promise<void> {
         deduct: fd.get('deduct')
       });
       ledgerRows.unshift(res.row);
+      syncYearOptions(String(res.row?.date || '').slice(0, 4));
+      setDashPeriodType(dashPeriodType);
       renderLedger();
-      renderDashboard();
       showToast('입력한 비용·전표가 PostgreSQL 원장에 등록되었습니다');
     } else if (modalMode === 'import') {
       const src = String(fd.get('sourceType') || 'HOMETAX_PURCHASE');
@@ -1774,8 +1811,10 @@ async function submitEntryModal(e: Event): Promise<void> {
         res = await apiPost<{ imported: number; rows: any[] }>('/api/ledger/import-csv', { csvText, sourceType: src });
       }
       res.rows.forEach((r) => ledgerRows.unshift(r));
+      const firstYear = res.rows.length > 0 ? String(res.rows[0]?.date || '').slice(0, 4) : undefined;
+      syncYearOptions(firstYear);
+      setDashPeriodType(dashPeriodType);
       renderLedger();
-      renderDashboard();
       showToast(`${res.imported}건이 PostgreSQL 원장으로 가져와졌습니다.`);
     } else if (modalMode === 'employee') {
       const res = await apiPost<{ employee: any }>('/api/employees', {
@@ -2291,11 +2330,12 @@ async function saveGmailSmtpConfig(): Promise<void> {
 
 function exportFinancialReportCsv(): void {
   const rpt = lastFinancialReport || {};
+  const csvQ = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
   const lines = [
     '\uFEFF항목,값',
-    `회사명,"${companyProfile.name}"`,
-    `조회기간,"${rpt.periodLabel || ''}"`,
-    `구분,"${rpt.scopeName || ''}"`,
+    `회사명,${csvQ(companyProfile.name)}`,
+    `조회기간,${csvQ(rpt.periodLabel || '')}`,
+    `구분,${csvQ(rpt.scopeName || '')}`,
     `자산총계,${rpt.totalAsset || 0}`,
     `부채총계,${rpt.totalLiab || 0}`,
     `자본총계,${rpt.totalEquity || 0}`,
@@ -2466,6 +2506,7 @@ async function loadAuthenticatedApp(): Promise<void> {
   renderAuthState();
   renderCompanyBrand();
   syncAiUiFromConfig();
+  syncYearOptions('2026');
   setDashPeriodType('YEAR');
   setDartScope('CONSOLIDATED');
   setDartTab('SUMMARY');
@@ -2490,6 +2531,7 @@ Object.assign(window, {
   toggleSidebarCollapse,
   switchTab,
   toggleDashGrants,
+  setDashYear,
   setDashPeriodType,
   renderDashboard,
   setDartScope,

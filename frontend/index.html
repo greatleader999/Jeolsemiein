@@ -368,6 +368,7 @@
         <section id="tab-dashboard" class="tab-panel space-y-6">
           <div class="p-3.5 rounded-xl bg-[var(--card)] border border-[var(--border)] flex flex-col xl:flex-row xl:items-center xl:justify-between gap-3 text-xs">
             <div class="flex flex-wrap items-center gap-2">
+              <select id="dash-year-select" onchange="setDashYear(this.value)" aria-label="조회 연도 선택" class="px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] font-semibold tabular-nums focus-ring"></select>
               <div class="inline-flex rounded-lg bg-[var(--content)] p-0.5 border border-[var(--card-border)]" role="group" aria-label="조회 기간 단위">
                 <button type="button" onclick="setDashPeriodType('MONTH')" id="ptype-MONTH" class="dash-ptype px-2.5 py-1.5 rounded-md font-medium transition-colors">월별</button>
                 <button type="button" onclick="setDashPeriodType('QUARTER')" id="ptype-QUARTER" class="dash-ptype px-2.5 py-1.5 rounded-md font-medium transition-colors">분기별</button>

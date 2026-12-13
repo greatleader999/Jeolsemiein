@@ -26,7 +26,7 @@ if errorlevel 1 (
 
 if not exist ".env" if exist ".env.example" (
   copy /y ".env.example" ".env" >nul
-  powershell -NoProfile -Command "$c='abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'; $rng=[System.Security.Cryptography.RandomNumberGenerator]::Create(); $b1=New-Object byte[] 24; $b2=New-Object byte[] 32; $rng.GetBytes($b1); $rng.GetBytes($b2); $p=-join($b1|ForEach-Object{$c[$_%$c.Length]}); $s=-join($b2|ForEach-Object{$c[$_%$c.Length]}); $raw=Get-Content '.env' -Raw; $raw=$raw -replace '(?m)^POSTGRES_PASSWORD=.*$',('POSTGRES_PASSWORD='+$p) -replace '(?m)^DATABASE_URL=.*$',('DATABASE_URL=postgresql+psycopg://jeolsemiein:'+$p+'@localhost:5432/jeolsemiein') -replace '(?m)^APP_SECRET_KEY=.*$',('APP_SECRET_KEY='+$s); Set-Content -Path '.env' -Value $raw -Encoding UTF8"
+  powershell -NoProfile -Command "$c='abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'; $rng=[System.Security.Cryptography.RandomNumberGenerator]::Create(); $b1=New-Object byte[] 24; $b2=New-Object byte[] 32; $rng.GetBytes($b1); $rng.GetBytes($b2); $p=-join($b1|ForEach-Object{$c[$_%$c.Length]}); $s=-join($b2|ForEach-Object{$c[$_%$c.Length]}); $raw=Get-Content '.env' -Raw; $raw=$raw -replace '(?m)^POSTGRES_PASSWORD=.*$',('POSTGRES_PASSWORD='+$p) -replace '(?m)^DATABASE_URL=.*$',('DATABASE_URL=postgresql+psycopg://jeolsemiein:'+$p+'@localhost:5432/jeolsemiein') -replace '(?m)^APP_SECRET_KEY=.*$',('APP_SECRET_KEY='+$s); [System.IO.File]::WriteAllText((Join-Path (Get-Location) '.env'), $raw, (New-Object System.Text.UTF8Encoding($false)))"
 )
 
 echo [1/3] Starting PostgreSQL 16 + Jeolsemiein (FastAPI backend)...

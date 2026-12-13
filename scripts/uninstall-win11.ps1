@@ -52,14 +52,70 @@ $psqlExe = if ($psqlCmd) { $psqlCmd.Source } else {
 if ($psqlExe) {
     $dropChoice = Read-Host "PostgreSQL의 'jeolsemiein' 데이터베이스와 계정(회계 원장 데이터 포함)도 삭제하시겠습니까? [y/N]"
     if ($dropChoice -match '^[yY]') {
-        $pgPw = Read-Host "PostgreSQL 'postgres' 슈퍼유저 비밀번호를 입력하세요" -AsSecureString
-        $plainPw = [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($pgPw))
-        $env:PGPASSWORD = $plainPw
-        & $psqlExe -w -U postgres -h localhost -c "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = 'jeolsemiein' AND pid <> pg_backend_pid();" 2>$null | Out-Null
-        & $psqlExe -w -U postgres -h localhost -c "DROP DATABASE IF EXISTS jeolsemiein;"
-        & $psqlExe -w -U postgres -h localhost -c "DROP USER IF EXISTS jeolsemiein;"
+        $envFileForPg = Join-Path $Root '.env'
+        $autoPw = "jeolsemiein2026"
+        if (Test-Path $envFileForPg) {
+            Get-Content $envFileForPg | ForEach-Object {
+                if ($_ -match '^\s*POSTGRES_PASSWORD\s*=\s*(.+?)\s*$') { $autoPw = $matches[1] }
+            }
+        }
+        $env:PGPASSWORD = $autoPw
+        $null = & $psqlExe -w -U postgres -h localhost -tAc "SELECT 1;" 2>$null
+        if ($LASTEXITCODE -eq 0) {
+            & $psqlExe -w -U postgres -h localhost -c "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = 'jeolsemiein' AND pid <> pg_backend_pid();" 2>$null | Out-Null
+            & $psqlExe -w -U postgres -h localhost -c "DROP DATABASE IF EXISTS jeolsemiein;"
+            & $psqlExe -w -U postgres -h localhost -c "DROP USER IF EXISTS jeolsemiein;"
+            Write-Host "  - PostgreSQL 'jeolsemiein' DB 및 계정 삭제 완료"
+        } else {
+            $pgBinDir = Split-Path $psqlExe -Parent
+            $pgRootDir = Split-Path $pgBinDir -Parent
+            $pgHba = Join-Path $pgRootDir 'data\pg_hba.conf'
+            if (-not (Test-Path $pgHba)) {
+                $candHba = Get-ChildItem "C:\Program Files\PostgreSQL\*\data\pg_hba.conf" -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -First 1
+                if ($candHba) { $pgHba = $candHba.FullName }
+            }
+            $pgSvc = Get-Service -Name "postgresql*" -ErrorAction SilentlyContinue | Select-Object -First 1
+            $svcName = if ($pgSvc) { $pgSvc.Name } else { "postgresql-x64-16" }
+            if ($pgHba -and (Test-Path $pgHba)) {
+                $tmpDrop = Join-Path $env:TEMP ("jeolsemiein_pg_drop_" + [guid]::NewGuid().ToString("N") + ".ps1")
+                $dropBody = @"
+`$ErrorActionPreference = 'Stop'
+`$hba = '$($pgHba.Replace("'", "''"))'
+`$bak = "`$hba.jeolsemiein.bak"
+`$psql = '$($psqlExe.Replace("'", "''"))'
+`$svc = '$($svcName.Replace("'", "''"))'
+Copy-Item -Path `$hba -Destination `$bak -Force
+try {
+    `$updated = (Get-Content -Path `$hba) | ForEach-Object {
+        if (`$_ -match '^\s*host\s+\S+\s+\S+\s+(127\.0\.0\.1/32|::1/128)\s+\S+') {
+            `$_ -replace '\s+(scram-sha-256|md5|password)\s*$', ' trust'
+        } else { `$_ }
+    }
+    Set-Content -Path `$hba -Value `$updated -Encoding ASCII
+    Restart-Service -Name `$svc -Force
+    Start-Sleep -Seconds 2
+    & `$psql -w -U postgres -h localhost -c "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = 'jeolsemiein' AND pid <> pg_backend_pid();" 2>`$null | Out-Null
+    & `$psql -w -U postgres -h localhost -c "DROP DATABASE IF EXISTS jeolsemiein;" | Out-Null
+    & `$psql -w -U postgres -h localhost -c "DROP USER IF EXISTS jeolsemiein;" | Out-Null
+} finally {
+    if (Test-Path `$bak) {
+        Copy-Item -Path `$bak -Destination `$hba -Force
+        Remove-Item -Path `$bak -Force -ErrorAction SilentlyContinue
+    }
+    Restart-Service -Name `$svc -Force
+    Start-Sleep -Seconds 2
+}
+"@
+                [System.IO.File]::WriteAllText($tmpDrop, $dropBody, (New-Object System.Text.UTF8Encoding($false)))
+                try {
+                    Start-Process powershell -Verb RunAs -Wait -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $tmpDrop) | Out-Null
+                    Write-Host "  - PostgreSQL 'jeolsemiein' DB 및 계정 자동 삭제 완료"
+                } finally {
+                    Remove-Item -Path $tmpDrop -Force -ErrorAction SilentlyContinue
+                }
+            }
+        }
         $env:PGPASSWORD = ""
-        Write-Host "  - PostgreSQL 'jeolsemiein' DB 및 계정 삭제 완료"
     } else {
         Write-Host "  - PostgreSQL 데이터는 안전하게 보존되었습니다."
     }

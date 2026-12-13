@@ -21,7 +21,7 @@ if (-not (Test-Path $EnvFile) -and (Test-Path $EnvExample)) {
     $rawEnv = $rawEnv -replace '(?m)^POSTGRES_PASSWORD=.*$', "POSTGRES_PASSWORD=$autoDbPw"
     $rawEnv = $rawEnv -replace '(?m)^DATABASE_URL=.*$', "DATABASE_URL=postgresql+psycopg://jeolsemiein:$autoDbPw@localhost:5432/jeolsemiein"
     $rawEnv = $rawEnv -replace '(?m)^APP_SECRET_KEY=.*$', "APP_SECRET_KEY=$autoSecret"
-    Set-Content -Path $EnvFile -Value $rawEnv -Encoding UTF8
+    [System.IO.File]::WriteAllText($EnvFile, $rawEnv, (New-Object System.Text.UTF8Encoding($false)))
 }
 
 if (Test-Path $EnvFile) {
@@ -157,11 +157,16 @@ try {
     }
 }
 
-# Ensure PostgreSQL Windows service is running
+# Ensure PostgreSQL Windows service is running (elevate automatically if standard user)
 $pgService = Get-Service -Name "postgresql*" -ErrorAction SilentlyContinue | Select-Object -First 1
 if ($pgService -and $pgService.Status -ne 'Running') {
     Write-Host "Starting service $($pgService.Name)..."
-    Start-Service $pgService.Name
+    $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+    if ($isAdmin) {
+        Start-Service $pgService.Name
+    } else {
+        Start-Process powershell -Verb RunAs -Wait -ArgumentList @('-NoProfile', '-Command', "Start-Service -Name '$($pgService.Name.Replace("'", "''"))'") | Out-Null
+    }
 }
 
 # Provision internal 'jeolsemiein' DB & role automatically without asking user for any DB password
@@ -198,9 +203,23 @@ if ($pgProbeExit -ne 0) {
 }
 $env:PGPASSWORD = ""
 
-# 4. Frontend dist check (auto-install Node.js LTS via winget if needed)
+# 4. Frontend dist check (rebuild if missing or if source files are newer than dist/index.html)
 Write-Host "[4/6] Checking frontend bundle..."
-if (-not (Test-Path (Join-Path $FrontendDist 'index.html'))) {
+$distIndex = Join-Path $FrontendDist 'index.html'
+$needsFrontendBuild = -not (Test-Path $distIndex)
+if (-not $needsFrontendBuild) {
+    $distTime = (Get-Item $distIndex).LastWriteTimeUtc
+    $srcItems = @()
+    if (Test-Path (Join-Path $FrontendDir 'index.html')) { $srcItems += Get-Item (Join-Path $FrontendDir 'index.html') }
+    if (Test-Path (Join-Path $FrontendDir 'src')) { $srcItems += Get-ChildItem (Join-Path $FrontendDir 'src') -Recurse -File -ErrorAction SilentlyContinue }
+    foreach ($si in $srcItems) {
+        if ($si.LastWriteTimeUtc -gt $distTime) {
+            $needsFrontendBuild = $true
+            break
+        }
+    }
+}
+if ($needsFrontendBuild) {
     if (-not (Get-Command npm -ErrorAction SilentlyContinue)) {
         if (Get-Command winget -ErrorAction SilentlyContinue) {
             Write-Host "Installing Node.js LTS via winget..."

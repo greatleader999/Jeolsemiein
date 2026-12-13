@@ -111,11 +111,17 @@ def calc_vehicle_limit(vehicle_count: int = 1, log_written: bool = False, months
     return {"annualLimit": annual_limit, "periodLimit": period_limit, "perCar": per_car, "count": count}
 
 
-def aggregate_period_ledger(tx_rows: list[dict[str, Any]], months: list[int] | None = None) -> dict[str, Any]:
+def aggregate_period_ledger(
+    tx_rows: list[dict[str, Any]],
+    months: list[int] | None = None,
+    year: str | None = None,
+) -> dict[str, Any]:
     target_months = set(months) if months else set(range(12))
     period_rows = []
     for r in tx_rows:
         date_str = str(r.get("date") or r.get("tx_date") or "")
+        if year and date_str[:4] != str(year):
+            continue
         try:
             m_idx = int(date_str[5:7]) - 1
         except Exception:

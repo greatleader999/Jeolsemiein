@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import re
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
@@ -89,8 +89,8 @@ class CompanyPatchRequest(BaseModel):
     bizType: str | None = None
     vatType: str | None = None
     isSme: bool | None = None
-    targetOpMarginPct: float | None = None
-    vehicleCount: int | None = None
+    targetOpMarginPct: float | None = Field(default=None, gt=0, le=100)
+    vehicleCount: int | None = Field(default=None, ge=0, le=500)
     vehicleLogWritten: bool | None = None
     businessCode: str | None = None
     certifications: str | None = None
@@ -406,6 +406,8 @@ def password_reset_confirm(req: PasswordResetConfirmRequest, response: Response,
 @router.post("/auth/register")
 def register(req: RegisterRequest, response: Response, db: Session = Depends(get_db)):
     email = req.email.strip().lower()
+    if "@" not in email or not email.split("@", 1)[0] or "." not in email.split("@", 1)[1]:
+        raise HTTPException(status_code=400, detail="올바른 이메일 주소를 입력하세요.")
     if db.query(User).filter(User.email == email).first():
         raise HTTPException(status_code=409, detail="이미 등록된 이메일 계정입니다.")
     kind = "개인 Gmail" if email.endswith("@gmail.com") else "사내"
@@ -445,6 +447,8 @@ def update_profile(
     if req.avatarIcon is not None:
         user.avatar_icon = req.avatarIcon
     if req.avatarImg is not None:
+        if len(req.avatarImg) > 2_500_000:
+            raise HTTPException(status_code=413, detail="프로필 이미지 크기가 너무 큽니다 (2MB 이하 권장).")
         user.avatar_img = req.avatarImg
     db.commit()
     db.refresh(user)
@@ -743,6 +747,10 @@ def create_rate(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    try:
+        date.fromisoformat(req.effFrom.strip()[:10])
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="시행 시작일은 YYYY-MM-DD 형식이어야 합니다.") from exc
     if db.query(ConfigTaxRate).filter(ConfigTaxRate.rule_id == req.id).first():
         raise HTTPException(status_code=409, detail="동일한 RULE_ID가 이미 존재합니다.")
     payload = req.model_dump()

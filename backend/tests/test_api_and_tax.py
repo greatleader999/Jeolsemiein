@@ -657,3 +657,62 @@ def test_ledger_import_csv_xlsx_xls_html_and_manual_cancellations():
         assert stats["deductiblePurchaseGross"] == 6_600_000
         simp = calculate_vat_estimate(stats, vat_type="SIMPLIFIED", entity_type="INDIVIDUAL")
         assert simp["vatIn"] == 33_000  # 6,600,000 * 0.5%
+
+
+def test_accounting_negative_formats_bank_classify_and_input_validation():
+    """Verify (120,000) / △ / ▲ negative parsing, single-column bank CSV + classify VAT guard, and API validation."""
+    from app.services.ledger_service import _clean_int
+
+    assert _clean_int("(120,000)") == -120000
+    assert _clean_int("△50,000") == -50000
+    assert _clean_int("▲30,000.00") == -30000
+    assert _clean_int("- 40,000") == -40000
+
+    with TestClient(app) as client:
+        # 1. 잘못된 이메일 회원가입 요청 차단 (400)
+        bad_reg = client.post(
+            "/api/auth/register",
+            json={"email": "invalid-email", "password": "abcd", "name": "테스터", "role": "대표자"},
+        )
+        assert bad_reg.status_code == 400
+
+        login = client.post(
+            "/api/auth/login",
+            json={"email": "admin@jeolsemiein.local", "password": "jeolsemiein2026!"},
+        )
+        assert login.status_code == 200
+
+        # 2. 단일 '거래금액'(양수=입금, 음수/괄호=출금) 형태 은행 CSV 업로드 + 자동 분류 시 계좌이체 불공제(N) 유지 검증
+        fintech_csv = (
+            "거래일시,보낸분/받는분,적요,거래금액\n"
+            '2026-12-11,클라이언트A,구독료 정산,"2,500,000"\n'
+            '2026-12-12,네이버광고,마케팅 광고비 이체,"(330,000)"\n'
+        ).encode("utf-8")
+        res_fin = client.post(
+            "/api/ledger/import-file",
+            data={"sourceType": "BANK"},
+            files={"file": ("toss_bank.csv", fintech_csv, "text/csv")},
+        )
+        assert res_fin.status_code == 200
+        fin_rows = res_fin.json()["rows"]
+        assert len(fin_rows) == 2
+        assert fin_rows[0]["type"] == "매출" and fin_rows[0]["supply"] == 2500000
+        assert fin_rows[1]["type"] == "비용" and fin_rows[1]["supply"] == 330000
+        assert fin_rows[1]["deduct"] == "N"
+        out_id = fin_rows[1]["id"]
+
+        cls_res = client.post("/api/ledger/classify")
+        assert cls_res.status_code == 200
+        classified_out = next(r for r in cls_res.json()["rows"] if r["id"] == out_id)
+        assert classified_out["acct"] == "판촉비(광고선전비)"
+        assert classified_out["deduct"] == "N"  # 계좌이체 단독 증빙은 자동 분류 후에도 불공제(N) 유지
+
+        # 3. 잘못된 세율 시행일(400) 및 음수 차량 대수(422) 입력 검증
+        bad_rate = client.post(
+            "/api/tax-rates",
+            json={"id": "BAD_DATE_1", "cat": "법인세 (CORP_TAX)", "effFrom": "not-a-date", "val": "9%", "basis": "테스트"},
+        )
+        assert bad_rate.status_code == 400
+
+        bad_car = client.put("/api/company", json={"vehicleCount": -3})
+        assert bad_car.status_code == 422

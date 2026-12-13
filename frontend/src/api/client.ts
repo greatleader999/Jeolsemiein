@@ -32,6 +32,7 @@ export const apiPut = <T = any>(url: string, body?: unknown) =>
   apiRequest<T>(url, { method: 'PUT', body: body !== undefined ? JSON.stringify(body) : undefined });
 export const apiPatch = <T = any>(url: string, body?: unknown) =>
   apiRequest<T>(url, { method: 'PATCH', body: body !== undefined ? JSON.stringify(body) : undefined });
+export const apiDelete = <T = any>(url: string) => apiRequest<T>(url, { method: 'DELETE' });
 
 export async function apiPostForm<T = any>(url: string, formData: FormData): Promise<T> {
   const res = await fetch(url, {

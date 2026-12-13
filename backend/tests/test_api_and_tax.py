@@ -819,3 +819,154 @@ def test_inmemory_sqlite_and_strict_domain_validation(monkeypatch):
     finally:
         get_engine().dispose()
         get_settings.cache_clear()
+
+
+def test_register_sets_password_on_google_user_and_account_management(monkeypatch):
+    """Verify Google user can add independent email+password via register, popup OAuth HTML, and account CRUD."""
+    from urllib.parse import parse_qs, urlparse
+    import httpx as real_httpx
+
+    monkeypatch.setenv("JEOLSEMIEIN_TEST_DB_URL", "sqlite:///:memory:")
+    from app.config import get_settings
+    from app.database import get_engine
+
+    class DummyResp:
+        def __init__(self, payload: dict):
+            self._payload = payload
+
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return self._payload
+
+    class DummyAsyncClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc, tb):
+            return False
+
+        async def post(self, url, data=None, **kwargs):
+            return DummyResp({"access_token": "tok_popup"})
+
+        async def get(self, url, headers=None, **kwargs):
+            return DummyResp(
+                {
+                    "sub": "google_sub_popup_99",
+                    "email": "popup.owner@gmail.com",
+                    "name": "팝업대표",
+                    "picture": "",
+                }
+            )
+
+    monkeypatch.setattr(real_httpx, "AsyncClient", DummyAsyncClient)
+    get_settings.cache_clear()
+
+    try:
+        with TestClient(app, follow_redirects=False) as client:
+            # 1. Google quick-login(password_hash="") 후 동일 이메일로 '계정 만들기' -> 409 없이 비밀번호 독립 설정
+            g_quick = client.post(
+                "/api/auth/google/quick-login",
+                json={"email": "dual.user@gmail.com", "name": "이중로그인"},
+            )
+            assert g_quick.status_code == 200
+            assert g_quick.json()["user"]["hasPassword"] is False
+
+            client.post("/api/auth/logout")
+            reg_attach = client.post(
+                "/api/auth/register",
+                json={
+                    "email": "dual.user@gmail.com",
+                    "password": "my-new-password",
+                    "name": "이중로그인대표",
+                    "role": "대표자",
+                },
+            )
+            assert reg_attach.status_code == 200
+            assert reg_attach.json()["user"]["hasPassword"] is True
+
+            # 이미 비밀번호가 설정된 상태에서 다시 register 호출 시 409
+            reg_dup = client.post(
+                "/api/auth/register",
+                json={"email": "dual.user@gmail.com", "password": "another-password", "name": "중복", "role": "대표자"},
+            )
+            assert reg_dup.status_code == 409
+
+            # 새로 설정한 이메일+비밀번호 로그인 확인
+            client.post("/api/auth/logout")
+            login_pw = client.post(
+                "/api/auth/login",
+                json={"email": "dual.user@gmail.com", "password": "my-new-password"},
+            )
+            assert login_pw.status_code == 200
+
+            # 2. Google OAuth popup=1 -> postMessage HTMLResponse 반환 검증
+            cfg = client.put(
+                "/api/auth/google/config",
+                json={"clientId": "cid.apps.googleusercontent.com", "clientSecret": "csec-1234", "redirectUri": ""},
+            )
+            assert cfg.status_code == 200
+
+            start_pop = client.get("/api/auth/google/start?popup=1")
+            assert start_pop.status_code in (302, 307)
+            q = parse_qs(urlparse(start_pop.headers["location"]).query)
+            state_pop = q["state"][0]
+            assert ".p_" in state_pop
+
+            cb_pop = client.get(f"/api/auth/google/callback?code=pop_code&state={state_pop}")
+            assert cb_pop.status_code == 200
+            assert "jeolsemiein-google-auth" in cb_pop.text
+            assert "window.opener.postMessage" in cb_pop.text
+
+            # 3. 계정 관리 CRUD (GET/POST/PUT password/PATCH/DELETE + 본인 삭제 400 차단)
+            users_res = client.get("/api/auth/users")
+            assert users_res.status_code == 200
+            users = users_res.json()["users"]
+            self_user = next(u for u in users if u["isSelf"])
+
+            bad_pw_chg = client.put(
+                "/api/auth/password",
+                json={"currentPassword": "wrong-current-pw", "newPassword": "new-password-22"},
+            )
+            # popup callback logged in as popup.owner@gmail.com (empty password_hash), so switch to dual.user first
+            client.post("/api/auth/login", json={"email": "dual.user@gmail.com", "password": "my-new-password"})
+            users_res2 = client.get("/api/auth/users")
+            dual_self = next(u for u in users_res2.json()["users"] if u["isSelf"])
+
+            bad_pw_chg2 = client.put(
+                "/api/auth/password",
+                json={"currentPassword": "wrong-current-pw", "newPassword": "new-password-22"},
+            )
+            assert bad_pw_chg2.status_code == 400
+
+            ok_pw_chg = client.put(
+                "/api/auth/password",
+                json={"currentPassword": "my-new-password", "newPassword": "new-password-22"},
+            )
+            assert ok_pw_chg.status_code == 200
+
+            created = client.post(
+                "/api/auth/users",
+                json={"email": "staff.acc@company.kr", "name": "박경리", "role": "경리담당", "password": "staff-pw-123"},
+            )
+            assert created.status_code == 200
+            staff_id = created.json()["user"]["id"]
+
+            patched = client.patch(f"/api/auth/users/{staff_id}", json={"isActive": False, "role": "인사담당"})
+            assert patched.status_code == 200
+            assert patched.json()["user"]["isActive"] is False
+            assert patched.json()["user"]["role"] == "인사담당"
+
+            self_del = client.delete(f"/api/auth/users/{dual_self['id']}")
+            assert self_del.status_code == 400
+
+            staff_del = client.delete(f"/api/auth/users/{staff_id}")
+            assert staff_del.status_code == 200
+            _ = (bad_pw_chg, self_user)
+    finally:
+        get_engine().dispose()
+        get_settings.cache_clear()

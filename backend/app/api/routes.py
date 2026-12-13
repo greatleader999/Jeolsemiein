@@ -10,7 +10,7 @@ from typing import Any, Literal
 from urllib.parse import quote
 
 from fastapi import APIRouter, Cookie, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile, status
-from fastapi.responses import RedirectResponse
+from fastapi.responses import HTMLResponse, RedirectResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -24,15 +24,17 @@ from app.services.auth_service import (
     authenticate_user_with_policy,
     bind_google_admin_email,
     build_google_auth_url,
+    clear_login_failures,
     confirm_password_reset,
     create_session_token,
     exchange_google_code,
     get_gmail_smtp_credentials,
     get_google_oauth_credentials,
     hash_password,
+    parse_oauth_state,
     request_password_reset,
     serialize_user,
-    verify_oauth_state,
+    verify_password,
     verify_session_token,
 )
 from app.services.ledger_service import (
@@ -181,6 +183,40 @@ class PasswordResetConfirmRequest(BaseModel):
     newPassword: str = Field(min_length=4)
 
 
+class PasswordChangeRequest(BaseModel):
+    currentPassword: str = ""
+    newPassword: str = Field(min_length=4)
+
+
+class AdminUserCreateRequest(BaseModel):
+    email: str
+    name: str
+    role: str = "경리담당"
+    password: str = Field(min_length=4)
+
+
+class AdminUserPatchRequest(BaseModel):
+    name: str | None = None
+    role: str | None = None
+    isActive: bool | None = None
+    newPassword: str | None = Field(default=None, min_length=4)
+
+
+def _google_popup_html(ok: bool, error: str = "") -> HTMLResponse:
+    payload = json.dumps({"type": "jeolsemiein-google-auth", "ok": ok, "error": error}, ensure_ascii=False)
+    fallback_url = "/" if ok else "/?google_error=" + quote(error or "google_auth_failed")
+    html = (
+        "<!doctype html><html lang='ko'><head><meta charset='utf-8'><title>Google 로그인</title></head>"
+        "<body style='font-family:sans-serif;background:#121316;color:#f8fafc;display:flex;align-items:center;"
+        "justify-content:center;height:100vh;margin:0'>"
+        "<p>Google 인증 처리 중입니다...</p>"
+        f"<script>try{{if(window.opener){{window.opener.postMessage({payload},window.location.origin);window.close();}}"
+        f"else{{window.location.replace({json.dumps(fallback_url)});}}}}catch(e){{window.location.replace({json.dumps(fallback_url)});}}</script>"
+        "</body></html>"
+    )
+    return HTMLResponse(content=html)
+
+
 def _set_session_cookie(response: Response, token: str, remember: bool = True) -> None:
     kwargs: dict[str, Any] = {
         "key": SESSION_COOKIE_NAME,
@@ -242,10 +278,17 @@ def save_google_oauth_config(
 
 
 @router.get("/auth/google/start")
-def google_oauth_start(request: Request, db: Session = Depends(get_db)):
-    url = build_google_auth_url(db, default_redirect_uri=_derive_google_redirect_uri(request))
+def google_oauth_start(
+    request: Request,
+    popup: bool = Query(default=False),
+    db: Session = Depends(get_db),
+):
+    url = build_google_auth_url(db, default_redirect_uri=_derive_google_redirect_uri(request), popup=popup)
     if not url:
-        return RedirectResponse(url="/?google_error=" + quote("GOOGLE_CLIENT_ID가 설정되지 않았습니다. 로그인 후 설정 탭 또는 .env에서 등록하세요."))
+        err_msg = "GOOGLE_CLIENT_ID가 설정되지 않았습니다. 로그인 후 설정 탭 또는 .env에서 등록하세요."
+        if popup:
+            return _google_popup_html(False, err_msg)
+        return RedirectResponse(url="/?google_error=" + quote(err_msg))
     return RedirectResponse(url=url)
 
 
@@ -305,16 +348,25 @@ async def google_oauth_callback(
     error: str | None = Query(default=None),
     db: Session = Depends(get_db),
 ):
+    valid, is_popup = parse_oauth_state(state)
     if error:
-        return RedirectResponse(url="/?google_error=" + quote(error))
-    if not code or not verify_oauth_state(state):
-        return RedirectResponse(url="/?google_error=" + quote("invalid_oauth_state"))
+        return _google_popup_html(False, error) if is_popup else RedirectResponse(url="/?google_error=" + quote(error))
+    if not code or not valid:
+        return (
+            _google_popup_html(False, "invalid_oauth_state")
+            if is_popup
+            else RedirectResponse(url="/?google_error=" + quote("invalid_oauth_state"))
+        )
     try:
         user = await exchange_google_code(db, code, default_redirect_uri=_derive_google_redirect_uri(request))
     except Exception:
-        return RedirectResponse(url="/?google_error=" + quote("google_token_exchange_failed"))
+        return (
+            _google_popup_html(False, "google_token_exchange_failed")
+            if is_popup
+            else RedirectResponse(url="/?google_error=" + quote("google_token_exchange_failed"))
+        )
     token = create_session_token(user.id, user.email)
-    resp = RedirectResponse(url="/")
+    resp: Response = _google_popup_html(True) if is_popup else RedirectResponse(url="/")
     _set_session_cookie(resp, token, remember=True)
     return resp
 
@@ -408,13 +460,29 @@ def register(req: RegisterRequest, response: Response, db: Session = Depends(get
     email = req.email.strip().lower()
     if "@" not in email or not email.split("@", 1)[0] or "." not in email.split("@", 1)[1]:
         raise HTTPException(status_code=400, detail="올바른 이메일 주소를 입력하세요.")
-    if db.query(User).filter(User.email == email).first():
-        raise HTTPException(status_code=409, detail="이미 등록된 이메일 계정입니다.")
+    existing = db.query(User).filter(User.email == email).first()
+    if existing:
+        if existing.password_hash:
+            raise HTTPException(
+                status_code=409,
+                detail="이미 비밀번호가 등록된 이메일 계정입니다. 로그인하거나 '비밀번호 찾기 (Gmail)'를 이용하세요.",
+            )
+        existing.password_hash = hash_password(req.password)
+        existing.name = req.name.strip() or existing.name
+        existing.role = req.role.strip() or existing.role
+        existing.is_active = True
+        clear_login_failures(db, email)
+        db.commit()
+        db.refresh(existing)
+        token = create_session_token(existing.id, existing.email)
+        _set_session_cookie(response, token, remember=True)
+        return {"user": serialize_user(existing)}
+
     kind = "개인 Gmail" if email.endswith("@gmail.com") else "사내"
     user = User(
         email=email,
         name=req.name.strip() or email.split("@")[0],
-        role=req.role,
+        role=req.role.strip() or "대표자",
         kind=kind,
         password_hash=hash_password(req.password),
         avatar_color="#0F766E",
@@ -426,6 +494,125 @@ def register(req: RegisterRequest, response: Response, db: Session = Depends(get
     token = create_session_token(user.id, user.email)
     _set_session_cookie(response, token, remember=True)
     return {"user": serialize_user(user)}
+
+
+@router.get("/auth/users")
+def list_users(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    rows = db.query(User).order_by(User.id.asc()).all()
+    return {
+        "users": [
+            {
+                **serialize_user(u),
+                "isActive": bool(u.is_active),
+                "isSelf": u.id == current_user.id,
+            }
+            for u in rows
+        ]
+    }
+
+
+@router.put("/auth/password")
+def change_own_password(
+    req: PasswordChangeRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    if current_user.password_hash and not verify_password(req.currentPassword, current_user.password_hash):
+        raise HTTPException(status_code=400, detail="현재 비밀번호가 일치하지 않습니다.")
+    current_user.password_hash = hash_password(req.newPassword)
+    clear_login_failures(db, current_user.email)
+    db.commit()
+    db.refresh(current_user)
+    return {"ok": True, "user": serialize_user(current_user)}
+
+
+@router.post("/auth/users")
+def create_managed_user(
+    req: AdminUserCreateRequest,
+    _current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    email = req.email.strip().lower()
+    if "@" not in email or not email.split("@", 1)[0] or "." not in email.split("@", 1)[1]:
+        raise HTTPException(status_code=400, detail="올바른 이메일 주소를 입력하세요.")
+    existing = db.query(User).filter(User.email == email).first()
+    if existing:
+        if existing.password_hash:
+            raise HTTPException(status_code=409, detail="이미 등록된 이메일 계정입니다.")
+        existing.password_hash = hash_password(req.password)
+        existing.name = req.name.strip() or existing.name
+        existing.role = req.role.strip() or existing.role
+        existing.is_active = True
+        clear_login_failures(db, email)
+        db.commit()
+        db.refresh(existing)
+        return {"user": {**serialize_user(existing), "isActive": True, "isSelf": False}}
+
+    kind = "개인 Gmail" if email.endswith("@gmail.com") else "사내"
+    user = User(
+        email=email,
+        name=req.name.strip() or email.split("@")[0],
+        role=req.role.strip() or "경리담당",
+        kind=kind,
+        password_hash=hash_password(req.password),
+        avatar_color="#0F766E",
+        is_active=True,
+    )
+    db.add(user)
+    db.commit()
+    db.refresh(user)
+    return {"user": {**serialize_user(user), "isActive": True, "isSelf": False}}
+
+
+@router.patch("/auth/users/{user_id}")
+def patch_managed_user(
+    user_id: int,
+    req: AdminUserPatchRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    target = db.query(User).filter(User.id == user_id).first()
+    if not target:
+        raise HTTPException(status_code=404, detail="계정을 찾을 수 없습니다.")
+    if req.isActive is False and target.id == current_user.id:
+        raise HTTPException(status_code=400, detail="현재 로그인한 본인 계정은 비활성화할 수 없습니다.")
+    if req.name is not None and req.name.strip():
+        target.name = req.name.strip()
+    if req.role is not None and req.role.strip():
+        target.role = req.role.strip()
+    if req.isActive is not None:
+        target.is_active = req.isActive
+    if req.newPassword is not None:
+        target.password_hash = hash_password(req.newPassword)
+        clear_login_failures(db, target.email)
+    db.commit()
+    db.refresh(target)
+    return {
+        "user": {
+            **serialize_user(target),
+            "isActive": bool(target.is_active),
+            "isSelf": target.id == current_user.id,
+        }
+    }
+
+
+@router.delete("/auth/users/{user_id}")
+def delete_managed_user(
+    user_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    if user_id == current_user.id:
+        raise HTTPException(status_code=400, detail="현재 로그인한 본인 계정은 삭제할 수 없습니다.")
+    target = db.query(User).filter(User.id == user_id).first()
+    if not target:
+        raise HTTPException(status_code=404, detail="계정을 찾을 수 없습니다.")
+    db.delete(target)
+    db.commit()
+    return {"ok": True}
 
 
 @router.post("/auth/logout")

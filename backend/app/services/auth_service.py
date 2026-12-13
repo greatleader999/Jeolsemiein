@@ -84,6 +84,8 @@ def serialize_user(u: User) -> dict[str, Any]:
         "color": u.avatar_color or "#0F766E",
         "avatarIcon": u.avatar_icon or "",
         "avatarImg": u.avatar_img or "",
+        "hasPassword": bool(u.password_hash),
+        "googleLinked": bool(u.google_sub or u.kind in ("개인 Gmail", "Google")),
     }
 
 
@@ -283,29 +285,35 @@ def confirm_password_reset(db: Session, email: str, code: str, new_password: str
     return user
 
 
-def create_oauth_state() -> str:
+def create_oauth_state(popup: bool = False) -> str:
     settings = get_settings()
     ts = str(int(time.time()))
-    nonce = secrets.token_urlsafe(12)
+    nonce = f"p_{secrets.token_hex(8)}" if popup else secrets.token_urlsafe(12)
     body = f"{ts}.{nonce}"
     sig = hmac.new(settings.app_secret_key.encode("utf-8"), body.encode("utf-8"), hashlib.sha256).hexdigest()[:24]
     return f"{body}.{sig}"
 
 
-def verify_oauth_state(state: str | None) -> bool:
+def parse_oauth_state(state: str | None) -> tuple[bool, bool]:
     if not state or state.count(".") != 2:
-        return False
+        return False, False
     ts_str, nonce, sig = state.split(".")
+    is_popup = nonce.startswith("p_")
     settings = get_settings()
     expected = hmac.new(
         settings.app_secret_key.encode("utf-8"), f"{ts_str}.{nonce}".encode("utf-8"), hashlib.sha256
     ).hexdigest()[:24]
     if not hmac.compare_digest(sig, expected):
-        return False
+        return False, is_popup
     try:
-        return abs(int(time.time()) - int(ts_str)) <= 600
+        return abs(int(time.time()) - int(ts_str)) <= 600, is_popup
     except ValueError:
-        return False
+        return False, is_popup
+
+
+def verify_oauth_state(state: str | None) -> bool:
+    valid, _ = parse_oauth_state(state)
+    return valid
 
 
 def get_google_oauth_credentials(db: Session | None, default_redirect_uri: str = "") -> dict[str, str]:
@@ -344,7 +352,7 @@ def bind_google_admin_email(db: Session, email: str) -> None:
         row.value = normalized
 
 
-def build_google_auth_url(db: Session | None = None, default_redirect_uri: str = "") -> str | None:
+def build_google_auth_url(db: Session | None = None, default_redirect_uri: str = "", popup: bool = False) -> str | None:
     creds = get_google_oauth_credentials(db, default_redirect_uri=default_redirect_uri)
     if not creds["client_id"] or not creds["client_secret"]:
         return None
@@ -355,7 +363,7 @@ def build_google_auth_url(db: Session | None = None, default_redirect_uri: str =
         "scope": "openid email profile",
         "access_type": "online",
         "prompt": "select_account",
-        "state": create_oauth_state(),
+        "state": create_oauth_state(popup=popup),
     }
     return "https://accounts.google.com/o/oauth2/v2/auth?" + urlencode(params)
 

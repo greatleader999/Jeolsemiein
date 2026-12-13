@@ -1,5 +1,5 @@
 import './styles/main.css';
-import { apiGet, apiPatch, apiPost, apiPostForm, apiPut } from './api/client';
+import { apiDelete, apiGet, apiPatch, apiPost, apiPostForm, apiPut } from './api/client';
 import { initLampLogin } from './components/lampLogin';
 
 // ==================== 1. 통일된 18px Lucide 라인 아이콘 (stroke 1.5) ====================
@@ -2340,6 +2340,115 @@ async function saveGmailSmtpConfig(): Promise<void> {
   }
 }
 
+let managedUsers: any[] = [];
+
+function renderManagedUsers(): void {
+  const tbody = document.getElementById('managed-users-tbody');
+  if (!tbody) return;
+  const cntEl = document.getElementById('server-users-count');
+  if (cntEl) cntEl.textContent = `${managedUsers.length}명`;
+  tbody.innerHTML = managedUsers
+    .map((u) => {
+      const authBadges = [
+        u.hasPassword ? `<span class="px-1.5 py-0.5 rounded bg-[var(--primary)]/15 text-[var(--primary)] font-medium">이메일·PW</span>` : '',
+        u.googleLinked ? `<span class="px-1.5 py-0.5 rounded bg-[var(--content)] border border-[var(--border)] text-[var(--foreground)] font-medium">Google</span>` : ''
+      ]
+        .filter(Boolean)
+        .join(' ');
+      const activeBadge = u.isActive
+        ? `<span class="text-[var(--success)] font-medium">활성</span>`
+        : `<span class="text-[var(--muted-foreground)]">비활성</span>`;
+      const actionBtns = u.isSelf
+        ? `<span class="text-[var(--muted-foreground)]">현재 접속 중</span>`
+        : `<div class="inline-flex items-center gap-1.5">
+            <button type="button" onclick="toggleManagedUserActive(${Number(u.id)}, ${!u.isActive})" class="btn-secondary h-7 px-2 rounded-md text-[11px] font-medium">${u.isActive ? '잠금' : '해제'}</button>
+            <button type="button" onclick="deleteManagedUser(${Number(u.id)})" class="btn-secondary h-7 px-2 rounded-md text-[11px] font-medium text-[var(--error)]">삭제</button>
+          </div>`;
+      return `<tr>
+        <td class="py-2 px-3 tabular-nums whitespace-nowrap">${escHtml(u.email)}</td>
+        <td class="py-2 px-3 whitespace-nowrap font-medium">${escHtml(u.name)}</td>
+        <td class="py-2 px-3 whitespace-nowrap">${escHtml(u.role)}</td>
+        <td class="py-2 px-3 whitespace-nowrap"><div class="inline-flex items-center gap-1">${authBadges || '-'} · ${activeBadge}</div></td>
+        <td class="py-2 px-3 text-right whitespace-nowrap">${actionBtns}</td>
+      </tr>`;
+    })
+    .join('');
+}
+
+async function loadManagedUsers(): Promise<void> {
+  try {
+    const res = await apiGet<{ users: any[] }>('/api/auth/users');
+    managedUsers = res.users || [];
+    renderManagedUsers();
+  } catch {}
+}
+
+async function saveMyPassword(): Promise<void> {
+  const curEl = document.getElementById('my-pw-current') as HTMLInputElement | null;
+  const newEl = document.getElementById('my-pw-new') as HTMLInputElement | null;
+  const currentPassword = curEl?.value || '';
+  const newPassword = newEl?.value || '';
+  if (newPassword.length < 4) {
+    showToast('새 비밀번호는 4자 이상 입력하세요');
+    return;
+  }
+  try {
+    const res = await apiPut<{ ok: boolean; user: any }>('/api/auth/password', { currentPassword, newPassword });
+    if (res.user) currentUser = res.user;
+    if (curEl) curEl.value = '';
+    if (newEl) newEl.value = '';
+    await loadManagedUsers();
+    showToast('이메일 로그인 비밀번호가 저장되었습니다');
+  } catch (err: any) {
+    showToast(err?.message || '비밀번호 변경 실패');
+  }
+}
+
+async function createManagedUser(): Promise<void> {
+  const emailEl = document.getElementById('new-user-email') as HTMLInputElement | null;
+  const nameEl = document.getElementById('new-user-name') as HTMLInputElement | null;
+  const roleEl = document.getElementById('new-user-role') as HTMLSelectElement | null;
+  const pwEl = document.getElementById('new-user-password') as HTMLInputElement | null;
+  const email = (emailEl?.value || '').trim();
+  const name = (nameEl?.value || '').trim();
+  const role = roleEl?.value || '경리담당';
+  const password = pwEl?.value || '';
+  if (!email.includes('@') || password.length < 4) {
+    showToast('이메일 주소와 4자 이상의 비밀번호를 입력하세요');
+    return;
+  }
+  try {
+    await apiPost('/api/auth/users', { email, name: name || email.split('@')[0], role, password });
+    if (emailEl) emailEl.value = '';
+    if (nameEl) nameEl.value = '';
+    if (pwEl) pwEl.value = '';
+    await loadManagedUsers();
+    showToast(`${email} 계정이 추가되었습니다`);
+  } catch (err: any) {
+    showToast(err?.message || '계정 추가 실패');
+  }
+}
+
+async function toggleManagedUserActive(userId: number, isActive: boolean): Promise<void> {
+  try {
+    await apiPatch(`/api/auth/users/${userId}`, { isActive });
+    await loadManagedUsers();
+    showToast(isActive ? '계정 잠금이 해제되었습니다' : '계정이 비활성화되었습니다');
+  } catch (err: any) {
+    showToast(err?.message || '계정 상태 변경 실패');
+  }
+}
+
+async function deleteManagedUser(userId: number): Promise<void> {
+  try {
+    await apiDelete(`/api/auth/users/${userId}`);
+    await loadManagedUsers();
+    showToast('계정이 삭제되었습니다');
+  } catch (err: any) {
+    showToast(err?.message || '계정 삭제 실패');
+  }
+}
+
 function exportFinancialReportCsv(): void {
   const rpt = lastFinancialReport || {};
   const csvQ = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
@@ -2528,6 +2637,7 @@ async function loadAuthenticatedApp(): Promise<void> {
   renderGrants();
   renderDashboard();
   renderTaxRates();
+  loadManagedUsers();
 }
 
 document.addEventListener('keydown', (e) => {
@@ -2584,6 +2694,10 @@ Object.assign(window, {
   downloadDbBackup,
   saveGoogleOAuthConfig,
   saveGmailSmtpConfig,
+  saveMyPassword,
+  createManagedUser,
+  toggleManagedUserActive,
+  deleteManagedUser,
   exportFinancialReportCsv,
   saveAiApiConfig,
   toggleAiApiDrawer,

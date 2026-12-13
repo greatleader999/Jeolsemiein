@@ -396,23 +396,42 @@ Get-CimInstance Win32_Process -Filter "Name = 'python.exe' OR Name = 'uvicorn.ex
     Where-Object { $_.CommandLine -and $_.CommandLine -like "*app.main:app*" } |
     ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
 
-$browserWaitCmd = @'
-for ($i=0; $i -lt 60; $i++) {
+$LogDir = Join-Path $BackendDir 'logs'
+if (-not (Test-Path $LogDir)) {
+    New-Item -Path $LogDir -ItemType Directory -Force | Out-Null
+}
+$serverOut = Join-Path $LogDir 'server.log'
+$serverErr = Join-Path $LogDir 'server.err.log'
+
+Write-Host "  Launching background FastAPI service (logs: $LogDir)..."
+$proc = Start-Process -FilePath $VenvPython `
+    -ArgumentList @('-m', 'uvicorn', 'app.main:app', '--host', '0.0.0.0', '--port', '8000') `
+    -WorkingDirectory $BackendDir `
+    -WindowStyle Hidden `
+    -RedirectStandardOutput $serverOut `
+    -RedirectStandardError $serverErr `
+    -PassThru
+
+$healthy = $false
+for ($i = 0; $i -lt 30; $i++) {
+    if ($proc.HasExited) {
+        $errTail = if (Test-Path $serverErr) { (Get-Content $serverErr -Tail 20 -ErrorAction SilentlyContinue) -join "`n" } else { "" }
+        throw "Jeolsemiein backend exited unexpectedly (code $($proc.ExitCode)):`n$errTail"
+    }
     try {
         $r = Invoke-WebRequest -UseBasicParsing http://127.0.0.1:8000/api/health -TimeoutSec 2
         if ($r.StatusCode -eq 200) {
-            Start-Process "http://localhost:8000/?login=1"
+            $healthy = $true
             break
         }
     } catch {}
     Start-Sleep -Seconds 1
 }
-'@
-Start-Process powershell -WindowStyle Hidden -ArgumentList '-NoProfile', '-Command', $browserWaitCmd | Out-Null
 
-Push-Location $BackendDir
-try {
-    & $VenvPython -m uvicorn app.main:app --host 0.0.0.0 --port 8000
-} finally {
-    Pop-Location
+if (-not $healthy) {
+    $errTail = if (Test-Path $serverErr) { (Get-Content $serverErr -Tail 20 -ErrorAction SilentlyContinue) -join "`n" } else { "" }
+    throw "Jeolsemiein backend failed to respond on http://127.0.0.1:8000/api/health within 30s.`n$errTail"
 }
+
+Write-Host "  Background server is running silently (PID $($proc.Id)). Opening browser..." -ForegroundColor Green
+Start-Process "http://localhost:8000/?login=1"

@@ -23,6 +23,7 @@ client_secret*.json
 
 # Logs & OS files
 *.log
+backend/logs/
 npm-debug.log*
 .DS_Store
 Thumbs.db

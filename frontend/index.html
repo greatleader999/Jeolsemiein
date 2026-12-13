@@ -200,8 +200,13 @@
       <!-- Gmail 즉시 로그인 폼 (OAuth Client ID 미설정 로컬/사내 환경용) -->
       <form id="lamp-gmail-quick-form" class="hidden space-y-3 text-xs">
         <div class="rounded-xl px-3 py-2 bg-[#25272D] border border-[#3B3E47] text-[#D6D3D1] text-[11px] leading-snug">
-          개인 <strong class="text-[#E5A93C]">@gmail.com</strong> 주소만 입력하면 별도 비밀번호 설정 없이 바로 절세미인에 로그인됩니다.
+          브라우저 Google 계정을 확인하거나 개인 <strong class="text-[#E5A93C]">@gmail.com</strong>을 선택해 바로 로그인합니다.
         </div>
+        <button type="button" id="btn-open-google-chooser"
+          class="w-full h-9 px-3 rounded-xl bg-[#25272D] hover:bg-[#2F323B] border border-[#3B3E47] text-[#E5A93C] font-medium inline-flex items-center justify-center gap-2 transition">
+          <span>브라우저 Google 계정 확인 창 열기</span>
+        </button>
+        <div id="gmail-saved-accounts" class="space-y-1.5 hidden"></div>
         <div class="space-y-1">
           <label for="gmail-quick-email" class="block text-[#D6D3D1] font-medium">개인 Gmail 주소</label>
           <input id="gmail-quick-email" type="email" required placeholder="myname@gmail.com"
@@ -875,10 +880,84 @@
                   </button>
                 </div>
                 <div class="pl-2.5 border-l-2 border-[var(--card-border)] text-[var(--muted-foreground)] space-y-0.5">
-                  <div>▸ 사내 이메일 및 개인 <span class="text-[var(--foreground)] font-medium">@gmail.com</span> 계정 동시 접속 지원</div>
-                  <div>↳ 역할(대표자·경리담당·인사담당·외부 세무사)별 로그인 계정 관리</div>
+                  <div>▸ 사내 이메일(비밀번호) 및 <span class="text-[var(--foreground)] font-medium">Google 계정</span> 독립 로그인 지원</div>
+                  <div>↳ 아래 '계정 관리'에서 비밀번호 변경 및 사내 사용자 추가·비활성화를 관리합니다</div>
                 </div>
               </div>
+            </div>
+          </div>
+
+          <!-- 계정 관리 (이메일·비밀번호 & Google 연동) -->
+          <div class="p-5 rounded-xl bg-[var(--card)] border border-[var(--border)] space-y-4 text-xs">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 class="text-sm font-semibold">계정 관리 (이메일·비밀번호 &amp; Google 로그인)</h2>
+                <p class="text-[var(--muted-foreground)] mt-0.5">Google 계정과 별개로 이메일·비밀번호 로그인 계정을 추가하거나 비밀번호를 설정합니다</p>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-1 lg:grid-cols-12 gap-3 p-3.5 rounded-lg bg-[var(--content)] border border-[var(--card-border)] items-end">
+              <div class="lg:col-span-4 space-y-1">
+                <div class="font-semibold text-[var(--foreground)]">내 계정 비밀번호 설정 / 변경</div>
+                <div class="text-[var(--muted-foreground)]">Google로 가입한 계정도 이메일 로그인용 비밀번호를 등록할 수 있습니다</div>
+              </div>
+              <label class="lg:col-span-3 space-y-1 block">
+                <span class="text-[var(--muted-foreground)]">현재 비밀번호 (최초 설정 시 비움)</span>
+                <input id="my-pw-current" type="password" placeholder="기존 비밀번호" class="w-full px-3 py-1.5 rounded-lg bg-[var(--card)] border border-[var(--border)]" />
+              </label>
+              <label class="lg:col-span-3 space-y-1 block">
+                <span class="text-[var(--muted-foreground)]">새 비밀번호 (4자 이상)</span>
+                <input id="my-pw-new" type="password" placeholder="새 비밀번호" class="w-full px-3 py-1.5 rounded-lg bg-[var(--card)] border border-[var(--border)]" />
+              </label>
+              <div class="lg:col-span-2 flex justify-end">
+                <button type="button" onclick="saveMyPassword()" class="btn-primary w-full h-8 px-3 rounded-lg inline-flex items-center justify-center gap-1.5 font-medium focus-ring">
+                  <span data-icon="lock"></span><span>비밀번호 저장</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 pt-1 items-end">
+              <label class="lg:col-span-3 space-y-1 block">
+                <span class="text-[var(--muted-foreground)]">새 사용자 이메일</span>
+                <input id="new-user-email" type="email" placeholder="staff@company.com" class="w-full px-3 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" />
+              </label>
+              <label class="lg:col-span-2 space-y-1 block">
+                <span class="text-[var(--muted-foreground)]">성명</span>
+                <input id="new-user-name" type="text" placeholder="김경리" class="w-full px-3 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" />
+              </label>
+              <label class="lg:col-span-2 space-y-1 block">
+                <span class="text-[var(--muted-foreground)]">역할</span>
+                <select id="new-user-role" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]">
+                  <option value="경리담당">경리담당</option>
+                  <option value="인사담당">인사담당</option>
+                  <option value="대표자">대표자</option>
+                  <option value="외부 세무사">외부 세무사</option>
+                </select>
+              </label>
+              <label class="lg:col-span-3 space-y-1 block">
+                <span class="text-[var(--muted-foreground)]">초기 비밀번호 (4자 이상)</span>
+                <input id="new-user-password" type="password" placeholder="비밀번호 입력" class="w-full px-3 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" />
+              </label>
+              <div class="lg:col-span-2 flex justify-end">
+                <button type="button" onclick="createManagedUser()" class="btn-secondary w-full h-8 px-3 rounded-lg inline-flex items-center justify-center gap-1.5 font-medium focus-ring">
+                  <span data-icon="plus"></span><span>계정 추가</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="overflow-x-auto rounded-lg border border-[var(--card-border)]">
+              <table class="w-full text-left border-collapse">
+                <thead class="bg-[var(--content)] text-[var(--muted-foreground)]">
+                  <tr>
+                    <th class="py-2 px-3 font-medium">이메일</th>
+                    <th class="py-2 px-3 font-medium">성명</th>
+                    <th class="py-2 px-3 font-medium">역할</th>
+                    <th class="py-2 px-3 font-medium">인증 방식</th>
+                    <th class="py-2 px-3 font-medium text-right">관리</th>
+                  </tr>
+                </thead>
+                <tbody id="managed-users-tbody" class="divide-y divide-[var(--card-border)]"></tbody>
+              </table>
             </div>
           </div>
 

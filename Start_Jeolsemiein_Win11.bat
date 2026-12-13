@@ -11,6 +11,8 @@ echo.
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\setup-win11.ps1"
 set "EXITCODE=%ERRORLEVEL%"
 echo.
-if not "%EXITCODE%"=="0" echo [Error] Setup or server exited with code %EXITCODE%.
-pause
+if not "%EXITCODE%"=="0" (
+  echo [Error] Setup or server exited with code %EXITCODE%.
+  pause
+)
 exit /b %EXITCODE%

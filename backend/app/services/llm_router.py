@@ -58,16 +58,8 @@ def _validate_custom_endpoint(endpoint: str) -> str:
     return endpoint.strip()
 
 
-async def answer_jeolse_ai(
-    question: str,
-    context: dict[str, Any] | None = None,
-    runtime_ai: dict[str, Any] | None = None,
-) -> dict[str, str]:
-    settings = get_settings()
-    rt = runtime_ai or {}
-    provider = str(rt.get("provider") or settings.ai_default_provider or "gemini").lower()
-    keys = rt.get("keys") or {}
-    api_key = (
+def _resolve_api_key(provider: str, keys: dict[str, Any], settings: Any) -> str:
+    return str(
         keys.get(provider)
         or {
             "gemini": settings.gemini_api_key,
@@ -75,9 +67,97 @@ async def answer_jeolse_ai(
             "claude": settings.claude_api_key,
             "custom": settings.custom_api_key,
         }.get(provider, "")
+        or ""
     ).strip()
 
-    if not api_key:
+
+async def _call_single_provider(
+    client: httpx.AsyncClient,
+    provider: str,
+    api_key: str,
+    model_override: str,
+    endpoint_override: str,
+    sys_prompt: str,
+    user_prompt: str,
+) -> tuple[str, str]:
+    if provider == "gemini":
+        model = model_override or "gemini-2.5-flash"
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
+        resp = await client.post(
+            url,
+            json={
+                "systemInstruction": {"parts": [{"text": sys_prompt}]},
+                "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
+                "generationConfig": {"temperature": 0.2},
+            },
+        )
+        resp.raise_for_status()
+        text = resp.json()["candidates"][0]["content"]["parts"][0]["text"]
+        return f"Gemini ({model})", text
+
+    if provider == "claude":
+        model = model_override or "claude-sonnet-4-20250514"
+        resp = await client.post(
+            "https://api.anthropic.com/v1/messages",
+            headers={
+                "x-api-key": api_key,
+                "anthropic-version": "2023-06-01",
+                "content-type": "application/json",
+            },
+            json={
+                "model": model,
+                "max_tokens": 900,
+                "system": sys_prompt,
+                "messages": [{"role": "user", "content": user_prompt}],
+            },
+        )
+        resp.raise_for_status()
+        text = resp.json()["content"][0]["text"]
+        return f"Claude ({model})", text
+
+    endpoint = _validate_custom_endpoint(endpoint_override or "https://api.openai.com/v1/chat/completions")
+    model = model_override or "gpt-4.1-mini"
+    resp = await client.post(
+        endpoint,
+        headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+        json={
+            "model": model,
+            "temperature": 0.2,
+            "messages": [
+                {"role": "system", "content": sys_prompt},
+                {"role": "user", "content": user_prompt},
+            ],
+        },
+    )
+    resp.raise_for_status()
+    text = resp.json()["choices"][0]["message"]["content"]
+    return f"{provider.upper()} ({model})", text
+
+
+async def answer_jeolse_ai(
+    question: str,
+    context: dict[str, Any] | None = None,
+    runtime_ai: dict[str, Any] | None = None,
+) -> dict[str, str]:
+    settings = get_settings()
+    rt = runtime_ai or {}
+    keys = rt.get("keys") or {}
+    primary_provider = str(rt.get("provider") or settings.ai_default_provider or "gemini").lower()
+    fallback_provider = str(rt.get("fallback") or settings.ai_fallback_provider or "").lower()
+
+    candidates: list[tuple[str, str, bool]] = [
+        (primary_provider, str(rt.get("model") or settings.ai_model or "").strip(), False)
+    ]
+    if fallback_provider and fallback_provider != primary_provider:
+        candidates.append((fallback_provider, str(rt.get("fallbackModel") or "").strip(), True))
+
+    active_candidates = [
+        (prov, mod, is_fb, _resolve_api_key(prov, keys, settings))
+        for prov, mod, is_fb in candidates
+    ]
+    active_candidates = [c for c in active_candidates if c[3]]
+
+    if not active_candidates:
         return {"source": "절세AI 내장 엔진", "answer": _builtin_jeolse_answer(question, context)}
 
     sys_prompt = (
@@ -85,64 +165,21 @@ async def answer_jeolse_ai(
         "제공된 실시간 재무/세무 컨텍스트를 근거로 한국어로 간결하고 정확하게 답변하세요."
     )
     user_prompt = f"[현재 시스템 컨텍스트]\n{context or {}}\n\n[사용자 질문]\n{question}"
+    endpoint_override = str(rt.get("endpoint") or settings.ai_endpoint or "").strip()
 
-    try:
-        async with httpx.AsyncClient(timeout=20.0) as client:
-            if provider == "gemini":
-                model = rt.get("model") or settings.ai_model or "gemini-2.5-flash"
-                url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
-                resp = await client.post(
-                    url,
-                    json={
-                        "systemInstruction": {"parts": [{"text": sys_prompt}]},
-                        "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
-                        "generationConfig": {"temperature": 0.2},
-                    },
+    last_exc: Exception | None = None
+    async with httpx.AsyncClient(timeout=20.0) as client:
+        for prov, mod, is_fb, api_key in active_candidates:
+            try:
+                source, text = await _call_single_provider(
+                    client, prov, api_key, mod, endpoint_override, sys_prompt, user_prompt
                 )
-                resp.raise_for_status()
-                text = resp.json()["candidates"][0]["content"]["parts"][0]["text"]
-                return {"source": f"Gemini ({model})", "answer": text}
+                if is_fb:
+                    source = f"{source} [폴백]"
+                return {"source": source, "answer": text}
+            except Exception as exc:
+                last_exc = exc
 
-            if provider == "claude":
-                model = rt.get("model") or settings.ai_model or "claude-sonnet-4-20250514"
-                resp = await client.post(
-                    "https://api.anthropic.com/v1/messages",
-                    headers={
-                        "x-api-key": api_key,
-                        "anthropic-version": "2023-06-01",
-                        "content-type": "application/json",
-                    },
-                    json={
-                        "model": model,
-                        "max_tokens": 900,
-                        "system": sys_prompt,
-                        "messages": [{"role": "user", "content": user_prompt}],
-                    },
-                )
-                resp.raise_for_status()
-                text = resp.json()["content"][0]["text"]
-                return {"source": f"Claude ({model})", "answer": text}
-
-            # OpenAI or custom OpenAI-compatible
-            endpoint = _validate_custom_endpoint(
-                rt.get("endpoint") or settings.ai_endpoint or "https://api.openai.com/v1/chat/completions"
-            )
-            model = rt.get("model") or settings.ai_model or "gpt-4.1-mini"
-            resp = await client.post(
-                endpoint,
-                headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
-                json={
-                    "model": model,
-                    "temperature": 0.2,
-                    "messages": [
-                        {"role": "system", "content": sys_prompt},
-                        {"role": "user", "content": user_prompt},
-                    ],
-                },
-            )
-            resp.raise_for_status()
-            text = resp.json()["choices"][0]["message"]["content"]
-            return {"source": f"{provider.upper()} ({model})", "answer": text}
-    except Exception as exc:
-        fallback = _builtin_jeolse_answer(question, context)
-        return {"source": "절세AI 내장 엔진 (API 폴백)", "answer": f"[외부 API 연결 fallback: {type(exc).__name__}]\n\n{fallback}"}
+    fallback = _builtin_jeolse_answer(question, context)
+    err_name = type(last_exc).__name__ if last_exc else "Error"
+    return {"source": "절세AI 내장 엔진 (API 폴백)", "answer": f"[외부 API 연결 fallback: {err_name}]\n\n{fallback}"}

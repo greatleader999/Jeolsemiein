@@ -2476,17 +2476,21 @@ function exportFinancialReportCsv(): void {
 }
 
 // ==================== 13. 절세AI API 챗봇 ====================
-const aiConfig: any = { provider: 'gemini', fallback: 'openai', model: '', keys: { gemini: '', openai: '', claude: '', custom: '' }, endpoint: '' };
+const aiConfig: any = { provider: 'gemini', fallback: 'openai', model: '', fallbackModel: '', keys: { gemini: '', openai: '', claude: '', custom: '' }, endpoint: '' };
 let aiMessages: any[] = [];
 
 function syncAiUiFromConfig(): void {
   const pSet = document.getElementById('cfg-ai-provider') as HTMLSelectElement | null;
+  const fSet = document.getElementById('cfg-ai-fallback') as HTMLSelectElement | null;
   const pPan = document.getElementById('ai-panel-provider') as HTMLSelectElement | null;
   if (pSet) pSet.value = aiConfig.provider;
+  if (fSet) fSet.value = aiConfig.fallback;
   if (pPan) pPan.value = aiConfig.provider;
   const mSet = document.getElementById('cfg-ai-model') as HTMLInputElement | null;
+  const fmSet = document.getElementById('cfg-ai-fallback-model') as HTMLInputElement | null;
   const mPan = document.getElementById('ai-panel-model') as HTMLInputElement | null;
   if (mSet) mSet.value = aiConfig.model || '';
+  if (fmSet) fmSet.value = aiConfig.fallbackModel || '';
   if (mPan) mPan.value = aiConfig.model || '';
   const panKey = document.getElementById('ai-panel-apikey') as HTMLInputElement | null;
   if (panKey) panKey.value = aiConfig.keys[aiConfig.provider] || '';
@@ -2504,6 +2508,7 @@ function saveAiApiConfig(source: string): void {
     aiConfig.provider = (document.getElementById('cfg-ai-provider') as HTMLSelectElement)?.value || 'gemini';
     aiConfig.fallback = (document.getElementById('cfg-ai-fallback') as HTMLSelectElement)?.value || 'openai';
     aiConfig.model = ((document.getElementById('cfg-ai-model') as HTMLInputElement)?.value || '').trim();
+    aiConfig.fallbackModel = ((document.getElementById('cfg-ai-fallback-model') as HTMLInputElement)?.value || '').trim();
     aiConfig.keys.gemini = ((document.getElementById('cfg-ai-key-gemini') as HTMLInputElement)?.value || '').trim();
     aiConfig.keys.openai = ((document.getElementById('cfg-ai-key-openai') as HTMLInputElement)?.value || '').trim();
     aiConfig.keys.claude = ((document.getElementById('cfg-ai-key-claude') as HTMLInputElement)?.value || '').trim();

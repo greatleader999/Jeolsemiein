@@ -838,30 +838,38 @@
               </div>
 
               <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <label class="space-y-1.5 block">
-                  <span class="text-[var(--muted-foreground)]">기본 공급자</span>
-                  <select id="cfg-ai-provider" class="w-full px-3 py-2 rounded-lg bg-[var(--content)] border border-[var(--border)]">
-                    <option value="gemini" selected>Gemini</option>
-                    <option value="openai">OpenAI</option>
-                    <option value="claude">Claude</option>
-                    <option value="custom">OpenAI 호환 게이트웨이</option>
-                  </select>
-                </label>
-                <label class="space-y-1.5 block">
-                  <span class="text-[var(--muted-foreground)]">장애 시 폴백 공급자</span>
-                  <select id="cfg-ai-fallback" class="w-full px-3 py-2 rounded-lg bg-[var(--content)] border border-[var(--border)]">
-                    <option value="gemini">Gemini</option>
-                    <option value="openai" selected>OpenAI</option>
-                    <option value="claude">Claude</option>
-                  </select>
-                </label>
+                <div class="space-y-2.5">
+                  <label class="space-y-1.5 block">
+                    <span class="text-[var(--muted-foreground)]">기본 공급자</span>
+                    <select id="cfg-ai-provider" class="w-full px-3 py-2 rounded-lg bg-[var(--content)] border border-[var(--border)]">
+                      <option value="gemini" selected>Gemini</option>
+                      <option value="openai">OpenAI</option>
+                      <option value="claude">Claude</option>
+                      <option value="custom">OpenAI 호환 게이트웨이</option>
+                    </select>
+                  </label>
+                  <label class="space-y-1.5 block">
+                    <span class="text-[var(--muted-foreground)]">상세 모델명:</span>
+                    <input id="cfg-ai-model" type="text" placeholder="예: gemini-2.5-flash (비우면 기본값)" class="w-full px-3 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" />
+                  </label>
+                </div>
+                <div class="space-y-2.5">
+                  <label class="space-y-1.5 block">
+                    <span class="text-[var(--muted-foreground)]">장애 시 폴백 공급자</span>
+                    <select id="cfg-ai-fallback" class="w-full px-3 py-2 rounded-lg bg-[var(--content)] border border-[var(--border)]">
+                      <option value="gemini">Gemini</option>
+                      <option value="openai" selected>OpenAI</option>
+                      <option value="claude">Claude</option>
+                    </select>
+                  </label>
+                  <label class="space-y-1.5 block">
+                    <span class="text-[var(--muted-foreground)]">폴백 상세 모델명:</span>
+                    <input id="cfg-ai-fallback-model" type="text" placeholder="예: gpt-4.1-mini (비우면 기본값)" class="w-full px-3 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" />
+                  </label>
+                </div>
               </div>
 
               <div class="space-y-2.5 pt-1">
-                <div class="flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-2">
-                  <span class="sm:w-28 text-[var(--muted-foreground)] shrink-0">상세 모델명:</span>
-                  <input id="cfg-ai-model" type="text" placeholder="예: gemini-2.5-flash, gpt-4.1-mini, claude-sonnet-4-20250514 (비우면 기본값)" class="w-full sm:flex-1 px-3 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" />
-                </div>
                 <div class="flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-2">
                   <span class="sm:w-28 text-[var(--muted-foreground)] shrink-0">Gemini 키</span>
                   <input id="cfg-ai-key-gemini" type="password" placeholder="미입력 시 절세AI 내장 실시간 엔진 동작" class="w-full sm:flex-1 px-3 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" />

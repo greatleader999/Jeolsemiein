@@ -406,3 +406,67 @@ def test_five_attempt_lockout_and_gmail_password_reset(monkeypatch):
         )
         assert relogin.status_code == 200
         assert relogin.json()["user"]["email"] == "recover.user@gmail.com"
+
+
+def test_security_backup_redaction_id_uniqueness_and_api_404():
+    """Verify backup redacts secrets, unknown /api paths return 404, IDs never collide, and SSRF endpoint is blocked."""
+    with TestClient(app) as client:
+        login = client.post(
+            "/api/auth/login",
+            json={"email": "admin@jeolsemiein.local", "password": "jeolsemiein2026!"},
+        )
+        assert login.status_code == 200
+
+        # 1. Google Secret / Gmail App Password 저장 후 백업 export 시 비밀키 노출 차단 검증
+        client.put(
+            "/api/auth/google/config",
+            json={"clientId": "id-1", "clientSecret": "super-secret-oauth-val", "redirectUri": ""},
+        )
+        client.put(
+            "/api/auth/smtp/config",
+            json={"smtpUser": "admin@gmail.com", "smtpAppPassword": "top-secret-app-pw"},
+        )
+        backup = client.get("/api/backup/export")
+        assert backup.status_code == 200
+        body = backup.json()
+        assert "google_client_secret" not in body["company"]
+        assert "smtp_gmail_app_password" not in body["company"]
+        assert "super-secret-oauth-val" not in backup.text
+        assert "top-secret-app-pw" not in backup.text
+
+        # 2. 미존재 API 경로 HTTP 404 반환 검증
+        missing = client.get("/api/does-not-exist")
+        assert missing.status_code == 404
+
+        # 3. 동일 일자 연속 전표·직원 등록 시 PK 충돌 없이 고유 ID 발급 확인
+        r1 = client.post(
+            "/api/ledger",
+            json={"date": "2026-12-12", "evidence": "법인카드", "type": "비용", "vendor": "A", "desc": "d1", "supply": 10000, "vat": 1000, "acct": "관리비", "deduct": "Y"},
+        )
+        r2 = client.post(
+            "/api/ledger",
+            json={"date": "2026-12-12", "evidence": "법인카드", "type": "비용", "vendor": "B", "desc": "d2", "supply": 20000, "vat": 2000, "acct": "관리비", "deduct": "Y"},
+        )
+        assert r1.status_code == 200 and r2.status_code == 200
+        assert r1.json()["row"]["id"] != r2.json()["row"]["id"]
+
+        e1 = client.post("/api/employees", json={"name": "직원가", "rawType": "REGULAR", "youth": "N", "dep": 1, "base": 3000000, "meal": 200000})
+        e2 = client.post("/api/employees", json={"name": "직원나", "rawType": "REGULAR", "youth": "N", "dep": 1, "base": 3200000, "meal": 200000})
+        assert e1.status_code == 200 and e2.status_code == 200
+        assert e1.json()["employee"]["id"] != e2.json()["employee"]["id"]
+
+        # 4. 메타데이터 IP(169.254.169.254) 커스텀 AI 엔드포인트 SSRF 차단 및 폴백 검증
+        ai = client.post(
+            "/api/ai/chat",
+            json={
+                "question": "현재 매출 요약",
+                "context": {"revenue": 1000000},
+                "aiConfig": {
+                    "provider": "custom",
+                    "endpoint": "http://169.254.169.254/latest/meta-data",
+                    "keys": {"custom": "dummy"},
+                },
+            },
+        )
+        assert ai.status_code == 200
+        assert "폴백" in ai.json()["source"]

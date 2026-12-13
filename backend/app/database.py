@@ -53,8 +53,9 @@ def get_db() -> Generator[Session, None, None]:
 
 
 def init_db() -> None:
-    import app.models  # noqa: F401 - register ORM metadata
+    from app import models as _models
 
+    _ = _models.User  # ensure ORM metadata is registered before create_all
     engine = get_engine()
     Base.metadata.create_all(bind=engine)
 

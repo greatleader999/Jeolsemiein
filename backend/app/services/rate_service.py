@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
@@ -44,15 +45,21 @@ def add_active_rate(db: Session, payload: dict[str, Any]) -> dict[str, Any]:
     cat = str(payload["cat"]).strip()
     eff_from = str(payload["effFrom"])[:10]
     key = rule_id.split("_")[0].upper()
+    val_str = str(payload["val"]).strip()
+    rate_val = float(payload.get("rateValue") or 0.0)
+    if rate_val <= 0.0:
+        m = re.search(r"([\d.]+)\s*%", val_str)
+        if m:
+            rate_val = float(m.group(1)) / 100.0
     row = ConfigTaxRate(
         rule_id=rule_id,
         rule_key=key,
         category=cat,
         effective_from=eff_from,
         effective_to="9999-12-31",
-        rate_display=str(payload["val"]).strip(),
+        rate_display=val_str,
         old_display="",
-        rate_value=float(payload.get("rateValue") or 0.0),
+        rate_value=rate_val,
         legal_basis=str(payload["basis"]).strip(),
         check_status="직접 등록",
         status="ACTIVE",

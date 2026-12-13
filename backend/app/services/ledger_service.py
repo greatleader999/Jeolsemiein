@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import io
+import secrets
 from datetime import date
 from typing import Any
 
@@ -29,10 +30,18 @@ def serialize_ledger_row(r: TxLedger) -> dict[str, Any]:
     }
 
 
+def _next_unique_tx_id(db: Session, prefix: str, seq: int) -> str:
+    candidate = f"{prefix}-{seq:03d}-{secrets.token_hex(2).upper()}"
+    while db.query(TxLedger).filter(TxLedger.tx_id == candidate).first():
+        candidate = f"{prefix}-{seq:03d}-{secrets.token_hex(3).upper()}"
+    return candidate
+
+
 def add_ledger_entry(db: Session, data: dict[str, Any]) -> dict[str, Any]:
     tx_date = str(data.get("date") or date.today().isoformat())[:10]
     count = db.query(TxLedger).count()
-    tx_id = str(data.get("id") or f"TX{tx_date.replace('-', '')[2:8]}-{count + 101}")
+    explicit_id = str(data.get("id") or "").strip()
+    tx_id = explicit_id or _next_unique_tx_id(db, f"TX{tx_date.replace('-', '')[2:8]}", count + 101)
     row = TxLedger(
         tx_id=tx_id,
         tx_date=tx_date,
@@ -98,7 +107,7 @@ def import_csv_transactions(db: Session, csv_text: str, source_type: str = "HOME
         supply = _clean_int(lower_map.get("supply") or lower_map.get("supply_amt") or lower_map.get("공급가액") or lower_map.get("금액"))
         vat = _clean_int(lower_map.get("vat") or lower_map.get("vat_amt") or lower_map.get("부가세"))
         row = TxLedger(
-            tx_id=f"TX{tx_date.replace('-', '')[2:8]}-IMP{base_count + idx:03d}",
+            tx_id=_next_unique_tx_id(db, f"TX{tx_date.replace('-', '')[2:8]}-IMP", base_count + idx),
             tx_date=tx_date,
             evidence_type=lower_map.get("evidence") or lower_map.get("증빙") or ev_default,
             tx_type=lower_map.get("type") or lower_map.get("구분") or "비용",

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from typing import Any
+from urllib.parse import urlparse
 
 import httpx
 
@@ -45,6 +46,16 @@ def _builtin_jeolse_answer(question: str, context: dict[str, Any] | None = None)
         "• 질문 예시: `현재 손익 요약 알려줘`, `접대비와 차량 한도 계산식은?`, `연말 보너스 절세 원리`\n"
         "• 환경설정에서 Gemini/OpenAI/Claude API 키를 등록하면 외부 AI 모델과 연동됩니다."
     )
+
+
+def _validate_custom_endpoint(endpoint: str) -> str:
+    parsed = urlparse(endpoint.strip())
+    host = (parsed.hostname or "").lower()
+    if parsed.scheme not in {"http", "https"} or not host:
+        raise ValueError("Unsupported AI endpoint URL")
+    if host.startswith("169.254.") or host in {"metadata.google.internal", "metadata"}:
+        raise ValueError("Blocked cloud metadata endpoint")
+    return endpoint.strip()
 
 
 async def answer_jeolse_ai(
@@ -113,7 +124,9 @@ async def answer_jeolse_ai(
                 return {"source": f"Claude ({model})", "answer": text}
 
             # OpenAI or custom OpenAI-compatible
-            endpoint = rt.get("endpoint") or settings.ai_endpoint or "https://api.openai.com/v1/chat/completions"
+            endpoint = _validate_custom_endpoint(
+                rt.get("endpoint") or settings.ai_endpoint or "https://api.openai.com/v1/chat/completions"
+            )
             model = rt.get("model") or settings.ai_model or "gpt-4.1-mini"
             resp = await client.post(
                 endpoint,

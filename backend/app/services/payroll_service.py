@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import re
 from typing import Any
 
 from app.services.tax_service import calculate_income_or_corp_tax, is_individual_entity
@@ -21,12 +22,12 @@ def clamp_val(val: float, cap_min: float | None, cap_max: float | None) -> float
     return v
 
 
-def _extract_insurance_rates(active_rates: list[dict[str, Any]] | None) -> dict[str, dict[str, float]]:
-    rates = {
+def _extract_insurance_rates(active_rates: list[dict[str, Any]] | None) -> dict[str, float]:
+    rates: dict[str, float] = {
         "nps_emp": 0.045,
         "nps_er": 0.045,
-        "nps_min": 400_000.0,
-        "nps_max": 6_370_000.0,
+        "nps_min": 390_000.0,
+        "nps_max": 6_170_000.0,
         "nhis_emp": 0.03545,
         "nhis_er": 0.03545,
         "nhis_min": 279_266.0,
@@ -39,13 +40,14 @@ def _extract_insurance_rates(active_rates: list[dict[str, Any]] | None) -> dict[
     for row in active_rates or []:
         rid = str(row.get("rule_id") or row.get("id") or "")
         key = str(row.get("rule_key") or row.get("key") or "")
+        disp = str(row.get("rate_display") or row.get("val") or "")
         rval = float(row.get("rate_value") or 0)
         if rval <= 0:
             continue
         if rid.startswith("NPS") or key == "NPS":
             rates["nps_emp"] = rval
             rates["nps_er"] = rval
-            if "637" in str(row.get("rate_display") or row.get("val") or ""):
+            if "637" in disp:
                 rates["nps_min"], rates["nps_max"] = 400_000.0, 6_370_000.0
         elif rid.startswith("NHIS") or key == "NHIS":
             rates["nhis_emp"] = rval
@@ -54,6 +56,9 @@ def _extract_insurance_rates(active_rates: list[dict[str, Any]] | None) -> dict[
             rates["ltc_rate"] = rval
         elif rid.startswith("EI") or key == "EI":
             rates["ei_emp"] = rval
+            m_er = re.search(r"사업주\s*([\d.]+)%", disp)
+            if m_er:
+                rates["ei_er"] = float(m_er.group(1)) / 100.0
         elif rid.startswith("IACI") or key == "IACI":
             rates["iaci_er"] = rval
     return rates

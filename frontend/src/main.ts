@@ -103,6 +103,22 @@ document.addEventListener('focusout', () => tipEl.classList.add('hidden'));
 const fmt = (n: number) => Math.round(n).toLocaleString('ko-KR') + '원';
 const floor10 = (v: number) => Math.floor(v / 10) * 10;
 
+function escHtml(v: unknown): string {
+  return String(v ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function safeImgSrc(src: unknown): string {
+  const s = String(src ?? '').trim();
+  if (/^data:image\/(png|jpeg|jpg|gif|webp|svg\+xml);base64,/i.test(s)) return s;
+  if (/^https?:\/\//i.test(s)) return escHtml(s);
+  return '';
+}
+
 let toastTimer: ReturnType<typeof setTimeout> | undefined;
 function showToast(msg: string): void {
   const t = document.getElementById('toast');
@@ -928,7 +944,9 @@ function renderDartStatements(stats: any, taxCredit = 0): void {
   const nonOpNet = Math.round(3200000 * (stats.monthsCount / 12) * mult);
   const ebt = op + nonOpNet;
   const taxInfo = calcEntityTaxBreakdown(Math.max(0, ebt));
-  const natTax = Math.max(0, taxInfo.national - Math.round(taxCredit * mult));
+  const isCorpSme = companyProfile.bizType !== 'INDIVIDUAL' && companyProfile.isSme;
+  const ebtMinFloor = isCorpSme ? floor10(Math.max(0, ebt) * 0.07) : 0;
+  const natTax = Math.max(ebtMinFloor, taxInfo.national - Math.round(taxCredit * mult));
   const tax = natTax + floor10(natTax * 0.1);
   const ni = ebt - tax;
   const oci = Math.round(1500000 * (stats.monthsCount / 12) * mult);
@@ -968,6 +986,7 @@ function renderDartStatements(stats: any, taxCredit = 0): void {
   const endRetained = prevRetained + ni;
   const totalEquity = capStock + capSurplus + endRetained + oci;
   const assetGuard = Math.max(0, totalEquity - (rawCurrAsset + nonCurrAsset));
+  const dispReceivables = receivables + assetGuard;
   const currAsset = rawCurrAsset + assetGuard;
   const totalAsset = currAsset + nonCurrAsset;
   const totalLiab = totalAsset - totalEquity;
@@ -979,6 +998,7 @@ function renderDartStatements(stats: any, taxCredit = 0): void {
   const prevNonCurrAsset = Math.round(nonCurrAsset * 0.94);
   const prevEq = capStock + capSurplus + prevRetained;
   const prevAssetGuard = Math.max(0, prevEq - (rawPrevCurrAsset + prevNonCurrAsset));
+  const dispPrevReceivables = prevReceivables + prevAssetGuard;
   const prevCurrAsset = rawPrevCurrAsset + prevAssetGuard;
   const prevAsset = prevCurrAsset + prevNonCurrAsset;
   const prevLiab = prevAsset - prevEq;
@@ -1039,7 +1059,7 @@ function renderDartStatements(stats: any, taxCredit = 0): void {
       <tbody class="divide-y divide-[var(--card-border)]">
         ${row('I. 유동자산', currAsset, prevCurrAsset, true, false, '1년 이내 현금화 가능한 자산입니다.', '현금및현금성자산 + 매출채권')}
         ${row('현금및현금성자산 (현금흐름표 일치)', endCash, beginCash, false, true, '현금흐름표 기말현금과 일치합니다.', '기초현금 + 영업CF + 투자CF + 재무CF')}
-        ${row('매출채권 및 기타유동자산', receivables, prevReceivables, false, true, '단기 회수 예정 채권입니다.', '미회수 외상매출금 + 선급금')}
+        ${row('매출채권 및 기타유동자산', dispReceivables, dispPrevReceivables, false, true, '단기 회수 예정 채권입니다.', '미회수 외상매출금 + 선급금')}
         ${row('II. 비유동자산 (유형·무형·보증금)', nonCurrAsset, prevNonCurrAsset, true, false, '장기 영업용 설비·보증금입니다.', '유형자산 + 무형자산 + 임차보증금')}
         ${row('자산총계 (유동 + 비유동)', totalAsset, prevAsset, true, false, '보유 자산 합계입니다.', '유동자산 + 비유동자산')}
         ${row('I. 유동부채 (매입채무·미지급법인세 등)', currLiab, prevCurrLiab, true, false, '1년 내 상환할 부채입니다.', '외상매입금 + 미지급세금')}
@@ -1115,10 +1135,10 @@ function renderDartStatements(stats: any, taxCredit = 0): void {
           <tbody class="divide-y divide-[var(--card-border)]">${rows
             .map(
               (r: any) => `<tr class="hover:bg-[var(--content)]/50">
-              <td class="py-2.5 px-4 whitespace-nowrap"><div class="tabular-nums font-medium leading-tight">${r.date}</div><div class="text-[var(--muted-foreground)] leading-tight">↳ ${r.evidence}</div></td>
-              <td class="py-2.5 px-3 whitespace-nowrap">${r.type}</td>
-              <td class="py-2.5 px-3 max-w-[220px]"><div class="font-medium truncate leading-tight">${r.vendor}</div><div class="text-[var(--muted-foreground)] truncate leading-tight">↳ ${r.desc}</div></td>
-              <td class="py-2.5 px-3 whitespace-nowrap">${r.acct}</td>
+              <td class="py-2.5 px-4 whitespace-nowrap"><div class="tabular-nums font-medium leading-tight">${escHtml(r.date)}</div><div class="text-[var(--muted-foreground)] leading-tight">↳ ${escHtml(r.evidence)}</div></td>
+              <td class="py-2.5 px-3 whitespace-nowrap">${escHtml(r.type)}</td>
+              <td class="py-2.5 px-3 max-w-[220px]"><div class="font-medium truncate leading-tight">${escHtml(r.vendor)}</div><div class="text-[var(--muted-foreground)] truncate leading-tight">↳ ${escHtml(r.desc)}</div></td>
+              <td class="py-2.5 px-3 whitespace-nowrap">${escHtml(r.acct)}</td>
               <td class="py-2.5 px-4 text-right tabular-nums font-medium whitespace-nowrap">${fmt(r.supply)}</td>
             </tr>`
             )
@@ -1233,9 +1253,9 @@ function renderLedger(): void {
       const idx = ledgerRows.indexOf(r);
       const confColor = r.conf >= 0.85 ? 'var(--success)' : r.conf > 0 ? 'var(--warning)' : 'var(--error)';
       return `<tr class="hover:bg-[var(--content)]/60">
-        <td class="py-2.5 px-4 whitespace-nowrap"><div class="font-medium tabular-nums leading-tight">${r.date}</div><div class="text-[var(--muted-foreground)] leading-tight truncate max-w-[115px]">↳ ${r.evidence}</div></td>
-        <td class="py-2.5 px-3 whitespace-nowrap">${r.type}</td>
-        <td class="py-2.5 px-3 max-w-[220px]"><div class="font-medium truncate leading-tight">${r.vendor}</div><div class="text-[var(--muted-foreground)] truncate leading-tight">↳ ${r.desc}</div></td>
+        <td class="py-2.5 px-4 whitespace-nowrap"><div class="font-medium tabular-nums leading-tight">${escHtml(r.date)}</div><div class="text-[var(--muted-foreground)] leading-tight truncate max-w-[115px]">↳ ${escHtml(r.evidence)}</div></td>
+        <td class="py-2.5 px-3 whitespace-nowrap">${escHtml(r.type)}</td>
+        <td class="py-2.5 px-3 max-w-[220px]"><div class="font-medium truncate leading-tight">${escHtml(r.vendor)}</div><div class="text-[var(--muted-foreground)] truncate leading-tight">↳ ${escHtml(r.desc)}</div></td>
         <td class="py-2.5 px-3 text-right tabular-nums whitespace-nowrap">${fmt(r.supply)}</td>
         <td class="py-2.5 px-3 text-right tabular-nums whitespace-nowrap">${fmt(r.vat)}</td>
         <td class="py-2.5 px-3 whitespace-nowrap">
@@ -1358,8 +1378,8 @@ function renderPayrollSim(): void {
       const typeDisplay = isIndiv && isOwner ? '개인대표 (경비불산입)' : e.type;
 
       return `<tr>
-        <td class="py-2.5 px-4 whitespace-nowrap"><span class="tabular-nums text-[var(--muted-foreground)]">${e.id}</span> ${e.name}</td>
-        <td class="py-2.5 px-3 whitespace-nowrap">${typeDisplay}</td>
+        <td class="py-2.5 px-4 whitespace-nowrap"><span class="tabular-nums text-[var(--muted-foreground)]">${escHtml(e.id)}</span> ${escHtml(e.name)}</td>
+        <td class="py-2.5 px-3 whitespace-nowrap">${escHtml(typeDisplay)}</td>
         <td class="py-2.5 px-3 whitespace-nowrap">${e.youth === 'Y' ? '청년' : '일반'} · ${e.dep}명</td>
         <td class="py-2.5 px-3 text-right tabular-nums whitespace-nowrap">${fmt(e.base)}</td>
         <td class="py-2.5 px-3 text-right tabular-nums whitespace-nowrap">${fmt(e.meal)}</td>
@@ -1412,20 +1432,20 @@ function renderGrants(): void {
     <div class="p-5 rounded-xl bg-[var(--card)] border border-[var(--border)] flex flex-col justify-between gap-4">
       <div class="space-y-3">
         <div class="flex items-center justify-between gap-2 text-xs">
-          <span class="text-[var(--muted-foreground)]">${g.source} · ${g.agency}</span>
+          <span class="text-[var(--muted-foreground)]">${escHtml(g.source)} · ${escHtml(g.agency)}</span>
           <span class="tabular-nums font-semibold text-[var(--primary)]">적합도 ${g.score}점</span>
         </div>
         <div class="h-1 rounded-full bg-[var(--content)] overflow-hidden"><div class="h-full rounded-full bg-[var(--primary)]" style="width:${g.score}%"></div></div>
-        <h3 class="text-sm font-semibold leading-snug">${g.title}</h3>
+        <h3 class="text-sm font-semibold leading-snug">${escHtml(g.title)}</h3>
         <div class="pl-3 border-l-2 border-[var(--card-border)] space-y-1 text-xs text-[var(--muted-foreground)] leading-relaxed">
-          <div>▸ ${g.summary}</div>
-          <div>↳ 세무 처리: <span class="text-[var(--foreground)] font-medium">${g.treatment}</span></div>
+          <div>▸ ${escHtml(g.summary)}</div>
+          <div>↳ 세무 처리: <span class="text-[var(--foreground)] font-medium">${escHtml(g.treatment)}</span></div>
         </div>
       </div>
       <div class="pt-3 border-t border-[var(--card-border)] flex items-center justify-between gap-2 text-xs">
         <div>
-          <div class="font-medium tabular-nums">${fmt(g.benefit)} <span class="text-[var(--muted-foreground)]">(${g.treatment})</span></div>
-          <div class="text-[var(--muted-foreground)] tabular-nums mt-0.5">마감 ${g.deadline}</div>
+          <div class="font-medium tabular-nums">${fmt(g.benefit)} <span class="text-[var(--muted-foreground)]">(${escHtml(g.treatment)})</span></div>
+          <div class="text-[var(--muted-foreground)] tabular-nums mt-0.5">마감 ${escHtml(g.deadline)}</div>
         </div>
         <button onclick="toggleGrantApply(${i})" class="h-8 px-3 rounded-lg inline-flex items-center gap-1.5 font-medium focus-ring ${g.apply ? 'btn-primary' : 'btn-secondary'}">
           ${svgIcon(g.apply ? 'check' : 'sliders', 16)}<span>${g.apply ? '반영 중' : '반영'}</span>
@@ -1485,12 +1505,12 @@ function renderTaxRates(): void {
             (d, i) => `<div class="p-3.5 rounded-lg bg-[var(--content)] border border-[var(--card-border)] flex flex-wrap items-center justify-between gap-3 text-xs">
             <div class="space-y-1.5">
               <div class="flex flex-wrap items-center gap-2">
-                <span class="font-semibold">${d.cat} · 시행일 <span class="tabular-nums text-[var(--primary)]">${d.effFrom}</span></span>
-                <span class="px-2 py-0.5 rounded bg-[var(--success)]/15 text-[var(--success)] font-medium">${d.checkStatus}</span>
+                <span class="font-semibold">${escHtml(d.cat)} · 시행일 <span class="tabular-nums text-[var(--primary)]">${escHtml(d.effFrom)}</span></span>
+                <span class="px-2 py-0.5 rounded bg-[var(--success)]/15 text-[var(--success)] font-medium">${escHtml(d.checkStatus)}</span>
               </div>
               <div class="pl-3 border-l-2 border-[var(--card-border)] space-y-0.5 text-[var(--muted-foreground)]">
-                <div>▸ 변경: ${d.oldVal} → <strong class="text-[var(--foreground)]">${d.newVal}</strong></div>
-                <div>↳ 근거: ${d.basis}</div>
+                <div>▸ 변경: ${escHtml(d.oldVal)} → <strong class="text-[var(--foreground)]">${escHtml(d.newVal)}</strong></div>
+                <div>↳ 근거: ${escHtml(d.basis)}</div>
               </div>
             </div>
             <button onclick="approveDraft(${i})" class="btn-primary h-8 px-3 rounded-lg inline-flex items-center gap-1.5 font-medium shrink-0 focus-ring">
@@ -1504,11 +1524,11 @@ function renderTaxRates(): void {
   document.getElementById('active-rates-tbody')!.innerHTML = rows
     .map(
       (r) => `<tr>
-      <td class="py-2.5 px-4 font-medium tabular-nums whitespace-nowrap">${r.id}</td>
-      <td class="py-2.5 px-3 whitespace-nowrap">${r.cat}</td>
-      <td class="py-2.5 px-3 tabular-nums whitespace-nowrap">${r.period}</td>
-      <td class="py-2.5 px-3 text-right tabular-nums font-medium whitespace-nowrap">${r.val}</td>
-      <td class="py-2.5 px-3 text-[var(--muted-foreground)] max-w-[180px]"><div class="cell-clamp-2 leading-tight">${r.basis}</div></td>
+      <td class="py-2.5 px-4 font-medium tabular-nums whitespace-nowrap">${escHtml(r.id)}</td>
+      <td class="py-2.5 px-3 whitespace-nowrap">${escHtml(r.cat)}</td>
+      <td class="py-2.5 px-3 tabular-nums whitespace-nowrap">${escHtml(r.period)}</td>
+      <td class="py-2.5 px-3 text-right tabular-nums font-medium whitespace-nowrap">${escHtml(r.val)}</td>
+      <td class="py-2.5 px-3 text-[var(--muted-foreground)] max-w-[180px]"><div class="cell-clamp-2 leading-tight">${escHtml(r.basis)}</div></td>
       <td class="py-2.5 px-4 text-center whitespace-nowrap"><span class="inline-flex items-center gap-1 text-[var(--success)] font-medium"><span class="w-1.5 h-1.5 rounded-full bg-[var(--success)]"></span>적용 중</span></td>
     </tr>`
     )
@@ -1796,7 +1816,7 @@ function renderDrawerLedgerTable(heading: string, rows: any[], showVatCol = fals
   return `
     <div class="space-y-2">
       <div class="flex items-center justify-between">
-        <span class="font-semibold">${heading}</span>
+        <span class="font-semibold">${escHtml(heading)}</span>
         <span class="text-[var(--muted-foreground)] tabular-nums">${sorted.length}건 · 합계 ${fmt(showVatCol ? sumDeductVat : sumRecognized)}</span>
       </div>
       ${
@@ -1811,8 +1831,8 @@ function renderDrawerLedgerTable(heading: string, rows: any[], showVatCol = fals
               <tbody class="divide-y divide-[var(--card-border)]">${sorted
                 .map(
                   (r) => `<tr>
-                  <td class="py-2 px-3 whitespace-nowrap"><div class="tabular-nums font-medium leading-tight">${r.date}</div><div class="text-[var(--muted-foreground)] leading-tight">↳ ${r.evidence}</div></td>
-                  <td class="py-2 px-3 max-w-[180px]"><div class="font-medium truncate leading-tight">${r.vendor}</div><div class="text-[var(--muted-foreground)] truncate leading-tight">↳ ${r.acct}</div></td>
+                  <td class="py-2 px-3 whitespace-nowrap"><div class="tabular-nums font-medium leading-tight">${escHtml(r.date)}</div><div class="text-[var(--muted-foreground)] leading-tight">↳ ${escHtml(r.evidence)}</div></td>
+                  <td class="py-2 px-3 max-w-[180px]"><div class="font-medium truncate leading-tight">${escHtml(r.vendor)}</div><div class="text-[var(--muted-foreground)] truncate leading-tight">↳ ${escHtml(r.acct)}</div></td>
                   <td class="py-2 px-3 text-right tabular-nums whitespace-nowrap">${showVatCol ? `<div class="leading-tight">${fmt(r.vat)}</div><div class="leading-tight ${r.deduct === 'Y' ? 'text-[var(--success)]' : 'text-[var(--error)]'}">${r.deduct === 'Y' ? '공제' : '불공제'}</div>` : `<div class="leading-tight">${fmt(rowCostAmt(r))}</div>`}</td>
                 </tr>`
                 )
@@ -1986,9 +2006,10 @@ const AVATAR_ICONS = [
 
 function setAvatar(el: HTMLElement | null, user: any, iconSize = 18): void {
   if (!el || !user) return;
-  if (user.avatarImg) {
+  const imgUrl = safeImgSrc(user.avatarImg);
+  if (imgUrl) {
     el.style.background = 'transparent';
-    el.innerHTML = `<img src="${user.avatarImg}" alt="${user.name}" class="w-full h-full object-cover" />`;
+    el.innerHTML = `<img src="${imgUrl}" alt="${escHtml(user.name)}" class="w-full h-full object-cover" />`;
   } else if (user.avatarIcon) {
     el.style.background = user.color || '#0F766E';
     el.style.color = '#FFFFFF';
@@ -2120,14 +2141,16 @@ document.addEventListener('click', (e) => {
 // ==================== 12. 회사 프로필 & 설정 & CSV 내보내기 ====================
 function renderCompanyBrand(): void {
   const name = companyProfile.name || '회사명 미설정';
-  const logoMarkup = companyProfile.logoImg
-    ? `<img src="${companyProfile.logoImg}" alt="${name}" class="w-full h-full object-cover" />`
-    : `<span class="text-xs font-semibold text-[var(--primary)]">${name.replace(/^\(주\)/, '').slice(0, 2)}</span>`;
+  const safeName = escHtml(name);
+  const logoSrc = safeImgSrc(companyProfile.logoImg);
+  const logoMarkup = logoSrc
+    ? `<img src="${logoSrc}" alt="${safeName}" class="w-full h-full object-cover" />`
+    : `<span class="text-xs font-semibold text-[var(--primary)]">${escHtml(name.replace(/^\(주\)/, '').slice(0, 2))}</span>`;
   const prevEl = document.getElementById('cfg-logo-preview');
   if (prevEl) prevEl.innerHTML = logoMarkup;
   const reportEl = document.getElementById('report-company-brand');
   if (reportEl) {
-    reportEl.innerHTML = `<span class="w-7 h-7 rounded-lg border border-[var(--border)] bg-[var(--content)] inline-flex items-center justify-center overflow-hidden shrink-0">${logoMarkup}</span><span class="text-sm font-semibold text-[var(--primary)]">${name}</span><span class="text-[var(--border)]">|</span>`;
+    reportEl.innerHTML = `<span class="w-7 h-7 rounded-lg border border-[var(--border)] bg-[var(--content)] inline-flex items-center justify-center overflow-hidden shrink-0">${logoMarkup}</span><span class="text-sm font-semibold text-[var(--primary)]">${safeName}</span><span class="text-[var(--border)]">|</span>`;
   }
 }
 
@@ -2346,7 +2369,7 @@ function renderJeolseAiMessages(): void {
     .map((m) =>
       m.role === 'user'
         ? `<div class="flex justify-end"><div class="max-w-[85%] px-3 py-2 rounded-2xl rounded-tr-sm bg-[var(--primary)] text-[var(--primary-foreground)] leading-relaxed">${escapeAndFormatAiText(m.text)}</div></div>`
-        : `<div class="flex justify-start"><div class="max-w-[92%] px-3.5 py-2.5 rounded-2xl rounded-tl-sm bg-[var(--card)] border border-[var(--border)] shadow-sm leading-relaxed space-y-1"><div class="text-[11px] font-medium text-[var(--primary)]">${m.source || '절세AI'}</div><div class="text-[var(--muted-foreground)]">${escapeAndFormatAiText(m.text)}</div></div></div>`
+        : `<div class="flex justify-start"><div class="max-w-[92%] px-3.5 py-2.5 rounded-2xl rounded-tl-sm bg-[var(--card)] border border-[var(--border)] shadow-sm leading-relaxed space-y-1"><div class="text-[11px] font-medium text-[var(--primary)]">${escHtml(m.source || '절세AI')}</div><div class="text-[var(--muted-foreground)]">${escapeAndFormatAiText(m.text)}</div></div></div>`
     )
     .join('');
   box.scrollTop = box.scrollHeight;

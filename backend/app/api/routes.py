@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-import os
+import re
 from datetime import datetime, timezone
 from typing import Any
 from urllib.parse import quote
@@ -561,8 +561,17 @@ def create_employee(
     _user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    count = db.query(MasterEmployee).count()
-    emp_id = f"EMP{count + 1:03d}"
+    existing_ids = [r[0] for r in db.query(MasterEmployee.emp_id).all()]
+    max_num = 0
+    for eid in existing_ids:
+        m = re.match(r"^EMP(\d+)$", str(eid))
+        if m:
+            max_num = max(max_num, int(m.group(1)))
+    next_num = max_num + 1
+    emp_id = f"EMP{next_num:03d}"
+    while db.query(MasterEmployee).filter(MasterEmployee.emp_id == emp_id).first():
+        next_num += 1
+        emp_id = f"EMP{next_num:03d}"
     label = {"REGULAR": "일반 근로", "CORP_CEO": "법인 대표", "CONTRACT": "계약직"}.get(req.rawType, "일반 근로")
     emp = MasterEmployee(
         emp_id=emp_id,
@@ -675,6 +684,9 @@ async def ai_chat(
     return await answer_jeolse_ai(req.question, req.context, req.aiConfig)
 
 
+SECRET_CONFIG_KEYS = {"google_client_secret", "smtp_gmail_app_password"}
+
+
 @router.get("/backup/export")
 def export_backup(
     _user: User = Depends(get_current_user),
@@ -682,7 +694,11 @@ def export_backup(
 ):
     snapshot = {
         "exportedAt": datetime.now(timezone.utc).isoformat(),
-        "company": {c.key: c.value for c in db.query(CompanyConfig).all()},
+        "company": {
+            c.key: c.value
+            for c in db.query(CompanyConfig).all()
+            if c.key not in SECRET_CONFIG_KEYS
+        },
         "ledger": [serialize_ledger_row(r) for r in db.query(TxLedger).all()],
         "employees": [
             {"id": e.emp_id, "name": e.name, "rawType": e.raw_type, "base": int(e.base_salary), "meal": int(e.non_tax_meal)}

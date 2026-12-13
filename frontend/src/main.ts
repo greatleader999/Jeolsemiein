@@ -2483,18 +2483,27 @@ function syncAiUiFromConfig(): void {
   const pSet = document.getElementById('cfg-ai-provider') as HTMLSelectElement | null;
   const pPan = document.getElementById('ai-panel-provider') as HTMLSelectElement | null;
   if (pSet) pSet.value = aiConfig.provider;
-  if (pPan) pPan.value = aiConfig.provider === 'claude' ? 'custom' : aiConfig.provider;
+  if (pPan) pPan.value = aiConfig.provider;
+  const mSet = document.getElementById('cfg-ai-model') as HTMLInputElement | null;
+  const mPan = document.getElementById('ai-panel-model') as HTMLInputElement | null;
+  if (mSet) mSet.value = aiConfig.model || '';
+  if (mPan) mPan.value = aiConfig.model || '';
   const panKey = document.getElementById('ai-panel-apikey') as HTMLInputElement | null;
   if (panKey) panKey.value = aiConfig.keys[aiConfig.provider] || '';
   const badge = document.getElementById('ai-mode-badge');
   const hasKey = Boolean(aiConfig.keys[aiConfig.provider]?.trim());
-  if (badge) badge.textContent = hasKey ? `${aiConfig.provider.toUpperCase()} API 연결됨` : '실시간 내장 · 백엔드 라우터';
+  if (badge) {
+    badge.textContent = hasKey
+      ? `${aiConfig.provider.toUpperCase()}${aiConfig.model ? ' · ' + aiConfig.model : ''} API 연결됨`
+      : '실시간 내장 · 백엔드 라우터';
+  }
 }
 
 function saveAiApiConfig(source: string): void {
   if (source === 'settings') {
     aiConfig.provider = (document.getElementById('cfg-ai-provider') as HTMLSelectElement)?.value || 'gemini';
     aiConfig.fallback = (document.getElementById('cfg-ai-fallback') as HTMLSelectElement)?.value || 'openai';
+    aiConfig.model = ((document.getElementById('cfg-ai-model') as HTMLInputElement)?.value || '').trim();
     aiConfig.keys.gemini = ((document.getElementById('cfg-ai-key-gemini') as HTMLInputElement)?.value || '').trim();
     aiConfig.keys.openai = ((document.getElementById('cfg-ai-key-openai') as HTMLInputElement)?.value || '').trim();
     aiConfig.keys.claude = ((document.getElementById('cfg-ai-key-claude') as HTMLInputElement)?.value || '').trim();
@@ -2507,7 +2516,7 @@ function saveAiApiConfig(source: string): void {
     document.getElementById('ai-api-drawer')?.classList.add('hidden');
   }
   syncAiUiFromConfig();
-  showToast('절세AI API 설정이 적용되었습니다');
+  showToast(`절세AI 설정 적용 완료 (${aiConfig.provider.toUpperCase()}${aiConfig.model ? ' / ' + aiConfig.model : ''})`);
 }
 
 function toggleAiApiDrawer(): void {

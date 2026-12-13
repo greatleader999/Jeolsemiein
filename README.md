@@ -28,7 +28,8 @@
 
 ### 로그인 및 사내 다중 접속 안내
 - **기본 관리자 계정**: `admin@jeolsemiein.local` / `jeolsemiein2026!` *(로그인 화면의 `기본 관리자 채우기` 클릭 가능)*
-- **전등(램프) 로그인**: 상단 전등 줄을 클릭해 조명을 켜고 끌 수 있으며, `계정 만들기`로 직원·세무사 계정을 바로 추가할 수 있습니다.
+- **전등(램프) 로그인 & 5회 오류 잠금**: 상단 전등 줄을 클릭해 조명을 켜고 끌 수 있으며, 비밀번호 5회 연속 오류 시 계정을 15분간 보호 잠금합니다. (`Start_Jeolsemiein_Win11.bat` PostgreSQL 비밀번호 입력도 최대 5회 재시도)
+- **비밀번호 찾기 (Gmail 재설정)**: 로그인 화면의 `비밀번호 찾기 (Gmail)`에서 6자리 인증코드를 발송해 즉시 재설정할 수 있습니다. (`.env` 또는 `설정` 탭에 `SMTP_GMAIL_USER`와 Google 16자리 앱 비밀번호 `SMTP_GMAIL_APP_PASSWORD` 등록 시 실제 Gmail 발송)
 - **Sign in with Google**: `.env` 파일에 `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`을 등록하면 Google OAuth 로그인이 자동 활성화됩니다. *(내부망 `http://<IP>:8000` 환경에서는 로컬 이메일 로그인을 사용하세요.)*
 - **사내 다중 접속**: 서버 PC 방화벽에서 TCP `8000` 포트를 허용한 뒤, 같은 네트워크 직원들이 브라우저에서 `http://<서버_내부IP>:8000` 으로 접속하면 동일한 PostgreSQL DB를 실시간으로 함께 사용합니다.
 
@@ -90,7 +91,8 @@ Choose either **Option A (Docker)** or **Option B (Windows 11 without Docker)**.
 
 ### Sign-In & Multi-User LAN Access
 - **Default Admin Account**: `admin@jeolsemiein.local` / `jeolsemiein2026!` *(or click `기본 관리자 채우기` on the login card)*
-- **Interactive Lamp Login**: Click the hanging lamp pull-cord to toggle lighting; register additional staff/accountant logins via `계정 만들기`.
+- **Interactive Lamp Login & 5-Attempt Lockout**: Click the hanging lamp pull-cord to toggle lighting; after 5 failed password attempts, the account temporarily locks for 15 minutes (Win11 PostgreSQL setup prompt also allows 5 retries).
+- **Password Reset via Gmail**: Click `비밀번호 찾기 (Gmail)` on the login card to request a 6-digit verification code. Configure `SMTP_GMAIL_USER` and a 16-character Google App Password (`SMTP_GMAIL_APP_PASSWORD`) in `.env` or inside **Settings** to send reset codes over Gmail.
 - **Sign in with Google**: Set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` in `.env` to enable Google OAuth 2.0. *(For intranet `http://<LAN_IP>:8000` setups, use local email/password login.)*
 - **Multi-User Intranet**: Allow inbound TCP port `8000` on the host PC firewall and share `http://<HOST_LAN_IP>:8000` with team members on the same network.
 

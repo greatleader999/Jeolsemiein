@@ -27,7 +27,9 @@
 
 ## Sign-In & LAN Multi-User Access
 - **Default Admin**: `admin@jeolsemiein.local` / `jeolsemiein2026!`
-- **Interactive Lamp Login**: Click the hanging lamp cord to toggle the light; use Email/Password, create new team accounts, or enable **Sign in with Google** by setting `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` in `.env`.
+- **Interactive Lamp Login & 5-Attempt Lockout**: Click the hanging lamp cord to toggle the light. Accounts lock for 15 minutes after 5 consecutive wrong password attempts (the Windows 11 PostgreSQL setup prompt also allows 5 retries).
+- **Password Reset via Gmail**: Use `비밀번호 찾기 (Gmail)` on the login screen to receive a 6-digit reset code. Set `SMTP_GMAIL_USER` and a 16-character Google App Password (`SMTP_GMAIL_APP_PASSWORD`) in `.env` or the **Settings** tab for real Gmail delivery.
+- **Sign in with Google**: Set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` in `.env` to enable OAuth 2.0.
 - **Multi-user LAN**: Allow inbound TCP port `8000` on the host machine and share `http://<HOST_LAN_IP>:8000`.
 
 ---

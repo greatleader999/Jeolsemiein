@@ -110,3 +110,17 @@ class ConfigTaxRate(Base):
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="ACTIVE", index=True)
     approved_by: Mapped[str] = mapped_column(String(255), nullable=False, default="system")
     approved_at: Mapped[str] = mapped_column(String(40), nullable=False, default="")
+
+
+class AuthSecurityState(Base):
+    """Tracks per-email login failures (5-attempt lockout) and Gmail password reset codes."""
+
+    __tablename__ = "auth_security_state"
+
+    email: Mapped[str] = mapped_column(String(255), primary_key=True)
+    failed_attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    locked_until: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    reset_code_hash: Mapped[str] = mapped_column(String(256), nullable=False, default="")
+    reset_expires_at: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    reset_attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)

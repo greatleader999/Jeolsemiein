@@ -87,8 +87,8 @@ $ErrorActionPreference = $prevPref
 if ($pgProbeExit -ne 0) {
     Write-Host "Provisioning PostgreSQL role/database 'jeolsemiein'..."
     $authed = $false
-    for ($attempt = 1; $attempt -le 3; $attempt++) {
-        $superPw = Read-Host "Enter your local PostgreSQL 'postgres' superuser password (attempt $attempt/3, only needed once)" -AsSecureString
+    for ($attempt = 1; $attempt -le 5; $attempt++) {
+        $superPw = Read-Host "Enter your local PostgreSQL 'postgres' superuser password (attempt $attempt/5, only needed once)" -AsSecureString
         $plainPw = [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($superPw))
         $env:PGPASSWORD = $plainPw
         $prevPref2 = $ErrorActionPreference
@@ -104,7 +104,7 @@ if ($pgProbeExit -ne 0) {
     }
     if (-not $authed) {
         $env:PGPASSWORD = ""
-        throw "PostgreSQL 'postgres' authentication failed 3 times."
+        throw "PostgreSQL 'postgres' authentication failed 5 times."
     }
 
     $roleExists = ([string](& $psqlExe -U postgres -h localhost -tAc "SELECT 1 FROM pg_roles WHERE rolname='jeolsemiein';")).Trim()

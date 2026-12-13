@@ -13,13 +13,25 @@ export function initLampLogin(callbacks: LampLoginCallbacks): void {
   const subtitleEl = document.getElementById('lamp-subtitle');
   const form = document.getElementById('lamp-login-form') as HTMLFormElement | null;
   const registerForm = document.getElementById('lamp-register-form') as HTMLFormElement | null;
+  const resetForm = document.getElementById('lamp-reset-form') as HTMLFormElement | null;
+  const attemptBanner = document.getElementById('login-attempt-banner');
+  const resetDeliveryMsg = document.getElementById('reset-delivery-msg');
   const googleBtn = document.getElementById('btn-google-signin');
   const toggleRegBtn = document.getElementById('btn-toggle-register');
+  const toggleResetBtn = document.getElementById('btn-toggle-reset');
   const backLoginBtn = document.getElementById('btn-back-login');
+  const backFromResetBtn = document.getElementById('btn-back-from-reset');
+  const sendResetCodeBtn = document.getElementById('btn-send-reset-code') as HTMLButtonElement | null;
   const fillDemoBtn = document.getElementById('btn-fill-demo');
 
   let isLit = true;
   let googleEnabled = false;
+
+  const showAuthPanel = (panel: 'login' | 'register' | 'reset') => {
+    form?.classList.toggle('hidden', panel !== 'login');
+    registerForm?.classList.toggle('hidden', panel !== 'register');
+    resetForm?.classList.toggle('hidden', panel !== 'reset');
+  };
 
   const syncLampVisual = () => {
     if (!stage) return;
@@ -64,32 +76,40 @@ export function initLampLogin(callbacks: LampLoginCallbacks): void {
         window.location.href = '/api/auth/google/start';
         return;
       }
-      // Show clean guidance + switch to Gmail account registration/login smoothly
-      if (form && registerForm) {
-        form.classList.add('hidden');
-        registerForm.classList.remove('hidden');
-        const emailInp = document.getElementById('reg-email') as HTMLInputElement | null;
-        if (emailInp) {
-          emailInp.placeholder = 'myname@gmail.com (개인 Gmail 바로 등록)';
-          emailInp.focus();
-        }
+      showAuthPanel('register');
+      const emailInp = document.getElementById('reg-email') as HTMLInputElement | null;
+      if (emailInp) {
+        emailInp.placeholder = 'myname@gmail.com (개인 Gmail 바로 등록)';
+        emailInp.focus();
       }
       callbacks.onToast('사내/로컬 모드: 개인 @gmail.com을 등록하거나 Google OAuth Client ID를 .env에 설정하세요.');
     });
   }
 
-  if (toggleRegBtn && form && registerForm) {
-    toggleRegBtn.addEventListener('click', () => {
-      form.classList.add('hidden');
-      registerForm.classList.remove('hidden');
+  if (toggleRegBtn) {
+    toggleRegBtn.addEventListener('click', () => showAuthPanel('register'));
+  }
+
+  if (toggleResetBtn) {
+    toggleResetBtn.addEventListener('click', () => {
+      const loginEmail = ((document.getElementById('login-email') as HTMLInputElement)?.value || '').trim();
+      const resetEmailEl = document.getElementById('reset-email') as HTMLInputElement | null;
+      if (resetEmailEl && loginEmail) resetEmailEl.value = loginEmail;
+      if (resetDeliveryMsg) {
+        resetDeliveryMsg.textContent = '';
+        resetDeliveryMsg.classList.add('hidden');
+      }
+      showAuthPanel('reset');
+      resetEmailEl?.focus();
     });
   }
 
-  if (backLoginBtn && form && registerForm) {
-    backLoginBtn.addEventListener('click', () => {
-      registerForm.classList.add('hidden');
-      form.classList.remove('hidden');
-    });
+  if (backLoginBtn) {
+    backLoginBtn.addEventListener('click', () => showAuthPanel('login'));
+  }
+
+  if (backFromResetBtn) {
+    backFromResetBtn.addEventListener('click', () => showAuthPanel('login'));
   }
 
   if (fillDemoBtn) {
@@ -102,6 +122,7 @@ export function initLampLogin(callbacks: LampLoginCallbacks): void {
         isLit = true;
         syncLampVisual();
       }
+      attemptBanner?.classList.add('hidden');
       callbacks.onToast('기본 관리자 계정 정보가 입력되었습니다. Sign In을 누르세요.');
     });
   }
@@ -118,9 +139,15 @@ export function initLampLogin(callbacks: LampLoginCallbacks): void {
       const remember = Boolean((document.getElementById('login-remember') as HTMLInputElement)?.checked);
       try {
         const res = await apiPost<{ user: any }>('/api/auth/login', { email, password, remember });
+        attemptBanner?.classList.add('hidden');
         await callbacks.onSuccess(res.user);
       } catch (err: any) {
-        callbacks.onToast(err?.message || '로그인에 실패했습니다.');
+        const msg = err?.message || '로그인에 실패했습니다.';
+        if (attemptBanner) {
+          attemptBanner.textContent = msg;
+          attemptBanner.classList.remove('hidden');
+        }
+        callbacks.onToast(msg);
       }
     });
   }
@@ -137,6 +164,66 @@ export function initLampLogin(callbacks: LampLoginCallbacks): void {
         await callbacks.onSuccess(res.user);
       } catch (err: any) {
         callbacks.onToast(err?.message || '계정 등록에 실패했습니다.');
+      }
+    });
+  }
+
+  if (sendResetCodeBtn) {
+    sendResetCodeBtn.addEventListener('click', async () => {
+      const email = ((document.getElementById('reset-email') as HTMLInputElement)?.value || '').trim();
+      if (!email) {
+        callbacks.onToast('인증코드를 받을 이메일 주소를 입력하세요.');
+        return;
+      }
+      const prevText = sendResetCodeBtn.textContent || '인증코드 발송';
+      sendResetCodeBtn.disabled = true;
+      sendResetCodeBtn.textContent = '발송 중...';
+      try {
+        const res = await apiPost<{ ok: boolean; delivery: string; message: string }>('/api/auth/password-reset/request', { email });
+        if (resetDeliveryMsg) {
+          resetDeliveryMsg.textContent = res.message;
+          resetDeliveryMsg.classList.remove('hidden');
+        }
+        callbacks.onToast(res.message);
+        (document.getElementById('reset-code') as HTMLInputElement | null)?.focus();
+      } catch (err: any) {
+        const msg = err?.message || '인증코드 발송에 실패했습니다.';
+        if (resetDeliveryMsg) {
+          resetDeliveryMsg.textContent = msg;
+          resetDeliveryMsg.classList.remove('hidden');
+        }
+        callbacks.onToast(msg);
+      } finally {
+        sendResetCodeBtn.disabled = false;
+        sendResetCodeBtn.textContent = prevText;
+      }
+    });
+  }
+
+  if (resetForm) {
+    resetForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const email = ((document.getElementById('reset-email') as HTMLInputElement)?.value || '').trim();
+      const code = ((document.getElementById('reset-code') as HTMLInputElement)?.value || '').trim();
+      const newPassword = (document.getElementById('reset-new-password') as HTMLInputElement)?.value || '';
+      try {
+        const res = await apiPost<{ ok: boolean; user: any; message: string }>('/api/auth/password-reset/confirm', {
+          email,
+          code,
+          newPassword
+        });
+        attemptBanner?.classList.add('hidden');
+        showAuthPanel('login');
+        resetForm.reset();
+        callbacks.onToast(res.message || '비밀번호가 재설정되었습니다.');
+        await callbacks.onSuccess(res.user);
+      } catch (err: any) {
+        const msg = err?.message || '비밀번호 재설정에 실패했습니다.';
+        if (resetDeliveryMsg) {
+          resetDeliveryMsg.textContent = msg;
+          resetDeliveryMsg.classList.remove('hidden');
+        }
+        callbacks.onToast(msg);
       }
     });
   }

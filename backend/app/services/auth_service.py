@@ -1,4 +1,4 @@
-"""Authentication service: PBKDF2 password hashing, signed session tokens, optional Google OAuth."""
+"""Authentication service: PBKDF2 password hashing, 5-attempt lockout, Gmail reset, signed tokens, Google OAuth."""
 
 from __future__ import annotations
 
@@ -7,7 +7,9 @@ import hashlib
 import hmac
 import json
 import secrets
+import smtplib
 import time
+from email.message import EmailMessage
 from typing import Any
 from urllib.parse import urlencode
 
@@ -15,10 +17,22 @@ import httpx
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
-from app.models import CompanyConfig, User
+from app.models import AuthSecurityState, CompanyConfig, User
 
 SESSION_COOKIE_NAME = "jeolsemiein_session"
 SESSION_TTL_SECONDS = 60 * 60 * 24 * 7  # 7 days
+MAX_PASSWORD_ATTEMPTS = 5
+LOCKOUT_SECONDS = 15 * 60
+RESET_CODE_TTL_SECONDS = 10 * 60
+
+
+class AuthError(Exception):
+    """Structured authentication or password-recovery error mapped to HTTP status codes."""
+
+    def __init__(self, status_code: int, detail: str) -> None:
+        super().__init__(detail)
+        self.status_code = status_code
+        self.detail = detail
 
 
 def hash_password(password: str, salt: str | None = None) -> str:
@@ -73,13 +87,199 @@ def serialize_user(u: User) -> dict[str, Any]:
     }
 
 
-def authenticate_user(db: Session, email: str, password: str) -> User | None:
+def _get_or_create_security_state(db: Session, normalized_email: str) -> AuthSecurityState:
+    state = db.query(AuthSecurityState).filter(AuthSecurityState.email == normalized_email).first()
+    if not state:
+        state = AuthSecurityState(email=normalized_email)
+        db.add(state)
+        db.flush()
+    return state
+
+
+def clear_login_failures(db: Session, email: str) -> None:
     normalized = email.strip().lower()
+    if not normalized:
+        return
+    state = db.query(AuthSecurityState).filter(AuthSecurityState.email == normalized).first()
+    if state:
+        state.failed_attempts = 0
+        state.locked_until = 0
+
+
+def authenticate_user_with_policy(db: Session, email: str, password: str) -> User:
+    """Authenticate user with a 5-attempt consecutive failure lockout policy."""
+    normalized = email.strip().lower()
+    if not normalized:
+        raise AuthError(400, "이메일 주소를 입력하세요.")
+
+    now = int(time.time())
+    state = _get_or_create_security_state(db, normalized)
+    if state.locked_until > now:
+        remain_min = max(1, (state.locked_until - now + 59) // 60)
+        raise AuthError(
+            429,
+            f"비밀번호 5회 오류로 로그인이 {remain_min}분간 일시 잠겼습니다. '비밀번호 찾기 (Gmail)'로 즉시 재설정하거나 Google 로그인을 이용하세요.",
+        )
+    if state.locked_until and state.locked_until <= now:
+        state.failed_attempts = 0
+        state.locked_until = 0
+
+    user = db.query(User).filter(User.email == normalized, User.is_active.is_(True)).first()
+    if not user or not verify_password(password, user.password_hash):
+        state.failed_attempts = min(MAX_PASSWORD_ATTEMPTS, state.failed_attempts + 1)
+        attempts_now = state.failed_attempts
+        if attempts_now >= MAX_PASSWORD_ATTEMPTS:
+            state.locked_until = now + LOCKOUT_SECONDS
+            db.commit()
+            raise AuthError(
+                429,
+                "비밀번호 오류 5회 초과로 계정이 15분간 보호 잠금되었습니다. 아래 '비밀번호 찾기 (Gmail)'로 비밀번호를 재설정하세요.",
+            )
+        db.commit()
+        raise AuthError(
+            401,
+            f"이메일 또는 비밀번호가 일치하지 않습니다. (오류 {attempts_now}/{MAX_PASSWORD_ATTEMPTS}회 — 5회 실패 시 잠금, Gmail로 재설정 가능)",
+        )
+
+    state.failed_attempts = 0
+    state.locked_until = 0
+    db.commit()
+    return user
+
+
+def authenticate_user(db: Session, email: str, password: str) -> User | None:
+    try:
+        return authenticate_user_with_policy(db, email, password)
+    except AuthError:
+        return None
+
+
+def get_gmail_smtp_credentials(db: Session | None) -> dict[str, str]:
+    """Resolve Gmail SMTP credentials from .env first, falling back to CompanyConfig."""
+    settings = get_settings()
+    smtp_user = (settings.smtp_gmail_user or "").strip()
+    smtp_app_pw = (settings.smtp_gmail_app_password or "").replace(" ", "").strip()
+
+    if db is not None:
+        rows = {
+            r.key: r.value
+            for r in db.query(CompanyConfig)
+            .filter(CompanyConfig.key.in_(["smtp_gmail_user", "smtp_gmail_app_password"]))
+            .all()
+        }
+        smtp_user = smtp_user or str(rows.get("smtp_gmail_user") or "").strip()
+        smtp_app_pw = smtp_app_pw or str(rows.get("smtp_gmail_app_password") or "").replace(" ", "").strip()
+
+    return {"user": smtp_user, "app_password": smtp_app_pw}
+
+
+def send_gmail_reset_email(smtp_user: str, smtp_app_pw: str, to_email: str, user_name: str, code: str) -> None:
+    """Send a 6-digit password reset verification code through Gmail STARTTLS SMTP."""
+    msg = EmailMessage()
+    msg["Subject"] = f"[절세미인] 비밀번호 재설정 인증코드 ({code})"
+    msg["From"] = smtp_user
+    msg["To"] = to_email
+    msg.set_content(
+        f"안녕하세요, {user_name}님.\n\n"
+        f"절세미인(節稅美人) 계정 비밀번호 재설정 인증코드입니다.\n\n"
+        f"  인증코드: {code}\n"
+        f"  유효시간: 10분\n\n"
+        f"로그인 화면의 '비밀번호 찾기 (Gmail)' 입력란에 위 6자리 숫자를 입력해 새 비밀번호를 설정하세요.\n"
+        f"본인이 요청하지 않으셨다면 이 메일을 무시해 주세요.\n\n"
+        f"--\n"
+        f"Jeolsemiein Tax & Accounting ERP\n"
+        f"Verification Code: {code} (valid for 10 minutes)\n"
+    )
+    with smtplib.SMTP("smtp.gmail.com", 587, timeout=15) as smtp:
+        smtp.ehlo()
+        smtp.starttls()
+        smtp.ehlo()
+        smtp.login(smtp_user, smtp_app_pw)
+        smtp.send_message(msg)
+
+
+def request_password_reset(db: Session, email: str, is_loopback: bool = False) -> dict[str, Any]:
+    """Generate and deliver a 6-digit password reset code via Gmail SMTP (or local console on loopback)."""
+    normalized = email.strip().lower()
+    if not normalized:
+        raise AuthError(400, "비밀번호를 재설정할 이메일 주소를 입력하세요.")
+
     user = db.query(User).filter(User.email == normalized, User.is_active.is_(True)).first()
     if not user:
-        return None
-    if not verify_password(password, user.password_hash):
-        return None
+        raise AuthError(404, "등록되지 않은 이메일 계정입니다. 이메일 주소를 확인하거나 새 계정을 등록하세요.")
+
+    code = f"{secrets.randbelow(900_000) + 100_000}"
+    state = _get_or_create_security_state(db, normalized)
+    state.reset_code_hash = hash_password(code)
+    state.reset_expires_at = int(time.time()) + RESET_CODE_TTL_SECONDS
+    state.reset_attempts = 0
+    db.commit()
+
+    creds = get_gmail_smtp_credentials(db)
+    if creds["user"] and creds["app_password"]:
+        try:
+            send_gmail_reset_email(creds["user"], creds["app_password"], user.email, user.name, code)
+        except (smtplib.SMTPException, OSError) as exc:
+            raise AuthError(
+                502,
+                f"Gmail 발송에 실패했습니다. 설정 탭 또는 .env의 Gmail 주소와 16자리 앱 비밀번호를 확인하세요. ({exc.__class__.__name__})",
+            ) from exc
+        return {
+            "ok": True,
+            "delivery": "gmail",
+            "message": f"{user.email} 주소로 Gmail 6자리 인증코드를 발송했습니다. (유효시간 10분)",
+        }
+
+    if is_loopback:
+        print(f"[Jeolsemiein Local Recovery] Password reset code for {user.email}: {code} (valid 10m)", flush=True)
+        return {
+            "ok": True,
+            "delivery": "local_console",
+            "message": "Gmail 발송 계정이 아직 미설정되어 로컬 서버 콘솔(터미널 창)에 6자리 인증코드를 출력했습니다. 실제 Gmail 발송은 설정 탭 또는 .env에 Gmail 앱 비밀번호를 등록하세요.",
+        }
+
+    raise AuthError(
+        400,
+        "서버에 Gmail 발송 설정(SMTP_GMAIL_USER / 앱 비밀번호)이 등록되지 않았습니다. 관리자에게 문의하거나 서버 PC에서 재설정하세요.",
+    )
+
+
+def confirm_password_reset(db: Session, email: str, code: str, new_password: str) -> User:
+    """Verify the 6-digit code (max 5 attempts) and update the user password while clearing lockout."""
+    normalized = email.strip().lower()
+    clean_code = code.strip()
+    user = db.query(User).filter(User.email == normalized, User.is_active.is_(True)).first()
+    if not user:
+        raise AuthError(404, "등록되지 않은 이메일 계정입니다.")
+
+    state = _get_or_create_security_state(db, normalized)
+    now = int(time.time())
+    if not state.reset_code_hash or state.reset_expires_at < now:
+        raise AuthError(400, "인증코드가 만료되었거나 요청 내역이 없습니다. 인증코드를 다시 발송해 주세요.")
+
+    if state.reset_attempts >= MAX_PASSWORD_ATTEMPTS:
+        state.reset_code_hash = ""
+        db.commit()
+        raise AuthError(429, "인증코드 입력 오류 5회 초과로 코드가 무효화되었습니다. 인증코드를 다시 발송해 주세요.")
+
+    if not verify_password(clean_code, state.reset_code_hash):
+        state.reset_attempts += 1
+        attempts_now = state.reset_attempts
+        if attempts_now >= MAX_PASSWORD_ATTEMPTS:
+            state.reset_code_hash = ""
+            db.commit()
+            raise AuthError(429, "인증코드 오류 5회 초과로 코드가 무효화되었습니다. 새 인증코드를 발송해 주세요.")
+        db.commit()
+        raise AuthError(401, f"인증코드가 일치하지 않습니다. (오류 {attempts_now}/{MAX_PASSWORD_ATTEMPTS}회)")
+
+    user.password_hash = hash_password(new_password)
+    state.failed_attempts = 0
+    state.locked_until = 0
+    state.reset_code_hash = ""
+    state.reset_expires_at = 0
+    state.reset_attempts = 0
+    db.commit()
+    db.refresh(user)
     return user
 
 
@@ -199,6 +399,7 @@ async def exchange_google_code(db: Session, code: str, default_redirect_uri: str
             user.google_sub = sub
         if picture and not user.avatar_img:
             user.avatar_img = picture
+    clear_login_failures(db, email)
     db.commit()
     db.refresh(user)
     return user

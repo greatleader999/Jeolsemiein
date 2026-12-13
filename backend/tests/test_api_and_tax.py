@@ -275,3 +275,134 @@ def test_gmail_register_and_google_oauth_flow(monkeypatch):
         boot_google = client.get("/api/bootstrap")
         assert boot_google.status_code == 200
         assert boot_google.json()["serverInfo"]["googleOAuthEnabled"] is True
+
+
+def test_five_attempt_lockout_and_gmail_password_reset(monkeypatch):
+    """Verify 5 failed password attempts trigger lockout and Gmail 6-digit code resets & unlocks."""
+    import re
+    import smtplib
+
+    captured_messages = []
+
+    class FakeSMTP:
+        def __init__(self, host: str, port: int, timeout: int = 15):
+            assert host == "smtp.gmail.com"
+            assert port == 587
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            return False
+
+        def ehlo(self):
+            pass
+
+        def starttls(self):
+            pass
+
+        def login(self, user: str, password: str):
+            assert user == "sender.bot@gmail.com"
+            assert password == "abcdabcdabcdabcd"
+
+        def send_message(self, msg):
+            captured_messages.append(msg)
+
+    monkeypatch.setattr(smtplib, "SMTP", FakeSMTP)
+
+    with TestClient(app) as client:
+        # 1. 신규 Gmail 사용자 등록 + 로그인 상태에서 Gmail 발신 SMTP 설정 저장
+        reg = client.post(
+            "/api/auth/register",
+            json={
+                "email": "recover.user@gmail.com",
+                "password": "initial-pw-1",
+                "name": "복구테스트",
+                "role": "경리담당",
+            },
+        )
+        assert reg.status_code == 200
+
+        smtp_cfg = client.put(
+            "/api/auth/smtp/config",
+            json={
+                "smtpUser": "sender.bot@gmail.com",
+                "smtpAppPassword": "abcd abcd abcd abcd",
+            },
+        )
+        assert smtp_cfg.status_code == 200
+        assert smtp_cfg.json()["enabled"] is True
+
+        st = client.get("/api/auth/password-reset/status")
+        assert st.status_code == 200
+        assert st.json()["gmailConfigured"] is True
+
+        client.post("/api/auth/logout")
+
+        # 2. 비밀번호 1~4회 오입력 -> 401 (N/5회), 5회 오입력 -> 429 보호 잠금
+        for i in range(1, 5):
+            fail = client.post(
+                "/api/auth/login",
+                json={"email": "recover.user@gmail.com", "password": "wrong-password"},
+            )
+            assert fail.status_code == 401
+            assert f"{i}/5회" in fail.json()["detail"]
+
+        fifth = client.post(
+            "/api/auth/login",
+            json={"email": "recover.user@gmail.com", "password": "wrong-password"},
+        )
+        assert fifth.status_code == 429
+        assert "5회" in fifth.json()["detail"]
+
+        # 잠금 상태에서는 올바른 비밀번호도 차단되어야 함
+        blocked = client.post(
+            "/api/auth/login",
+            json={"email": "recover.user@gmail.com", "password": "initial-pw-1"},
+        )
+        assert blocked.status_code == 429
+
+        # 3. Gmail 비밀번호 재설정 코드 요청 -> 모의 SMTP로 6자리 코드 수신 확인
+        req_res = client.post(
+            "/api/auth/password-reset/request",
+            json={"email": "recover.user@gmail.com"},
+        )
+        assert req_res.status_code == 200
+        assert req_res.json()["delivery"] == "gmail"
+        assert len(captured_messages) == 1
+        sent_body = captured_messages[0].get_content()
+        match = re.search(r"\b(\d{6})\b", sent_body)
+        assert match is not None
+        code = match.group(1)
+
+        # 4. 잘못된 인증코드 시 401(1/5회), 올바른 인증코드로 새 비밀번호 재설정 + 잠금 해제 + 자동 로그인
+        bad_confirm = client.post(
+            "/api/auth/password-reset/confirm",
+            json={
+                "email": "recover.user@gmail.com",
+                "code": "000000" if code != "000000" else "111111",
+                "newPassword": "new-secure-pw-2",
+            },
+        )
+        assert bad_confirm.status_code == 401
+        assert "1/5회" in bad_confirm.json()["detail"]
+
+        ok_confirm = client.post(
+            "/api/auth/password-reset/confirm",
+            json={
+                "email": "recover.user@gmail.com",
+                "code": code,
+                "newPassword": "new-secure-pw-2",
+            },
+        )
+        assert ok_confirm.status_code == 200
+        assert ok_confirm.json()["user"]["email"] == "recover.user@gmail.com"
+
+        # 5. 로그아웃 후 새 비밀번호로 정상 로그인 확인
+        client.post("/api/auth/logout")
+        relogin = client.post(
+            "/api/auth/login",
+            json={"email": "recover.user@gmail.com", "password": "new-secure-pw-2"},
+        )
+        assert relogin.status_code == 200
+        assert relogin.json()["user"]["email"] == "recover.user@gmail.com"

@@ -67,10 +67,17 @@
             class="w-full h-10 px-3.5 rounded-xl bg-[#25272D] border border-[#3B3E47] text-[#F8FAFC] placeholder-[#9CA3AF] focus:outline-none focus:border-[#E5A93C]" />
         </div>
         <div class="space-y-1.5">
-          <label for="login-password" class="block text-[#D6D3D1] font-medium">비밀번호 (Password)</label>
+          <div class="flex items-center justify-between gap-2">
+            <label for="login-password" class="block text-[#D6D3D1] font-medium">비밀번호 (Password)</label>
+            <button type="button" id="btn-toggle-reset" class="text-[11px] text-[#E5A93C] hover:underline font-medium">
+              비밀번호 찾기 (Gmail)
+            </button>
+          </div>
           <input id="login-password" type="password" required placeholder="••••••••"
             class="w-full h-10 px-3.5 rounded-xl bg-[#25272D] border border-[#3B3E47] text-[#F8FAFC] placeholder-[#9CA3AF] focus:outline-none focus:border-[#E5A93C]" />
         </div>
+
+        <div id="login-attempt-banner" class="hidden rounded-xl px-3 py-2 bg-[#2A2019] border border-[#E5A93C]/40 text-[#FDE68A] text-[11px] leading-snug"></div>
 
         <div class="flex items-center justify-between gap-2 pt-0.5">
           <label class="inline-flex items-center gap-2 text-[#D6D3D1] cursor-pointer select-none">
@@ -149,6 +156,44 @@
         <div class="text-center text-[#9CA3AF]">
           <button type="button" id="btn-back-login" class="text-[#E5A93C] hover:underline font-medium">
             ← 기존 계정 로그인으로 돌아가기
+          </button>
+        </div>
+      </form>
+
+      <!-- Gmail 비밀번호 재설정 폼 (5회 오류 잠금 해제 포함) -->
+      <form id="lamp-reset-form" class="hidden space-y-3 text-xs">
+        <div class="rounded-xl px-3 py-2 bg-[#25272D] border border-[#3B3E47] text-[#D6D3D1] text-[11px] leading-snug">
+          등록된 이메일(Gmail 등)로 <strong class="text-[#E5A93C]">6자리 인증코드</strong>를 발송해 새 비밀번호를 설정합니다.
+        </div>
+        <div class="space-y-1">
+          <label for="reset-email" class="block text-[#D6D3D1] font-medium">가입된 이메일 주소</label>
+          <div class="flex gap-2">
+            <input id="reset-email" type="email" required placeholder="myname@gmail.com"
+              class="flex-1 min-w-0 h-9 px-3 rounded-xl bg-[#25272D] border border-[#3B3E47] text-[#F8FAFC] placeholder-[#9CA3AF] focus:outline-none focus:border-[#E5A93C]" />
+            <button type="button" id="btn-send-reset-code"
+              class="h-9 px-3 rounded-xl bg-[#3B3E47] hover:bg-[#4B4F5B] text-[#F8FAFC] font-medium shrink-0 transition">
+              인증코드 발송
+            </button>
+          </div>
+          <p id="reset-delivery-msg" class="text-[11px] text-[#E5A93C] leading-snug hidden"></p>
+        </div>
+        <div class="space-y-1">
+          <label for="reset-code" class="block text-[#D6D3D1] font-medium">6자리 인증코드 (유효시간 10분 · 최대 5회)</label>
+          <input id="reset-code" type="text" required maxlength="6" inputmode="numeric" placeholder="예: 482910"
+            class="w-full h-9 px-3 rounded-xl bg-[#25272D] border border-[#3B3E47] text-[#F8FAFC] placeholder-[#9CA3AF] tracking-widest tabular-nums focus:outline-none focus:border-[#E5A93C]" />
+        </div>
+        <div class="space-y-1">
+          <label for="reset-new-password" class="block text-[#D6D3D1] font-medium">새 비밀번호 (4자 이상)</label>
+          <input id="reset-new-password" type="password" required minlength="4" placeholder="새 비밀번호 입력"
+            class="w-full h-9 px-3 rounded-xl bg-[#25272D] border border-[#3B3E47] text-[#F8FAFC] placeholder-[#9CA3AF] focus:outline-none focus:border-[#E5A93C]" />
+        </div>
+        <button type="submit"
+          class="w-full h-10 rounded-xl font-semibold text-sm text-[#111827] bg-gradient-to-r from-[#DF9F32] to-[#E9B957] hover:opacity-95 transition">
+          비밀번호 재설정 및 로그인
+        </button>
+        <div class="text-center text-[#9CA3AF]">
+          <button type="button" id="btn-back-from-reset" class="text-[#E5A93C] hover:underline font-medium">
+            ← 로그인 화면으로 돌아가기
           </button>
         </div>
       </form>
@@ -850,6 +895,22 @@
               <div class="lg:col-span-2 flex justify-end">
                 <button type="button" onclick="saveGoogleOAuthConfig()" class="btn-secondary w-full h-9 px-3 rounded-lg inline-flex items-center justify-center gap-1.5 font-medium focus-ring">
                   <span data-icon="lock"></span><span>OAuth 저장</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-1 lg:grid-cols-12 gap-3 pt-2 border-t border-[var(--card-border)] items-end">
+              <label class="lg:col-span-5 space-y-1.5 block">
+                <span class="text-[var(--muted-foreground)]">Gmail 발신 계정 (비밀번호 찾기 코드 발송용 · 선택)</span>
+                <input id="cfg-smtp-gmail-user" type="email" placeholder="sender@gmail.com" class="w-full px-3 py-2 rounded-lg bg-[var(--content)] border border-[var(--border)]" />
+              </label>
+              <label class="lg:col-span-5 space-y-1.5 block">
+                <span class="text-[var(--muted-foreground)]">Google 16자리 앱 비밀번호 (Gmail 2단계 인증 후 발급)</span>
+                <input id="cfg-smtp-gmail-app-pw" type="password" placeholder="xxxx xxxx xxxx xxxx" class="w-full px-3 py-2 rounded-lg bg-[var(--content)] border border-[var(--border)]" />
+              </label>
+              <div class="lg:col-span-2 flex justify-end">
+                <button type="button" onclick="saveGmailSmtpConfig()" class="btn-secondary w-full h-9 px-3 rounded-lg inline-flex items-center justify-center gap-1.5 font-medium focus-ring">
+                  <span data-icon="check"></span><span>Gmail 발송 저장</span>
                 </button>
               </div>
             </div>

@@ -2224,6 +2224,25 @@ async function saveGoogleOAuthConfig(): Promise<void> {
   }
 }
 
+async function saveGmailSmtpConfig(): Promise<void> {
+  const smtpUser = ((document.getElementById('cfg-smtp-gmail-user') as HTMLInputElement)?.value || '').trim();
+  const smtpAppPassword = ((document.getElementById('cfg-smtp-gmail-app-pw') as HTMLInputElement)?.value || '').trim();
+  try {
+    const res = await apiPut<{ enabled: boolean; maskedAppPassword: string }>('/api/auth/smtp/config', {
+      smtpUser,
+      smtpAppPassword
+    });
+    const pwInp = document.getElementById('cfg-smtp-gmail-app-pw') as HTMLInputElement | null;
+    if (pwInp && res.maskedAppPassword) {
+      pwInp.value = '';
+      pwInp.placeholder = `등록됨 (${res.maskedAppPassword})`;
+    }
+    showToast(res.enabled ? 'Gmail 비밀번호 재설정 메일 발송이 활성화되었습니다' : 'Gmail 발송 설정이 저장되었습니다');
+  } catch (err: any) {
+    showToast(err?.message || 'Gmail 발송 설정 저장 실패');
+  }
+}
+
 function exportFinancialReportCsv(): void {
   const rpt = lastFinancialReport || {};
   const lines = [
@@ -2390,6 +2409,10 @@ async function loadAuthenticatedApp(): Promise<void> {
   if (gCidEl && srv.googleClientId) gCidEl.value = srv.googleClientId;
   const gSecEl = document.getElementById('cfg-google-client-secret') as HTMLInputElement | null;
   if (gSecEl && srv.maskedKeys?.googleSecret) gSecEl.placeholder = `등록됨 (${srv.maskedKeys.googleSecret})`;
+  const smtpUserEl = document.getElementById('cfg-smtp-gmail-user') as HTMLInputElement | null;
+  if (smtpUserEl && srv.smtpGmailUser) smtpUserEl.value = srv.smtpGmailUser;
+  const smtpPwEl = document.getElementById('cfg-smtp-gmail-app-pw') as HTMLInputElement | null;
+  if (smtpPwEl && srv.maskedKeys?.gmailAppPw) smtpPwEl.placeholder = `등록됨 (${srv.maskedKeys.gmailAppPw})`;
 
   syncCompanyInputs();
   renderNavigation();
@@ -2460,6 +2483,7 @@ Object.assign(window, {
   saveCompanyProfile,
   downloadDbBackup,
   saveGoogleOAuthConfig,
+  saveGmailSmtpConfig,
   exportFinancialReportCsv,
   saveAiApiConfig,
   toggleAiApiDrawer,

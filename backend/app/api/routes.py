@@ -19,12 +19,16 @@ from app.models import CompanyConfig, ConfigTaxRate, GrantMatched, MasterEmploye
 from app.services.auth_service import (
     SESSION_COOKIE_NAME,
     SESSION_TTL_SECONDS,
-    authenticate_user,
+    AuthError,
+    authenticate_user_with_policy,
     build_google_auth_url,
+    confirm_password_reset,
     create_session_token,
     exchange_google_code,
+    get_gmail_smtp_credentials,
     get_google_oauth_credentials,
     hash_password,
+    request_password_reset,
     serialize_user,
     verify_oauth_state,
     verify_session_token,
@@ -154,6 +158,21 @@ class GoogleOAuthConfigRequest(BaseModel):
     redirectUri: str = ""
 
 
+class GmailSmtpConfigRequest(BaseModel):
+    smtpUser: str = ""
+    smtpAppPassword: str = ""
+
+
+class PasswordResetRequest(BaseModel):
+    email: str
+
+
+class PasswordResetConfirmRequest(BaseModel):
+    email: str
+    code: str = Field(min_length=4, max_length=12)
+    newPassword: str = Field(min_length=4)
+
+
 def _set_session_cookie(response: Response, token: str, remember: bool = True) -> None:
     kwargs: dict[str, Any] = {
         "key": SESSION_COOKIE_NAME,
@@ -260,12 +279,72 @@ def get_me(
 
 @router.post("/auth/login")
 def login(req: LoginRequest, response: Response, db: Session = Depends(get_db)):
-    user = authenticate_user(db, req.email, req.password)
-    if not user:
-        raise HTTPException(status_code=401, detail="이메일 또는 비밀번호가 일치하지 않습니다.")
+    try:
+        user = authenticate_user_with_policy(db, req.email, req.password)
+    except AuthError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
     token = create_session_token(user.id, user.email)
     _set_session_cookie(response, token, remember=req.remember)
     return {"user": serialize_user(user)}
+
+
+@router.get("/auth/password-reset/status")
+def password_reset_status(db: Session = Depends(get_db)):
+    creds = get_gmail_smtp_credentials(db)
+    return {
+        "gmailConfigured": bool(creds["user"] and creds["app_password"]),
+        "smtpUser": creds["user"],
+    }
+
+
+@router.put("/auth/smtp/config")
+def save_gmail_smtp_config(
+    req: GmailSmtpConfigRequest,
+    _user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    updates = {"smtp_gmail_user": req.smtpUser.strip()}
+    app_pw = req.smtpAppPassword.replace(" ", "").strip()
+    if app_pw and "****" not in app_pw:
+        updates["smtp_gmail_app_password"] = app_pw
+    for k, v in updates.items():
+        row = db.query(CompanyConfig).filter(CompanyConfig.key == k).first()
+        if row:
+            row.value = v
+        else:
+            db.add(CompanyConfig(key=k, value=v, description=k))
+    db.commit()
+    creds = get_gmail_smtp_credentials(db)
+    return {
+        "enabled": bool(creds["user"] and creds["app_password"]),
+        "smtpUser": creds["user"],
+        "maskedAppPassword": mask_secret(creds["app_password"]),
+    }
+
+
+@router.post("/auth/password-reset/request")
+def password_reset_request(req: PasswordResetRequest, request: Request, db: Session = Depends(get_db)):
+    client_host = (request.client.host if request.client else "").strip().lower()
+    is_loopback = client_host in {"127.0.0.1", "::1", "localhost", "testclient"}
+    try:
+        return request_password_reset(db, req.email, is_loopback=is_loopback)
+    except AuthError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+
+
+@router.post("/auth/password-reset/confirm")
+def password_reset_confirm(req: PasswordResetConfirmRequest, response: Response, db: Session = Depends(get_db)):
+    try:
+        user = confirm_password_reset(db, req.email, req.code, req.newPassword)
+    except AuthError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+    token = create_session_token(user.id, user.email)
+    _set_session_cookie(response, token, remember=True)
+    return {
+        "ok": True,
+        "user": serialize_user(user),
+        "message": "비밀번호가 재설정되어 자동 로그인되었습니다.",
+    }
 
 
 @router.post("/auth/register")
@@ -375,6 +454,7 @@ def bootstrap(user: User = Depends(get_current_user), db: Session = Depends(get_
     ok, dialect = check_db_health()
     settings = get_settings()
     g_creds = get_google_oauth_credentials(db)
+    smtp_creds = get_gmail_smtp_credentials(db)
     return {
         "user": serialize_user(user),
         "usersCount": db.query(User).count(),
@@ -390,11 +470,14 @@ def bootstrap(user: User = Depends(get_current_user), db: Session = Depends(get_
             "googleOAuthEnabled": bool(g_creds["client_id"] and g_creds["client_secret"]),
             "googleClientId": g_creds["client_id"],
             "googleRedirectUri": g_creds["redirect_uri"],
+            "gmailSmtpEnabled": bool(smtp_creds["user"] and smtp_creds["app_password"]),
+            "smtpGmailUser": smtp_creds["user"],
             "maskedKeys": {
                 "gemini": mask_secret(settings.gemini_api_key),
                 "openai": mask_secret(settings.openai_api_key),
                 "claude": mask_secret(settings.claude_api_key),
                 "googleSecret": mask_secret(g_creds["client_secret"]),
+                "gmailAppPw": mask_secret(smtp_creds["app_password"]),
             },
         },
     }

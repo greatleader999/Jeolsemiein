@@ -29,6 +29,10 @@ class Settings(BaseSettings):
     google_client_secret: str = ""
     google_redirect_uri: str = ""
 
+    # Optional Gmail SMTP for password reset emails (Google Account + 16-char App Password)
+    smtp_gmail_user: str = ""
+    smtp_gmail_app_password: str = ""
+
     # Optional AI provider API keys (BYOK)
     ai_default_provider: str = "gemini"
     ai_fallback_provider: str = "openai"

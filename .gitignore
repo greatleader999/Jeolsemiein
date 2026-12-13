@@ -25,9 +25,9 @@ client_secret*.json
 **/*credentials*.json
 .env
 .env.*
-!.env.example
 **/.env
 **/.env.*
+!.env.example
 
 # Logs & OS files
 *.log

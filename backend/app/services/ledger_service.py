@@ -78,6 +78,8 @@ def add_ledger_entry(db: Session, data: dict[str, Any]) -> dict[str, Any]:
     supply = int(data.get("supply") or 0)
     vat = int(data.get("vat") or 0)
 
+    if raw_type == "경비":
+        raw_type = "비용"
     if raw_type == "매출취소":
         tx_type = "매출"
         supply = -abs(supply)
@@ -96,6 +98,13 @@ def add_ledger_entry(db: Session, data: dict[str, Any]) -> dict[str, Any]:
     else:
         tx_type = raw_type
 
+    deduct_val = str(data.get("deduct") or "Y").strip().upper()
+    if deduct_val not in {"Y", "N"}:
+        deduct_val = "Y"
+    conf_flag = str(data.get("confirmed") or "Y").strip().upper()
+    if conf_flag not in {"Y", "N"}:
+        conf_flag = "Y"
+
     count = db.query(TxLedger).count()
     explicit_id = str(data.get("id") or "").strip()
     tx_id = explicit_id or _next_unique_tx_id(db, f"TX{tx_date.replace('-', '')[2:8]}", count + 101)
@@ -104,14 +113,14 @@ def add_ledger_entry(db: Session, data: dict[str, Any]) -> dict[str, Any]:
         tx_date=tx_date,
         evidence_type=evidence,
         tx_type=tx_type,
-        vendor=str(data.get("vendor") or ""),
-        description=str(data.get("desc") or ""),
+        vendor=str(data.get("vendor") or "").strip(),
+        description=str(data.get("desc") or "").strip(),
         supply_amt=supply,
         vat_amt=vat,
-        account_code=acct,
-        vat_deductible=str(data.get("deduct") or "Y").upper()[:1],
+        account_code=acct or "관리비",
+        vat_deductible=deduct_val,
         ai_confidence=float(data.get("conf") if data.get("conf") is not None else 1.0),
-        confirmed=str(data.get("confirmed") or "Y").upper()[:1],
+        confirmed=conf_flag,
     )
     db.add(row)
     db.commit()
@@ -124,11 +133,17 @@ def update_ledger_entry(db: Session, tx_id: str, patch: dict[str, Any]) -> dict[
     if not row:
         return None
     if "acct" in patch and patch["acct"] is not None:
-        row.account_code = str(patch["acct"])
+        clean_acct = str(patch["acct"]).strip()
+        if clean_acct:
+            row.account_code = clean_acct
     if "deduct" in patch and patch["deduct"] is not None:
-        row.vat_deductible = str(patch["deduct"]).upper()[:1]
+        dv = str(patch["deduct"]).strip().upper()
+        if dv in {"Y", "N"}:
+            row.vat_deductible = dv
     if "confirmed" in patch and patch["confirmed"] is not None:
-        row.confirmed = str(patch["confirmed"]).upper()[:1]
+        cv = str(patch["confirmed"]).strip().upper()
+        if cv in {"Y", "N"}:
+            row.confirmed = cv
     if "conf" in patch and patch["conf"] is not None:
         row.ai_confidence = float(patch["conf"])
     db.commit()

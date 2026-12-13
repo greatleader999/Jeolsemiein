@@ -8,7 +8,7 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-jeolsemiein}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-jeolsemiein2026}
     ports:
-      - "5432:5432"
+      - "127.0.0.1:${POSTGRES_HOST_PORT:-54329}:5432"
     volumes:
       - jeolsemiein_pg_data:/var/lib/postgresql/data
     healthcheck:

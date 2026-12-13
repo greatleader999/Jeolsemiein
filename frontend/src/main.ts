@@ -427,6 +427,16 @@ function getMonthlyTotals() {
   return buckets;
 }
 
+function classifyCostBucket(r: any): 'REVENUE' | 'PURCHASE' | 'LABOR' | 'SALES' | 'RENT' | 'ADMIN' {
+  const acct = String(r.acct || '');
+  if (r.type === '매출') return 'REVENUE';
+  if (r.type === '매입' || acct === '외주용역비') return 'PURCHASE';
+  if (acct.includes('인건비') || acct.includes('복지')) return 'LABOR';
+  if (['판매비', '판촉비', '판촉비(광고선전비)', '접대비', '출장비', '출장비(여비교통비)'].includes(acct)) return 'SALES';
+  if (acct.includes('차량') || acct.includes('장비')) return 'RENT';
+  return 'ADMIN';
+}
+
 function getSelectedPeriodStats() {
   const selEl = document.getElementById('dash-period-key') as HTMLSelectElement | null;
   const opts = getPeriodOptions(dashYear)[dashPeriodType];
@@ -456,10 +466,11 @@ function getSelectedPeriodStats() {
           deductiblePurchaseGross += sup + v;
         }
       }
-      if (r.type === '매입' || r.acct === '외주용역비') cogs += costAmt;
-      else if (r.acct.includes('인건비') || r.acct.includes('복지')) labor += costAmt;
-      else if (['판매비', '판촉비(광고선전비)', '접대비', '출장비(여비교통비)'].includes(r.acct)) sales += costAmt;
-      else if (r.acct.includes('차량') || r.acct.includes('장비')) rent += costAmt;
+      const bucket = classifyCostBucket(r);
+      if (bucket === 'PURCHASE') cogs += costAmt;
+      else if (bucket === 'LABOR') labor += costAmt;
+      else if (bucket === 'SALES') sales += costAmt;
+      else if (bucket === 'RENT') rent += costAmt;
       else admin += costAmt;
     }
   });
@@ -503,12 +514,7 @@ function getSelectedPeriodStats() {
   };
 
   const matchedLedger = periodRows.filter((r) => {
-    if (cat === 'REVENUE' && r.type !== '매출') return false;
-    if (cat === 'PURCHASE' && r.type !== '매입' && r.acct !== '외주용역비') return false;
-    if (cat === 'LABOR' && !r.acct.includes('인건비') && !r.acct.includes('복지')) return false;
-    if (cat === 'ADMIN' && !['관리비', '임차료(사무실·매장)', '지급수수료', '보험료·세금과공과', '소모품비', '통신·수도광열비', '도서인쇄비', '기부금', '기타 경비'].includes(r.acct)) return false;
-    if (cat === 'SALES' && !['판매비', '판촉비(광고선전비)', '접대비', '출장비(여비교통비)'].includes(r.acct)) return false;
-    if (cat === 'RENT' && !r.acct.includes('차량') && !r.acct.includes('장비')) return false;
+    if (cat !== 'ALL' && classifyCostBucket(r) !== cat) return false;
     if (keyword && !`${r.vendor} ${r.desc} ${r.acct} ${r.evidence}`.toLowerCase().includes(keyword)) return false;
     return true;
   });
@@ -1396,9 +1402,9 @@ function renderPayrollSim(): void {
     .map((e) => {
       const isOwner = e.rawType === 'CORP_CEO' || e.rawType === 'SOLE_OWNER';
       let share = 0;
-      if (bonusMode === 'PROPORTIONAL' && totalBase > 0) share = (B / scaleAll) * (e.base / totalBase);
-      else if (bonusMode === 'STAFF_ONLY') share = isOwner ? 0 : B / staffHeadCount;
-      else share = B / headCount;
+      if (bonusMode === 'PROPORTIONAL' && totalBase > 0) share = Math.round((B / scaleAll) * (e.base / totalBase));
+      else if (bonusMode === 'STAFF_ONLY') share = isOwner ? 0 : Math.round(B / staffHeadCount);
+      else share = Math.round(B / headCount);
       if (isOwner) ownerBonusTotal += share;
 
       const monthlyTaxable = Math.max(0, e.base - e.meal);
@@ -1629,7 +1635,7 @@ function openEntryModal(mode: string): void {
       </div>
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">거래일자</span>
-          <input name="date" type="date" value="2026-12-12" required class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" />
+          <input name="date" type="date" value="${dashYear}-12-12" required class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" />
         </label>
         <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">세무·회계 계정과목</span>
           <select name="acct" onchange="autoSuggestDeduct(this.form)" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]">${acctOpt}</select>
@@ -1770,12 +1776,18 @@ async function submitEntryModal(e: Event): Promise<void> {
 
   try {
     if (modalMode === 'ledger') {
+      const vendor = String(fd.get('vendor') || '').trim();
+      const desc = String(fd.get('desc') || '').trim();
+      if (!vendor) {
+        showToast('거래처 / 가맹점명을 입력하세요');
+        return;
+      }
       const res = await apiPost<{ row: any }>('/api/ledger', {
         date: fd.get('date'),
         evidence: fd.get('evidence'),
         type: fd.get('type'),
-        vendor: fd.get('vendor'),
-        desc: fd.get('desc'),
+        vendor,
+        desc,
         supply: Number(fd.get('supply')),
         vat: Number(fd.get('vat')),
         acct: fd.get('acct'),

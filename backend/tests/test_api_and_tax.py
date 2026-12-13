@@ -716,3 +716,106 @@ def test_accounting_negative_formats_bank_classify_and_input_validation():
 
         bad_car = client.put("/api/company", json={"vehicleCount": -3})
         assert bad_car.status_code == 422
+
+
+def test_inmemory_sqlite_and_strict_domain_validation(monkeypatch):
+    """Verify :memory: StaticPool support, corrupt Excel handling, and strict domain/blank validation."""
+    monkeypatch.setenv("JEOLSEMIEIN_TEST_DB_URL", "sqlite:///:memory:")
+    from app.config import get_settings
+    from app.database import get_engine
+
+    get_settings.cache_clear()
+
+    try:
+        with TestClient(app) as client:
+            login = client.post(
+                "/api/auth/login",
+                json={"email": "admin@jeolsemiein.local", "password": "jeolsemiein2026!"},
+            )
+            assert login.status_code == 200
+
+            # 1. 손상된 .xlsx / .xls 바이너리 업로드 시 500 대신 400 반환 검증
+            corrupt_xlsx = client.post(
+                "/api/ledger/import-file",
+                data={"sourceType": "CARD"},
+                files={"file": ("broken.xlsx", b"PK\x03\x04corrupt-zip-payload", "application/octet-stream")},
+            )
+            assert corrupt_xlsx.status_code == 400
+
+            corrupt_xls = client.post(
+                "/api/ledger/import-file",
+                data={"sourceType": "BANK"},
+                files={"file": ("broken.xls", b"\xd0\xcf\x11\xe0corrupt-biff-payload", "application/octet-stream")},
+            )
+            assert corrupt_xls.status_code == 400
+
+            # 2. PATCH /api/ledger/{tx_id} 에 잘못된 deduct/confirmed 값 전달 시 DB 오염 방지 (422)
+            boot = client.get("/api/bootstrap")
+            assert boot.status_code == 200
+            first_tx_id = boot.json()["ledgerRows"][0]["id"]
+
+            bad_patch = client.patch(f"/api/ledger/{first_tx_id}", json={"deduct": "INVALID"})
+            assert bad_patch.status_code == 422
+
+            # 3. 빈 문자열 거래처, 잘못된 전표 구분, 빈 직원명, 식대 > 급여, 빈 세율 RULE_ID 차단 검증
+            blank_vendor = client.post(
+                "/api/ledger",
+                json={
+                    "date": "2026-12-12",
+                    "evidence": "법인카드",
+                    "type": "비용",
+                    "vendor": "   ",
+                    "desc": "테스트",
+                    "supply": 10000,
+                    "vat": 1000,
+                    "acct": "관리비",
+                    "deduct": "Y",
+                },
+            )
+            assert blank_vendor.status_code == 400
+
+            bad_type = client.post(
+                "/api/ledger",
+                json={
+                    "date": "2026-12-12",
+                    "evidence": "법인카드",
+                    "type": "임의구분",
+                    "vendor": "테스트상사",
+                    "desc": "테스트",
+                    "supply": 10000,
+                    "vat": 1000,
+                    "acct": "관리비",
+                    "deduct": "Y",
+                },
+            )
+            assert bad_type.status_code == 422
+
+            blank_emp = client.post(
+                "/api/employees",
+                json={"name": "   ", "rawType": "REGULAR", "youth": "N", "dep": 1, "base": 3000000, "meal": 200000},
+            )
+            assert blank_emp.status_code == 400
+
+            meal_exceeds_base = client.post(
+                "/api/employees",
+                json={"name": "김초과", "rawType": "REGULAR", "youth": "N", "dep": 1, "base": 150000, "meal": 200000},
+            )
+            assert meal_exceeds_base.status_code == 400
+
+            bad_emp_dep = client.post(
+                "/api/employees",
+                json={"name": "김음수", "rawType": "REGULAR", "youth": "N", "dep": 0, "base": 3000000, "meal": 200000},
+            )
+            assert bad_emp_dep.status_code == 422
+
+            blank_rate = client.post(
+                "/api/tax-rates",
+                json={"id": "   ", "cat": "법인세 (CORP_TAX)", "effFrom": "2026-01-01", "val": "9%", "basis": "법인세법"},
+            )
+            assert blank_rate.status_code == 400
+
+            oversized_logo = client.put("/api/company", json={"logoImg": "data:image/png;base64," + ("A" * 2_600_000)})
+            assert oversized_logo.status_code == 413
+    finally:
+        get_engine().dispose()
+        get_settings.cache_clear()

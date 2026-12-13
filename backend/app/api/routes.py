@@ -6,7 +6,7 @@ import json
 import re
 from datetime import date, datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import quote
 
 from fastapi import APIRouter, Cookie, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile, status
@@ -86,8 +86,8 @@ class ProfilePatchRequest(BaseModel):
 class CompanyPatchRequest(BaseModel):
     name: str | None = None
     logoImg: str | None = None
-    bizType: str | None = None
-    vatType: str | None = None
+    bizType: Literal["CORP", "INDIVIDUAL"] | None = None
+    vatType: Literal["GENERAL", "SIMPLIFIED", "EXEMPT"] | None = None
     isSme: bool | None = None
     targetOpMarginPct: float | None = Field(default=None, gt=0, le=100)
     vehicleCount: int | None = Field(default=None, ge=0, le=500)
@@ -100,19 +100,19 @@ class CompanyPatchRequest(BaseModel):
 class LedgerCreateRequest(BaseModel):
     date: str
     evidence: str
-    type: str
+    type: Literal["매출", "매입", "비용", "경비", "매출취소", "매입취소"]
     vendor: str
     desc: str = ""
     supply: int
     vat: int
     acct: str = "관리비"
-    deduct: str = "Y"
+    deduct: Literal["Y", "N", "y", "n"] = "Y"
 
 
 class LedgerPatchRequest(BaseModel):
     acct: str | None = None
-    deduct: str | None = None
-    confirmed: str | None = None
+    deduct: Literal["Y", "N", "y", "n"] | None = None
+    confirmed: Literal["Y", "N", "y", "n"] | None = None
 
 
 class CsvImportRequest(BaseModel):
@@ -122,9 +122,9 @@ class CsvImportRequest(BaseModel):
 
 class EmployeeCreateRequest(BaseModel):
     name: str
-    rawType: str = "REGULAR"
-    youth: str = "N"
-    dep: int = 1
+    rawType: Literal["REGULAR", "CORP_CEO", "SOLE_OWNER", "CONTRACT"] = "REGULAR"
+    youth: Literal["Y", "N", "y", "n"] = "N"
+    dep: int = Field(default=1, ge=1, le=20)
     base: int = Field(ge=0)
     meal: int = Field(ge=0, default=200000)
 
@@ -146,7 +146,7 @@ class RateCreateRequest(BaseModel):
     effFrom: str
     val: str
     basis: str
-    rateValue: float = 0.0
+    rateValue: float = Field(default=0.0, ge=0.0)
 
 
 class AiChatRequest(BaseModel):
@@ -549,8 +549,10 @@ def update_company(
     _user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    if req.logoImg is not None and len(req.logoImg) > 2_500_000:
+        raise HTTPException(status_code=413, detail="회사 로고 이미지 크기가 너무 큽니다 (2MB 이하 권장).")
     mapping = {
-        "company_name": req.name,
+        "company_name": req.name.strip() if req.name is not None else None,
         "company_logo": req.logoImg,
         "biz_type": req.bizType,
         "vat_type": req.vatType,
@@ -580,6 +582,12 @@ def create_ledger(
     _user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    if not req.vendor.strip():
+        raise HTTPException(status_code=400, detail="거래처명을 입력하세요.")
+    try:
+        date.fromisoformat(req.date.strip()[:10])
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="거래일자는 YYYY-MM-DD 형식이어야 합니다.") from exc
     return {"row": add_ledger_entry(db, req.model_dump())}
 
 
@@ -651,6 +659,11 @@ def create_employee(
     _user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    clean_name = req.name.strip()
+    if not clean_name:
+        raise HTTPException(status_code=400, detail="직원 성명을 입력하세요.")
+    if req.meal > req.base:
+        raise HTTPException(status_code=400, detail="비과세 식대는 월 급여총액을 초과할 수 없습니다.")
     existing_ids = [r[0] for r in db.query(MasterEmployee.emp_id).all()]
     max_num = 0
     for eid in existing_ids:
@@ -662,14 +675,19 @@ def create_employee(
     while db.query(MasterEmployee).filter(MasterEmployee.emp_id == emp_id).first():
         next_num += 1
         emp_id = f"EMP{next_num:03d}"
-    label = {"REGULAR": "일반 근로", "CORP_CEO": "법인 대표", "CONTRACT": "계약직"}.get(req.rawType, "일반 근로")
+    label = {
+        "REGULAR": "일반 근로",
+        "CORP_CEO": "법인 대표",
+        "SOLE_OWNER": "개인 대표",
+        "CONTRACT": "계약직",
+    }.get(req.rawType, "일반 근로")
     emp = MasterEmployee(
         emp_id=emp_id,
-        name=req.name.strip(),
+        name=clean_name,
         email=f"{emp_id.lower()}@jeolsemiein.local",
         employment_type=label,
         raw_type=req.rawType,
-        is_youth=req.youth,
+        is_youth=req.youth.upper(),
         dependents_count=req.dep,
         base_salary=req.base,
         non_tax_meal=req.meal,
@@ -747,14 +765,20 @@ def create_rate(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    rule_id = req.id.strip()
+    cat = req.cat.strip()
+    val = req.val.strip()
+    basis = req.basis.strip()
+    if not rule_id or not cat or not val or not basis:
+        raise HTTPException(status_code=400, detail="세율 코드·항목·요율·근거 법령을 모두 입력하세요.")
     try:
-        date.fromisoformat(req.effFrom.strip()[:10])
+        eff_date = date.fromisoformat(req.effFrom.strip()[:10]).isoformat()
     except ValueError as exc:
         raise HTTPException(status_code=400, detail="시행 시작일은 YYYY-MM-DD 형식이어야 합니다.") from exc
-    if db.query(ConfigTaxRate).filter(ConfigTaxRate.rule_id == req.id).first():
+    if db.query(ConfigTaxRate).filter(ConfigTaxRate.rule_id == rule_id).first():
         raise HTTPException(status_code=409, detail="동일한 RULE_ID가 이미 존재합니다.")
     payload = req.model_dump()
-    payload["actor"] = user.email
+    payload.update({"id": rule_id, "cat": cat, "effFrom": eff_date, "val": val, "basis": basis, "actor": user.email})
     return {"rate": add_active_rate(db, payload)}
 
 

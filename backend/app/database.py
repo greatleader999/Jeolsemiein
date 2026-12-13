@@ -6,6 +6,7 @@ from typing import Generator
 
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
+from sqlalchemy.pool import StaticPool
 
 from app.config import get_effective_db_url
 
@@ -18,6 +19,8 @@ def _make_engine(url: str):
     kwargs: dict = {"pool_pre_ping": True}
     if url.startswith("sqlite"):
         kwargs["connect_args"] = {"check_same_thread": False}
+        if ":memory:" in url or url in {"sqlite://", "sqlite:///"}:
+            kwargs["poolclass"] = StaticPool
     else:
         kwargs["pool_size"] = 10
         kwargs["max_overflow"] = 20
@@ -25,14 +28,18 @@ def _make_engine(url: str):
 
 
 _engine = None
+_engine_url: str | None = None
 _SessionLocal = None
 
 
 def get_engine():
-    global _engine, _SessionLocal
+    global _engine, _engine_url, _SessionLocal
     url = get_effective_db_url()
-    if _engine is None or str(_engine.url) != url:
+    if _engine is None or _engine_url != url:
+        if _engine is not None:
+            _engine.dispose()
         _engine = _make_engine(url)
+        _engine_url = url
         _SessionLocal = sessionmaker(bind=_engine, autoflush=False, autocommit=False, expire_on_commit=False)
     return _engine
 

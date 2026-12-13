@@ -25,9 +25,26 @@ if (-not (Test-Path $EnvFile) -and (Test-Path $EnvExample)) {
 }
 
 if (Test-Path $EnvFile) {
-    Get-Content $EnvFile | ForEach-Object {
-        if ($_ -match '^\s*([^#=]+?)\s*=\s*(.*)\s*$') {
-            [System.Environment]::SetEnvironmentVariable($matches[1], $matches[2], 'Process')
+    $rawExisting = (Get-Content $EnvFile -Raw).TrimStart([char]0xFEFF)
+    $pwMatch = [regex]::Match($rawExisting, '(?m)^POSTGRES_PASSWORD=(.+)$')
+    if ($pwMatch.Success) {
+        $existingPw = $pwMatch.Groups[1].Value.Trim().Trim('"', "'")
+        if ($existingPw -and ($rawExisting -match '(?m)^DATABASE_URL=postgresql\+psycopg://jeolsemiein:[^@]+@localhost:5432/jeolsemiein\s*$')) {
+            $syncedEnv = $rawExisting -replace '(?m)^DATABASE_URL=postgresql\+psycopg://jeolsemiein:[^@]+@localhost:5432/jeolsemiein\s*$', "DATABASE_URL=postgresql+psycopg://jeolsemiein:$existingPw@localhost:5432/jeolsemiein"
+            if ($syncedEnv -ne $rawExisting) {
+                [System.IO.File]::WriteAllText($EnvFile, $syncedEnv, (New-Object System.Text.UTF8Encoding($false)))
+                $rawExisting = $syncedEnv
+            }
+        }
+    }
+    ($rawExisting -split "`r?`n") | ForEach-Object {
+        if ($_ -match '^\s*([^#=]+?)\s*=\s*(.*?)\s*$') {
+            $k = $matches[1].Trim()
+            $v = $matches[2].Trim()
+            if (($v.StartsWith('"') -and $v.EndsWith('"')) -or ($v.StartsWith("'") -and $v.EndsWith("'"))) {
+                $v = $v.Substring(1, $v.Length - 2)
+            }
+            [System.Environment]::SetEnvironmentVariable($k, $v, 'Process')
         }
     }
 }
@@ -125,7 +142,11 @@ try {
     }
     Set-Content -Path `$hba -Value `$updated -Encoding ASCII
     Restart-Service -Name `$svc -Force
-    Start-Sleep -Seconds 2
+    for (`$w = 0; `$w -lt 15; `$w++) {
+        `$null = & `$psql -w -U postgres -h localhost -tAc "SELECT 1;" 2>`$null
+        if (`$LASTEXITCODE -eq 0) { break }
+        Start-Sleep -Seconds 1
+    }
     `$roleExists = ([string](& `$psql -w -U postgres -h localhost -tAc "SELECT 1 FROM pg_roles WHERE rolname='jeolsemiein';")).Trim()
     if (`$roleExists -ne "1") {
         & `$psql -w -U postgres -h localhost -c "CREATE USER jeolsemiein WITH PASSWORD '$escPass';" | Out-Null
@@ -142,10 +163,15 @@ try {
         Remove-Item -Path `$bak -Force -ErrorAction SilentlyContinue
     }
     Restart-Service -Name `$svc -Force
-    Start-Sleep -Seconds 2
+    for (`$w = 0; `$w -lt 15; `$w++) {
+        `$tcp = New-Object System.Net.Sockets.TcpClient
+        try { `$tcp.Connect('127.0.0.1', 5432); if (`$tcp.Connected) { `$tcp.Close(); break } } catch {}
+        `$tcp.Dispose()
+        Start-Sleep -Seconds 1
+    }
 }
 "@
-    Set-Content -Path $tmpProvision -Value $scriptBody -Encoding UTF8
+    [System.IO.File]::WriteAllText($tmpProvision, $scriptBody, (New-Object System.Text.UTF8Encoding($false)))
     try {
         Write-Host "Provisioning local PostgreSQL database automatically (1-time UAC confirmation, no password needed)..." -ForegroundColor Cyan
         $proc = Start-Process powershell -Verb RunAs -Wait -PassThru -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $tmpProvision)
@@ -199,6 +225,16 @@ if ($pgProbeExit -ne 0) {
         }
     } else {
         Provision-LocalPostgresElevated -PsqlPath $psqlExe -AppDbPass $dbPass
+    }
+
+    $prevPrefVerify = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    $null = & $psqlExe -w -U jeolsemiein -h localhost -d jeolsemiein -tAc "SELECT 1;" 2>$null
+    $verifyExit = $LASTEXITCODE
+    $ErrorActionPreference = $prevPrefVerify
+    if ($verifyExit -ne 0) {
+        $env:PGPASSWORD = ""
+        throw "PostgreSQL role/database 'jeolsemiein' verification failed on localhost:5432."
     }
 }
 $env:PGPASSWORD = ""
@@ -282,9 +318,14 @@ Write-Host "  Backend     : $BackendDir"
 
 $env:JEOLSEMIEIN_FRONTEND_DIR = $FrontendDist
 if (Test-Path $EnvFile) {
-    Get-Content $EnvFile | ForEach-Object {
-        if ($_ -match '^\s*([^#=]+?)\s*=\s*(.*)\s*$') {
-            [System.Environment]::SetEnvironmentVariable($matches[1], $matches[2], 'Process')
+    ((Get-Content $EnvFile -Raw).TrimStart([char]0xFEFF) -split "`r?`n") | ForEach-Object {
+        if ($_ -match '^\s*([^#=]+?)\s*=\s*(.*?)\s*$') {
+            $k = $matches[1].Trim()
+            $v = $matches[2].Trim()
+            if (($v.StartsWith('"') -and $v.EndsWith('"')) -or ($v.StartsWith("'") -and $v.EndsWith("'"))) {
+                $v = $v.Substring(1, $v.Length - 2)
+            }
+            [System.Environment]::SetEnvironmentVariable($k, $v, 'Process')
         }
     }
 }

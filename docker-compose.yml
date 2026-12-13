@@ -1,0 +1,40 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: jeolsemiein-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-jeolsemiein}
+      POSTGRES_USER: ${POSTGRES_USER:-jeolsemiein}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-jeolsemiein2026}
+    ports:
+      - "5432:5432"
+    volumes:
+      - jeolsemiein_pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-jeolsemiein} -d ${POSTGRES_DB:-jeolsemiein}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: jeolsemiein-app
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-jeolsemiein}:${POSTGRES_PASSWORD:-jeolsemiein2026}@postgres:5432/${POSTGRES_DB:-jeolsemiein}
+      APP_HOST: 0.0.0.0
+      APP_PORT: 8000
+    ports:
+      - "8000:8000"
+
+volumes:
+  jeolsemiein_pg_data:

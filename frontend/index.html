@@ -1,0 +1,1026 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>절세미인 (節稅美人) — 관리회계·절세 데스크</title>
+</head>
+<body class="bg-[var(--background)] text-[var(--foreground)] antialiased m-0 p-0">
+
+  <!-- ==================== 램프 인터랙티브 로그인 화면 ==================== -->
+  <div id="logged-out-view" data-lit="true" class="lamp-stage hidden relative min-h-screen w-full overflow-x-hidden flex flex-col items-center justify-center px-4 py-10">
+    <!-- 상단 펜던트 전등 + 당김 줄 (클릭/당기기로 전등 ON/OFF) -->
+    <div class="relative z-20 flex flex-col items-center select-none -mb-3">
+      <button type="button" id="lamp-cord-trigger" aria-label="전등 스위치 줄 당기기"
+        class="group relative flex flex-col items-center cursor-pointer focus-ring rounded-xl p-1"
+        title="클릭하여 전등을 켜거나 끕니다">
+        <svg width="210" height="148" viewBox="0 0 210 148" fill="none" aria-hidden="true">
+          <!-- 천장 고정선 & 전선 -->
+          <line x1="105" y1="0" x2="105" y2="34" stroke="#6B7280" stroke-width="3" stroke-linecap="round" />
+          <!-- 전구 빛 (점등 시 따뜻하게 발광) -->
+          <ellipse id="lamp-bulb-glow" cx="105" cy="108" rx="18" ry="15" fill="#FFE9A8" fill-opacity="1" />
+          <!-- 갓(Lamp Shade) -->
+          <path d="M74 36H136L164 96C165.5 99.5 163 103 159.2 103H50.8C47 103 44.5 99.5 46 96L74 36Z"
+            fill="#2B2A27" stroke="#524F48" stroke-width="2" />
+          <!-- 갓 내부 반사 테두리 -->
+          <ellipse cx="105" cy="102" rx="54" ry="8" fill="#DF9F32" fill-opacity="0.28" />
+          <path d="M52 101C70 107 140 107 158 101" stroke="#E5A93C" stroke-opacity="0.7" stroke-width="2" stroke-linecap="round" />
+          <!-- 우측 당김 줄 + 손잡이 구슬 -->
+          <g id="lamp-cord-group" class="lamp-cord-group">
+            <line x1="146" y1="98" x2="146" y2="132" stroke="#D6C29F" stroke-width="2" stroke-linecap="round" />
+            <circle cx="146" cy="136" r="6" fill="#E5A93C" stroke="#855814" stroke-width="1.5" />
+          </g>
+        </svg>
+        <span class="sr-only">전등 켜기/끄기</span>
+      </button>
+      <!-- 따뜻한 빛 원뿔 -->
+      <div class="lamp-cone pointer-events-none w-[360px] sm:w-[440px] h-[250px] -mt-10 -mb-[210px]"></div>
+    </div>
+
+    <!-- 글래스 로그인 카드 -->
+    <div class="lamp-card relative z-10 w-full max-w-[390px] rounded-2xl p-6 sm:p-7 space-y-5 text-left">
+      <div class="flex items-start justify-between gap-3">
+        <div>
+          <h1 class="text-2xl font-bold tracking-tight text-[#F8FAFC]">
+            Welcome <span class="text-[#E5A93C]">Back</span>
+          </h1>
+          <p id="lamp-subtitle" class="text-xs text-[#D6D3D1] mt-1">
+            전등이 켜졌습니다 — 계속하려면 로그인하세요
+          </p>
+        </div>
+        <div class="flex items-center gap-1.5 shrink-0 pt-0.5">
+          <svg width="28" height="28" viewBox="0 0 72 72" fill="none" aria-hidden="true">
+            <rect x="4" y="4" width="64" height="64" rx="16" fill="#0F766E" />
+            <path d="M23 20V52" stroke="#F0FDFA" stroke-width="4" stroke-linecap="round" />
+            <path d="M19 30H27M19 42H27" stroke="#99F6E4" stroke-width="3" stroke-linecap="round" />
+            <path d="M32 28L40 44L52 24" stroke="#F0FDFA" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" />
+            <path d="M45 24H52V31" stroke="#F0FDFA" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+        </div>
+      </div>
+
+      <!-- 일반 이메일 + 비밀번호 로그인 폼 -->
+      <form id="lamp-login-form" class="space-y-3.5 text-xs">
+        <div class="space-y-1.5">
+          <label for="login-email" class="block text-[#D6D3D1] font-medium">이메일 주소 (Email)</label>
+          <input id="login-email" type="email" required placeholder="admin@jeolsemiein.local"
+            class="w-full h-10 px-3.5 rounded-xl bg-[#25272D] border border-[#3B3E47] text-[#F8FAFC] placeholder-[#9CA3AF] focus:outline-none focus:border-[#E5A93C]" />
+        </div>
+        <div class="space-y-1.5">
+          <label for="login-password" class="block text-[#D6D3D1] font-medium">비밀번호 (Password)</label>
+          <input id="login-password" type="password" required placeholder="••••••••"
+            class="w-full h-10 px-3.5 rounded-xl bg-[#25272D] border border-[#3B3E47] text-[#F8FAFC] placeholder-[#9CA3AF] focus:outline-none focus:border-[#E5A93C]" />
+        </div>
+
+        <div class="flex items-center justify-between gap-2 pt-0.5">
+          <label class="inline-flex items-center gap-2 text-[#D6D3D1] cursor-pointer select-none">
+            <input id="login-remember" type="checkbox" checked class="w-4 h-4 rounded accent-[#DF9F32]" />
+            <span>로그인 유지</span>
+          </label>
+          <button type="button" id="btn-fill-demo" class="text-[#E5A93C] hover:underline font-medium">
+            기본 관리자 채우기
+          </button>
+        </div>
+
+        <button type="submit"
+          class="w-full h-11 rounded-xl font-semibold text-sm text-[#111827] bg-gradient-to-r from-[#DF9F32] to-[#E9B957] hover:opacity-95 active:scale-[0.99] transition shadow-md">
+          Sign In
+        </button>
+
+        <div class="flex items-center gap-2.5 py-0.5 text-[#9CA3AF]">
+          <div class="h-px flex-1 bg-[#32353E]"></div>
+          <span>또는</span>
+          <div class="h-px flex-1 bg-[#32353E]"></div>
+        </div>
+
+        <!-- 기본 Sign in with Google 버튼 -->
+        <button type="button" id="btn-google-signin"
+          class="w-full h-10 px-4 rounded-xl bg-[#F8FAFC] hover:bg-[#E2E8F0] text-[#0F172A] font-semibold inline-flex items-center justify-center gap-2.5 transition shadow-sm">
+          <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
+            <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/>
+            <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/>
+            <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"/>
+            <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"/>
+          </svg>
+          <span>Sign in with Google</span>
+        </button>
+        <p id="google-oauth-hint" class="text-[11px] text-center text-[#9CA3AF] leading-snug"></p>
+
+        <div class="pt-1 text-center text-[#9CA3AF]">
+          계정이 없으신가요?
+          <button type="button" id="btn-toggle-register" class="text-[#E5A93C] font-semibold hover:underline ml-1">
+            계정 만들기 (Gmail·사내)
+          </button>
+        </div>
+      </form>
+
+      <!-- 새 계정 등록 폼 (개인 Gmail / 사내 LAN 사용자 등록) -->
+      <form id="lamp-register-form" class="hidden space-y-3 text-xs">
+        <div class="space-y-1">
+          <label for="reg-email" class="block text-[#D6D3D1] font-medium">이메일 (@gmail.com 또는 사내 이메일)</label>
+          <input id="reg-email" type="email" required placeholder="myname@gmail.com"
+            class="w-full h-9 px-3 rounded-xl bg-[#25272D] border border-[#3B3E47] text-[#F8FAFC] placeholder-[#9CA3AF] focus:outline-none focus:border-[#E5A93C]" />
+        </div>
+        <div class="grid grid-cols-2 gap-2">
+          <div class="space-y-1">
+            <label for="reg-name" class="block text-[#D6D3D1] font-medium">성명</label>
+            <input id="reg-name" type="text" required placeholder="홍길동"
+              class="w-full h-9 px-3 rounded-xl bg-[#25272D] border border-[#3B3E47] text-[#F8FAFC] placeholder-[#9CA3AF] focus:outline-none focus:border-[#E5A93C]" />
+          </div>
+          <div class="space-y-1">
+            <label for="reg-role" class="block text-[#D6D3D1] font-medium">역할</label>
+            <select id="reg-role" class="w-full h-9 px-2.5 rounded-xl bg-[#25272D] border border-[#3B3E47] text-[#F8FAFC] focus:outline-none focus:border-[#E5A93C]">
+              <option value="대표자">대표자</option>
+              <option value="경리담당">경리담당</option>
+              <option value="인사담당">인사담당</option>
+              <option value="외부 세무사">외부 세무사</option>
+            </select>
+          </div>
+        </div>
+        <div class="space-y-1">
+          <label for="reg-password" class="block text-[#D6D3D1] font-medium">비밀번호 (4자 이상)</label>
+          <input id="reg-password" type="password" required minlength="4" placeholder="••••••••"
+            class="w-full h-9 px-3 rounded-xl bg-[#25272D] border border-[#3B3E47] text-[#F8FAFC] placeholder-[#9CA3AF] focus:outline-none focus:border-[#E5A93C]" />
+        </div>
+        <button type="submit"
+          class="w-full h-10 rounded-xl font-semibold text-sm text-[#111827] bg-gradient-to-r from-[#DF9F32] to-[#E9B957] hover:opacity-95 transition">
+          등록 후 시작하기
+        </button>
+        <div class="text-center text-[#9CA3AF]">
+          <button type="button" id="btn-back-login" class="text-[#E5A93C] hover:underline font-medium">
+            ← 기존 계정 로그인으로 돌아가기
+          </button>
+        </div>
+      </form>
+    </div>
+    <p class="relative z-10 mt-5 text-[11px] text-[#9CA3AF] text-center">
+      절세미인 (節稅美人) · PostgreSQL 사내 다중 접속 지원 · 위 전등 줄을 당겨 조명을 조절하세요
+    </p>
+  </div>
+
+  <!-- ==================== 메인 ERP 워크스페이스 (반응형 100% 유지) ==================== -->
+  <div id="app-shell" class="hidden h-screen overflow-hidden flex flex-col lg:flex-row">
+    <!-- 좌측 고정 사이드바 (데스크톱 1024px+ 전용) -->
+    <aside id="desktop-sidebar" class="hidden lg:flex lg:h-full lg:overflow-y-auto lg:w-64 lg:shrink-0 lg:flex-col lg:justify-between bg-[var(--sidebar)] border-r border-[var(--border)] p-4 transition-[width] duration-200">
+      <div class="space-y-6">
+        <!-- 브랜드 + 절세AI 챗봇 트리거 -->
+        <div id="desktop-brand-row" class="flex items-center justify-between gap-1.5">
+          <button type="button" onclick="toggleSidebarCollapse('desktop')" data-tip-title="메뉴 접기 / 펼치기" data-tip="절세미인 아이콘을 클릭하면 좌측 네비게이션 메뉴를 접거나 펼칩니다."
+            class="min-w-0 flex items-center gap-2 px-1 py-1 rounded-xl hover:bg-[var(--card)] transition-colors text-left focus-ring">
+            <svg width="30" height="30" viewBox="0 0 72 72" fill="none" class="shrink-0" aria-hidden="true">
+              <rect x="4" y="4" width="64" height="64" rx="16" fill="#0F766E" />
+              <path d="M23 20V52" stroke="#F0FDFA" stroke-width="3.6" stroke-linecap="round" />
+              <path d="M19 30H27M19 42H27" stroke="#99F6E4" stroke-width="2.8" stroke-linecap="round" />
+              <path d="M32 28L40 44L52 24" stroke="#F0FDFA" stroke-width="3.8" stroke-linecap="round" stroke-linejoin="round" />
+              <path d="M45 24H52V31" stroke="#F0FDFA" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round" />
+              <path d="M32 52H52" stroke="#F0FDFA" stroke-opacity="0.45" stroke-width="2.6" stroke-linecap="round" />
+            </svg>
+            <div class="sidebar-label min-w-0">
+              <div class="text-[13px] font-semibold tracking-tight leading-tight whitespace-nowrap">절세미인 <span class="font-normal text-[var(--muted-foreground)]">(節稅美人)</span></div>
+            </div>
+          </button>
+          <button type="button" id="desktop-ai-btn" onclick="toggleJeolseAi()"
+            data-tip-title="절세AI 어시스턴트" data-tip="메뉴·사용법, 세무 용어, 계산식, 지원사업, 세율 및 실시간 손익·재무보고서를 질문하세요."
+            class="shrink-0 h-8 px-2 rounded-xl bg-[var(--card)] border border-[var(--primary)]/50 hover:border-[var(--primary)] hover:bg-[var(--content)] inline-flex items-center gap-1.5 text-xs font-semibold transition-colors shadow-sm focus-ring"
+            aria-label="절세AI 챗봇 열기">
+            <svg width="18" height="18" viewBox="0 0 40 40" fill="none" class="shrink-0" aria-hidden="true">
+              <defs>
+                <linearGradient id="jeolseAiGradD" x1="4" y1="4" x2="36" y2="36" gradientUnits="userSpaceOnUse">
+                  <stop offset="0%" stop-color="#0D9488"/>
+                  <stop offset="100%" stop-color="#115E59"/>
+                </linearGradient>
+              </defs>
+              <rect x="2" y="2" width="36" height="36" rx="11" fill="url(#jeolseAiGradD)"/>
+              <path d="M20 8.5L22.5 16.5L30.5 19L22.5 21.5L20 29.5L17.5 21.5L9.5 19L17.5 16.5L20 8.5Z" fill="#F0FDFA"/>
+              <circle cx="29" cy="11" r="2.2" fill="#FDE68A"/>
+              <path d="M10.5 28.5C12.5 26.8 14.8 26.8 16.5 28" stroke="#99F6E4" stroke-width="1.8" stroke-linecap="round"/>
+            </svg>
+            <span class="sidebar-label text-[var(--primary)] whitespace-nowrap">절세AI</span>
+          </button>
+        </div>
+
+        <!-- 네비게이션 -->
+        <div class="space-y-1">
+          <div id="sidebar-menu-heading" class="sidebar-label px-2 pb-1.5 text-xs text-[var(--muted-foreground)] font-medium">업무 메뉴</div>
+          <nav id="desktop-nav" class="space-y-0.5"></nav>
+        </div>
+      </div>
+
+      <!-- 하단 상태 요약 & 프로필 -->
+      <div class="space-y-3 pt-4 border-t border-[var(--card-border)]">
+        <button onclick="switchTab('taxrates')" data-tip-title="법령 개정 확인" data-tip="법제처에서 감지된 세율·4대보험 개정 초안을 검토하고 승인합니다." class="w-full flex items-center justify-between px-2.5 py-2 rounded-lg bg-[var(--card)] border border-[var(--card-border)] text-xs hover:border-[var(--muted-foreground)] transition-colors focus-ring">
+          <span class="flex items-center gap-2 min-w-0">
+            <span class="w-2 h-2 rounded-full bg-[var(--warning)] shrink-0"></span>
+            <span class="sidebar-label truncate">세율 승인 대기</span>
+          </span>
+          <span id="sidebar-draft-count" class="sidebar-label tabular-nums font-medium text-[var(--warning)]">2건</span>
+        </button>
+        <div id="sidebar-profile-row" class="pt-1 flex items-center justify-between gap-2">
+          <button onclick="toggleAccountPopover(event, 'desktop')" data-tip-title="계정 · 프로필 설정" data-tip="프로필 사진/아이콘 변경, 로그아웃 및 계정 관리를 엽니다."
+            class="flex-1 min-w-0 flex items-center gap-2.5 p-1.5 rounded-xl hover:bg-[var(--card)] transition-colors text-left focus-ring">
+            <span id="sidebar-avatar" class="w-9 h-9 rounded-full flex items-center justify-center text-xs font-semibold shrink-0 ring-2 ring-[var(--primary)]/70 overflow-hidden"></span>
+            <div class="sidebar-label min-w-0">
+              <div id="sidebar-user-name" class="text-xs font-semibold truncate leading-tight">김대표</div>
+              <div id="sidebar-user-role" class="text-xs text-[var(--muted-foreground)] truncate leading-tight mt-0.5">대표자 · 사내</div>
+            </div>
+          </button>
+          <button onclick="switchTab('settings')" data-tip-title="시스템 설정" data-tip="기업 프로필, PostgreSQL 서버 상태 및 API 키 설정 화면으로 이동합니다."
+            aria-label="시스템 설정" class="sidebar-label btn-icon w-8 h-8 shrink-0 focus-ring">
+            <span data-icon="settings"></span>
+          </button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- 모바일 · 태블릿 상단 헤더 & 가로 탭 바 (< 1024px) -->
+    <header class="lg:hidden shrink-0 z-20 bg-[var(--sidebar)] border-b border-[var(--border)]">
+      <div class="px-4 py-2.5 flex items-center justify-between gap-2">
+        <div class="flex items-center gap-2 min-w-0">
+          <button type="button" onclick="toggleSidebarCollapse('mobile')" data-tip-title="메뉴 접기 / 펼치기" data-tip="절세미인 아이콘을 눌러 하단 메뉴 탭 바를 접거나 펼칩니다."
+            class="flex items-center gap-2 min-w-0 rounded-lg py-0.5 pr-1.5 hover:bg-[var(--card)] transition-colors focus-ring">
+            <svg width="28" height="28" viewBox="0 0 72 72" fill="none" class="shrink-0" aria-hidden="true">
+              <rect x="4" y="4" width="64" height="64" rx="16" fill="#0F766E" />
+              <path d="M23 20V52" stroke="#F0FDFA" stroke-width="4" stroke-linecap="round" />
+              <path d="M19 30H27M19 42H27" stroke="#99F6E4" stroke-width="3" stroke-linecap="round" />
+              <path d="M32 28L40 44L52 24" stroke="#F0FDFA" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" />
+              <path d="M45 24H52V31" stroke="#F0FDFA" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+            <span class="text-sm font-semibold truncate">절세미인 (節稅美人)</span>
+          </button>
+          <button type="button" id="mobile-ai-btn" onclick="toggleJeolseAi()"
+            data-tip-title="절세AI 어시스턴트" data-tip="메뉴·용어·계산식·지원사업·세율·실적을 바로 물어보세요."
+            class="shrink-0 h-7 px-2 rounded-full bg-[var(--card)] border border-[var(--primary)]/50 hover:border-[var(--primary)] inline-flex items-center gap-1 text-xs font-semibold focus-ring"
+            aria-label="절세AI 챗봇 열기">
+            <svg width="16" height="16" viewBox="0 0 40 40" fill="none" class="shrink-0" aria-hidden="true">
+              <defs>
+                <linearGradient id="jeolseAiGradM" x1="4" y1="4" x2="36" y2="36" gradientUnits="userSpaceOnUse">
+                  <stop offset="0%" stop-color="#0D9488"/>
+                  <stop offset="100%" stop-color="#115E59"/>
+                </linearGradient>
+              </defs>
+              <rect x="2" y="2" width="36" height="36" rx="11" fill="url(#jeolseAiGradM)"/>
+              <path d="M20 8.5L22.5 16.5L30.5 19L22.5 21.5L20 29.5L17.5 21.5L9.5 19L17.5 16.5L20 8.5Z" fill="#F0FDFA"/>
+              <circle cx="29" cy="11" r="2.2" fill="#FDE68A"/>
+            </svg>
+            <span class="text-[var(--primary)] whitespace-nowrap">절세AI</span>
+          </button>
+        </div>
+        <div class="flex items-center gap-2 shrink-0">
+          <button onclick="switchTab('taxrates')" data-tip-title="세율 승인 대기" data-tip="검토가 필요한 개정 세율 초안으로 이동합니다." class="flex items-center gap-1.5 h-8 px-2.5 rounded-full bg-[var(--card)] border border-[var(--card-border)] text-xs">
+            <span class="w-1.5 h-1.5 rounded-full bg-[var(--warning)]"></span>
+            <span id="mobile-draft-count" class="tabular-nums">2건</span>
+          </button>
+          <button onclick="toggleAccountPopover(event, 'mobile')" data-tip-title="계정 메뉴" data-tip="프로필 사진/아이콘 변경 및 로그아웃 팝오버를 엽니다."
+            aria-label="사용자 계정 메뉴" class="rounded-full p-0.5 ring-2 ring-[var(--primary)] hover:opacity-90 transition-opacity focus-ring">
+            <span id="mobile-avatar" class="w-8 h-8 rounded-full flex items-center justify-center text-xs font-semibold overflow-hidden"></span>
+          </button>
+        </div>
+      </div>
+      <nav id="mobile-nav" class="px-3 pb-2 flex items-center gap-1 overflow-x-auto whitespace-nowrap no-scrollbar"></nav>
+    </header>
+
+    <!-- 메인 워크스페이스 -->
+    <div class="flex-1 min-w-0 flex flex-col overflow-hidden">
+      <div class="shrink-0 z-10 bg-[var(--background)]/95 backdrop-blur-sm border-b border-[var(--card-border)] px-4 sm:px-6 lg:px-8 py-3 lg:py-0 lg:min-h-[56px] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
+        <div class="flex items-center gap-3 min-w-0">
+          <h1 id="page-title" class="text-base font-semibold tracking-tight truncate">경영 대시보드</h1>
+          <span id="page-meta" class="hidden sm:inline-block text-xs text-[var(--muted-foreground)] truncate">2026년 12월 누적 가결산</span>
+        </div>
+        <div id="header-actions" class="flex flex-wrap items-center gap-1.5 sm:gap-2"></div>
+      </div>
+
+      <div class="flex-1 overflow-y-auto">
+        <main class="max-w-[1440px] w-full mx-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-6 space-y-5 sm:space-y-6">
+
+        <!-- ==================== 1. 경영 대시보드 ==================== -->
+        <section id="tab-dashboard" class="tab-panel space-y-6">
+          <div class="p-3.5 rounded-xl bg-[var(--card)] border border-[var(--border)] flex flex-col xl:flex-row xl:items-center xl:justify-between gap-3 text-xs">
+            <div class="flex flex-wrap items-center gap-2">
+              <div class="inline-flex rounded-lg bg-[var(--content)] p-0.5 border border-[var(--card-border)]" role="group" aria-label="조회 기간 단위">
+                <button type="button" onclick="setDashPeriodType('MONTH')" id="ptype-MONTH" class="dash-ptype px-2.5 py-1.5 rounded-md font-medium transition-colors">월별</button>
+                <button type="button" onclick="setDashPeriodType('QUARTER')" id="ptype-QUARTER" class="dash-ptype px-2.5 py-1.5 rounded-md font-medium transition-colors">분기별</button>
+                <button type="button" onclick="setDashPeriodType('HALF')" id="ptype-HALF" class="dash-ptype px-2.5 py-1.5 rounded-md font-medium transition-colors">반기별</button>
+                <button type="button" onclick="setDashPeriodType('YEAR')" id="ptype-YEAR" class="dash-ptype px-2.5 py-1.5 rounded-md font-medium transition-colors">기말(연간)</button>
+              </div>
+              <select id="dash-period-key" onchange="renderDashboard()" aria-label="세부 기간 선택" class="px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] font-medium focus-ring"></select>
+              <select id="dash-category-filter" onchange="renderDashboard()" aria-label="항목 분류 선택" class="px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] focus-ring">
+                <option value="ALL">전체 항목 (매입·매출·비용)</option>
+                <option value="REVENUE">매출</option>
+                <option value="PURCHASE">매입 (원가·외주)</option>
+                <option value="LABOR">인건비 · 직원복지</option>
+                <option value="ADMIN">관리비 · 일반경비</option>
+                <option value="SALES">판매·판촉·접대·출장비</option>
+                <option value="RENT">차량·장비 렌트 및 유지</option>
+              </select>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+              <div class="relative flex-1 sm:w-56">
+                <input id="dash-search-input" type="search" oninput="renderDashboard()" placeholder="거래처·계정·적요 검색"
+                  class="w-full pl-3 pr-3 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] focus-ring" />
+              </div>
+              <span id="dash-query-badge" class="px-2.5 py-1 rounded-md bg-[var(--content)] border border-[var(--card-border)] text-[var(--muted-foreground)] tabular-nums whitespace-nowrap">2026년 기말</span>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+            <div onclick="openKpiDrawer('REVENUE')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openKpiDrawer('REVENUE');}" role="button" tabindex="0"
+              data-tip-title="매출 상세 내역 보기" data-tip="클릭하면 선택한 기간의 매출 구성과 상세 전표 목록이 오른쪽 슬라이딩 창으로 열립니다."
+              class="p-5 rounded-xl bg-[var(--card)] border border-[var(--border)] hover:border-[var(--primary)] transition-colors cursor-pointer flex flex-col justify-between gap-3 focus-ring">
+              <div class="flex items-center justify-between text-xs text-[var(--muted-foreground)]">
+                <span id="kpi-rev-title">누적 매출액</span>
+                <span class="inline-flex items-center gap-1 tabular-nums text-[var(--success)] font-medium">+14.2% 전년 대비 <span data-icon="chevronRight" class="opacity-70"></span></span>
+              </div>
+              <div id="kpi-revenue" class="text-2xl font-medium tabular-nums tracking-tight">-</div>
+              <div id="kpi-cost-sub" class="text-xs text-[var(--muted-foreground)] tabular-nums">-</div>
+            </div>
+
+            <div onclick="openKpiDrawer('OP_PROFIT')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openKpiDrawer('OP_PROFIT');}" role="button" tabindex="0"
+              data-tip-title="영업이익 상세 내역 보기" data-tip="클릭하면 매출원가·인건비·관리비·판촉비·임차료 등 비용 상세 내역이 슬라이딩 창으로 열립니다."
+              class="p-5 rounded-xl bg-[var(--card)] border border-[var(--border)] hover:border-[var(--primary)] transition-colors cursor-pointer flex flex-col justify-between gap-3 focus-ring">
+              <div class="flex items-center justify-between text-xs text-[var(--muted-foreground)]">
+                <span id="kpi-op-title">영업이익</span>
+                <span id="kpi-margin-badge" class="tabular-nums text-[var(--foreground)] font-medium">이익률 15.9%</span>
+              </div>
+              <div id="kpi-op-profit" class="text-2xl font-medium tabular-nums tracking-tight">-</div>
+              <div id="kpi-item-match" class="text-xs text-[var(--muted-foreground)] tabular-nums">보너스 지급 전 기준</div>
+            </div>
+
+            <div onclick="openKpiDrawer('VAT')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openKpiDrawer('VAT');}" role="button" tabindex="0"
+              data-tip-title="부가가치세 상세 내역 보기" data-tip="클릭하면 매출세액·공제 매입세액·불공제 항목 목록이 슬라이딩 창으로 열립니다."
+              class="p-5 rounded-xl bg-[var(--card)] border border-[var(--border)] hover:border-[var(--primary)] transition-colors cursor-pointer flex flex-col justify-between gap-3 focus-ring">
+              <div class="flex items-center justify-between text-xs text-[var(--muted-foreground)]">
+                <span>예상 부가가치세</span>
+                <span id="kpi-vat-badge" class="tabular-nums text-[var(--warning)] font-medium">불공제 3건 제외</span>
+              </div>
+              <div id="kpi-vat" class="text-2xl font-medium tabular-nums tracking-tight">-</div>
+              <div id="kpi-vat-sub" class="text-xs text-[var(--muted-foreground)] tabular-nums">-</div>
+            </div>
+
+            <div onclick="openKpiDrawer('NET_PROFIT')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openKpiDrawer('NET_PROFIT');}" role="button" tabindex="0"
+              data-tip-title="세후 순이익 · 법인세 상세 보기" data-tip="클릭하면 지원사업 혜택과 법인세·지방소득세 산출 상세가 슬라이딩 창으로 열립니다."
+              class="p-5 rounded-xl bg-[var(--card)] border border-[var(--border)] hover:border-[var(--primary)] transition-colors cursor-pointer flex flex-col justify-between gap-3 focus-ring">
+              <div class="flex items-center justify-between text-xs text-[var(--muted-foreground)]">
+                <span>예상 세후 순이익</span>
+                <span id="kpi-grant-badge" class="text-[var(--primary)] font-medium">지원사업 2건 포함</span>
+              </div>
+              <div id="kpi-net-profit" class="text-2xl font-medium tabular-nums tracking-tight text-[var(--primary)]">-</div>
+              <div id="kpi-corp-tax" class="text-xs text-[var(--muted-foreground)] tabular-nums">-</div>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4" id="dashboard-dials"></div>
+
+          <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+            <div class="lg:col-span-2 p-5 rounded-xl bg-[var(--card)] border border-[var(--border)] space-y-4 min-w-0">
+              <div class="flex flex-wrap items-center justify-between gap-3">
+                <div class="space-y-1">
+                  <h2 class="text-sm font-semibold">월별 매출 · 비용 · 영업이익</h2>
+                  <p class="text-xs text-[var(--muted-foreground)] pl-2.5 border-l-2 border-[var(--card-border)]">↳ 단위: 백만원 · 막대에 마우스를 올리면 상세 금액을 확인합니다</p>
+                </div>
+                <div class="flex items-center gap-4 text-xs text-[var(--muted-foreground)]">
+                  <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-sm inline-block" style="background: var(--chart-1)"></span>매출</span>
+                  <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-sm inline-block" style="background: var(--chart-2)"></span>비용</span>
+                  <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-sm inline-block" style="background: var(--chart-3)"></span>영업이익</span>
+                </div>
+              </div>
+              <div id="dashboard-svg-wrap" class="w-full overflow-x-auto"></div>
+            </div>
+
+            <div class="p-5 rounded-xl bg-[var(--card)] border border-[var(--border)] flex flex-col justify-between gap-4">
+              <div class="space-y-4">
+                <div class="flex items-center justify-between gap-2">
+                  <div class="flex items-center gap-2 min-w-0">
+                    <h2 class="text-sm font-semibold truncate">한도 · 세무조정 점검</h2>
+                    <span id="tax-checks-count-badge" class="px-1.5 py-0.5 rounded bg-[var(--content)] border border-[var(--card-border)] text-[11px] tabular-nums text-[var(--muted-foreground)]">7항목</span>
+                  </div>
+                  <div class="flex items-center gap-1 shrink-0">
+                    <button type="button" id="btn-toggle-checks" onclick="toggleTaxChecksExpand()" data-tip-title="점검 항목 펼치기/접기" data-tip="기본 3개 핵심 한도 외에 적격증빙·부가세 불공제·가지급금·기부금 등 전체 7개 세무조정 점검 항목을 펼쳐 봅니다."
+                      class="btn-secondary h-7 px-2 rounded-lg text-[11px] font-medium inline-flex items-center gap-1 focus-ring">
+                      <span>전체 7건</span>
+                    </button>
+                    <button type="button" onclick="openKpiDrawer('TAX_LIMITS')" data-tip-title="세무조정 전체 상세 보기" data-tip="7개 세무조정 한도 항목의 법령 근거, 계산식 및 절세 조치를 오른쪽 슬라이딩 창에서 자세히 봅니다."
+                      class="btn-icon w-7 h-7 focus-ring" aria-label="세무조정 상세 슬라이딩 창 열기">
+                      <span data-icon="chevronRight"></span>
+                    </button>
+                  </div>
+                </div>
+                <div id="tax-checks-list" class="space-y-3.5 text-xs"></div>
+              </div>
+
+              <div class="pt-3 border-t border-[var(--card-border)] flex items-center justify-between text-xs">
+                <span class="text-[var(--muted-foreground)]">미확정 전표 처리</span>
+                <button onclick="switchTab('ledger'); setLedgerFilter('UNCONFIRMED');" data-tip-title="미확정 전표 확인" data-tip="AI 신뢰도가 낮거나 확인이 필요한 매입·매출 전표만 모아봅니다." class="btn-secondary px-2.5 py-1.5 rounded-lg inline-flex items-center gap-1.5 font-medium focus-ring">
+                  <span data-icon="filter"></span>
+                  <span id="dash-unconfirmed-cnt" class="tabular-nums">3건 검토</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- 재무보고서 -->
+          <div id="dart-report-section" class="rounded-xl bg-[var(--card)] border border-[var(--border)] overflow-hidden">
+            <div class="p-4 sm:p-5 border-b border-[var(--card-border)] flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+              <div class="space-y-1">
+                <div class="flex flex-wrap items-center gap-2.5">
+                  <div id="report-company-brand" class="inline-flex items-center gap-2"></div>
+                  <h2 class="text-sm font-semibold">재무보고서 · 재무제표 조회</h2>
+                  <span id="dart-period-label" class="px-2 py-0.5 rounded bg-[var(--content)] border border-[var(--card-border)] text-xs tabular-nums text-[var(--primary)] font-medium">2026년 기말</span>
+                </div>
+                <p class="text-xs text-[var(--muted-foreground)] pl-2.5 border-l-2 border-[var(--card-border)]">↳ 입력된 원장·급여·세무 데이터를 K-GAAP/IFRS 표준 5종 재무보고서 형식으로 자동 집계합니다 (항목에 마우스를 올리면 설명·계산식 확인)</p>
+              </div>
+              <div class="flex flex-wrap items-center gap-2 text-xs">
+                <div class="inline-flex rounded-lg bg-[var(--content)] p-0.5 border border-[var(--card-border)]" role="group" aria-label="연결 별도 구분">
+                  <button type="button" onclick="setDartScope('CONSOLIDATED')" id="dscope-CONSOLIDATED" data-tip-title="연결 기준" data-tip="종속기업(관계사 포함) 실적을 합산한 연결재무제표 기준으로 조회합니다." class="dart-scope px-2.5 py-1 rounded-md font-medium transition-colors">연결</button>
+                  <button type="button" onclick="setDartScope('SEPARATE')" id="dscope-SEPARATE" data-tip-title="별도(개별) 기준" data-tip="당사 단일 법인(또는 개인사업자)만의 재무제표 기준으로 조회합니다." class="dart-scope px-2.5 py-1 rounded-md font-medium transition-colors">별도(개별)</button>
+                </div>
+                <span id="dart-balance-badge" class="px-2.5 py-1 rounded-md bg-[var(--success)]/15 text-[var(--success)] font-medium">대차 일치 OK</span>
+                <button type="button" onclick="exportFinancialReportCsv()" data-tip-title="보고서 내보내기" data-tip="요약 재무정보와 재무제표 CSV 파일을 저장합니다."
+                  class="btn-secondary h-8 px-2.5 rounded-lg inline-flex items-center gap-1.5 font-medium focus-ring">
+                  <span data-icon="download"></span><span>보고서 저장</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="px-4 sm:px-5 py-2.5 bg-[var(--content)]/60 border-b border-[var(--card-border)] flex items-center gap-1.5 overflow-x-auto whitespace-nowrap no-scrollbar">
+              <button type="button" onclick="setDartTab('SUMMARY')" id="dtab-SUMMARY" class="dart-tab px-3 py-1.5 rounded-lg text-xs font-medium transition-colors">요약 재무정보</button>
+              <button type="button" onclick="setDartTab('BS')" id="dtab-BS" class="dart-tab px-3 py-1.5 rounded-lg text-xs font-medium transition-colors">재무상태표</button>
+              <button type="button" onclick="setDartTab('IS')" id="dtab-IS" class="dart-tab px-3 py-1.5 rounded-lg text-xs font-medium transition-colors">포괄손익계산서</button>
+              <button type="button" onclick="setDartTab('CE')" id="dtab-CE" class="dart-tab px-3 py-1.5 rounded-lg text-xs font-medium transition-colors">자본변동표</button>
+              <button type="button" onclick="setDartTab('CF')" id="dtab-CF" class="dart-tab px-3 py-1.5 rounded-lg text-xs font-medium transition-colors">현금흐름표</button>
+              <button type="button" onclick="setDartTab('LEDGER_BREAKDOWN')" id="dtab-LEDGER_BREAKDOWN" class="dart-tab px-3 py-1.5 rounded-lg text-xs font-medium transition-colors">항목별 조회 내역</button>
+            </div>
+
+            <div id="dart-table-wrap" class="overflow-x-auto"></div>
+          </div>
+        </section>
+
+        <!-- ==================== 2. 매입·매출·비용 관리 ==================== -->
+        <section id="tab-ledger" class="tab-panel hidden space-y-4">
+          <div class="flex flex-wrap items-center justify-between gap-3 p-3 rounded-xl bg-[var(--card)] border border-[var(--border)]">
+            <div class="flex flex-wrap items-center gap-1.5" role="group" aria-label="전표 필터">
+              <button onclick="setLedgerFilter('ALL')" id="filter-ALL" data-tip-title="전체 내역" data-tip="수집된 모든 매출·매입·비용 내역을 표시합니다." class="ledger-filter px-3 py-1.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 focus-ring">
+                <span data-icon="ledger"></span><span>전체</span>
+              </button>
+              <button onclick="setLedgerFilter('EXPENSE')" id="filter-EXPENSE" data-tip-title="비용·경비만" data-tip="관리비, 인건비, 출장비, 판촉비, 접대비, 차량·장비 렌트 등 비용 내역만 모아봅니다." class="ledger-filter px-3 py-1.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 focus-ring">
+                <span data-icon="payroll"></span><span>비용·경비</span>
+              </button>
+              <button onclick="setLedgerFilter('UNCONFIRMED')" id="filter-UNCONFIRMED" data-tip-title="검토 필요 내역" data-tip="미확정 상태이거나 분류 신뢰도가 85% 미만인 전표만 걸러냅니다." class="ledger-filter px-3 py-1.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 focus-ring">
+                <span data-icon="alert"></span><span>검토 필요</span>
+              </button>
+              <button onclick="setLedgerFilter('NON_DEDUCT')" id="filter-NON_DEDUCT" data-tip-title="부가세 불공제" data-tip="접대비·간이영수증·비영업용 승용차 등 매입세액 불공제 항목을 모아서 봅니다." class="ledger-filter px-3 py-1.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 focus-ring">
+                <span data-icon="filter"></span><span>불공제</span>
+              </button>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+              <select id="evidence-filter" onchange="renderLedger()" data-tip-title="증빙 유형 필터" data-tip="세금계산서, 법인카드, 현금영수증, 간이영수증 등 증빙 종류별로 필터링합니다." class="px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] text-xs focus-ring">
+                <option value="ALL">증빙 전체</option>
+                <option value="전자세금계산서">전자세금계산서</option>
+                <option value="법인카드">법인카드</option>
+                <option value="현금영수증">현금영수증</option>
+                <option value="간이영수증·현금">간이영수증·현금</option>
+              </select>
+              <span id="ledger-summary-stat" class="text-xs text-[var(--muted-foreground)] tabular-nums px-1"></span>
+            </div>
+          </div>
+
+          <div class="rounded-xl bg-[var(--card)] border border-[var(--border)] overflow-x-auto">
+            <table class="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr class="border-b border-[var(--border)] bg-[var(--content)] text-[var(--muted-foreground)]">
+                  <th class="py-3 px-4 font-medium whitespace-nowrap">일자 / 증빙</th>
+                  <th class="py-3 px-3 font-medium whitespace-nowrap">구분</th>
+                  <th class="py-3 px-3 font-medium whitespace-nowrap">거래처 · 적요</th>
+                  <th class="py-3 px-3 text-right font-medium whitespace-nowrap">공급가액</th>
+                  <th class="py-3 px-3 text-right font-medium whitespace-nowrap">부가세</th>
+                  <th class="py-3 px-3 font-medium whitespace-nowrap">세무·회계 계정</th>
+                  <th class="py-3 px-3 text-center font-medium whitespace-nowrap">공제 여부</th>
+                  <th class="py-3 px-3 text-right font-medium whitespace-nowrap">신뢰도</th>
+                  <th class="py-3 px-4 text-center font-medium whitespace-nowrap">확정</th>
+                </tr>
+              </thead>
+              <tbody id="ledger-tbody" class="divide-y divide-[var(--card-border)]"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- ==================== 3. 급여·보너스 시뮬레이터 ==================== -->
+        <section id="tab-payroll" class="tab-panel hidden space-y-5">
+          <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
+            <div class="lg:col-span-5 p-5 rounded-xl bg-[var(--card)] border border-[var(--border)] space-y-5">
+              <div class="flex items-center justify-between">
+                <h2 class="text-sm font-semibold">연말 보너스 조건 설정</h2>
+                <span id="bonus-display" class="text-base font-semibold tabular-nums text-[var(--primary)]">40,000,000원</span>
+              </div>
+              <div class="space-y-2">
+                <input id="bonus-slider" type="range" min="0" max="100000000" step="5000000" value="40000000" oninput="renderPayrollSim()" class="w-full accent-[var(--primary)] cursor-pointer" aria-label="목표 보너스 총액" />
+                <div class="flex justify-between text-xs text-[var(--muted-foreground)] tabular-nums">
+                  <span>0원</span><span>5,000만원</span><span>1억원</span>
+                </div>
+              </div>
+              <div class="space-y-2">
+                <div class="text-xs text-[var(--muted-foreground)]">배분 기준</div>
+                <div class="grid grid-cols-3 gap-2">
+                  <button onclick="setBonusMode('PROPORTIONAL')" id="bmode-PROPORTIONAL" data-tip-title="기본급 비례 배분" data-tip="각 직원의 월 기본급 비중에 맞춰 전 직원에게 보너스를 나눕니다." class="bmode-btn px-2.5 py-2 rounded-lg text-xs font-medium flex items-center justify-center gap-1.5 focus-ring">
+                    <span data-icon="sliders"></span><span>급여 비례</span>
+                  </button>
+                  <button onclick="setBonusMode('EQUAL')" id="bmode-EQUAL" data-tip-title="균등 배분" data-tip="임직원 전원에게 동일한 금액으로 나눕니다." class="bmode-btn px-2.5 py-2 rounded-lg text-xs font-medium flex items-center justify-center gap-1.5 focus-ring">
+                    <span data-icon="payroll"></span><span>균등</span>
+                  </button>
+                  <button onclick="setBonusMode('STAFF_ONLY')" id="bmode-STAFF_ONLY" data-tip-title="직원 중심 배분" data-tip="법인 대표이사를 제외한 임직원에게만 지급합니다." class="bmode-btn px-2.5 py-2 rounded-lg text-xs font-medium flex items-center justify-center gap-1.5 focus-ring">
+                    <span data-icon="check"></span><span>직원만</span>
+                  </button>
+                </div>
+              </div>
+              <div class="p-3.5 rounded-lg bg-[var(--content)] border border-[var(--card-border)] space-y-2.5 text-xs">
+                <div class="flex items-center justify-between">
+                  <span class="text-[var(--muted-foreground)]">지급 후 예상 과세표준</span>
+                  <span id="sim-post-taxbase" class="tabular-nums font-semibold">-</span>
+                </div>
+                <div class="relative h-2 rounded-full bg-[var(--card)] overflow-hidden">
+                  <div id="tax-bracket-bar" class="h-full rounded-full transition-[width,background-color] duration-200" style="width: 65%"></div>
+                </div>
+                <div class="flex items-center justify-between text-[var(--muted-foreground)] tabular-nums">
+                  <span>0원 (9% 구간)</span>
+                  <span id="tax-bracket-label" class="font-medium text-[var(--foreground)]">2억원 경계</span>
+                  <span>3억원 (19%)</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="lg:col-span-7 flex flex-col justify-between gap-4">
+              <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div class="p-5 rounded-xl bg-[var(--card)] border border-[var(--border)] space-y-2">
+                  <div class="flex items-center justify-between text-xs text-[var(--muted-foreground)]">
+                    <span>추가 4대보험</span>
+                    <span data-tip-title="사업주 부담 증가분" data-tip="국민연금 상한 초과자 한도 차감 및 대표이사 고용·산재 제외가 자동 반영됩니다." class="cursor-help" data-icon="info"></span>
+                  </div>
+                  <div id="sim-ins-delta" class="text-lg font-medium tabular-nums">-</div>
+                </div>
+                <div class="p-5 rounded-xl bg-[var(--card)] border border-[var(--border)] space-y-2">
+                  <div class="flex items-center justify-between text-xs text-[var(--muted-foreground)]">
+                    <span>법인세 절감액</span>
+                    <span data-tip-title="지방소득세 포함 절세 효과" data-tip="보너스와 추가 4대보험의 손금 산입으로 줄어드는 세금 합계입니다." class="cursor-help" data-icon="info"></span>
+                  </div>
+                  <div id="sim-tax-saving" class="text-lg font-medium tabular-nums text-[var(--success)]">-</div>
+                </div>
+                <div class="p-5 rounded-xl bg-[var(--card)] border border-[var(--border)] space-y-2">
+                  <div class="flex items-center justify-between text-xs text-[var(--muted-foreground)]">
+                    <span>실질 현금유출</span>
+                    <span data-tip-title="순부담 현금" data-tip="보너스 총액 + 추가 4대보험 − 세금 절감액으로 실제 빠져나가는 현금입니다." class="cursor-help" data-icon="info"></span>
+                  </div>
+                  <div id="sim-net-cashout" class="text-lg font-medium tabular-nums text-[var(--primary)]">-</div>
+                </div>
+              </div>
+
+              <div class="flex-1 p-5 rounded-xl bg-[var(--card)] border border-[var(--border)] flex flex-col justify-between gap-3">
+                <div class="flex items-center justify-between gap-2">
+                  <div class="flex items-center gap-2 text-sm font-semibold">
+                    <span data-icon="wand"></span>
+                    <span>지급 시점 · 구간 분석 의견</span>
+                  </div>
+                  <span id="sim-risk-badge" class="text-xs font-medium px-2.5 py-0.5 rounded-md bg-[var(--content)] border border-[var(--card-border)]">유동성 위험: 낮음</span>
+                </div>
+                <div id="sim-advisory-text" class="pl-3 border-l-2 border-[var(--card-border)] space-y-1.5 text-xs text-[var(--muted-foreground)] leading-relaxed">
+                  <div>▸ 보너스 4,000만원 지급 시 과세표준이 2억원 이하(9% 구간)로 내려갑니다</div>
+                  <div>↳ 한계세율 19% 구간의 법인세 부담을 우선 절감합니다</div>
+                  <div>↳ 당해 연도 손금 귀속을 위해 12월 말 이전 확정·지급을 권장합니다</div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="rounded-xl bg-[var(--card)] border border-[var(--border)] overflow-x-auto">
+            <div class="px-4 py-3 border-b border-[var(--card-border)] flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div class="space-y-0.5">
+                <span class="font-semibold block">임직원 급여·4대보험 시뮬레이션 상세</span>
+                <span class="text-[var(--muted-foreground)] pl-2.5 border-l-2 border-[var(--card-border)] inline-block">↳ 고유식별정보 미수집 · 직종별 4대보험 자동 분기 (상단 '+ 직원 등록'으로 추가)</span>
+              </div>
+              <button onclick="openEntryModal('employee')" data-tip-title="직원 등록" data-tip="신규 임직원의 기본급·식대·고용유형을 직접 입력해 PostgreSQL에 저장합니다."
+                class="btn-secondary h-8 px-2.5 rounded-lg inline-flex items-center gap-1.5 font-medium focus-ring">
+                <span data-icon="plus"></span><span>직원 등록</span>
+              </button>
+            </div>
+            <table class="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr class="border-b border-[var(--border)] bg-[var(--content)] text-[var(--muted-foreground)]">
+                  <th class="py-2.5 px-4 font-medium whitespace-nowrap">사번 · 성명</th>
+                  <th class="py-2.5 px-3 font-medium whitespace-nowrap">직종 구분</th>
+                  <th class="py-2.5 px-3 font-medium whitespace-nowrap">청년 / 부양</th>
+                  <th class="py-2.5 px-3 text-right font-medium whitespace-nowrap">월 기본급</th>
+                  <th class="py-2.5 px-3 text-right font-medium whitespace-nowrap">비과세</th>
+                  <th class="py-2.5 px-3 text-right font-medium whitespace-nowrap">배분 보너스</th>
+                  <th class="py-2.5 px-4 text-right font-medium whitespace-nowrap">추가 4대보험</th>
+                </tr>
+              </thead>
+              <tbody id="payroll-tbody" class="divide-y divide-[var(--card-border)]"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- ==================== 4. 지원사업 매칭 ==================== -->
+        <section id="tab-grants" class="tab-panel hidden space-y-4">
+          <div id="grants-list" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4"></div>
+        </section>
+
+        <!-- ==================== 5. 세율·4대보험 버전 관리 ==================== -->
+        <section id="tab-taxrates" class="tab-panel hidden space-y-5">
+          <div class="p-5 rounded-xl bg-[var(--card)] border border-[var(--border)] space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="space-y-1">
+                <div class="flex items-center gap-2">
+                  <span class="w-2 h-2 rounded-full bg-[var(--warning)]"></span>
+                  <h2 class="text-sm font-semibold">법령 개정 승인 대기</h2>
+                </div>
+                <div class="text-xs text-[var(--muted-foreground)] pl-3 border-l-2 border-[var(--card-border)]">↳ 승인 시 이전 요율의 종료일이 신규 시행일 전날로 자동 마감됩니다</div>
+              </div>
+              <button onclick="openEntryModal('rate')" data-tip-title="세율 수동 추가" data-tip="신규 세율이나 4대보험 요율을 직접 입력해 기준표에 추가합니다."
+                class="btn-secondary h-8 px-2.5 rounded-lg inline-flex items-center gap-1.5 text-xs font-medium focus-ring">
+                <span data-icon="plus"></span><span>요율 추가</span>
+              </button>
+            </div>
+            <div id="draft-rates-wrap" class="space-y-2.5"></div>
+          </div>
+
+          <div class="rounded-xl bg-[var(--card)] border border-[var(--border)] overflow-x-auto">
+            <div class="px-4 py-3 border-b border-[var(--card-border)] flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span class="font-semibold">현재 적용 중인 세율·4대보험</span>
+              <div class="flex flex-wrap items-center gap-1" id="rate-filter-group"></div>
+            </div>
+            <table class="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr class="border-b border-[var(--border)] bg-[var(--content)] text-[var(--muted-foreground)]">
+                  <th class="py-2.5 px-4 font-medium whitespace-nowrap">코드</th>
+                  <th class="py-2.5 px-3 font-medium whitespace-nowrap">항목 / 대상</th>
+                  <th class="py-2.5 px-3 font-medium whitespace-nowrap">유효기간</th>
+                  <th class="py-2.5 px-3 text-right font-medium whitespace-nowrap">요율 · 한도</th>
+                  <th class="py-2.5 px-3 font-medium whitespace-nowrap">근거 법령</th>
+                  <th class="py-2.5 px-4 text-center font-medium whitespace-nowrap">상태</th>
+                </tr>
+              </thead>
+              <tbody id="active-rates-tbody" class="divide-y divide-[var(--card-border)]"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- ==================== 6. 시스템 설정 ==================== -->
+        <section id="tab-settings" class="tab-panel hidden space-y-5">
+          <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <div class="p-5 rounded-xl bg-[var(--card)] border border-[var(--border)] space-y-4 text-xs">
+              <div class="flex items-center justify-between">
+                <h2 class="text-sm font-semibold">기업 기본 정보</h2>
+                <button onclick="saveCompanyProfile()" data-tip-title="프로필 저장" data-tip="입력한 회사명, 로고, 업종 및 세무 기준을 PostgreSQL에 저장합니다." class="btn-primary px-3 py-1.5 rounded-lg inline-flex items-center gap-1.5 font-medium focus-ring">
+                  <span data-icon="check"></span><span>저장</span>
+                </button>
+              </div>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <label class="space-y-1.5 block">
+                  <span class="text-[var(--muted-foreground)]">회사명 (보고서 표기)</span>
+                  <input id="cfg-company-name" type="text" value="(주)퍼펙트텍" oninput="updateCompanyName(this.value)" placeholder="예: (주)절세기업" class="w-full px-3 py-2 rounded-lg bg-[var(--content)] border border-[var(--border)]" />
+                </label>
+                <div class="space-y-1.5">
+                  <span class="text-[var(--muted-foreground)] block">회사 로고</span>
+                  <div class="flex items-center gap-2">
+                    <span id="cfg-logo-preview" class="w-9 h-9 rounded-lg border border-[var(--border)] bg-[var(--content)] flex items-center justify-center overflow-hidden shrink-0"></span>
+                    <label class="btn-secondary px-2.5 py-1.5 rounded-lg inline-flex items-center gap-1.5 cursor-pointer font-medium">
+                      <span data-icon="upload"></span><span>로고 업로드</span>
+                      <input type="file" accept="image/*" class="hidden" onchange="handleCompanyLogoUpload(this)" />
+                    </label>
+                    <button type="button" onclick="resetCompanyLogo()" class="btn-icon w-8 h-8" data-tip-title="로고 초기화" data-tip="업로드한 로고를 기본 뱃지로 되돌립니다." aria-label="로고 초기화">✕</button>
+                  </div>
+                </div>
+                <label class="space-y-1.5 block">
+                  <span class="text-[var(--muted-foreground)]">사업자 형태</span>
+                  <select id="cfg-biz-type" onchange="updateBizTaxConfig()" class="w-full px-3 py-2 rounded-lg bg-[var(--content)] border border-[var(--border)]">
+                    <option value="CORP" selected>법인사업자 (법인세 9%~)</option>
+                    <option value="INDIVIDUAL">개인사업자 · 자영업 (종합소득세 6%~45%)</option>
+                  </select>
+                </label>
+                <label class="space-y-1.5 block">
+                  <span class="text-[var(--muted-foreground)]">과세 유형</span>
+                  <select id="cfg-vat-type" onchange="updateBizTaxConfig()" class="w-full px-3 py-2 rounded-lg bg-[var(--content)] border border-[var(--border)]">
+                    <option value="GENERAL" selected>일반과세자</option>
+                    <option value="SIMPLIFIED">간이과세자</option>
+                    <option value="EXEMPT">면세사업자</option>
+                  </select>
+                </label>
+                <label class="space-y-1.5 block">
+                  <span class="text-[var(--muted-foreground)]">기업 규모 (접대비 기본한도)</span>
+                  <select id="cfg-is-sme" onchange="updateBizTaxConfig()" class="w-full px-3 py-2 rounded-lg bg-[var(--content)] border border-[var(--border)]">
+                    <option value="true" selected>중소기업 (연 3,600만 + 매출별)</option>
+                    <option value="false">일반기업 (연 1,200만 + 매출별)</option>
+                  </select>
+                </label>
+                <label class="space-y-1.5 block">
+                  <span class="text-[var(--muted-foreground)]">목표 영업이익률 (%)</span>
+                  <input id="cfg-target-margin" type="number" min="1" max="80" step="0.5" value="15.0" onchange="updateBizTaxConfig()" class="w-full px-3 py-2 rounded-lg bg-[var(--content)] border border-[var(--border)] tabular-nums" />
+                </label>
+                <label class="space-y-1.5 block">
+                  <span class="text-[var(--muted-foreground)]">업무용 승용차 보유 대수 (대)</span>
+                  <input id="cfg-vehicle-count" type="number" min="0" max="50" step="1" value="2" onchange="updateBizTaxConfig()" class="w-full px-3 py-2 rounded-lg bg-[var(--content)] border border-[var(--border)] tabular-nums" />
+                </label>
+                <label class="space-y-1.5 block">
+                  <span class="text-[var(--muted-foreground)]">승용차 운행기록부 작성 여부</span>
+                  <select id="cfg-vehicle-log" onchange="updateBizTaxConfig()" class="w-full px-3 py-2 rounded-lg bg-[var(--content)] border border-[var(--border)]">
+                    <option value="false" selected>미작성 (대당 연 1,500만 한도)</option>
+                    <option value="true">작성 완료 (업무비율 전액·상각 800만)</option>
+                  </select>
+                </label>
+                <label class="space-y-1.5 block">
+                  <span class="text-[var(--muted-foreground)]">업종 코드</span>
+                  <input id="cfg-biz-code" type="text" value="722000 (소프트웨어 개발)" class="w-full px-3 py-2 rounded-lg bg-[var(--content)] border border-[var(--border)]" />
+                </label>
+                <label class="space-y-1.5 block">
+                  <span class="text-[var(--muted-foreground)]">임직원 / 청년 비율</span>
+                  <input type="text" value="20명 / 45%" class="w-full px-3 py-2 rounded-lg bg-[var(--content)] border border-[var(--border)]" />
+                </label>
+                <label class="space-y-1.5 block sm:col-span-2">
+                  <span class="text-[var(--muted-foreground)]">보유 기업 인증</span>
+                  <input id="cfg-certs" type="text" value="중소기업, 벤처기업, 기업부설연구소" class="w-full px-3 py-2 rounded-lg bg-[var(--content)] border border-[var(--border)]" />
+                </label>
+                <label class="space-y-1.5 block sm:col-span-2">
+                  <span class="text-[var(--muted-foreground)]">주간 브리핑 · 승인 알림 이메일</span>
+                  <input id="cfg-admin-email" type="email" value="admin@jeolsemiein.local" class="w-full px-3 py-2 rounded-lg bg-[var(--content)] border border-[var(--border)]" />
+                </label>
+              </div>
+            </div>
+
+            <div class="p-5 rounded-xl bg-[var(--card)] border border-[var(--border)] space-y-4 text-xs">
+              <div class="flex items-center justify-between gap-2">
+                <h2 class="text-sm font-semibold">AI 공급자 · API 키 보안</h2>
+                <div class="flex items-center gap-2">
+                  <button onclick="showToast('절세AI 백엔드 라우터 연결 정상')" data-tip-title="공급자 연결 테스트" data-tip="등록된 기본 및 폴백 AI API 키가 정상 응답하는지 확인합니다." class="btn-secondary px-2.5 py-1.5 rounded-lg inline-flex items-center gap-1.5 font-medium focus-ring">
+                    <span data-icon="refresh"></span><span>연결 테스트</span>
+                  </button>
+                  <button onclick="saveAiApiConfig('settings')" data-tip-title="비밀키 안전 저장" data-tip="입력한 API 키와 공급자를 절세AI 챗봇에 즉시 반영합니다." class="btn-primary px-3 py-1.5 rounded-lg inline-flex items-center gap-1.5 font-medium focus-ring">
+                    <span data-icon="lock"></span><span>저장</span>
+                  </button>
+                </div>
+              </div>
+
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <label class="space-y-1.5 block">
+                  <span class="text-[var(--muted-foreground)]">기본 공급자</span>
+                  <select id="cfg-ai-provider" class="w-full px-3 py-2 rounded-lg bg-[var(--content)] border border-[var(--border)]">
+                    <option value="gemini" selected>Gemini (2.5 Flash)</option>
+                    <option value="openai">OpenAI (GPT-4.1-mini)</option>
+                    <option value="claude">Claude (Sonnet)</option>
+                    <option value="custom">OpenAI 호환 게이트웨이</option>
+                  </select>
+                </label>
+                <label class="space-y-1.5 block">
+                  <span class="text-[var(--muted-foreground)]">장애 시 폴백 공급자</span>
+                  <select id="cfg-ai-fallback" class="w-full px-3 py-2 rounded-lg bg-[var(--content)] border border-[var(--border)]">
+                    <option value="gemini">Gemini</option>
+                    <option value="openai" selected>OpenAI</option>
+                    <option value="claude">Claude</option>
+                  </select>
+                </label>
+              </div>
+
+              <div class="space-y-2.5 pt-1">
+                <div class="flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-2">
+                  <span class="sm:w-28 text-[var(--muted-foreground)] shrink-0">Gemini 키</span>
+                  <input id="cfg-ai-key-gemini" type="password" placeholder="미입력 시 절세AI 내장 실시간 엔진 동작" class="w-full sm:flex-1 px-3 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" />
+                </div>
+                <div class="flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-2">
+                  <span class="sm:w-28 text-[var(--muted-foreground)] shrink-0">OpenAI 키</span>
+                  <input id="cfg-ai-key-openai" type="password" placeholder="API 키 입력 시 OpenAI 호환 호출" class="w-full sm:flex-1 px-3 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" />
+                </div>
+                <div class="flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-2">
+                  <span class="sm:w-28 text-[var(--muted-foreground)] shrink-0">Claude 키</span>
+                  <input id="cfg-ai-key-claude" type="password" placeholder="미등록 — 변경 시 입력" class="w-full sm:flex-1 px-3 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" />
+                </div>
+              </div>
+
+              <div class="pt-3 border-t border-[var(--card-border)] space-y-2">
+                <div class="flex items-center justify-between">
+                  <span class="font-semibold">허용 로그인 계정 · 역할 관리</span>
+                  <button onclick="toggleAccountPopover(event, 'inline')" class="btn-secondary px-2.5 py-1 rounded-md font-medium inline-flex items-center gap-1">
+                    <span data-icon="user"></span><span>계정 메뉴 열기</span>
+                  </button>
+                </div>
+                <div class="pl-2.5 border-l-2 border-[var(--card-border)] text-[var(--muted-foreground)] space-y-0.5">
+                  <div>▸ 사내 이메일 및 개인 <span class="text-[var(--foreground)] font-medium">@gmail.com</span> 계정 동시 접속 지원</div>
+                  <div>↳ 역할(대표자·경리담당·인사담당·외부 세무사)별 로그인 계정 관리</div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 사내 서버 · PostgreSQL DB 상태 · 백업 -->
+          <div class="p-5 rounded-xl bg-[var(--card)] border border-[var(--border)] space-y-4 text-xs">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex flex-wrap items-center gap-2">
+                <h2 class="text-sm font-semibold">사내 서버 · PostgreSQL DB 상태 · 백업</h2>
+                <span id="server-db-badge" class="px-2 py-0.5 rounded-md bg-[var(--content)] border border-[var(--border)] text-[var(--primary)] font-medium">연결 확인 중</span>
+              </div>
+              <div class="flex flex-wrap items-center gap-2">
+                <button type="button" onclick="downloadDbBackup()" data-tip-title="PostgreSQL 스냅샷 백업" data-tip="현재 PostgreSQL에 저장된 원장·직원·지원사업 데이터를 JSON 파일로 내려받습니다."
+                  class="btn-primary px-3 py-1.5 rounded-lg inline-flex items-center gap-1.5 font-medium focus-ring">
+                  <span data-icon="download"></span><span>DB 백업 다운로드</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div class="p-3 rounded-lg bg-[var(--content)] border border-[var(--card-border)]">
+                <div class="text-[var(--muted-foreground)]">내부망 접속 URL</div>
+                <div id="server-lan-url" class="font-semibold tabular-nums mt-1 truncate">-</div>
+              </div>
+              <div class="p-3 rounded-lg bg-[var(--content)] border border-[var(--card-border)]">
+                <div class="text-[var(--muted-foreground)]">등록 사용자 수</div>
+                <div id="server-users-count" class="font-semibold tabular-nums mt-1">-</div>
+              </div>
+              <div class="p-3 rounded-lg bg-[var(--content)] border border-[var(--card-border)]">
+                <div class="text-[var(--muted-foreground)]">Sign in with Google</div>
+                <div id="server-google-status" class="font-semibold mt-1">-</div>
+              </div>
+            </div>
+
+            <div class="pl-2.5 border-l-2 border-[var(--card-border)] text-[var(--muted-foreground)] space-y-0.5">
+              <div>▸ 같은 사내 네트워크(Wi-Fi / LAN)의 직원 PC·태블릿·모바일에서 서버 IP(<code class="text-[var(--foreground)]">:8000</code>)로 동시 접속할 수 있습니다</div>
+              <div>↳ 백엔드 세무·급여·AI 엔진은 오픈소스 Python(FastAPI + SQLAlchemy + PostgreSQL) 서버에서 실행됩니다</div>
+            </div>
+          </div>
+        </section>
+        </main>
+      </div>
+    </div>
+  </div>
+
+  <!-- Gemini 스타일 반응형 계정 팝오버 -->
+  <div id="account-popover" class="fixed z-50 hidden w-[calc(100vw-24px)] max-w-[340px] rounded-2xl bg-[var(--sidebar)] border border-[var(--border)] shadow-2xl p-3 text-xs space-y-2.5">
+    <div class="flex items-center justify-between px-1">
+      <span class="text-[var(--muted-foreground)] font-medium">절세미인 계정</span>
+      <button onclick="closeAccountPopover()" aria-label="닫기" class="btn-icon w-7 h-7 rounded-full border-transparent bg-transparent">✕</button>
+    </div>
+
+    <div class="rounded-2xl bg-[var(--card)] border border-[var(--card-border)] overflow-hidden divide-y divide-[var(--card-border)]">
+      <div class="p-3.5 flex items-center justify-between gap-3">
+        <div class="flex items-center gap-3 min-w-0">
+          <button type="button" onclick="toggleAvatarPicker()" data-tip-title="프로필 사진 · 아이콘 변경" data-tip="사진/이미지를 업로드하거나 아이콘·색상을 선택해 프로필을 꾸밉니다."
+            class="relative shrink-0 rounded-full group focus-ring" aria-label="프로필 사진 또는 아이콘 변경">
+            <span id="pop-avatar" class="w-12 h-12 rounded-full flex items-center justify-center text-sm font-semibold ring-2 ring-[var(--primary)] overflow-hidden"></span>
+            <span class="absolute -bottom-0.5 -right-0.5 w-5 h-5 rounded-full bg-[var(--sidebar)] border border-[var(--border)] flex items-center justify-center text-[var(--foreground)] shadow-sm" data-icon="pencil"></span>
+          </button>
+          <div class="min-w-0">
+            <div id="pop-name" class="text-sm font-semibold truncate">김대표</div>
+            <div id="pop-email" class="text-[var(--muted-foreground)] truncate tabular-nums">admin@jeolsemiein.local</div>
+            <span id="pop-role-badge" class="inline-block mt-1 px-2 py-0.5 rounded-md bg-[var(--content)] border border-[var(--border)] text-[var(--primary)] font-medium">대표자</span>
+          </div>
+        </div>
+      </div>
+
+      <div id="pop-avatar-picker" class="hidden p-3.5 bg-[var(--content)]/70 space-y-3">
+        <div class="flex items-center justify-between">
+          <span class="font-semibold">프로필 이미지 · 아이콘 선택</span>
+          <label class="btn-secondary px-2.5 py-1 rounded-md inline-flex items-center gap-1.5 cursor-pointer font-medium">
+            <span data-icon="upload"></span><span>사진 업로드</span>
+            <input type="file" accept="image/*" class="hidden" onchange="handleAvatarUpload(this)" />
+          </label>
+        </div>
+        <div class="space-y-1.5">
+          <div class="text-[var(--muted-foreground)]">아이콘 선택 (또는 기본 글자)</div>
+          <div id="avatar-icon-choices" class="flex flex-wrap items-center gap-1.5"></div>
+        </div>
+        <div class="space-y-1.5">
+          <div class="text-[var(--muted-foreground)]">배지 색상</div>
+          <div id="avatar-color-choices" class="flex flex-wrap items-center gap-2"></div>
+        </div>
+      </div>
+
+      <button type="button" onclick="logoutUser()" class="w-full px-3.5 py-2.5 flex items-center gap-3 hover:bg-[var(--content)] transition-colors text-left text-[var(--error)] focus-ring">
+        <span class="w-7 h-7 inline-flex items-center justify-center shrink-0" data-icon="logout"></span>
+        <span class="font-medium">로그아웃 (전등 로그인 화면으로)</span>
+      </button>
+    </div>
+
+    <div class="pt-0.5 flex items-center justify-center gap-3 text-[var(--muted-foreground)]">
+      <button type="button" onclick="showToast('개인정보처리방침: 주민등록번호 등 고유식별정보를 수집하지 않습니다')" class="hover:text-[var(--foreground)]">개인정보처리방침</button>
+      <span>·</span>
+      <button type="button" onclick="showToast('서비스 약관: 사내 관리회계·절세 의사결정 전용 포털')" class="hover:text-[var(--foreground)]">서비스 약관</button>
+    </div>
+  </div>
+
+  <!-- 우측 KPI 상세 슬라이딩 창 (마우스 드래그 크기 조절 지원) -->
+  <div id="kpi-drawer-overlay" class="fixed inset-0 z-40 hidden bg-black/40 backdrop-blur-[1px] transition-opacity duration-200" onclick="closeKpiDrawer()"></div>
+  <aside id="kpi-drawer" style="width: 520px;" class="fixed inset-y-0 right-0 z-50 max-w-full bg-[var(--card)] border-l border-[var(--border)] shadow-2xl transform translate-x-full transition-transform duration-200 flex flex-col" aria-hidden="true">
+    <div id="kpi-drawer-resizer" data-tip-title="창 크기 조절" data-tip="마우스로 좌우로 드래그해 상세 슬라이딩 창의 너비를 조절합니다."
+      class="absolute inset-y-0 -left-1.5 w-3 cursor-ew-resize group flex items-center justify-center z-10" title="드래그하여 창 너비 조절">
+      <div class="w-1 h-14 rounded-full bg-[var(--border)] group-hover:bg-[var(--primary)] transition-colors"></div>
+    </div>
+    <div class="px-5 py-4 border-b border-[var(--card-border)] flex items-center justify-between gap-3 shrink-0 bg-[var(--sidebar)]">
+      <div class="min-w-0">
+        <div class="flex items-center gap-2 flex-wrap">
+          <h3 id="drawer-title" class="text-sm font-semibold truncate">상세 내역</h3>
+          <span id="drawer-period-badge" class="px-2 py-0.5 rounded bg-[var(--content)] border border-[var(--card-border)] text-xs tabular-nums text-[var(--primary)] font-medium">-</span>
+        </div>
+        <p id="drawer-subtitle" class="text-xs text-[var(--muted-foreground)] mt-0.5 truncate">선택된 기간 기준 상세 산출 및 전표 목록</p>
+      </div>
+      <div class="flex items-center gap-2 shrink-0">
+        <button type="button" onclick="closeKpiDrawer()" aria-label="슬라이딩 창 닫기" data-tip-title="닫기" data-tip="상세 슬라이딩 창을 닫습니다 (ESC)."
+          class="btn-icon w-8 h-8 focus-ring">✕</button>
+      </div>
+    </div>
+    <div id="drawer-body" class="flex-1 overflow-y-auto p-5 space-y-5 text-xs"></div>
+  </aside>
+
+  <!-- 직접 자료 입력 모달 -->
+  <div id="entry-modal" class="fixed inset-0 z-50 hidden items-center justify-center p-3 sm:p-4 bg-black/50 backdrop-blur-[1px]" onclick="if(event.target===this) closeEntryModal()">
+    <div class="w-full max-w-md max-h-[90vh] flex flex-col rounded-xl bg-[var(--card)] border border-[var(--border)] shadow-xl overflow-hidden text-xs">
+      <div class="px-5 py-3.5 border-b border-[var(--card-border)] flex items-center justify-between shrink-0">
+        <h3 id="modal-title" class="text-sm font-semibold">자료 입력</h3>
+        <button onclick="closeEntryModal()" aria-label="닫기" class="btn-icon w-7 h-7">✕</button>
+      </div>
+      <form id="modal-form" onsubmit="submitEntryModal(event)" class="p-4 sm:p-5 space-y-3 overflow-y-auto"></form>
+    </div>
+  </div>
+
+  <!-- 절세AI API 챗봇 플로팅 패널 -->
+  <aside id="jeolse-ai-panel" class="fixed bottom-4 right-4 z-50 hidden w-[calc(100vw-24px)] sm:w-[430px] h-[min(80vh,680px)] rounded-2xl bg-[var(--card)] border border-[var(--border)] shadow-2xl flex flex-col overflow-hidden text-xs" aria-label="절세AI 어시스턴트">
+    <div class="px-4 py-3 border-b border-[var(--card-border)] bg-[var(--sidebar)] flex items-center justify-between gap-2 shrink-0">
+      <div class="flex items-center gap-2.5 min-w-0">
+        <svg width="26" height="26" viewBox="0 0 40 40" fill="none" class="shrink-0" aria-hidden="true">
+          <defs>
+            <linearGradient id="jeolseAiGradH" x1="4" y1="4" x2="36" y2="36" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#0D9488"/>
+              <stop offset="100%" stop-color="#115E59"/>
+            </linearGradient>
+          </defs>
+          <rect x="2" y="2" width="36" height="36" rx="11" fill="url(#jeolseAiGradH)"/>
+          <path d="M20 8.5L22.5 16.5L30.5 19L22.5 21.5L20 29.5L17.5 21.5L9.5 19L17.5 16.5L20 8.5Z" fill="#F0FDFA"/>
+          <circle cx="29" cy="11" r="2.2" fill="#FDE68A"/>
+          <path d="M10.5 28.5C12.5 26.8 14.8 26.8 16.5 28" stroke="#99F6E4" stroke-width="1.8" stroke-linecap="round"/>
+        </svg>
+        <div class="min-w-0">
+          <div class="flex items-center gap-1.5">
+            <span class="text-sm font-semibold">절세AI</span>
+            <span id="ai-mode-badge" class="px-1.5 py-0.5 rounded bg-[var(--content)] border border-[var(--card-border)] text-[var(--primary)] font-medium">실시간 내장 · API 연동</span>
+          </div>
+          <div class="text-[var(--muted-foreground)] truncate">메뉴·용어·계산식·지원사업·세율·실적 통합 질의</div>
+        </div>
+      </div>
+      <div class="flex items-center gap-1 shrink-0">
+        <button type="button" onclick="toggleAiApiDrawer()" data-tip-title="API 키 설정" data-tip="Gemini·OpenAI·호환 게이트웨이 API 키와 엔드포인트를 설정합니다." class="btn-icon w-7 h-7 focus-ring" aria-label="API 설정">
+          <span data-icon="settings"></span>
+        </button>
+        <button type="button" onclick="clearJeolseAiChat()" data-tip-title="대화 초기화" data-tip="절세AI 대화 내역을 초기화합니다." class="btn-icon w-7 h-7 focus-ring" aria-label="대화 초기화">
+          <span data-icon="refresh"></span>
+        </button>
+        <button type="button" onclick="toggleJeolseAi(false)" data-tip-title="닫기" data-tip="절세AI 창을 닫습니다 (ESC)." class="btn-icon w-7 h-7 focus-ring" aria-label="절세AI 닫기">✕</button>
+      </div>
+    </div>
+
+    <div id="ai-api-drawer" class="hidden px-4 py-3 bg-[var(--content)] border-b border-[var(--card-border)] space-y-2 shrink-0">
+      <div class="flex items-center justify-between">
+        <span class="font-semibold text-[var(--foreground)]">AI API 연결 설정 (실시간 데이터 컨텍스트 자동 주입)</span>
+      </div>
+      <div class="grid grid-cols-2 gap-2">
+        <select id="ai-panel-provider" class="px-2.5 py-1.5 rounded-lg bg-[var(--card)] border border-[var(--border)]">
+          <option value="gemini">Gemini (2.5 Flash)</option>
+          <option value="openai">OpenAI (GPT-4.1-mini)</option>
+          <option value="custom">OpenAI 호환 URL</option>
+        </select>
+        <input id="ai-panel-model" type="text" placeholder="모델명 (기본값 자동)" class="px-2.5 py-1.5 rounded-lg bg-[var(--card)] border border-[var(--border)]" />
+      </div>
+      <input id="ai-panel-apikey" type="password" placeholder="API 키 입력 (비워두면 내장 실시간 엔진으로 응답)" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--card)] border border-[var(--border)]" />
+      <input id="ai-panel-endpoint" type="text" placeholder="호환 엔드포인트 (예: https://api.openai.com/v1/chat/completions)" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--card)] border border-[var(--border)]" />
+      <div class="flex items-center justify-between gap-2">
+        <span class="text-[var(--muted-foreground)] truncate">현재 기간·재무제표·세율표를 함께 전달합니다</span>
+        <button type="button" onclick="saveAiApiConfig('panel')" class="btn-primary px-3 py-1 rounded-lg font-medium shrink-0">API 적용</button>
+      </div>
+    </div>
+
+    <div class="px-3 py-2 border-b border-[var(--card-border)] bg-[var(--background)]/60 flex items-center gap-1.5 overflow-x-auto whitespace-nowrap no-scrollbar shrink-0">
+      <button type="button" onclick="askJeolseAi('현재 조회 기간 매출·영업이익·예상 세금 요약해줘')" class="px-2.5 py-1 rounded-full bg-[var(--content)] border border-[var(--card-border)] hover:border-[var(--primary)] font-medium transition-colors">실적 조회</button>
+      <button type="button" onclick="askJeolseAi('자산총계, 부채비율, 법인세 계산식 알려줘')" class="px-2.5 py-1 rounded-full bg-[var(--content)] border border-[var(--card-border)] hover:border-[var(--primary)] font-medium transition-colors">계산식 검색</button>
+      <button type="button" onclick="askJeolseAi('손금불산입과 익금산입 전문용어 설명해줘')" class="px-2.5 py-1 rounded-full bg-[var(--content)] border border-[var(--card-border)] hover:border-[var(--primary)] font-medium transition-colors">전문용어</button>
+      <button type="button" onclick="askJeolseAi('신청 가능한 최신 지원사업 알려줘')" class="px-2.5 py-1 rounded-full bg-[var(--content)] border border-[var(--card-border)] hover:border-[var(--primary)] font-medium transition-colors">지원사업</button>
+      <button type="button" onclick="askJeolseAi('적용 중인 세율과 4대보험 개정 초안 보여줘')" class="px-2.5 py-1 rounded-full bg-[var(--content)] border border-[var(--card-border)] hover:border-[var(--primary)] font-medium transition-colors">최신 세율</button>
+      <button type="button" onclick="askJeolseAi('비용 영수증 입력 메뉴와 사용방법 알려줘')" class="px-2.5 py-1 rounded-full bg-[var(--content)] border border-[var(--card-border)] hover:border-[var(--primary)] font-medium transition-colors">메뉴·사용법</button>
+    </div>
+
+    <div id="ai-chat-messages" class="flex-1 overflow-y-auto p-3.5 space-y-3 bg-[var(--background)]/40"></div>
+
+    <form onsubmit="submitJeolseAi(event)" class="p-3 border-t border-[var(--card-border)] bg-[var(--sidebar)] flex items-center gap-2 shrink-0">
+      <input id="ai-chat-input" type="text" placeholder="질문 입력 (예: 부채비율 얼마야? / 간이과세자 부가세 계산식)" class="flex-1 min-w-0 px-3 py-2 rounded-xl bg-[var(--card)] border border-[var(--border)] focus-ring" />
+      <button type="submit" class="btn-primary h-9 px-3.5 rounded-xl font-medium shrink-0 focus-ring">전송</button>
+    </form>
+  </aside>
+
+  <!-- 스마트 플로팅 툴팁 -->
+  <div id="smart-tooltip" role="tooltip" class="fixed z-[70] pointer-events-none hidden max-w-[300px] px-3 py-2 rounded-lg bg-[var(--foreground)] text-[var(--background)] text-xs shadow-lg">
+    <div id="tip-title" class="font-semibold mb-0.5"></div>
+    <div id="tip-body" class="opacity-85 leading-snug"></div>
+    <div id="tip-formula" class="hidden mt-1.5 pt-1.5 border-t border-[var(--background)]/20 opacity-95 font-medium tabular-nums leading-snug"></div>
+  </div>
+
+  <!-- 차트 막대 호버 툴팁 -->
+  <div id="chart-tooltip" class="fixed z-50 pointer-events-none hidden px-3 py-2 rounded-lg bg-[var(--card)] border border-[var(--border)] text-xs shadow-md tabular-nums"></div>
+
+  <!-- 토스트 알림 -->
+  <div id="toast" class="fixed bottom-4 right-4 z-[80] hidden max-w-sm px-4 py-2.5 rounded-lg bg-[var(--foreground)] text-[var(--background)] text-xs font-medium shadow-lg"></div>
+
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>

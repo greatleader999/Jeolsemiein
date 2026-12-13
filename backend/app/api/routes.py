@@ -1,0 +1,563 @@
+"""FastAPI REST API routes for Jeolsemiein ERP."""
+
+from __future__ import annotations
+
+import json
+import os
+from datetime import datetime, timezone
+from typing import Any
+
+from fastapi import APIRouter, Cookie, Depends, HTTPException, Query, Response, status
+from fastapi.responses import RedirectResponse
+from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
+
+from app.config import get_settings, mask_secret
+from app.database import check_db_health, get_db
+from app.models import CompanyConfig, ConfigTaxRate, GrantMatched, MasterEmployee, TxLedger, User
+from app.services.auth_service import (
+    SESSION_COOKIE_NAME,
+    SESSION_TTL_SECONDS,
+    authenticate_user,
+    build_google_auth_url,
+    create_session_token,
+    exchange_google_code,
+    hash_password,
+    serialize_user,
+    verify_oauth_state,
+    verify_session_token,
+)
+from app.services.ledger_service import (
+    add_ledger_entry,
+    classify_pending_transactions,
+    import_csv_transactions,
+    serialize_ledger_row,
+    update_ledger_entry,
+)
+from app.services.llm_router import answer_jeolse_ai
+from app.services.payroll_service import simulate_year_end_bonus
+from app.services.rate_service import add_active_rate, approve_draft_rate, serialize_rate
+
+router = APIRouter(prefix="/api")
+
+
+def get_current_user(
+    jeolsemiein_session: str | None = Cookie(default=None),
+    db: Session = Depends(get_db),
+) -> User:
+    payload = verify_session_token(jeolsemiein_session)
+    if not payload:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="로그인이 필요합니다.")
+    user = db.query(User).filter(User.id == payload.get("uid"), User.is_active.is_(True)).first()
+    if not user:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="유효하지 않은 계정입니다.")
+    return user
+
+
+class LoginRequest(BaseModel):
+    email: str
+    password: str
+    remember: bool = True
+
+
+class RegisterRequest(BaseModel):
+    email: str
+    password: str = Field(min_length=4)
+    name: str
+    role: str = "대표자"
+
+
+class ProfilePatchRequest(BaseModel):
+    name: str | None = None
+    avatarColor: str | None = None
+    avatarIcon: str | None = None
+    avatarImg: str | None = None
+
+
+class CompanyPatchRequest(BaseModel):
+    name: str | None = None
+    logoImg: str | None = None
+    bizType: str | None = None
+    vatType: str | None = None
+    isSme: bool | None = None
+    targetOpMarginPct: float | None = None
+    vehicleCount: int | None = None
+    vehicleLogWritten: bool | None = None
+    businessCode: str | None = None
+    certifications: str | None = None
+    adminEmail: str | None = None
+
+
+class LedgerCreateRequest(BaseModel):
+    date: str
+    evidence: str
+    type: str
+    vendor: str
+    desc: str = ""
+    supply: int = Field(ge=0)
+    vat: int = Field(ge=0)
+    acct: str = "관리비"
+    deduct: str = "Y"
+
+
+class LedgerPatchRequest(BaseModel):
+    acct: str | None = None
+    deduct: str | None = None
+    confirmed: str | None = None
+
+
+class CsvImportRequest(BaseModel):
+    csvText: str
+    sourceType: str = "HOMETAX"
+
+
+class EmployeeCreateRequest(BaseModel):
+    name: str
+    rawType: str = "REGULAR"
+    youth: str = "N"
+    dep: int = 1
+    base: int = Field(ge=0)
+    meal: int = Field(ge=0, default=200000)
+
+
+class BonusSimRequest(BaseModel):
+    bonusTotal: int = Field(ge=0)
+    distributionMode: str = "PROPORTIONAL"
+    targetHeadCount: int = Field(ge=1, default=20)
+    profitBefore: int = Field(ge=0, default=0)
+
+
+class GrantPatchRequest(BaseModel):
+    apply: bool
+
+
+class RateCreateRequest(BaseModel):
+    id: str
+    cat: str
+    effFrom: str
+    val: str
+    basis: str
+    rateValue: float = 0.0
+
+
+class AiChatRequest(BaseModel):
+    question: str
+    context: dict[str, Any] = {}
+    aiConfig: dict[str, Any] = {}
+
+
+def _set_session_cookie(response: Response, token: str, remember: bool = True) -> None:
+    kwargs: dict[str, Any] = {
+        "key": SESSION_COOKIE_NAME,
+        "value": token,
+        "httponly": True,
+        "samesite": "lax",
+        "path": "/",
+    }
+    if remember:
+        kwargs["max_age"] = SESSION_TTL_SECONDS
+    response.set_cookie(**kwargs)
+
+
+@router.get("/health")
+def health_check():
+    ok, detail = check_db_health()
+    return {"status": "ok" if ok else "error", "database": detail}
+
+
+@router.get("/auth/google/status")
+def google_oauth_status():
+    settings = get_settings()
+    return {"enabled": bool(settings.google_client_id and settings.google_client_secret)}
+
+
+@router.get("/auth/google/start")
+def google_oauth_start():
+    url = build_google_auth_url()
+    if not url:
+        raise HTTPException(status_code=400, detail="GOOGLE_CLIENT_ID가 설정되지 않았습니다. 환경설정 또는 .env에서 등록하세요.")
+    return RedirectResponse(url=url)
+
+
+@router.get("/auth/google/callback")
+async def google_oauth_callback(
+    code: str = Query(...),
+    state: str = Query(...),
+    db: Session = Depends(get_db),
+):
+    if not verify_oauth_state(state):
+        raise HTTPException(status_code=400, detail="OAuth state 검증에 실패했습니다.")
+    user = await exchange_google_code(db, code)
+    token = create_session_token(user.id, user.email)
+    resp = RedirectResponse(url="/")
+    _set_session_cookie(resp, token, remember=True)
+    return resp
+
+
+@router.get("/auth/me")
+def get_me(
+    jeolsemiein_session: str | None = Cookie(default=None),
+    db: Session = Depends(get_db),
+):
+    payload = verify_session_token(jeolsemiein_session)
+    if not payload:
+        return {"authenticated": False, "user": None}
+    user = db.query(User).filter(User.id == payload.get("uid"), User.is_active.is_(True)).first()
+    if not user:
+        return {"authenticated": False, "user": None}
+    return {"authenticated": True, "user": serialize_user(user)}
+
+
+@router.post("/auth/login")
+def login(req: LoginRequest, response: Response, db: Session = Depends(get_db)):
+    user = authenticate_user(db, req.email, req.password)
+    if not user:
+        raise HTTPException(status_code=401, detail="이메일 또는 비밀번호가 일치하지 않습니다.")
+    token = create_session_token(user.id, user.email)
+    _set_session_cookie(response, token, remember=req.remember)
+    return {"user": serialize_user(user)}
+
+
+@router.post("/auth/register")
+def register(req: RegisterRequest, response: Response, db: Session = Depends(get_db)):
+    email = req.email.strip().lower()
+    if db.query(User).filter(User.email == email).first():
+        raise HTTPException(status_code=409, detail="이미 등록된 이메일 계정입니다.")
+    kind = "개인 Gmail" if email.endswith("@gmail.com") else "사내"
+    user = User(
+        email=email,
+        name=req.name.strip() or email.split("@")[0],
+        role=req.role,
+        kind=kind,
+        password_hash=hash_password(req.password),
+        avatar_color="#0F766E",
+        is_active=True,
+    )
+    db.add(user)
+    db.commit()
+    db.refresh(user)
+    token = create_session_token(user.id, user.email)
+    _set_session_cookie(response, token, remember=True)
+    return {"user": serialize_user(user)}
+
+
+@router.post("/auth/logout")
+def logout(response: Response):
+    response.delete_cookie(SESSION_COOKIE_NAME, path="/")
+    return {"ok": True}
+
+
+@router.put("/auth/profile")
+def update_profile(
+    req: ProfilePatchRequest,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    if req.name is not None:
+        user.name = req.name.strip() or user.name
+    if req.avatarColor is not None:
+        user.avatar_color = req.avatarColor
+    if req.avatarIcon is not None:
+        user.avatar_icon = req.avatarIcon
+    if req.avatarImg is not None:
+        user.avatar_img = req.avatarImg
+    db.commit()
+    db.refresh(user)
+    return {"user": serialize_user(user)}
+
+
+@router.get("/bootstrap")
+def bootstrap(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    cfg_rows = db.query(CompanyConfig).all()
+    cfg = {c.key: c.value for c in cfg_rows}
+    company = {
+        "name": cfg.get("company_name", "(주)퍼펙트텍"),
+        "logoImg": cfg.get("company_logo", ""),
+        "bizType": cfg.get("biz_type", "CORP"),
+        "vatType": cfg.get("vat_type", "GENERAL"),
+        "isSme": cfg.get("is_sme", "true").lower() == "true",
+        "targetOpMarginPct": float(cfg.get("target_op_margin_pct", "15.0") or 15.0),
+        "vehicleCount": int(cfg.get("vehicle_count", "2") or 0),
+        "vehicleLogWritten": cfg.get("vehicle_log_written", "false").lower() == "true",
+        "businessCode": cfg.get("business_code", "722000 (소프트웨어 개발)"),
+        "certifications": cfg.get("certifications", "중소기업, 벤처기업, 기업부설연구소"),
+        "adminEmail": cfg.get("admin_email", user.email),
+    }
+
+    ledger = [
+        serialize_ledger_row(r)
+        for r in db.query(TxLedger).order_by(TxLedger.tx_date.desc(), TxLedger.tx_id.desc()).all()
+    ]
+    employees = [
+        {
+            "id": e.emp_id,
+            "name": e.name,
+            "type": e.employment_type,
+            "rawType": e.raw_type,
+            "youth": e.is_youth,
+            "dep": e.dependents_count,
+            "base": int(e.base_salary),
+            "meal": int(e.non_tax_meal),
+        }
+        for e in db.query(MasterEmployee).order_by(MasterEmployee.emp_id.asc()).all()
+    ]
+    grants = [
+        {
+            "id": g.grant_id,
+            "source": g.source,
+            "title": g.title,
+            "agency": g.agency,
+            "deadline": g.deadline,
+            "url": g.url,
+            "score": g.fit_score,
+            "benefit": int(g.est_cash_benefit),
+            "treatment": g.tax_treatment,
+            "apply": bool(g.apply_to_sim),
+            "summary": g.summary,
+        }
+        for g in db.query(GrantMatched).order_by(GrantMatched.fit_score.desc()).all()
+    ]
+    all_rates = db.query(ConfigTaxRate).all()
+    active_rates = [serialize_rate(r) for r in all_rates if r.status == "ACTIVE"]
+    draft_rates = [serialize_rate(r) for r in all_rates if r.status == "DRAFT"]
+
+    ok, dialect = check_db_health()
+    settings = get_settings()
+    return {
+        "user": serialize_user(user),
+        "usersCount": db.query(User).count(),
+        "companyProfile": company,
+        "ledgerRows": ledger,
+        "employees": employees,
+        "grants": grants,
+        "activeRates": active_rates,
+        "draftRates": draft_rates,
+        "serverInfo": {
+            "dbConnected": ok,
+            "dbDialect": dialect,
+            "googleOAuthEnabled": bool(settings.google_client_id and settings.google_client_secret),
+            "maskedKeys": {
+                "gemini": mask_secret(settings.gemini_api_key),
+                "openai": mask_secret(settings.openai_api_key),
+                "claude": mask_secret(settings.claude_api_key),
+            },
+        },
+    }
+
+
+@router.put("/company")
+def update_company(
+    req: CompanyPatchRequest,
+    _user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    mapping = {
+        "company_name": req.name,
+        "company_logo": req.logoImg,
+        "biz_type": req.bizType,
+        "vat_type": req.vatType,
+        "is_sme": ("true" if req.isSme else "false") if req.isSme is not None else None,
+        "target_op_margin_pct": str(req.targetOpMarginPct) if req.targetOpMarginPct is not None else None,
+        "vehicle_count": str(req.vehicleCount) if req.vehicleCount is not None else None,
+        "vehicle_log_written": ("true" if req.vehicleLogWritten else "false") if req.vehicleLogWritten is not None else None,
+        "business_code": req.businessCode,
+        "certifications": req.certifications,
+        "admin_email": req.adminEmail,
+    }
+    for k, v in mapping.items():
+        if v is None:
+            continue
+        row = db.query(CompanyConfig).filter(CompanyConfig.key == k).first()
+        if row:
+            row.value = v
+        else:
+            db.add(CompanyConfig(key=k, value=v, description=k))
+    db.commit()
+    return {"ok": True}
+
+
+@router.post("/ledger")
+def create_ledger(
+    req: LedgerCreateRequest,
+    _user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    return {"row": add_ledger_entry(db, req.model_dump())}
+
+
+@router.patch("/ledger/{tx_id}")
+def patch_ledger(
+    tx_id: str,
+    req: LedgerPatchRequest,
+    _user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    updated = update_ledger_entry(db, tx_id, req.model_dump(exclude_none=True))
+    if not updated:
+        raise HTTPException(status_code=404, detail="전표를 찾을 수 없습니다.")
+    return {"row": updated}
+
+
+@router.post("/ledger/import-csv")
+def import_ledger_csv(
+    req: CsvImportRequest,
+    _user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    rows = import_csv_transactions(db, req.csvText, req.sourceType)
+    return {"imported": len(rows), "rows": rows}
+
+
+@router.post("/ledger/classify")
+def classify_ledger(
+    _user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    updated = classify_pending_transactions(db)
+    return {"classified": len(updated), "rows": updated}
+
+
+@router.post("/employees")
+def create_employee(
+    req: EmployeeCreateRequest,
+    _user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    count = db.query(MasterEmployee).count()
+    emp_id = f"EMP{count + 1:03d}"
+    label = {"REGULAR": "일반 근로", "CORP_CEO": "법인 대표", "CONTRACT": "계약직"}.get(req.rawType, "일반 근로")
+    emp = MasterEmployee(
+        emp_id=emp_id,
+        name=req.name.strip(),
+        email=f"{emp_id.lower()}@jeolsemiein.local",
+        employment_type=label,
+        raw_type=req.rawType,
+        is_youth=req.youth,
+        dependents_count=req.dep,
+        base_salary=req.base,
+        non_tax_meal=req.meal,
+        status="ACTIVE",
+    )
+    db.add(emp)
+    db.commit()
+    return {
+        "employee": {
+            "id": emp.emp_id,
+            "name": emp.name,
+            "type": emp.employment_type,
+            "rawType": emp.raw_type,
+            "youth": emp.is_youth,
+            "dep": emp.dependents_count,
+            "base": int(emp.base_salary),
+            "meal": int(emp.non_tax_meal),
+        }
+    }
+
+
+@router.post("/payroll/simulate")
+def simulate_bonus(
+    req: BonusSimRequest,
+    _user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    cfg = {c.key: c.value for c in db.query(CompanyConfig).all()}
+    emps = [
+        {
+            "id": e.emp_id,
+            "name": e.name,
+            "type": e.employment_type,
+            "rawType": e.raw_type,
+            "base": int(e.base_salary),
+            "meal": int(e.non_tax_meal),
+            "status": e.status,
+        }
+        for e in db.query(MasterEmployee).all()
+    ]
+    rates = [
+        {"rule_id": r.rule_id, "rule_key": r.rule_key, "rate_value": r.rate_value, "rate_display": r.rate_display}
+        for r in db.query(ConfigTaxRate).filter(ConfigTaxRate.status == "ACTIVE").all()
+    ]
+    return simulate_year_end_bonus(
+        bonus_total=req.bonusTotal,
+        distribution_mode=req.distributionMode,
+        target_headcount=req.targetHeadCount,
+        employees=emps,
+        profit_before=req.profitBefore,
+        entity_type=cfg.get("biz_type", "CORP"),
+        is_sme=cfg.get("is_sme", "true").lower() == "true",
+        active_rates=rates,
+    )
+
+
+@router.patch("/grants/{grant_id}")
+def toggle_grant(
+    grant_id: str,
+    req: GrantPatchRequest,
+    _user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    row = db.query(GrantMatched).filter(GrantMatched.grant_id == grant_id).first()
+    if not row:
+        raise HTTPException(status_code=404, detail="지원사업을 찾을 수 없습니다.")
+    row.apply_to_sim = req.apply
+    db.commit()
+    return {"id": row.grant_id, "apply": bool(row.apply_to_sim)}
+
+
+@router.post("/tax-rates")
+def create_rate(
+    req: RateCreateRequest,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    if db.query(ConfigTaxRate).filter(ConfigTaxRate.rule_id == req.id).first():
+        raise HTTPException(status_code=409, detail="동일한 RULE_ID가 이미 존재합니다.")
+    payload = req.model_dump()
+    payload["actor"] = user.email
+    return {"rate": add_active_rate(db, payload)}
+
+
+@router.post("/tax-rates/{rule_id}/approve")
+def approve_rate(
+    rule_id: str,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    res = approve_draft_rate(db, rule_id, user.email)
+    if not res:
+        raise HTTPException(status_code=404, detail="승인 대기 중인 개정 초안을 찾을 수 없습니다.")
+    return res
+
+
+@router.post("/ai/chat")
+async def ai_chat(
+    req: AiChatRequest,
+    _user: User = Depends(get_current_user),
+):
+    return await answer_jeolse_ai(req.question, req.context, req.aiConfig)
+
+
+@router.get("/backup/export")
+def export_backup(
+    _user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    snapshot = {
+        "exportedAt": datetime.now(timezone.utc).isoformat(),
+        "company": {c.key: c.value for c in db.query(CompanyConfig).all()},
+        "ledger": [serialize_ledger_row(r) for r in db.query(TxLedger).all()],
+        "employees": [
+            {"id": e.emp_id, "name": e.name, "rawType": e.raw_type, "base": int(e.base_salary), "meal": int(e.non_tax_meal)}
+            for e in db.query(MasterEmployee).all()
+        ],
+        "grants": [
+            {"id": g.grant_id, "title": g.title, "benefit": int(g.est_cash_benefit), "apply": g.apply_to_sim}
+            for g in db.query(GrantMatched).all()
+        ],
+    }
+    body = json.dumps(snapshot, ensure_ascii=False, indent=2)
+    return Response(
+        content=body,
+        media_type="application/json",
+        headers={"Content-Disposition": 'attachment; filename="jeolsemiein-backup.json"'},
+    )

@@ -1,0 +1,70 @@
+"""SQLAlchemy 2.0 database engine and session management (PostgreSQL primary)."""
+
+from __future__ import annotations
+
+from typing import Generator
+
+from sqlalchemy import create_engine, text
+from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
+
+from app.config import get_effective_db_url
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+def _make_engine(url: str):
+    kwargs: dict = {"pool_pre_ping": True}
+    if url.startswith("sqlite"):
+        kwargs["connect_args"] = {"check_same_thread": False}
+    else:
+        kwargs["pool_size"] = 10
+        kwargs["max_overflow"] = 20
+    return create_engine(url, **kwargs)
+
+
+_engine = None
+_SessionLocal = None
+
+
+def get_engine():
+    global _engine, _SessionLocal
+    url = get_effective_db_url()
+    if _engine is None or str(_engine.url) != url:
+        _engine = _make_engine(url)
+        _SessionLocal = sessionmaker(bind=_engine, autoflush=False, autocommit=False, expire_on_commit=False)
+    return _engine
+
+
+def get_session_factory():
+    get_engine()
+    assert _SessionLocal is not None
+    return _SessionLocal
+
+
+def get_db() -> Generator[Session, None, None]:
+    SessionFactory = get_session_factory()
+    db = SessionFactory()
+    try:
+        yield db
+    finally:
+        db.close()
+
+
+def init_db() -> None:
+    import app.models  # noqa: F401 - register ORM metadata
+
+    engine = get_engine()
+    Base.metadata.create_all(bind=engine)
+
+
+def check_db_health() -> tuple[bool, str]:
+    try:
+        engine = get_engine()
+        with engine.connect() as conn:
+            conn.execute(text("SELECT 1"))
+        dialect = engine.dialect.name
+        return True, dialect
+    except Exception as exc:
+        return False, str(exc)

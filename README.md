@@ -1,98 +1,68 @@
 # 절세미인 (節稅美人)
 
-> **Perfect Tax and Accounting Solutions for SMEs and Sole Proprietors**
-> 종업원 20명 내외 중소기업(법인)과 자영업자(개인사업자)를 위한 관리회계·절세 의사결정 시스템입니다.
-> 본인의 Google 계정(Google Sheets + Google Apps Script) 안에서만 동작합니다.
+> **Perfect Tax and Accounting Solutions for SMEs and Sole Proprietors**  
+> 종업원 20명 내외 중소기업(법인) 및 자영업자(개인사업자)를 위한 오픈소스 관리회계·절세 의사결정 시스템입니다.  
+> **Python (FastAPI + SQLAlchemy 2.0 + PostgreSQL)** 백엔드 + **HTML · TypeScript · TailwindCSS (Vite)** 프론트엔드로 동작하며, 사내 서버에 설치해 여러 직원이 내부망(LAN) URL로 동시에 접속할 수 있습니다.
 
 **English guide → [README.en.md](./README.en.md)**
 
 ---
 
-## 설치 방법 (원클릭 자동 설치)
+## 설치 및 실행 방법 (PostgreSQL 단일 DB · 2가지 방식)
 
-준비물은 **Windows PC**와 **개인 Gmail 계정** 두 가지입니다. 나머지는 설치 파일이 자동으로 처리합니다.
+사용 환경에 따라 **방법 A (Docker 사용)** 또는 **방법 B (Docker 미사용 · Windows 11)** 중 하나만 실행하면 됩니다.
 
-### 1단계. 코드 내려받기
-1. 이 저장소 화면에서 초록색 **`<> Code`** 버튼을 누릅니다.
-2. 맨 아래 **`Download ZIP`** 을 누릅니다.
-   - `Jeolsemiein-main.zip` 파일이 다운로드 폴더에 저장됩니다.
+### 방법 A. Docker 사용자 (`Start_Jeolsemiein_Docker.bat`)
+1. Docker Desktop이 실행 중인지 확인합니다.
+2. 압축을 푼 폴더에서 **`Start_Jeolsemiein_Docker.bat`** 을 더블클릭합니다. (macOS/Linux는 `./start-docker.sh`)
+3. `PostgreSQL 16` 컨테이너와 FastAPI + 프론트엔드 컨테이너가 자동으로 기동되고, 브라우저 새 탭에 **`http://localhost:8000`** 로그인 화면이 열립니다.
 
-### 2단계. 원하는 폴더에 압축 풀기
-1. 설치할 폴더를 정합니다. (예: `C:\Jeolsemiein`)
-2. ZIP 파일을 마우스 오른쪽 버튼으로 누르고 **`압축 풀기...`** → 위 폴더를 선택합니다.
-   - 압축을 풀면 그 안에 **`Jeolsemiein-main`** 폴더가 생깁니다.
-   - 폴더 이름은 `Jeolsemiein` 으로 바꿔도 됩니다. (이름과 상관없이 동작합니다.)
-   - ⚠ ZIP을 연 상태에서 바로 실행하지 말고, **반드시 압축을 푼 뒤** 실행하세요.
-
-### 3단계. 설치 파일 실행
-1. 압축을 푼 폴더 안의 **`Jeolsemiein_Install.bat`** 을 더블클릭합니다.
-2. 파란 창 **"Windows의 PC 보호"** 가 나오면:
-   - **`추가 정보`** → **`실행`** 을 누릅니다.
-   - 인터넷에서 받은 파일이라 처음 한 번 나오는 정상 안내입니다.
-3. 검은 설치 창이 열리고 자동으로 진행됩니다.
-   - Node.js가 없으면 **자동 설치**됩니다. (권한 확인 창이 나오면 `예`)
-   - 필요한 도구를 자동으로 내려받습니다. (처음 1회, 약 1분)
-
-### 4단계. 개인 Gmail로 로그인
-1. 브라우저가 자동으로 열리면 **개인 `@gmail.com` 계정**을 선택합니다.
-2. 권한 요청 화면에서 **`허용`** 을 누릅니다.
-3. 브라우저에 로그인 완료 메시지가 나오면 설치 창으로 돌아옵니다.
-
-### 5단계. 자동 진행 (기다리기만 하면 됩니다)
-설치 창에서 아래 작업이 자동으로 진행됩니다.
-- 내 Google Drive에 **`Jeolsemiein DB`** Google Sheets 생성
-- 앱 코드 업로드 및 **내 전용 웹 앱 주소(`/exec`) 발급**
-- 주소를 클립보드에 복사하고, 같은 폴더에 **`MY_JEOLSEMIEIN_LINKS.txt`** 로 저장
-
-> **설치 창에 `[Action needed]` 가 보이면** (처음 사용하는 계정만 해당)
-> 1. 자동으로 열린 페이지에서 **`Google Apps Script API`** 스위치를 **사용(ON)** 으로 켭니다.
-> 2. 1분 정도 기다린 뒤 설치 창에서 **`Enter`** 를 누르면 이어서 진행됩니다.
-
-### 6단계. 최초 1회 권한 승인
-설치가 끝나면 내 웹 앱이 브라우저에서 자동으로 열립니다.
-1. **`권한 검토`** 를 누르고 같은 Gmail 계정을 선택합니다.
-2. **"Google에서 확인하지 않은 앱"** 화면이 나오면:
-   - 왼쪽 아래 **`고급`** → **`Jeolsemiein(으)로 이동(안전하지 않음)`** → **`허용`**
-   - 본인 계정에 설치된 본인 소유의 앱이라 나오는 정상 안내입니다.
-3. 앱이 열리면 자동으로 처리됩니다.
-   - 8개 시트와 2026년 기준 세율·4대보험 기본값 생성
-   - 로그인한 Gmail이 **관리자(`admin_email`)** 와 **허용 계정(`allowed_emails`)** 에 자동 등록
-
-### 7단계. 내 Google Sites에 넣기 (선택)
-웹 앱 주소만으로도 바로 사용할 수 있습니다. 회사 포털처럼 쓰려면 아래 순서대로 하세요.
-1. [sites.google.com](https://sites.google.com) 접속 → **`빈 사이트`** 를 눌러 새 사이트를 만듭니다.
-2. 오른쪽 **`삽입`** 탭 → **`삽입`(`<>` 아이콘)** → **`URL`** 탭을 누릅니다.
-3. 클립보드의 웹 앱 주소를 **`Ctrl+V`** 로 붙여넣고 **`삽입`** 을 누릅니다.
-   - 주소를 잊었으면 `MY_JEOLSEMIEIN_LINKS.txt` 를 열어 확인합니다.
-4. 상자 모서리를 끌어 화면을 크게 늘립니다.
-5. 오른쪽 위 **`게시`** → 사이트 주소 입력 → **`게시`**
-6. 보안 설정: **`게시` 옆 ▼ → `게시 설정`** 에서 볼 수 있는 사람을 **본인·직원 계정으로만** 제한합니다.
-
-> 최신 Google Sites는 Google 정책상 외부 프로그램이 페이지 내용을 자동으로 넣을 수 없어서, 이 단계만 직접 붙여넣어야 합니다.
+### 방법 B. Docker 미사용 Windows 11 일반 사용자 (`Start_Jeolsemiein_Win11.bat`)
+1. 압축을 푼 폴더에서 **`Start_Jeolsemiein_Win11.bat`** 을 더블클릭합니다.
+2. 설치 스크립트가 자동으로 처리합니다:
+   - Python 3.12 · PostgreSQL 16 미설치 시 `winget`으로 자동 설치
+   - PostgreSQL `jeolsemiein` DB 및 계정 생성 + 테이블 및 2026년 기본 세율 데이터 적재
+   - FastAPI 서버 `0.0.0.0:8000` 기동 및 브라우저 새 탭에 **`http://localhost:8000`** 자동 오픈
 
 ---
 
-## 자주 묻는 질문
-
-| 상황 | 해결 방법 |
-|---|---|
-| 다른 Gmail로 설치하고 싶어요 | 명령 창에서 `Jeolsemiein_Install.bat --relogin` 실행 |
-| 설치 창이 오류로 멈췄어요 | 메시지를 확인한 뒤 `Jeolsemiein_Install.bat` 을 다시 실행 (이미 끝난 단계는 건너뜀) |
-| Node.js 자동 설치가 안 돼요 | 열리는 [nodejs.org](https://nodejs.org) 에서 LTS 설치 후 다시 실행 |
-| macOS / Linux 사용자예요 | 터미널에서 `./install.sh` 실행 (Node.js 18 이상 필요) |
+## 로그인 및 사내 다중 접속 안내
+- **기본 관리자 계정**: `admin@jeolsemiein.local` / `jeolsemiein2026!` *(로그인 화면의 `기본 관리자 채우기` 클릭 가능)*
+- **전등(램프) 로그인**: 상단 전등 줄을 클릭해 조명을 켜고 끌 수 있으며, `계정 만들기`로 직원·세무사 계정을 바로 추가할 수 있습니다.
+- **Sign in with Google**: `.env` 파일에 `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`을 등록하면 Google OAuth 로그인이 자동 활성화됩니다. *(내부망 `http://<IP>:8000` 환경에서는 로컬 이메일 로그인을 사용하세요.)*
+- **사내 다중 접속**: 서버 PC 방화벽에서 TCP `8000` 포트를 허용한 뒤, 같은 네트워크 직원들이 브라우저에서 `http://<서버_내부IP>:8000` 으로 접속하면 동일한 PostgreSQL DB를 실시간으로 함께 사용합니다.
 
 ---
 
-## 보안 및 라이선스
-- 이 저장소에는 API 키, 인증 파일, 개인 시트 ID, 주민등록번호가 **포함되어 있지 않습니다**.
-- 모든 데이터는 **본인 Google Drive의 본인 Google Sheets** 에만 저장됩니다.
-- AI 기능의 API 키는 사용자가 앱 **환경설정** 에서 직접 등록합니다. (BYOK)
+## 개발 및 기여 가이드 (Local Development & Contributing)
+
+누구나 소스를 자유롭게 살펴보고 기능 개선·세율 업데이트·버그 수정 PR을 보낼 수 있습니다.
+
+### 1. 백엔드 실행 및 테스트 (`backend/`)
+```bash
+cd backend
+python -m venv .venv
+# Windows: .\.venv\Scripts\activate  |  macOS/Linux: source .venv/bin/activate
+pip install -r requirements.txt
+pytest tests -v
+uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
+```
+
+### 2. 프론트엔드 개발 서버 및 빌드 (`frontend/`)
+```bash
+cd frontend
+npm install
+npm run typecheck
+npm run dev     # Vite 개발 서버 (http://localhost:5173, /api -> :8000 프록시)
+npm run build   # frontend/dist 정적 번들 생성
+```
+
+### 3. 기여 원칙
+- 세무·급여·4대보험 계산 수식은 반드시 백엔드 `backend/app/services/`에 결정론적 Python 함수로 작성하고 `backend/tests/`에 단위 테스트를 추가하세요.
+- 주민등록번호 등 고유식별정보 컬럼은 DB 스키마에 추가하지 않습니다.
 - 라이선스: **Apache-2.0**
 
-## 개발자용
-```bash
-cd jeolsemiein-erp
-npm install
-npm test            # 단위 테스트
-npm run typecheck   # 타입 검사
-```
+---
+
+## 기존 Google Apps Script 버전
+Google Workspace(Google Sheets + Google Apps Script) 버전은 [`jeolsemiein-erp/`](./jeolsemiein-erp/) 폴더에 별도 보관되어 있습니다.

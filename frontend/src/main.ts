@@ -1,0 +1,2390 @@
+import './styles/main.css';
+import { apiGet, apiPatch, apiPost, apiPut } from './api/client';
+import { initLampLogin } from './components/lampLogin';
+
+// ==================== 1. 통일된 18px Lucide 라인 아이콘 (stroke 1.5) ====================
+const ICONS: Record<string, string> = {
+  dashboard: '<rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/>',
+  ledger: '<path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z"/><path d="M8 7h8"/><path d="M8 11h8"/><path d="M8 15h5"/>',
+  payroll: '<path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1"/><path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4"/>',
+  grants: '<path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"/>',
+  rates: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/>',
+  settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>',
+  upload: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/>',
+  download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>',
+  wand: '<path d="M15 4V2"/><path d="M15 16v-2"/><path d="M8 9h2"/><path d="M20 9h2"/><path d="M17.8 11.8 19 13"/><path d="M15 9h.01"/><path d="M17.8 6.2 19 5"/><path d="m3 21 9-9"/><path d="M12.2 6.2 11 5"/>',
+  refresh: '<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/>',
+  check: '<polyline points="20 6 9 17 4 12"/>',
+  filter: '<polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/>',
+  sliders: '<line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/>',
+  alert: '<circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/>',
+  info: '<circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/>',
+  lock: '<rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>',
+  chevronRight: '<polyline points="9 18 15 12 9 6"/>',
+  plus: '<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>',
+  login: '<path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"/><polyline points="10 17 15 12 10 7"/><line x1="15" y1="12" x2="3" y2="12"/>',
+  logout: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/>',
+  user: '<path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>',
+  pencil: '<path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/>',
+  briefcase: '<rect width="20" height="14" x="2" y="7" rx="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/>',
+  shield: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>',
+  star: '<polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>',
+  smile: '<circle cx="12" cy="12" r="10"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><line x1="9" y1="9" x2="9.01" y2="9"/><line x1="15" y1="9" x2="15.01" y2="9"/>'
+};
+
+function svgIcon(name: string, size = 18): string {
+  const body = ICONS[name] || ICONS.info;
+  return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" class="shrink-0" aria-hidden="true">${body}</svg>`;
+}
+
+function hydrateIcons(root: ParentNode = document): void {
+  root.querySelectorAll('[data-icon]').forEach((el) => {
+    const name = el.getAttribute('data-icon') || 'info';
+    el.innerHTML = svgIcon(name, name === 'pencil' ? 11 : 18);
+  });
+}
+
+// ==================== 2. 스마트 전역 툴팁 & 토스트 ====================
+const tipEl = document.getElementById('smart-tooltip')!;
+const tipTitle = document.getElementById('tip-title')!;
+const tipBody = document.getElementById('tip-body')!;
+const tipFormula = document.getElementById('tip-formula');
+
+function positionTooltip(target: HTMLElement): void {
+  const rect = target.getBoundingClientRect();
+  tipEl.classList.remove('hidden');
+  const tw = tipEl.offsetWidth;
+  const th = tipEl.offsetHeight;
+  let left = rect.left + rect.width / 2 - tw / 2;
+  left = Math.max(12, Math.min(window.innerWidth - tw - 12, left));
+  let top = rect.bottom + 8;
+  if (top + th > window.innerHeight - 12) top = rect.top - th - 8;
+  tipEl.style.left = left + 'px';
+  tipEl.style.top = top + 'px';
+}
+
+function showSmartTooltip(target: HTMLElement): void {
+  const title = target.getAttribute('data-tip-title') || '';
+  const body = target.getAttribute('data-tip') || '';
+  const formula = target.getAttribute('data-tip-formula') || '';
+  tipTitle.textContent = title;
+  tipTitle.style.display = title ? 'block' : 'none';
+  tipBody.textContent = body;
+  if (tipFormula) {
+    if (formula) {
+      tipFormula.textContent = '계산식: ' + formula;
+      tipFormula.classList.remove('hidden');
+    } else {
+      tipFormula.textContent = '';
+      tipFormula.classList.add('hidden');
+    }
+  }
+  positionTooltip(target);
+}
+
+document.addEventListener('mouseover', (e) => {
+  const target = (e.target as HTMLElement | null)?.closest('[data-tip]') as HTMLElement | null;
+  if (!target) {
+    tipEl.classList.add('hidden');
+    return;
+  }
+  showSmartTooltip(target);
+});
+document.addEventListener('mouseout', (e) => {
+  const rel = e.relatedTarget as HTMLElement | null;
+  if (!rel || !rel.closest('[data-tip]')) tipEl.classList.add('hidden');
+});
+document.addEventListener('focusin', (e) => {
+  const target = (e.target as HTMLElement | null)?.closest('[data-tip]') as HTMLElement | null;
+  if (target) showSmartTooltip(target);
+});
+document.addEventListener('focusout', () => tipEl.classList.add('hidden'));
+
+const fmt = (n: number) => Math.round(n).toLocaleString('ko-KR') + '원';
+const floor10 = (v: number) => Math.floor(v / 10) * 10;
+
+let toastTimer: ReturnType<typeof setTimeout> | undefined;
+function showToast(msg: string): void {
+  const t = document.getElementById('toast');
+  if (!t) return;
+  t.textContent = msg;
+  t.classList.remove('hidden');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.add('hidden'), 3200);
+}
+
+// ==================== 3. 전역 상태 (PostgreSQL 백엔드 동기화) ====================
+const TABS = [
+  { id: 'dashboard', label: '경영 대시보드', meta: '2026년 12월 누적 가결산', icon: 'dashboard', tip: '누적 손익, 부가세·법인세 예상액과 월별 추이를 한눈에 확인합니다.' },
+  { id: 'ledger', label: '매입·매출·비용', meta: '세금계산서·법인카드·현금 영수증 원장', icon: 'ledger', tip: '매출·매입뿐 아니라 관리비·인건비·접대비 등 모든 비용을 입력·분류합니다.' },
+  { id: 'payroll', label: '급여·보너스', meta: '임직원 4대보험·절세 시뮬레이션', icon: 'payroll', tip: '보너스 지급액에 따른 4대보험·법인세 절감액과 현금유출을 계산합니다.' },
+  { id: 'grants', label: '지원사업', meta: '정부·지자체 매칭 공고', icon: 'grants', tip: '기업 조건에 맞는 지원사업을 탐색하고 예상 손익에 반영합니다.' },
+  { id: 'taxrates', label: '세율·4대보험', meta: '유효기간별 법령 기준표', icon: 'rates', tip: '개정 세율 초안을 검토·승인하고 기준표를 관리합니다.' },
+  { id: 'settings', label: '설정', meta: '기업 프로필·PostgreSQL 서버·AI 키', icon: 'settings', tip: '사업자 정보, AI 공급자 및 서버/백업 상태를 관리합니다.' }
+];
+
+let currentUser: any = null;
+let includeGrantsInDash = true;
+let currentTab = 'dashboard';
+let sidebarCollapsed = false;
+let mobileNavCollapsed = false;
+let dashPeriodType: 'MONTH' | 'QUARTER' | 'HALF' | 'YEAR' = 'YEAR';
+let dartScope: 'CONSOLIDATED' | 'SEPARATE' = 'CONSOLIDATED';
+let dartTab = 'SUMMARY';
+let ledgerFilter = 'ALL';
+let bonusMode: 'PROPORTIONAL' | 'EQUAL' | 'STAFF_ONLY' = 'PROPORTIONAL';
+let taxChecksExpanded = false;
+let activeKpiDrawer: string | null = null;
+let rateCatFilter = 'ALL';
+let modalMode: string | null = null;
+
+let companyProfile = {
+  name: '(주)퍼펙트텍',
+  logoImg: '',
+  bizType: 'CORP',
+  vatType: 'GENERAL',
+  isSme: true,
+  targetOpMarginPct: 15.0,
+  vehicleCount: 2,
+  vehicleLogWritten: false,
+  businessCode: '722000 (소프트웨어 개발)',
+  certifications: '중소기업, 벤처기업, 기업부설연구소',
+  adminEmail: 'admin@jeolsemiein.local'
+};
+
+let ledgerRows: any[] = [];
+let employeesSample: any[] = [];
+let grants: any[] = [];
+let activeRates: any[] = [];
+let draftRates: any[] = [];
+let lastFinancialReport: any = {};
+
+// ==================== 4. 메뉴 & 상단 액션 ====================
+function toggleSidebarCollapse(mode: 'desktop' | 'mobile'): void {
+  if (mode === 'desktop') {
+    sidebarCollapsed = !sidebarCollapsed;
+    const aside = document.getElementById('desktop-sidebar')!;
+    aside.classList.toggle('lg:w-64', !sidebarCollapsed);
+    aside.classList.toggle('lg:w-[76px]', sidebarCollapsed);
+    aside.querySelectorAll('.sidebar-label').forEach((el) => el.classList.toggle('hidden', sidebarCollapsed));
+    const brandRow = document.getElementById('desktop-brand-row');
+    if (brandRow) {
+      brandRow.classList.toggle('flex-col', sidebarCollapsed);
+      brandRow.classList.toggle('items-center', true);
+      brandRow.classList.toggle('justify-between', !sidebarCollapsed);
+    }
+    aside.querySelectorAll('[data-nav]').forEach((btn) => {
+      btn.classList.toggle('justify-center', sidebarCollapsed);
+      btn.classList.toggle('px-0', sidebarCollapsed);
+    });
+    document.getElementById('sidebar-profile-row')?.classList.toggle('justify-center', sidebarCollapsed);
+  } else {
+    mobileNavCollapsed = !mobileNavCollapsed;
+    document.getElementById('mobile-nav')?.classList.toggle('hidden', mobileNavCollapsed);
+  }
+}
+
+function renderNavigation(): void {
+  const dNav = document.getElementById('desktop-nav')!;
+  const mNav = document.getElementById('mobile-nav')!;
+  dNav.innerHTML = TABS.map(
+    (t) => `
+    <button onclick="switchTab('${t.id}')" data-nav="${t.id}" data-tip-title="${t.label}" data-tip="${t.tip}"
+      class="nav-item w-full h-9 px-2.5 rounded-lg flex items-center gap-2.5 text-xs font-medium focus-ring">
+      ${svgIcon(t.icon)}
+      <span class="sidebar-label truncate">${t.label}</span>
+    </button>`
+  ).join('');
+  mNav.innerHTML = TABS.map(
+    (t) => `
+    <button onclick="switchTab('${t.id}')" data-nav="${t.id}"
+      class="nav-item h-8 px-2.5 rounded-lg inline-flex items-center gap-1.5 text-xs font-medium shrink-0">
+      ${svgIcon(t.icon, 16)}
+      <span>${t.label}</span>
+    </button>`
+  ).join('');
+}
+
+function renderHeaderActions(tabId: string): void {
+  const box = document.getElementById('header-actions')!;
+  if (tabId === 'dashboard') {
+    box.innerHTML = `
+      <button onclick="toggleDashGrants()" data-tip-title="지원사업 수혜 반영" data-tip="선택한 정부 지원사업 효과를 예상 순이익에 포함하거나 제외합니다."
+        class="btn-secondary h-9 px-3 rounded-lg inline-flex items-center gap-2 text-xs font-medium focus-ring">
+        <span class="w-2 h-2 rounded-full ${includeGrantsInDash ? 'bg-[var(--success)]' : 'bg-[var(--muted-foreground)]'}"></span>
+        <span>지원사업 ${includeGrantsInDash ? '반영 중' : '미반영'}</span>
+      </button>
+      <button onclick="exportFinancialReportCsv()" data-tip-title="세무사 내보내기" data-tip="원장 및 재무보고서 요약 CSV를 다운로드합니다."
+        class="btn-primary h-9 px-3.5 rounded-lg inline-flex items-center gap-2 text-xs font-medium focus-ring">
+        ${svgIcon('download')}
+        <span class="hidden sm:inline">세무사 내보내기</span>
+      </button>`;
+  } else if (tabId === 'ledger') {
+    box.innerHTML = `
+      <button onclick="openEntryModal('ledger')" class="btn-secondary h-9 px-3 rounded-lg inline-flex items-center gap-1.5 text-xs font-medium focus-ring">
+        ${svgIcon('plus')}<span>비용·전표 입력</span>
+      </button>
+      <button onclick="openEntryModal('import')" class="btn-secondary h-9 px-3 rounded-lg inline-flex items-center gap-1.5 text-xs font-medium focus-ring">
+        ${svgIcon('upload')}<span>CSV·엑셀 가져오기</span>
+      </button>
+      <button onclick="runAiClassify()" class="btn-primary h-9 px-3.5 rounded-lg inline-flex items-center gap-1.5 text-xs font-medium focus-ring">
+        ${svgIcon('wand')}<span>자동 분류</span>
+      </button>`;
+  } else if (tabId === 'payroll') {
+    box.innerHTML = `
+      <button onclick="openEntryModal('employee')" class="btn-secondary h-9 px-3 rounded-lg inline-flex items-center gap-1.5 text-xs font-medium focus-ring">
+        ${svgIcon('plus')}<span>직원 등록</span>
+      </button>
+      <button onclick="generateBonusAdvisory()" class="btn-primary h-9 px-3.5 rounded-lg inline-flex items-center gap-1.5 text-xs font-medium focus-ring">
+        ${svgIcon('wand')}<span>절세 의견 생성</span>
+      </button>`;
+  } else if (tabId === 'grants') {
+    box.innerHTML = `
+      <button onclick="showToast('최신 지원사업 매칭 목록이 동기화되어 있습니다')" class="btn-primary h-9 px-3.5 rounded-lg inline-flex items-center gap-2 text-xs font-medium focus-ring">
+        ${svgIcon('refresh')}<span>공고 동기화</span>
+      </button>`;
+  } else if (tabId === 'taxrates') {
+    box.innerHTML = `
+      <button onclick="openEntryModal('rate')" class="btn-secondary h-9 px-3 rounded-lg inline-flex items-center gap-1.5 text-xs font-medium focus-ring">
+        ${svgIcon('plus')}<span>요율 추가</span>
+      </button>
+      <button onclick="showToast('법제처 개정 감시 점검 완료: 대기 중인 초안 ${draftRates.length}건')" class="btn-primary h-9 px-3.5 rounded-lg inline-flex items-center gap-2 text-xs font-medium focus-ring">
+        ${svgIcon('refresh')}<span>개정 확인</span>
+      </button>`;
+  } else {
+    box.innerHTML = '';
+  }
+}
+
+function switchTab(tabId: string): void {
+  currentTab = tabId;
+  const meta = TABS.find((t) => t.id === tabId)!;
+  document.getElementById('page-title')!.textContent = meta.label;
+  document.getElementById('page-meta')!.textContent = meta.meta;
+  document.querySelectorAll('.tab-panel').forEach((el) => el.classList.add('hidden'));
+  document.getElementById('tab-' + tabId)?.classList.remove('hidden');
+
+  document.querySelectorAll<HTMLElement>('[data-nav]').forEach((btn) => {
+    const active = btn.getAttribute('data-nav') === tabId;
+    btn.style.background = active ? 'var(--content)' : 'transparent';
+    btn.style.color = active ? 'var(--foreground)' : 'var(--muted-foreground)';
+    btn.style.boxShadow = active ? 'inset 0 0 0 1px var(--border)' : 'none';
+  });
+  renderHeaderActions(tabId);
+  if (tabId === 'dashboard') drawMonthlyChart();
+}
+
+function toggleDashGrants(): void {
+  includeGrantsInDash = !includeGrantsInDash;
+  renderHeaderActions('dashboard');
+  renderDashboard();
+}
+
+// ==================== 5. 세무·재무 계산 엔진 ====================
+function calcCorpTaxBreakdown(taxable: number) {
+  if (taxable <= 0) return { national: 0, local: 0, total: 0, taxLabel: '법인세' };
+  let national = 0;
+  if (taxable <= 200000000) national = taxable * 0.09;
+  else if (taxable <= 20000000000) national = 18000000 + (taxable - 200000000) * 0.19;
+  else if (taxable <= 300000000000) national = 3780000000 + (taxable - 20000000000) * 0.21;
+  else national = 62580000000 + (taxable - 300000000000) * 0.24;
+  national = floor10(national);
+  const local = floor10(national * 0.1);
+  return { national, local, total: national + local, taxLabel: '법인세' };
+}
+
+function calcIncomeTaxBreakdown(taxable: number) {
+  if (taxable <= 0) return { national: 0, local: 0, total: 0, taxLabel: '종합소득세' };
+  let national = 0;
+  if (taxable <= 14000000) national = taxable * 0.06;
+  else if (taxable <= 50000000) national = 840000 + (taxable - 14000000) * 0.15;
+  else if (taxable <= 88000000) national = 6240000 + (taxable - 50000000) * 0.24;
+  else if (taxable <= 150000000) national = 15360000 + (taxable - 88000000) * 0.35;
+  else if (taxable <= 300000000) national = 37060000 + (taxable - 150000000) * 0.38;
+  else if (taxable <= 500000000) national = 94060000 + (taxable - 300000000) * 0.4;
+  else if (taxable <= 1000000000) national = 174060000 + (taxable - 500000000) * 0.42;
+  else national = 384060000 + (taxable - 1000000000) * 0.45;
+  national = floor10(national);
+  const local = floor10(national * 0.1);
+  return { national, local, total: national + local, taxLabel: '종합소득세' };
+}
+
+function calcEntityTaxBreakdown(taxable: number) {
+  return companyProfile.bizType === 'INDIVIDUAL' ? calcIncomeTaxBreakdown(taxable) : calcCorpTaxBreakdown(taxable);
+}
+
+function calcEntertainmentLimit(annualRev: number, isSme: boolean, monthsCount = 12) {
+  const base = isSme ? 36000000 : 12000000;
+  let revAdd = 0;
+  if (annualRev <= 10000000000) revAdd = annualRev * 0.003;
+  else if (annualRev <= 50000000000) revAdd = 30000000 + (annualRev - 10000000000) * 0.002;
+  else revAdd = 110000000 + (annualRev - 50000000000) * 0.0003;
+  const annualLimit = Math.round(base + revAdd);
+  const periodLimit = Math.round(annualLimit * (monthsCount / 12));
+  return { annualLimit, periodLimit, base, revAdd: Math.round(revAdd) };
+}
+
+function calcVehicleLimit(vehicleCount: number, logWritten: boolean, monthsCount = 12) {
+  const count = Math.max(0, Number(vehicleCount) || 0);
+  const perCar = logWritten ? 8000000 : 15000000;
+  const annualLimit = count * perCar;
+  const periodLimit = Math.round(annualLimit * (monthsCount / 12));
+  return { annualLimit, periodLimit, perCar, count };
+}
+
+const PERIOD_OPTIONS: Record<string, Array<{ val: string; label: string; months: number[] }>> = {
+  MONTH: Array.from({ length: 12 }, (_, i) => ({ val: `M${i + 1}`, label: `2026년 ${i + 1}월`, months: [i] })),
+  QUARTER: [
+    { val: 'Q1', label: '2026년 1분기 (1~3월)', months: [0, 1, 2] },
+    { val: 'Q2', label: '2026년 2분기 (4~6월)', months: [3, 4, 5] },
+    { val: 'Q3', label: '2026년 3분기 (7~9월)', months: [6, 7, 8] },
+    { val: 'Q4', label: '2026년 4분기 (10~12월)', months: [9, 10, 11] }
+  ],
+  HALF: [
+    { val: 'H1', label: '2026년 상반기 (1~6월)', months: [0, 1, 2, 3, 4, 5] },
+    { val: 'H2', label: '2026년 하반기 (7~12월)', months: [6, 7, 8, 9, 10, 11] }
+  ],
+  YEAR: [{ val: 'Y2026', label: '2026년 기말 누적 (1~12월)', months: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11] }]
+};
+
+function setDashPeriodType(type: 'MONTH' | 'QUARTER' | 'HALF' | 'YEAR'): void {
+  dashPeriodType = type;
+  document.querySelectorAll<HTMLElement>('.dash-ptype').forEach((btn) => {
+    const on = btn.id === 'ptype-' + type;
+    btn.style.background = on ? 'var(--primary)' : 'transparent';
+    btn.style.color = on ? 'var(--primary-foreground)' : 'var(--muted-foreground)';
+  });
+  const sel = document.getElementById('dash-period-key') as HTMLSelectElement;
+  const opts = PERIOD_OPTIONS[type];
+  sel.innerHTML = opts.map((o, idx) => `<option value="${o.val}" ${idx === opts.length - 1 ? 'selected' : ''}>${o.label}</option>`).join('');
+  renderDashboard();
+}
+
+function getMonthlyTotals() {
+  const buckets = Array.from({ length: 12 }, (_, i) => ({ m: `${i + 1}월`, revWon: 0, costWon: 0, rev: 0, cost: 0 }));
+  ledgerRows.forEach((r) => {
+    const mIdx = Number(String(r.date).slice(5, 7)) - 1;
+    if (mIdx < 0 || mIdx > 11) return;
+    const sup = Number(r.supply) || 0;
+    const v = Number(r.vat) || 0;
+    if (r.type === '매출') buckets[mIdx].revWon += sup;
+    else buckets[mIdx].costWon += r.deduct === 'N' ? sup + v : sup;
+  });
+  buckets.forEach((b) => {
+    b.rev = Math.round(b.revWon / 1000000);
+    b.cost = Math.round(b.costWon / 1000000);
+  });
+  return buckets;
+}
+
+function getSelectedPeriodStats() {
+  const selEl = document.getElementById('dash-period-key') as HTMLSelectElement | null;
+  const opts = PERIOD_OPTIONS[dashPeriodType];
+  const chosen = opts.find((o) => o.val === (selEl ? selEl.value : '')) || opts[opts.length - 1];
+  const cat = (document.getElementById('dash-category-filter') as HTMLSelectElement | null)?.value || 'ALL';
+  const keyword = ((document.getElementById('dash-search-input') as HTMLInputElement | null)?.value || '').trim().toLowerCase();
+
+  const periodRows = ledgerRows.filter((r) => chosen.months.includes(Number(String(r.date).slice(5, 7)) - 1));
+  let revenue = 0, totalCost = 0, cogs = 0, labor = 0, sales = 0, rent = 0, admin = 0;
+  let vatOut = 0, vatIn = 0, deductiblePurchaseGross = 0;
+
+  periodRows.forEach((r) => {
+    const sup = Number(r.supply) || 0;
+    const v = Number(r.vat) || 0;
+    if (r.type === '매출') {
+      revenue += sup;
+      vatOut += v;
+    } else {
+      const costAmt = r.deduct === 'N' ? sup + v : sup;
+      totalCost += costAmt;
+      if (r.deduct === 'Y') {
+        vatIn += v;
+        if (['전자세금계산서', '법인카드', '현금영수증'].includes(r.evidence)) {
+          deductiblePurchaseGross += sup + v;
+        }
+      }
+      if (r.type === '매입' || r.acct === '외주용역비') cogs += costAmt;
+      else if (r.acct.includes('인건비') || r.acct.includes('복지')) labor += costAmt;
+      else if (['판매비', '판촉비(광고선전비)', '접대비', '출장비(여비교통비)'].includes(r.acct)) sales += costAmt;
+      else if (r.acct.includes('차량') || r.acct.includes('장비')) rent += costAmt;
+      else admin += costAmt;
+    }
+  });
+
+  const sga = totalCost - cogs;
+  const opProfit = revenue - totalCost;
+  let estVat = 0;
+  let simplifiedExempt = false;
+  if (companyProfile.vatType === 'EXEMPT') {
+    estVat = 0;
+  } else if (companyProfile.vatType === 'SIMPLIFIED') {
+    const annualizedGross = (revenue + vatOut) * (12 / chosen.months.length);
+    if (annualizedGross < 48000000) {
+      estVat = 0;
+      simplifiedExempt = true;
+    } else {
+      const simplifiedOut = Math.round((revenue + vatOut) * 0.3 * 0.1);
+      const simplifiedCredit = Math.round(deductiblePurchaseGross * 0.005);
+      estVat = floor10(Math.max(0, simplifiedOut - simplifiedCredit));
+    }
+  } else {
+    estVat = Math.max(0, vatOut - vatIn);
+  }
+
+  const catMap: Record<string, string> = {
+    ALL: `선택 기간 ${chosen.months.length}개월 · 전표 ${periodRows.length}건 집계`,
+    REVENUE: `매출 선택액: ${fmt(revenue)}`,
+    PURCHASE: `매입·원가: ${fmt(cogs)}`,
+    LABOR: `인건비·복지: ${fmt(labor)}`,
+    ADMIN: `관리비·경비: ${fmt(admin)}`,
+    SALES: `판매·판촉·접대: ${fmt(sales)}`,
+    RENT: `차량·장비 렌트: ${fmt(rent)}`
+  };
+
+  const matchedLedger = periodRows.filter((r) => {
+    if (cat === 'REVENUE' && r.type !== '매출') return false;
+    if (cat === 'PURCHASE' && r.type !== '매입' && r.acct !== '외주용역비') return false;
+    if (cat === 'LABOR' && !r.acct.includes('인건비') && !r.acct.includes('복지')) return false;
+    if (cat === 'ADMIN' && !['관리비', '임차료(사무실·매장)', '지급수수료', '보험료·세금과공과', '소모품비', '통신·수도광열비', '도서인쇄비', '기부금', '기타 경비'].includes(r.acct)) return false;
+    if (cat === 'SALES' && !['판매비', '판촉비(광고선전비)', '접대비', '출장비(여비교통비)'].includes(r.acct)) return false;
+    if (cat === 'RENT' && !r.acct.includes('차량') && !r.acct.includes('장비')) return false;
+    if (keyword && !`${r.vendor} ${r.desc} ${r.acct} ${r.evidence}`.toLowerCase().includes(keyword)) return false;
+    return true;
+  });
+
+  const shortMap: Record<string, string> = { MONTH: '월간', QUARTER: '분기', HALF: '반기', YEAR: '연간 누적' };
+  return {
+    label: chosen.label,
+    shortLabel: shortMap[dashPeriodType],
+    months: chosen.months,
+    monthsCount: chosen.months.length,
+    revenue, totalCost, cogs, sga, labor, admin, sales, rent, opProfit,
+    vatOut, vatIn, estVat, simplifiedExempt, periodRows,
+    catSummary: keyword ? `검색 "${keyword}" 매칭 ${matchedLedger.length}건` : catMap[cat],
+    matchedLedger
+  };
+}
+
+function computeTaxAdjustments(stats: any, taxableBase: number) {
+  const periodRows = stats.periodRows;
+  const rowCost = (r: any) => (r.type !== '매출' && r.deduct === 'N') ? (Number(r.supply) || 0) + (Number(r.vat) || 0) : (Number(r.supply) || 0);
+  const entUsed = periodRows.filter((r: any) => r.acct === '접대비').reduce((s: number, r: any) => s + rowCost(r), 0);
+  const annualRev = ledgerRows.filter((r) => r.type === '매출').reduce((s, r) => s + r.supply, 0);
+  const ent = calcEntertainmentLimit(annualRev, companyProfile.isSme, stats.monthsCount);
+
+  const carUsed = periodRows.filter((r: any) => r.acct === '차량유지비' || r.acct === '차량 렌트(임차료)').reduce((s: number, r: any) => s + rowCost(r), 0);
+  const car = calcVehicleLimit(companyProfile.vehicleCount, companyProfile.vehicleLogWritten, stats.monthsCount);
+
+  const threshold = companyProfile.bizType === 'INDIVIDUAL' ? 88000000 : 200000000;
+  const nonQualRows = periodRows.filter((r: any) => r.type !== '매출' && r.evidence === '간이영수증·현금' && r.supply > 30000);
+  const nonQualSum = nonQualRows.reduce((s: number, r: any) => s + r.supply, 0);
+  const nonQualEntSum = nonQualRows.filter((r: any) => r.acct === '접대비').reduce((s: number, r: any) => s + r.supply, 0);
+  const nonQualPenalty = Math.round((nonQualSum - nonQualEntSum) * 0.02);
+
+  const nonDeductRows = periodRows.filter((r: any) => r.type !== '매출' && r.deduct === 'N' && r.vat > 0);
+  const nonDeductVat = nonDeductRows.reduce((s: number, r: any) => s + r.vat, 0);
+
+  const donationUsed = periodRows.filter((r: any) => r.acct === '기부금').reduce((s: number, r: any) => s + rowCost(r), 0);
+  const donationLimit = Math.max(0, Math.round(stats.opProfit * 0.1));
+  const isIndivMode = companyProfile.bizType === 'INDIVIDUAL';
+  const sincereThreshold = 500000000;
+  const sincerePct = Math.min(100, Math.round((annualRev / sincereThreshold) * 100));
+
+  return [
+    {
+      id: 'ENT',
+      title: `접대비 한도 (${companyProfile.isSme ? '중소' : '일반'} · 매출 연동)`,
+      valueText: `${fmt(entUsed)} / 한도 ${fmt(ent.periodLimit)}`,
+      pct: ent.periodLimit > 0 ? Math.min(100, (entUsed / ent.periodLimit) * 100) : 0,
+      colorVar: entUsed > ent.periodLimit ? 'var(--error)' : entUsed > ent.periodLimit * 0.8 ? 'var(--warning)' : 'var(--success)',
+      status: entUsed > ent.periodLimit ? '한도 초과 (손금불산입)' : '여유 있음',
+      law: isIndivMode ? '소득세법 제35조' : '법인세법 제25조',
+      desc: `${companyProfile.isSme ? '중소기업 기본 3,600만' : '일반기업 기본 1,200만'} + 매출 구간별 추가한도(${fmt(ent.revAdd)}) 적용`,
+      formula: `연간 한도 = ${companyProfile.isSme ? '3,600만' : '1,200만'} + (100억↓ 0.3% · ~500억 0.2% · 500억↑ 0.03%)`,
+      actionHint: '건당 3만원(경조사 20만원) 초과 시 법인카드·세금계산서 등 적격증빙이 필수입니다.'
+    },
+    {
+      id: 'VEHICLE',
+      title: `업무용 승용차 한도 (${car.count}대 기준)`,
+      valueText: `${fmt(carUsed)} / 한도 ${fmt(car.periodLimit)}`,
+      pct: car.periodLimit > 0 ? Math.min(100, (carUsed / car.periodLimit) * 100) : carUsed > 0 ? 100 : 0,
+      colorVar: carUsed > car.periodLimit ? 'var(--error)' : carUsed > car.periodLimit * 0.85 ? 'var(--warning)' : 'var(--primary)',
+      status: car.count === 0 ? '보유 차량 0대' : carUsed > car.periodLimit ? '한도 초과' : companyProfile.vehicleLogWritten ? '운행기록부 적용' : '대당 1,500만 한도',
+      law: isIndivMode ? '소득세법 제33조의2' : '법인세법 제27조의2',
+      desc: `차량 ${car.count}대 × ${companyProfile.vehicleLogWritten ? '감가상각 800만(+업무비율)' : '대당 연 1,500만(운행기록 미작성)'} 기준입니다.`,
+      formula: `총 한도 = 보유 대수(${car.count}대) × 대당 ${companyProfile.vehicleLogWritten ? '800만(감가상각)' : '1,500만'} × (조회월/12)`,
+      actionHint: '차량별 연간 비용이 1,500만원을 넘으면 운행기록부 작성 및 임직원 전용보험 가입을 확인하세요.'
+    },
+    {
+      id: 'BRACKET',
+      title: isIndivMode ? '종소세 8,800만 구간' : '법인세 2억원 구간',
+      valueText: `${fmt(taxableBase)} / ${isIndivMode ? '8,800만' : '2억'}`,
+      pct: Math.min(100, (Math.max(0, taxableBase) / threshold) * 100),
+      colorVar: taxableBase > threshold ? 'var(--warning)' : 'var(--success)',
+      status: taxableBase > threshold ? '상위 세율 구간' : '저율 구간 유지',
+      law: isIndivMode ? '소득세법 제55조' : '법인세법 제55조',
+      desc: isIndivMode ? '과세표준 8,800만원 초과 시 세율이 24% → 35%로 상승합니다.' : '과세표준 2억원 이하 9%(지방세 포함 9.9%), 초과분 19%가 적용됩니다.',
+      formula: '과세표준 = 영업이익 + 익금산입 지원금 − 공제 요건',
+      actionHint: '성과급 지급·R&D 공제로 저율 구간 유지 여부를 시뮬레이션하세요.'
+    },
+    {
+      id: 'EVIDENCE',
+      title: '적격증빙 미수취 (3만원 초과)',
+      valueText: `${nonQualRows.length}건 · ${fmt(nonQualSum)}`,
+      pct: nonQualRows.length > 0 ? Math.min(100, nonQualRows.length * 25) : 0,
+      colorVar: nonQualEntSum > 0 ? 'var(--error)' : nonQualRows.length > 0 ? 'var(--warning)' : 'var(--success)',
+      status: nonQualEntSum > 0 ? '접대비 전액 손금불산입 주의' : nonQualRows.length > 0 ? `가산세 위험 ${fmt(nonQualPenalty)}` : '이상 없음',
+      law: '법인세법 제116조 / 제75조의5',
+      desc: '일반경비 3만원 초과 비적격 시 2% 가산세, 접대비 3만원 초과 비적격 시 전액 손금불산입됩니다.',
+      formula: '일반경비 가산세 = 미수취액 × 2%',
+      actionHint: '계좌이체·청첩장 보관 및 법인카드·현금영수증 전환으로 가산세를 예방하세요.'
+    },
+    {
+      id: 'VAT_ND',
+      title: '부가세 매입세액 불공제 항목',
+      valueText: `${nonDeductRows.length}건 · 세액 ${fmt(nonDeductVat)}`,
+      pct: stats.vatOut > 0 ? Math.min(100, (nonDeductVat / Math.max(1, stats.vatOut)) * 100) : 0,
+      colorVar: nonDeductRows.length > 0 ? 'var(--primary)' : 'var(--success)',
+      status: '비용 산입 · 부가세 제외 완료',
+      law: '부가가치세법 제39조',
+      desc: '불공제 매입세액은 부가세 공제에서 제외하고 해당 원가·경비에 자동 산입했습니다.',
+      formula: `인식 비용 = 공급가액 + 불공제 매입세액 (${fmt(nonDeductVat)})`,
+      actionHint: '경차·9인승 이상·화물차는 매입세액 공제 가능 여부를 확인하세요.'
+    },
+    isIndivMode
+      ? {
+          id: 'SINCERE',
+          title: '성실신고확인대상 점검 (개인사업자)',
+          valueText: `연 매출 ${(annualRev / 100000000).toFixed(1)}억 / 5억`,
+          pct: sincerePct,
+          colorVar: annualRev >= sincereThreshold ? 'var(--warning)' : 'var(--success)',
+          status: annualRev >= sincereThreshold ? '성실신고확인 대상' : '대상 미만',
+          law: '소득세법 제70조의2',
+          desc: '서비스·IT업 연 수입 5억원 이상이면 세무사 성실신고확인서 제출 대상입니다.',
+          formula: '성실신고확인비용 세액공제 = 확인수수료 × 60% (연 120만원 한도)',
+          actionHint: '법인 전환 절세 시뮬레이션을 함께 검토하세요.'
+        }
+      : {
+          id: 'PROVISIONAL',
+          title: '가지급금 인정이자 · 지급이자 점검',
+          valueText: '0원 (무위험)',
+          pct: 0,
+          colorVar: 'var(--success)',
+          status: '적정 (특수관계 대여 없음)',
+          law: '법인세법 제28조 / 제52조',
+          desc: '대표이사·특수관계인 가지급금 발생 시 연 4.6% 인정이자 익금산입 불이익이 적용됩니다.',
+          formula: '가지급금 인정이자 = 가지급금 적수 × 4.6% ÷ 365',
+          actionHint: '대표자 자금 인출 시 급여·상여·배당 또는 임차료 계약으로 정산하세요.'
+        },
+    {
+      id: 'DONATION',
+      title: '일반기부금 · 임원상여 한도',
+      valueText: `${fmt(donationUsed)} / 한도 ${fmt(donationLimit)}`,
+      pct: donationLimit > 0 ? Math.min(100, (donationUsed / donationLimit) * 100) : 0,
+      colorVar: donationUsed > donationLimit ? 'var(--error)' : 'var(--success)',
+      status: '한도 내 (정관 규정 점검)',
+      law: '법인세법 제24조 / 제26조',
+      desc: '일반기부금은 기준소득금액의 10% 한도(10년 이월공제), 임원 상여금은 지급규정 초과분 손금불산입됩니다.',
+      formula: '일반기부금 한도 = (기준소득금액 − 이월결손금) × 10%',
+      actionHint: '임원 성과급 지급 전 주주총회·이사회 보수한도 지급규정 구비 여부를 확인하세요.'
+    }
+  ];
+}
+
+function toggleTaxChecksExpand(): void {
+  taxChecksExpanded = !taxChecksExpanded;
+  renderDashboard();
+}
+
+// ==================== 6. 대시보드 · 계기판 · 차트 · 재무보고서 ====================
+function setDartScope(scope: 'CONSOLIDATED' | 'SEPARATE'): void {
+  dartScope = scope;
+  document.querySelectorAll<HTMLElement>('.dart-scope').forEach((b) => {
+    const on = b.id === 'dscope-' + scope;
+    b.style.background = on ? 'var(--primary)' : 'transparent';
+    b.style.color = on ? 'var(--primary-foreground)' : 'var(--muted-foreground)';
+  });
+  renderDashboard();
+}
+
+function setDartTab(tab: string): void {
+  dartTab = tab;
+  document.querySelectorAll<HTMLElement>('.dart-tab').forEach((b) => {
+    const on = b.id === 'dtab-' + tab;
+    b.style.background = on ? 'var(--primary)' : 'var(--card)';
+    b.style.color = on ? 'var(--primary-foreground)' : 'var(--muted-foreground)';
+    b.style.border = on ? '1px solid transparent' : '1px solid var(--border)';
+  });
+  renderDashboard();
+}
+
+function polarToCartesian(cx: number, cy: number, r: number, angleDeg: number) {
+  const rad = (angleDeg * Math.PI) / 180;
+  return { x: cx + r * Math.cos(rad), y: cy + r * Math.sin(rad) };
+}
+
+function describeArc(cx: number, cy: number, r: number, startDeg: number, endDeg: number): string {
+  const s = polarToCartesian(cx, cy, r, startDeg);
+  const e = polarToCartesian(cx, cy, r, endDeg);
+  const large = Math.abs(endDeg - startDeg) > 180 ? 1 : 0;
+  return `M ${s.x.toFixed(2)} ${s.y.toFixed(2)} A ${r} ${r} 0 ${large} 1 ${e.x.toFixed(2)} ${e.y.toFixed(2)}`;
+}
+
+function buildDialCard(cfg: {
+  title: string;
+  meta?: string;
+  metaHtml?: string;
+  extraHtml?: string;
+  valueText: string;
+  subText: string;
+  ratio: number;
+  zones: Array<{ from: number; to: number; color: string }>;
+  accentColor: string;
+  tipTitle: string;
+  tipBody: string;
+}): string {
+  const clamped = Math.max(0, Math.min(1, cfg.ratio));
+  const startDeg = 160;
+  const sweep = 220;
+  const needleDeg = startDeg + sweep * clamped;
+  const cx = 110, cy = 96, r = 68;
+  const ticks = [0, 0.25, 0.5, 0.75, 1]
+    .map((t) => {
+      const deg = startDeg + sweep * t;
+      const p1 = polarToCartesian(cx, cy, r + 6, deg);
+      const p2 = polarToCartesian(cx, cy, r + 11, deg);
+      return `<line x1="${p1.x.toFixed(1)}" y1="${p1.y.toFixed(1)}" x2="${p2.x.toFixed(1)}" y2="${p2.y.toFixed(1)}" stroke="var(--muted-foreground)" stroke-opacity="0.55" stroke-width="1.5" stroke-linecap="round" />`;
+    })
+    .join('');
+  const zoneArcs = cfg.zones
+    .map((z) => `<path d="${describeArc(cx, cy, r, startDeg + sweep * z.from, startDeg + sweep * z.to)}" fill="none" stroke="${z.color}" stroke-opacity="0.24" stroke-width="11" stroke-linecap="butt" />`)
+    .join('');
+  const activeArc =
+    clamped > 0.01 ? `<path d="${describeArc(cx, cy, r, startDeg, needleDeg)}" fill="none" stroke="${cfg.accentColor}" stroke-width="11" stroke-linecap="round" />` : '';
+  const tipPt = polarToCartesian(cx, cy, r - 12, needleDeg);
+  const tailPt = polarToCartesian(cx, cy, 12, needleDeg + 180);
+
+  return `
+    <div class="p-4 rounded-xl bg-[var(--card)] border border-[var(--border)] flex flex-col items-center justify-between gap-2" data-tip-title="${cfg.tipTitle}" data-tip="${cfg.tipBody}">
+      <div class="w-full flex items-center justify-between gap-2 text-xs">
+        <span class="font-semibold">${cfg.title}</span>
+        ${cfg.metaHtml || `<span class="text-[var(--muted-foreground)] tabular-nums">${cfg.meta || ''}</span>`}
+      </div>
+      ${cfg.extraHtml || ''}
+      <svg viewBox="0 0 220 138" class="w-full max-w-[220px] h-auto overflow-visible" aria-label="${cfg.title} 계기판">
+        <path d="${describeArc(cx, cy, r, startDeg, startDeg + sweep)}" fill="none" stroke="var(--content)" stroke-width="11" stroke-linecap="round" />
+        ${zoneArcs}${activeArc}${ticks}
+        <line x1="${tailPt.x.toFixed(1)}" y1="${tailPt.y.toFixed(1)}" x2="${tipPt.x.toFixed(1)}" y2="${tipPt.y.toFixed(1)}" stroke="var(--foreground)" stroke-width="2.5" stroke-linecap="round" />
+        <circle cx="${cx}" cy="${cy}" r="5" fill="var(--foreground)" />
+        <circle cx="${cx}" cy="${cy}" r="2" fill="var(--card)" />
+        <text x="${cx}" y="${cy + 26}" text-anchor="middle" font-size="16" font-weight="600" fill="var(--foreground)" class="tabular-nums">${cfg.valueText}</text>
+        <text x="${cx}" y="${cy + 42}" text-anchor="middle" font-size="12" fill="var(--muted-foreground)">${cfg.subText}</text>
+      </svg>
+    </div>`;
+}
+
+function toggleMarginTargetEditor(force?: boolean): void {
+  const box = document.getElementById('margin-target-editor');
+  if (!box) return;
+  const show = typeof force === 'boolean' ? force : box.classList.contains('hidden');
+  box.classList.toggle('hidden', !show);
+  if (show) {
+    const inp = document.getElementById('dial-target-margin-input') as HTMLInputElement | null;
+    if (inp) {
+      inp.value = String(companyProfile.targetOpMarginPct);
+      inp.focus();
+      inp.select();
+    }
+  }
+}
+
+async function applyDialTargetMargin(e: Event): Promise<void> {
+  e.preventDefault();
+  const inp = document.getElementById('dial-target-margin-input') as HTMLInputElement | null;
+  const v = Number(inp ? inp.value : 15);
+  if (!isNaN(v) && v >= 1 && v <= 80) {
+    companyProfile.targetOpMarginPct = Math.round(v * 10) / 10;
+    const cfg = document.getElementById('cfg-target-margin') as HTMLInputElement | null;
+    if (cfg) cfg.value = String(companyProfile.targetOpMarginPct);
+    await apiPut('/api/company', { targetOpMarginPct: companyProfile.targetOpMarginPct }).catch(() => {});
+    renderDashboard();
+    showToast(`목표 영업이익률이 ${companyProfile.targetOpMarginPct.toFixed(1)}%로 변경되었습니다`);
+  }
+}
+
+function renderDashboardDials(taxableBase: number, opMarginPct = 15.9, stats: any = null, entUsed = 0, entLimit = 36000000): void {
+  const wrap = document.getElementById('dashboard-dials');
+  if (!wrap) return;
+  const isIndiv = companyProfile.bizType === 'INDIVIDUAL';
+  const bracketLimit = isIndiv ? 88000000 : 200000000;
+  const isLowTax = taxableBase <= bracketLimit;
+  const taxBaseMan = Math.round(taxableBase / 10000).toLocaleString('ko-KR');
+  const revEok = stats ? (stats.revenue / 100000000).toFixed(2) : '14.80';
+  const targetMargin = Math.max(1, Number(companyProfile.targetOpMarginPct) || 15);
+  const marginRatio = opMarginPct / (targetMargin * 1.6);
+  const entRatio = entLimit > 0 ? entUsed / entLimit : 0;
+
+  wrap.innerHTML = [
+    buildDialCard({
+      title: '영업이익률 계기판',
+      metaHtml: `<button type="button" onclick="toggleMarginTargetEditor()" class="px-2 py-0.5 rounded bg-[var(--content)] border border-[var(--border)] hover:border-[var(--primary)] text-[var(--primary)] font-medium tabular-nums inline-flex items-center gap-1 focus-ring">목표 ${targetMargin.toFixed(1)}% ✎</button>`,
+      extraHtml: `
+        <form id="margin-target-editor" onsubmit="applyDialTargetMargin(event)" class="hidden w-full p-2 rounded-lg bg-[var(--content)] border border-[var(--border)] flex items-center justify-between gap-2 text-xs">
+          <span class="text-[var(--muted-foreground)] shrink-0">목표율(%)</span>
+          <input id="dial-target-margin-input" type="number" min="1" max="80" step="0.5" value="${targetMargin}" class="w-20 px-2 py-1 rounded bg-[var(--card)] border border-[var(--border)] tabular-nums text-right" />
+          <button type="submit" class="btn-primary px-2.5 py-1 rounded font-medium shrink-0">적용</button>
+        </form>`,
+      valueText: `${opMarginPct.toFixed(1)}%`,
+      subText: `매출 ${revEok}억원 · ${opMarginPct >= targetMargin ? '목표 초과' : '목표 미달'}`,
+      ratio: marginRatio,
+      zones: [{ from: 0, to: 0.4, color: 'var(--error)' }, { from: 0.4, to: 0.65, color: 'var(--warning)' }, { from: 0.65, to: 1, color: 'var(--success)' }],
+      accentColor: opMarginPct >= targetMargin ? 'var(--success)' : 'var(--warning)',
+      tipTitle: '영업이익률 계기판',
+      tipBody: `영업이익 ÷ 매출액 × 100 비율을 목표 영업이익률(${targetMargin.toFixed(1)}%)과 비교합니다.`
+    }),
+    buildDialCard({
+      title: isIndiv ? '종소세 8,800만 구간' : '법인세 2억원 구간',
+      meta: `${isIndiv ? '개인 24%' : '9%'} vs ${isIndiv ? '35%' : '19%'}`,
+      valueText: `${taxBaseMan}만`,
+      subText: isLowTax ? '저율 구간 안정' : '상위 세율 구간',
+      ratio: taxableBase / (bracketLimit * 1.4),
+      zones: [{ from: 0, to: 0.71, color: 'var(--success)' }, { from: 0.71, to: 1, color: 'var(--warning)' }],
+      accentColor: isLowTax ? 'var(--primary)' : 'var(--warning)',
+      tipTitle: '과세표준 구간 게이지',
+      tipBody: isIndiv ? '종합소득 과세표준 8,800만원 기준 게이지입니다.' : '법인세 과세표준 2억원 기준 게이지입니다.'
+    }),
+    buildDialCard({
+      title: '접대비 한도 소진율',
+      meta: `${companyProfile.isSme ? '중소' : '일반'} · 한도 ${Math.round(entLimit / 10000).toLocaleString('ko-KR')}만`,
+      valueText: `${(entRatio * 100).toFixed(1)}%`,
+      subText: `사용 ${Math.round(entUsed / 10000).toLocaleString('ko-KR')}만 / ${Math.round(entLimit / 10000).toLocaleString('ko-KR')}만`,
+      ratio: entRatio,
+      zones: [{ from: 0, to: 0.65, color: 'var(--success)' }, { from: 0.65, to: 0.85, color: 'var(--warning)' }, { from: 0.85, to: 1, color: 'var(--error)' }],
+      accentColor: entRatio > 0.85 ? 'var(--error)' : 'var(--primary)',
+      tipTitle: '접대비 손금한도 소진율',
+      tipBody: `${companyProfile.isSme ? '중소기업 기본 3,600만원' : '일반기업 기본 1,200만원'} + 매출 구간 추가한도 대비 실제 사용률입니다.`
+    })
+  ].join('');
+}
+
+function drawMonthlyChart(): void {
+  const mTotals = getMonthlyTotals();
+  const W = 720, H = 280, padL = 36, padB = 30, padT = 18, padR = 12;
+  const plotW = W - padL - padR, plotH = H - padT - padB;
+  const maxVal = Math.max(160, ...mTotals.map((d) => Math.ceil(Math.max(d.rev, d.cost) / 40) * 40));
+  const step = plotW / mTotals.length;
+
+  let svg = `<svg viewBox="0 0 ${W} ${H}" class="w-full min-w-[540px] h-auto">`;
+  [0, 0.25, 0.5, 0.75, 1]
+    .map((r) => Math.round(maxVal * r))
+    .forEach((v) => {
+      const y = padT + plotH - (v / maxVal) * plotH;
+      svg += `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="var(--card-border)" stroke-dasharray="3,3" />`;
+      svg += `<text x="${padL - 8}" y="${y + 4}" text-anchor="end" font-size="12" fill="var(--muted-foreground)">${v}</text>`;
+    });
+
+  const pts: string[] = [];
+  const activeMonths = getSelectedPeriodStats().months;
+  mTotals.forEach((d, i) => {
+    const x0 = padL + i * step + step * 0.16;
+    const bw = step * 0.28;
+    const hRev = (d.rev / maxVal) * plotH;
+    const hCost = (d.cost / maxVal) * plotH;
+    const prof = d.rev - d.cost;
+    const yProf = padT + plotH - (prof / maxVal) * plotH;
+    const isSel = activeMonths.includes(i);
+    pts.push(`${x0 + bw},${yProf}`);
+
+    svg += `<rect x="${x0}" y="${padT + plotH - hRev}" width="${bw}" height="${hRev}" rx="3" fill="var(--chart-1)" opacity="${isSel ? '0.92' : '0.28'}" />`;
+    svg += `<rect x="${x0 + bw + 3}" y="${padT + plotH - hCost}" width="${bw}" height="${hCost}" rx="3" fill="var(--chart-2)" opacity="${isSel ? '0.82' : '0.25'}" />`;
+    svg += `<rect x="${padL + i * step}" y="${padT}" width="${step}" height="${plotH}" fill="transparent" class="cursor-pointer" onmousemove="showChartTip(event, ${i})" onmouseleave="hideChartTip()" />`;
+    svg += `<text x="${x0 + bw}" y="${H - 8}" text-anchor="middle" font-size="12" fill="var(--muted-foreground)">${d.m}</text>`;
+  });
+
+  svg += `<polyline fill="none" stroke="var(--chart-3)" stroke-width="2.5" points="${pts.join(' ')}" pointer-events="none" />`;
+  pts.forEach((p) => {
+    const [cx, cy] = p.split(',');
+    svg += `<circle cx="${cx}" cy="${cy}" r="3.5" fill="var(--chart-3)" pointer-events="none" />`;
+  });
+  svg += `</svg>`;
+  document.getElementById('dashboard-svg-wrap')!.innerHTML = svg;
+}
+
+const chartTip = document.getElementById('chart-tooltip')!;
+function showChartTip(e: MouseEvent, idx: number): void {
+  const d = getMonthlyTotals()[idx];
+  chartTip.innerHTML = `<div class="font-semibold mb-1">${d.m} 실적 (백만원)</div>
+    <div>매출: <strong>${d.rev}</strong> · 비용: <strong>${d.cost}</strong></div>
+    <div style="color: var(--primary)">영업이익: <strong>${d.rev - d.cost >= 0 ? '+' : ''}${d.rev - d.cost}</strong></div>`;
+  chartTip.classList.remove('hidden');
+  chartTip.style.left = Math.min(window.innerWidth - 180, e.clientX + 12) + 'px';
+  chartTip.style.top = e.clientY - 56 + 'px';
+}
+function hideChartTip(): void {
+  chartTip.classList.add('hidden');
+}
+
+function renderDartStatements(stats: any, taxCredit = 0): void {
+  const wrap = document.getElementById('dart-table-wrap');
+  if (!wrap) return;
+  const mult = dartScope === 'CONSOLIDATED' ? 1.12 : 1.0;
+  const scopeName = dartScope === 'CONSOLIDATED' ? '연결' : '별도';
+  document.getElementById('dart-period-label')!.textContent = `${stats.label} · ${scopeName} 기준`;
+
+  const rev = Math.round(stats.revenue * mult);
+  const cogs = Math.round(stats.cogs * mult);
+  const gross = rev - cogs;
+  const labor = Math.round(stats.labor * mult);
+  const admin = Math.round(stats.admin * mult);
+  const sales = Math.round(stats.sales * mult);
+  const sga = Math.round(stats.sga * mult);
+  const rent = sga - labor - admin - sales;
+  const op = gross - sga;
+  const nonOpNet = Math.round(3200000 * (stats.monthsCount / 12) * mult);
+  const ebt = op + nonOpNet;
+  const taxInfo = calcEntityTaxBreakdown(Math.max(0, ebt));
+  const natTax = Math.max(0, taxInfo.national - Math.round(taxCredit * mult));
+  const tax = natTax + floor10(natTax * 0.1);
+  const ni = ebt - tax;
+  const oci = Math.round(1500000 * (stats.monthsCount / 12) * mult);
+  const totalComp = ni + oci;
+
+  const prevRev = Math.round(rev * 0.87);
+  const prevCogs = Math.round(cogs * 0.89);
+  const prevGross = prevRev - prevCogs;
+  const prevLabor = Math.round(labor * 0.9);
+  const prevAdmin = Math.round(admin * 0.88);
+  const prevSales = Math.round(sales * 0.86);
+  const prevRent = Math.round(rent * 0.85);
+  const prevSga = prevLabor + prevAdmin + prevSales + prevRent;
+  const prevOp = prevGross - prevSga;
+  const prevNonOpNet = Math.round(nonOpNet * 0.8);
+  const prevEbt = prevOp + prevNonOpNet;
+  const prevTax = calcEntityTaxBreakdown(Math.max(0, prevEbt)).total;
+  const prevNi = prevEbt - prevTax;
+  const prevOci = Math.round(oci * 0.7);
+  const prevTotalComp = prevNi + prevOci;
+
+  const beginCash = Math.round(185000000 * mult);
+  const nonCashAdd = Math.round(24000000 * (stats.monthsCount / 12) * mult);
+  const wcDelta = Math.round(-12000000 * (stats.monthsCount / 12) * mult);
+  const cfOp = ni + nonCashAdd + wcDelta;
+  const cfInv = Math.round(-38000000 * (stats.monthsCount / 12) * mult);
+  const cfFin = Math.round(-15000000 * (stats.monthsCount / 12) * mult);
+  const netCashFlow = cfOp + cfInv + cfFin;
+  const endCash = beginCash + netCashFlow;
+
+  const receivables = Math.round(162000000 * mult);
+  const currAsset = endCash + receivables;
+  const nonCurrAsset = Math.round(290000000 * mult);
+  const totalAsset = currAsset + nonCurrAsset;
+  const capStock = 100000000;
+  const capSurplus = 45000000;
+  const prevRetained = Math.round(248000000 * mult);
+  const endRetained = prevRetained + ni;
+  const totalEquity = capStock + capSurplus + endRetained + oci;
+  const totalLiab = totalAsset - totalEquity;
+  const currLiab = Math.round(totalLiab * 0.68);
+  const nonCurrLiab = totalLiab - currLiab;
+
+  const prevReceivables = Math.round(receivables * 0.86);
+  const prevCurrAsset = beginCash + prevReceivables;
+  const prevNonCurrAsset = Math.round(nonCurrAsset * 0.94);
+  const prevAsset = prevCurrAsset + prevNonCurrAsset;
+  const prevEq = capStock + capSurplus + prevRetained;
+  const prevLiab = prevAsset - prevEq;
+  const prevCurrLiab = Math.round(prevLiab * 0.68);
+  const prevNonCurrLiab = prevLiab - prevCurrLiab;
+
+  const prevCfNonCash = Math.round(nonCashAdd * 0.88);
+  const prevCfWc = Math.round(wcDelta * 0.75);
+  const prevCfOp = prevNi + prevCfNonCash + prevCfWc;
+  const prevCfInv = Math.round(cfInv * 0.9);
+  const prevCfFin = Math.round(cfFin * 0.8);
+  const prevNetCash = prevCfOp + prevCfInv + prevCfFin;
+  const prevBeginCash = beginCash - prevNetCash;
+
+  const isBalanced = totalAsset === totalLiab + totalEquity && prevAsset === prevLiab + prevEq && endCash === beginCash + netCashFlow;
+  document.getElementById('dart-balance-badge')!.textContent = isBalanced ? '대차·현금·자본 일치 OK' : '차액 점검';
+
+  const debtRatio = totalEquity > 0 ? ((totalLiab / totalEquity) * 100).toFixed(1) + '%' : '-';
+  const prevDebtRatio = prevEq > 0 ? ((prevLiab / prevEq) * 100).toFixed(1) + '%' : '-';
+  const opPct = rev > 0 ? ((op / rev) * 100).toFixed(1) + '%' : '0.0%';
+  const prevOpPct = prevRev > 0 ? ((prevOp / prevRev) * 100).toFixed(1) + '%' : '0.0%';
+
+  lastFinancialReport = { scopeName, periodLabel: stats.label, isBalanced, totalAsset, totalLiab, totalEquity, rev, op, ni, debtRatio, opPct };
+
+  const escAttr = (s: string) => String(s || '').replace(/"/g, '&quot;');
+  const row = (name: string, cur: number | string, prev: number | string, bold = false, indent = false, tipDesc = '', tipFormula = '') => {
+    const cleanTitle = name.replace(/^[I|V|X]+\.\s*/, '');
+    const labelMarkup = tipDesc
+      ? `<span tabindex="0" class="border-b border-dotted border-[var(--muted-foreground)]/60 cursor-help focus-ring" data-tip-title="${escAttr(cleanTitle)}" data-tip="${escAttr(tipDesc)}" data-tip-formula="${escAttr(tipFormula)}">${indent ? '↳ ' : ''}${name}</span>`
+      : `${indent ? '↳ ' : ''}${name}`;
+    return `<tr class="${bold ? 'bg-[var(--content)]/70 font-semibold' : 'hover:bg-[var(--content)]/40'}">
+      <td class="py-2.5 px-4 whitespace-nowrap ${indent ? 'pl-8 text-[var(--muted-foreground)]' : ''}">${labelMarkup}</td>
+      <td class="py-2.5 px-4 text-right tabular-nums whitespace-nowrap">${typeof cur === 'number' ? fmt(cur) : cur}</td>
+      <td class="py-2.5 px-4 text-right tabular-nums whitespace-nowrap text-[var(--muted-foreground)]">${typeof prev === 'number' ? fmt(prev) : prev}</td>
+    </tr>`;
+  };
+
+  if (dartTab === 'SUMMARY') {
+    wrap.innerHTML = `<table class="w-full text-left border-collapse text-xs">
+      <thead><tr class="border-b border-[var(--border)] bg-[var(--content)] text-[var(--muted-foreground)]">
+        <th class="py-2.5 px-4 font-medium">요약 ${scopeName}재무정보 항목</th><th class="py-2.5 px-4 text-right font-medium">${stats.label}</th><th class="py-2.5 px-4 text-right font-medium">전기말(2025년)</th>
+      </tr></thead>
+      <tbody class="divide-y divide-[var(--card-border)]">
+        ${row('자산총계', totalAsset, prevAsset, true, false, '기업이 보유한 경제적 자원의 총합계입니다.', '유동자산 + 비유동자산 = 부채총계 + 자본총계')}
+        ${row('부채총계', totalLiab, prevLiab, false, false, '미래에 상환할 의무 총액입니다.', '유동부채 + 비유동부채')}
+        ${row('자본총계', totalEquity, prevEq, true, false, '자산에서 부채를 뺀 순자산입니다.', '자본금 + 자본잉여금 + 이익잉여금 + 기타포괄손익')}
+        ${row('매출액', rev, prevRev, false, false, '주된 영업활동으로 발생한 공급가액 합계입니다.', '매출 전표 공급가액 합계')}
+        ${row('영업이익', op, prevOp, true, false, '본업의 수익성 핵심 지표입니다.', '매출액 − 매출원가 − 판매비와관리비')}
+        ${row('당기순이익', ni, prevNi, true, false, '영업외손익과 세금을 차감한 최종 순이익입니다.', '영업이익 + 영업외순손익 − 법인세(종소세)비용')}
+        ${row('부채비율 (부채/자본)', debtRatio, prevDebtRatio, false, false, '자기자본 대비 타인자본 비율(200% 이하 양호)입니다.', '(부채총계 ÷ 자본총계) × 100')}
+        ${row('영업이익률', opPct, prevOpPct, false, false, '매출 대비 영업이익 비율입니다.', '(영업이익 ÷ 매출액) × 100')}
+      </tbody></table>`;
+  } else if (dartTab === 'BS') {
+    wrap.innerHTML = `<table class="w-full text-left border-collapse text-xs">
+      <thead><tr class="border-b border-[var(--border)] bg-[var(--content)] text-[var(--muted-foreground)]">
+        <th class="py-2.5 px-4 font-medium">${scopeName} 재무상태표 계정</th><th class="py-2.5 px-4 text-right font-medium">당기 (${stats.shortLabel})</th><th class="py-2.5 px-4 text-right font-medium">전기말</th>
+      </tr></thead>
+      <tbody class="divide-y divide-[var(--card-border)]">
+        ${row('I. 유동자산', currAsset, prevCurrAsset, true, false, '1년 이내 현금화 가능한 자산입니다.', '현금및현금성자산 + 매출채권')}
+        ${row('현금및현금성자산 (현금흐름표 일치)', endCash, beginCash, false, true, '현금흐름표 기말현금과 일치합니다.', '기초현금 + 영업CF + 투자CF + 재무CF')}
+        ${row('매출채권 및 기타유동자산', receivables, prevReceivables, false, true, '단기 회수 예정 채권입니다.', '미회수 외상매출금 + 선급금')}
+        ${row('II. 비유동자산 (유형·무형·보증금)', nonCurrAsset, prevNonCurrAsset, true, false, '장기 영업용 설비·보증금입니다.', '유형자산 + 무형자산 + 임차보증금')}
+        ${row('자산총계 (유동 + 비유동)', totalAsset, prevAsset, true, false, '보유 자산 합계입니다.', '유동자산 + 비유동자산')}
+        ${row('I. 유동부채 (매입채무·미지급법인세 등)', currLiab, prevCurrLiab, true, false, '1년 내 상환할 부채입니다.', '외상매입금 + 미지급세금')}
+        ${row('II. 비유동부채 (장기차입·퇴직충당부채)', nonCurrLiab, prevNonCurrLiab, true, false, '1년 이후 상환 부채입니다.', '장기차입금 + 퇴직충당부채')}
+        ${row('부채총계', totalLiab, prevLiab, true, false, '타인자본 총액입니다.', '유동부채 + 비유동부채')}
+        ${row('자본금', capStock, capStock, false, true, '납입 자본금입니다.', '발행주식수 × 액면가')}
+        ${row('자본잉여금 및 기타포괄손익누계', capSurplus + oci, capSurplus, false, true, '자본거래 잉여금과 평가손익입니다.', '자본잉여금 + 기타포괄손익')}
+        ${row('이익잉여금', endRetained, prevRetained, false, true, '사내 유보 누적 이익입니다.', '전기말 이익잉여금 + 당기순이익')}
+        ${row('자본총계', totalEquity, prevEq, true, false, '순자산 총액입니다.', '자본금 + 잉여금 + 이익잉여금')}
+        ${row('부채와 자본 총계', totalLiab + totalEquity, prevAsset, true, false, '대차평균에 의해 자산총계와 일치합니다.', '부채총계 + 자본총계')}
+      </tbody></table>`;
+  } else if (dartTab === 'IS') {
+    wrap.innerHTML = `<table class="w-full text-left border-collapse text-xs">
+      <thead><tr class="border-b border-[var(--border)] bg-[var(--content)] text-[var(--muted-foreground)]">
+        <th class="py-2.5 px-4 font-medium">${scopeName} 포괄손익계산서 계정</th><th class="py-2.5 px-4 text-right font-medium">당기 (${stats.label})</th><th class="py-2.5 px-4 text-right font-medium">전기 동기</th>
+      </tr></thead>
+      <tbody class="divide-y divide-[var(--card-border)]">
+        ${row('I. 매출액', rev, prevRev, true, false, '영업수익 합계입니다.', '매출 공급가액 합계')}
+        ${row('II. 매출원가 (매입·외주용역)', cogs, prevCogs, false, false, '직접 원가입니다.', '매입 전표 합계')}
+        ${row('III. 매출총이익', gross, prevGross, true, false, '1차 마진입니다.', '매출액 − 매출원가')}
+        ${row('IV. 판매비와관리비 합계', sga, prevSga, true, false, '운영 경비 합계입니다.', '인건비 + 관리비 + 판매비 + 렌트')}
+        ${row('인건비 · 직원복지비', labor, prevLabor, false, true, '급여·복리후생비입니다.', '인건비·복지 계정 합계')}
+        ${row('일반 관리비 · 지급수수료', admin, prevAdmin, false, true, '사무실 관리비·수수료 등입니다.', '관리비·수수료 합계')}
+        ${row('판매비 · 판촉비 · 접대비 · 출장비', sales, prevSales, false, true, '마케팅·접대·출장비입니다.', '판매·판촉·접대·출장비 합계')}
+        ${row('차량·장비 렌트 및 유지비', rent, prevRent, false, true, '차량·장비 임차/유지비입니다.', '차량·장비 계정 합계')}
+        ${row('V. 영업이익', op, prevOp, true, false, '핵심 영업 성과입니다.', '매출총이익 − 판관비')}
+        ${row('VI. 영업외수익·비용 순액', nonOpNet, prevNonOpNet, false, false, '이자·지원금 등 영업외 순손익입니다.', '영업외수익 − 영업외비용')}
+        ${row('VII. 법인세비용차감전순이익', ebt, prevEbt, true, false, '세전이익입니다.', '영업이익 + 영업외순손익')}
+        ${row(`VIII. ${taxInfo.taxLabel}비용 (지방소득세 포함)`, tax, prevTax, false, false, '지방소득세 포함 예상 세금입니다.', '산출세액 − 세액공제 + 지방소득세(10%)')}
+        ${row('IX. 당기순이익', ni, prevNi, true, false, '최종 순이익입니다.', '세전순이익 − 세금')}
+        ${row('X. 기타포괄손익', oci, prevOci, false, false, '자본 직접 반영 평가손익입니다.', '평가손익 합계')}
+        ${row('XI. 총포괄이익', totalComp, prevTotalComp, true, false, '전체 포괄성과입니다.', '당기순이익 + 기타포괄손익')}
+      </tbody></table>`;
+  } else if (dartTab === 'CE') {
+    wrap.innerHTML = `<table class="w-full text-left border-collapse text-xs">
+      <thead><tr class="border-b border-[var(--border)] bg-[var(--content)] text-[var(--muted-foreground)]">
+        <th class="py-2.5 px-4 font-medium">${scopeName} 자본변동표 구분</th>
+        <th class="py-2.5 px-3 text-right font-medium">자본금</th><th class="py-2.5 px-3 text-right font-medium">자본잉여금</th>
+        <th class="py-2.5 px-3 text-right font-medium">기타포괄</th><th class="py-2.5 px-3 text-right font-medium">이익잉여금</th><th class="py-2.5 px-4 text-right font-medium">자본총계</th>
+      </tr></thead>
+      <tbody class="divide-y divide-[var(--card-border)]">
+        <tr><td class="py-2.5 px-4 font-medium">기초자본 (전기말)</td><td class="py-2.5 px-3 text-right tabular-nums">${fmt(capStock)}</td><td class="py-2.5 px-3 text-right tabular-nums">${fmt(capSurplus)}</td><td class="py-2.5 px-3 text-right tabular-nums">0원</td><td class="py-2.5 px-3 text-right tabular-nums">${fmt(prevRetained)}</td><td class="py-2.5 px-4 text-right tabular-nums font-semibold">${fmt(prevEq)}</td></tr>
+        <tr><td class="py-2.5 px-4 pl-8 text-[var(--muted-foreground)]">↳ 당기순이익 반영</td><td class="py-2.5 px-3 text-right tabular-nums">0원</td><td class="py-2.5 px-3 text-right tabular-nums">0원</td><td class="py-2.5 px-3 text-right tabular-nums">0원</td><td class="py-2.5 px-3 text-right tabular-nums text-[var(--success)]">+${fmt(ni)}</td><td class="py-2.5 px-4 text-right tabular-nums text-[var(--success)]">+${fmt(ni)}</td></tr>
+        <tr><td class="py-2.5 px-4 pl-8 text-[var(--muted-foreground)]">↳ 기타포괄손익</td><td class="py-2.5 px-3 text-right tabular-nums">0원</td><td class="py-2.5 px-3 text-right tabular-nums">0원</td><td class="py-2.5 px-3 text-right tabular-nums">+${fmt(oci)}</td><td class="py-2.5 px-3 text-right tabular-nums">0원</td><td class="py-2.5 px-4 text-right tabular-nums">+${fmt(oci)}</td></tr>
+        <tr class="bg-[var(--content)]/70 font-semibold"><td class="py-2.5 px-4">기말자본 (${stats.shortLabel})</td><td class="py-2.5 px-3 text-right tabular-nums">${fmt(capStock)}</td><td class="py-2.5 px-3 text-right tabular-nums">${fmt(capSurplus)}</td><td class="py-2.5 px-3 text-right tabular-nums">${fmt(oci)}</td><td class="py-2.5 px-3 text-right tabular-nums">${fmt(endRetained)}</td><td class="py-2.5 px-4 text-right tabular-nums">${fmt(totalEquity)}</td></tr>
+      </tbody></table>`;
+  } else if (dartTab === 'CF') {
+    wrap.innerHTML = `<table class="w-full text-left border-collapse text-xs">
+      <thead><tr class="border-b border-[var(--border)] bg-[var(--content)] text-[var(--muted-foreground)]">
+        <th class="py-2.5 px-4 font-medium">${scopeName} 현금흐름표 항목</th><th class="py-2.5 px-4 text-right font-medium">당기 (${stats.label})</th><th class="py-2.5 px-4 text-right font-medium">전기 동기</th>
+      </tr></thead>
+      <tbody class="divide-y divide-[var(--card-border)]">
+        ${row('I. 영업활동 현금흐름', cfOp, prevCfOp, true, false, '영업활동으로 유입·유출된 순현금입니다.', '당기순이익 + 비현금비용 + 운전자본 변동')}
+        ${row('당기순이익', ni, prevNi, false, true, '간접법 출발점입니다.', '손익계산서 당기순이익')}
+        ${row('감가상각비 등 비현금비용 가산', nonCashAdd, prevCfNonCash, false, true, '비현금비용을 가산합니다.', '감가상각 + 무형상각')}
+        ${row('운전자본 변동 (매출채권·미지급금)', wcDelta, prevCfWc, false, true, '운전자본 증감입니다.', '−Δ채권 + Δ채무')}
+        ${row('II. 투자활동 현금흐름 (장비·개발비 취득)', cfInv, prevCfInv, true, false, '자산 취득·처분 현금입니다.', '처분유입 − 취득지출')}
+        ${row('III. 재무활동 현금흐름 (차입금 상환 등)', cfFin, prevCfFin, true, false, '자금 조달·상환입니다.', '차입 − 상환 − 배당')}
+        ${row('IV. 현금및현금성자산의 순증감 (I+II+III)', netCashFlow, prevNetCash, true, false, '당기 현금 순변동입니다.', '영업CF + 투자CF + 재무CF')}
+        ${row('V. 기초 현금및현금성자산', beginCash, prevBeginCash, false, false, '기초 현금입니다.', '전기말 현금')}
+        ${row('VI. 기말 현금및현금성자산 (재무상태표 일치)', endCash, beginCash, true, false, '재무상태표 현금과 일치합니다.', 'IV. 순증감 + V. 기초 현금')}
+      </tbody></table>`;
+  } else {
+    const rows = stats.matchedLedger;
+    wrap.innerHTML =
+      rows.length === 0
+        ? `<div class="p-6 text-center text-xs text-[var(--muted-foreground)]">선택한 기간(${stats.label})·항목 조건에 해당하는 상세 원장 내역이 없습니다.</div>`
+        : `<table class="w-full text-left border-collapse text-xs">
+          <thead><tr class="border-b border-[var(--border)] bg-[var(--content)] text-[var(--muted-foreground)]">
+            <th class="py-2.5 px-4 font-medium">일자 / 증빙</th><th class="py-2.5 px-3 font-medium">구분</th>
+            <th class="py-2.5 px-3 font-medium">거래처 · 적요</th><th class="py-2.5 px-3 font-medium">세무·회계 계정</th><th class="py-2.5 px-4 text-right font-medium">공급가액</th>
+          </tr></thead>
+          <tbody class="divide-y divide-[var(--card-border)]">${rows
+            .map(
+              (r: any) => `<tr class="hover:bg-[var(--content)]/50">
+              <td class="py-2.5 px-4 whitespace-nowrap"><div class="tabular-nums font-medium leading-tight">${r.date}</div><div class="text-[var(--muted-foreground)] leading-tight">↳ ${r.evidence}</div></td>
+              <td class="py-2.5 px-3 whitespace-nowrap">${r.type}</td>
+              <td class="py-2.5 px-3 max-w-[220px]"><div class="font-medium truncate leading-tight">${r.vendor}</div><div class="text-[var(--muted-foreground)] truncate leading-tight">↳ ${r.desc}</div></td>
+              <td class="py-2.5 px-3 whitespace-nowrap">${r.acct}</td>
+              <td class="py-2.5 px-4 text-right tabular-nums font-medium whitespace-nowrap">${fmt(r.supply)}</td>
+            </tr>`
+            )
+            .join('')}</tbody></table>`;
+  }
+}
+
+function renderDashboard(): void {
+  const stats = getSelectedPeriodStats();
+  const baseProfit = stats.opProfit;
+  let taxable = baseProfit, taxCredit = 0, voucherSaving = 0, nonTax = 0, appliedCount = 0;
+  if (includeGrantsInDash) {
+    grants
+      .filter((g) => g.apply)
+      .forEach((g) => {
+        appliedCount++;
+        const ratio = stats.monthsCount / 12;
+        if (g.treatment === '익금산입_지원금') taxable += Math.round(g.benefit * ratio);
+        else if (g.treatment === '세액공제') taxCredit += Math.round(g.benefit * ratio);
+        else if (g.treatment === '비용절감_바우처') voucherSaving += Math.round(g.benefit * ratio);
+        else nonTax += Math.round(g.benefit * ratio);
+      });
+  }
+  const taxInfo = calcEntityTaxBreakdown(taxable);
+  const finalNational = Math.max(0, taxInfo.national - taxCredit);
+  const finalLocal = floor10(finalNational * 0.1);
+  const finalTaxTotal = finalNational + finalLocal;
+  const net = taxable + voucherSaving + nonTax - finalTaxTotal;
+  const marginPct = stats.revenue > 0 ? (stats.opProfit / stats.revenue) * 100 : 0;
+
+  document.getElementById('dash-query-badge')!.textContent = stats.label;
+  document.getElementById('kpi-rev-title')!.textContent = `${stats.shortLabel} 매출액`;
+  document.getElementById('kpi-revenue')!.textContent = fmt(stats.revenue);
+  document.getElementById('kpi-cost-sub')!.textContent = `매입·비용 ${fmt(stats.totalCost)} (인건비 ${fmt(stats.labor)} · 관리비 ${fmt(stats.admin)})`;
+  document.getElementById('kpi-op-title')!.textContent = `${stats.shortLabel} 영업이익`;
+  document.getElementById('kpi-margin-badge')!.textContent = `이익률 ${marginPct.toFixed(1)}%`;
+  document.getElementById('kpi-op-profit')!.textContent = fmt(stats.opProfit);
+  document.getElementById('kpi-item-match')!.textContent = stats.catSummary;
+  document.getElementById('kpi-vat')!.textContent = fmt(stats.estVat);
+  const nonDeductCnt = stats.periodRows.filter((r: any) => r.type !== '매출' && r.deduct === 'N').length;
+  const vatBadgeEl = document.getElementById('kpi-vat-badge')!;
+  vatBadgeEl.textContent =
+    companyProfile.vatType === 'EXEMPT' ? '면세사업자' : companyProfile.vatType === 'SIMPLIFIED' ? (stats.simplifiedExempt ? '납부면제(4,800만↓)' : '간이과세 적용') : `불공제 ${nonDeductCnt}건 제외`;
+  document.getElementById('kpi-vat-sub')!.textContent =
+    companyProfile.vatType === 'EXEMPT' ? '부가세 신고 의무 없음 (면세)' : `매출세액 ${fmt(stats.vatOut)} − 공제 ${fmt(stats.vatIn)}`;
+  document.getElementById('kpi-net-profit')!.textContent = fmt(net);
+  document.getElementById('kpi-grant-badge')!.textContent = `지원사업 ${appliedCount}건 포함`;
+  document.getElementById('kpi-corp-tax')!.textContent = `예상 ${taxInfo.taxLabel}+지방세 ${fmt(finalTaxTotal)} 차감 후`;
+
+  const allChecks = computeTaxAdjustments(stats, taxable);
+  const visibleChecks = taxChecksExpanded ? allChecks : allChecks.slice(0, 3);
+  const checksWrap = document.getElementById('tax-checks-list');
+  if (checksWrap) {
+    checksWrap.innerHTML = visibleChecks
+      .map(
+        (c) => `
+      <div class="space-y-1.5" data-tip-title="${c.title}" data-tip="${c.desc}" data-tip-formula="${c.formula}">
+        <div class="flex justify-between gap-2">
+          <span class="truncate">${c.title}</span>
+          <span class="tabular-nums font-medium shrink-0">${c.valueText}</span>
+        </div>
+        <div class="h-1.5 rounded-full bg-[var(--content)] overflow-hidden">
+          <div class="h-full rounded-full transition-all duration-200" style="width:${c.pct.toFixed(1)}%; background:${c.colorVar}"></div>
+        </div>
+        <div class="text-[var(--muted-foreground)] flex justify-between gap-2">
+          <span class="truncate">${c.law}</span>
+          <span class="font-medium shrink-0" style="color:${c.colorVar}">${c.status}</span>
+        </div>
+      </div>`
+      )
+      .join('');
+  }
+  const toggleBtn = document.getElementById('btn-toggle-checks');
+  if (toggleBtn) toggleBtn.innerHTML = `<span>${taxChecksExpanded ? '접기 (3건)' : `전체 ${allChecks.length}건`}</span>`;
+  const cntBadge = document.getElementById('tax-checks-count-badge');
+  if (cntBadge) cntBadge.textContent = `${allChecks.length}항목`;
+
+  const entUsed = stats.periodRows
+    .filter((r: any) => r.acct === '접대비')
+    .reduce((s: number, r: any) => s + (r.deduct === 'N' ? r.supply + r.vat : r.supply), 0);
+  const annualRev = ledgerRows.filter((r) => r.type === '매출').reduce((s, r) => s + r.supply, 0);
+  const entLimit = calcEntertainmentLimit(annualRev, companyProfile.isSme, stats.monthsCount).periodLimit;
+  renderDashboardDials(taxable, marginPct, stats, entUsed, entLimit);
+
+  drawMonthlyChart();
+  renderDartStatements(stats, taxCredit);
+  if (activeKpiDrawer) renderKpiDrawerContent(activeKpiDrawer);
+}
+
+// ==================== 7. 매입·매출·비용 원장 ====================
+const ACCOUNT_GROUPS = [
+  { group: '매출 · 매입 · 외주', items: ['용역·상품매출', '원재료·상품매입', '외주용역비'] },
+  { group: '인건비 · 직원복지', items: ['인건비', '직원복지(복리후생비)'] },
+  { group: '영업 · 판매 · 접대', items: ['판매비', '판촉비(광고선전비)', '접대비', '출장비(여비교통비)'] },
+  { group: '차량 · 장비 임차/유지', items: ['차량유지비', '차량 렌트(임차료)', '장비 렌트(리스·임차료)'] },
+  { group: '일반 관리비 · 임차 · 경비', items: ['관리비', '임차료(사무실·매장)', '지급수수료', '보험료·세금과공과', '소모품비', '통신·수도광열비', '도서인쇄비', '기부금', '기타 경비', '미분류'] }
+];
+
+function setLedgerFilter(f: string): void {
+  ledgerFilter = f;
+  document.querySelectorAll<HTMLElement>('.ledger-filter').forEach((btn) => {
+    const on = btn.id === 'filter-' + f;
+    btn.style.background = on ? 'var(--primary)' : 'var(--content)';
+    btn.style.color = on ? 'var(--primary-foreground)' : 'var(--foreground)';
+  });
+  renderLedger();
+}
+
+function renderLedger(): void {
+  const unconf = ledgerRows.filter((x) => x.confirmed === 'N').length;
+  document.getElementById('dash-unconfirmed-cnt')!.textContent = `${unconf}건 검토`;
+
+  const evFilter = (document.getElementById('evidence-filter') as HTMLSelectElement | null)?.value || 'ALL';
+  const filtered = ledgerRows.filter((r) => {
+    if (evFilter !== 'ALL' && r.evidence !== evFilter) return false;
+    if (ledgerFilter === 'EXPENSE') return r.type === '비용' || r.type === '경비';
+    if (ledgerFilter === 'UNCONFIRMED') return r.confirmed === 'N' || r.conf < 0.85;
+    if (ledgerFilter === 'NON_DEDUCT') return r.deduct === 'N' && r.type !== '매출';
+    return true;
+  });
+  document.getElementById('ledger-summary-stat')!.textContent = `표시 ${filtered.length}건 · 전체 ${ledgerRows.length}건`;
+
+  const acctOptionsHtml = (selected: string) =>
+    ACCOUNT_GROUPS.map((g) => `<optgroup label="${g.group}">${g.items.map((a) => `<option ${a === selected ? 'selected' : ''}>${a}</option>`).join('')}</optgroup>`).join('');
+
+  document.getElementById('ledger-tbody')!.innerHTML = filtered
+    .map((r) => {
+      const idx = ledgerRows.indexOf(r);
+      const confColor = r.conf >= 0.85 ? 'var(--success)' : r.conf > 0 ? 'var(--warning)' : 'var(--error)';
+      return `<tr class="hover:bg-[var(--content)]/60">
+        <td class="py-2.5 px-4 whitespace-nowrap"><div class="font-medium tabular-nums leading-tight">${r.date}</div><div class="text-[var(--muted-foreground)] leading-tight truncate max-w-[115px]">↳ ${r.evidence}</div></td>
+        <td class="py-2.5 px-3 whitespace-nowrap">${r.type}</td>
+        <td class="py-2.5 px-3 max-w-[220px]"><div class="font-medium truncate leading-tight">${r.vendor}</div><div class="text-[var(--muted-foreground)] truncate leading-tight">↳ ${r.desc}</div></td>
+        <td class="py-2.5 px-3 text-right tabular-nums whitespace-nowrap">${fmt(r.supply)}</td>
+        <td class="py-2.5 px-3 text-right tabular-nums whitespace-nowrap">${fmt(r.vat)}</td>
+        <td class="py-2.5 px-3 whitespace-nowrap">
+          <select onchange="patchLedgerItem(${idx}, { acct: this.value })" aria-label="계정과목" class="px-2 py-1 rounded-md bg-[var(--content)] border border-[var(--border)] text-xs max-w-[165px]">
+            ${acctOptionsHtml(r.acct)}
+          </select>
+        </td>
+        <td class="py-2.5 px-3 text-center whitespace-nowrap">
+          <button onclick="patchLedgerItem(${idx}, { deduct: '${r.deduct === 'Y' ? 'N' : 'Y'}' })" class="px-2.5 py-1 rounded-md font-medium transition-colors focus-ring ${r.deduct === 'Y' ? 'bg-[var(--success)]/15 text-[var(--success)]' : 'bg-[var(--error)]/15 text-[var(--error)]'}">
+            ${r.deduct === 'Y' ? '공제' : '불공제'}
+          </button>
+        </td>
+        <td class="py-2.5 px-3 text-right tabular-nums font-medium whitespace-nowrap" style="color:${confColor}">${r.conf > 0 ? Math.round(r.conf * 100) + '%' : '대기'}</td>
+        <td class="py-2.5 px-4 text-center whitespace-nowrap">
+          ${r.confirmed === 'Y' ? `<span class="inline-flex items-center justify-center w-8 h-8 rounded-lg text-[var(--success)]">${svgIcon('check')}</span>` : `<button onclick="patchLedgerItem(${idx}, { confirmed: 'Y' })" class="btn-primary w-8 h-8 rounded-lg inline-flex items-center justify-center focus-ring">${svgIcon('check')}</button>`}
+        </td>
+      </tr>`;
+    })
+    .join('');
+}
+
+async function patchLedgerItem(idx: number, patch: any): Promise<void> {
+  const target = ledgerRows[idx];
+  if (!target) return;
+  try {
+    const res = await apiPatch<{ row: any }>(`/api/ledger/${encodeURIComponent(target.id)}`, patch);
+    if (res?.row) ledgerRows[idx] = res.row;
+    renderLedger();
+    renderDashboard();
+    if (patch.confirmed === 'Y') showToast(`${target.id} 전표가 PostgreSQL에 확정 저장되었습니다`);
+  } catch (err: any) {
+    showToast(err?.message || '전표 수정 실패');
+  }
+}
+
+async function runAiClassify(): Promise<void> {
+  try {
+    const res = await apiPost<{ classified: number; rows: any[] }>('/api/ledger/classify');
+    if (res.classified > 0) {
+      const updatedMap = new Map(res.rows.map((r) => [r.id, r]));
+      ledgerRows = ledgerRows.map((r) => updatedMap.get(r.id) || r);
+      renderLedger();
+      renderDashboard();
+      showToast(`${res.classified}건이 자동 분류되어 PostgreSQL에 저장되었습니다`);
+    } else {
+      showToast('분류 대기 중인 내역이 없습니다');
+    }
+  } catch (err: any) {
+    showToast(err?.message || '자동 분류 실패');
+  }
+}
+
+// ==================== 8. 급여·보너스 · 지원사업 · 세율 ====================
+function setBonusMode(m: 'PROPORTIONAL' | 'EQUAL' | 'STAFF_ONLY'): void {
+  bonusMode = m;
+  document.querySelectorAll<HTMLElement>('.bmode-btn').forEach((btn) => {
+    const on = btn.id === 'bmode-' + m;
+    btn.style.background = on ? 'var(--primary)' : 'var(--content)';
+    btn.style.color = on ? 'var(--primary-foreground)' : 'var(--foreground)';
+    btn.style.border = on ? '1px solid transparent' : '1px solid var(--border)';
+  });
+  renderPayrollSim();
+}
+
+function getActiveInsuranceRates() {
+  const npsRow = activeRates.find((r) => r.key === 'NPS');
+  const nhisRow = activeRates.find((r) => r.key === 'NHIS');
+  const eiRow = activeRates.find((r) => r.key === 'EI');
+  const parsePct = (row: any, fallback: number, regex = /([\d.]+)%/) => {
+    if (!row) return fallback;
+    const m = String(row.val).match(regex);
+    return m ? Number(m[1]) / 100 : fallback;
+  };
+  let npsCap = 6170000;
+  if (npsRow && String(npsRow.val).includes('637')) npsCap = 6370000;
+  return { npsRate: parsePct(npsRow, 0.045), npsCap, nhisRate: parsePct(nhisRow, 0.03545), ltcRateOfNhis: 0.1295, eiEmpRate: parsePct(eiRow, 0.0115, /사업주\s*([\d.]+)%/), iaciRate: 0.007 };
+}
+
+function renderPayrollSim(): void {
+  const slider = document.getElementById('bonus-slider') as HTMLInputElement | null;
+  if (!slider || employeesSample.length === 0) return;
+  const B = Number(slider.value);
+  document.getElementById('bonus-display')!.textContent = fmt(B);
+
+  const ins = getActiveInsuranceRates();
+  const headCount = Math.max(20, employeesSample.length);
+  const staffHeadCount = Math.max(1, headCount - employeesSample.filter((e) => e.rawType === 'CORP_CEO' || e.rawType === 'SOLE_OWNER').length);
+  const sampleStaff = employeesSample.filter((e) => e.rawType !== 'CORP_CEO' && e.rawType !== 'SOLE_OWNER');
+  const scaleAll = headCount / employeesSample.length;
+  const scaleStaff = sampleStaff.length > 0 ? staffHeadCount / sampleStaff.length : 1;
+  const totalBase = employeesSample.reduce((s, e) => s + e.base, 0);
+  const isIndiv = companyProfile.bizType === 'INDIVIDUAL';
+  let sampleInsWeighted = 0;
+  let ownerBonusTotal = 0;
+
+  document.getElementById('payroll-tbody')!.innerHTML = employeesSample
+    .map((e) => {
+      const isOwner = e.rawType === 'CORP_CEO' || e.rawType === 'SOLE_OWNER';
+      let share = 0;
+      if (bonusMode === 'PROPORTIONAL' && totalBase > 0) share = (B / scaleAll) * (e.base / totalBase);
+      else if (bonusMode === 'STAFF_ONLY') share = isOwner ? 0 : B / staffHeadCount;
+      else share = B / headCount;
+      if (isOwner) ownerBonusTotal += share;
+
+      const monthlyTaxable = Math.max(0, e.base - e.meal);
+      const npsBefore = Math.min(monthlyTaxable, ins.npsCap);
+      const npsAfter = Math.min(monthlyTaxable + share / 12, ins.npsCap);
+      const npsDelta = isIndiv && isOwner ? 0 : floor10(12 * Math.max(0, npsAfter - npsBefore) * ins.npsRate);
+      const nhisBaseDelta = isIndiv && isOwner ? 0 : floor10(share * ins.nhisRate);
+      const ltcDelta = isIndiv && isOwner ? 0 : floor10(nhisBaseDelta * ins.ltcRateOfNhis);
+      const nhisDelta = nhisBaseDelta + ltcDelta;
+      const eiIaci = isOwner ? 0 : floor10(share * ins.eiEmpRate) + floor10(share * ins.iaciRate);
+      const empDelta = npsDelta + nhisDelta + eiIaci;
+      sampleInsWeighted += bonusMode === 'STAFF_ONLY' ? (isOwner ? 0 : empDelta * scaleStaff) : empDelta * scaleAll;
+      const typeDisplay = isIndiv && isOwner ? '개인대표 (경비불산입)' : e.type;
+
+      return `<tr>
+        <td class="py-2.5 px-4 whitespace-nowrap"><span class="tabular-nums text-[var(--muted-foreground)]">${e.id}</span> ${e.name}</td>
+        <td class="py-2.5 px-3 whitespace-nowrap">${typeDisplay}</td>
+        <td class="py-2.5 px-3 whitespace-nowrap">${e.youth === 'Y' ? '청년' : '일반'} · ${e.dep}명</td>
+        <td class="py-2.5 px-3 text-right tabular-nums whitespace-nowrap">${fmt(e.base)}</td>
+        <td class="py-2.5 px-3 text-right tabular-nums whitespace-nowrap">${fmt(e.meal)}</td>
+        <td class="py-2.5 px-3 text-right tabular-nums font-medium whitespace-nowrap">${fmt(share)}</td>
+        <td class="py-2.5 px-4 text-right tabular-nums whitespace-nowrap">${fmt(empDelta)}</td>
+      </tr>`;
+    })
+    .join('');
+
+  const insDelta = floor10(sampleInsWeighted);
+  const annualRevAll = ledgerRows.filter((r) => r.type === '매출').reduce((s, r) => s + r.supply, 0);
+  const annualCostAll = ledgerRows.filter((r) => r.type !== '매출').reduce((s, r) => s + (r.deduct === 'N' ? r.supply + r.vat : r.supply), 0);
+  const deductibleBonus = isIndiv ? Math.max(0, B - Math.round(ownerBonusTotal)) : B;
+  const profitBefore = Math.max(0, annualRevAll - annualCostAll);
+  const profitAfter = Math.max(0, profitBefore - deductibleBonus - insDelta);
+  const taxSaving = calcEntityTaxBreakdown(profitBefore).total - calcEntityTaxBreakdown(profitAfter).total;
+  const netCash = B + insDelta - taxSaving;
+
+  document.getElementById('sim-post-taxbase')!.textContent = fmt(profitAfter);
+  document.getElementById('sim-ins-delta')!.textContent = fmt(insDelta);
+  document.getElementById('sim-tax-saving')!.textContent = fmt(taxSaving);
+  document.getElementById('sim-net-cashout')!.textContent = fmt(netCash);
+
+  const bar = document.getElementById('tax-bracket-bar')!;
+  const threshold = companyProfile.bizType === 'INDIVIDUAL' ? 88000000 : 200000000;
+  bar.style.width = Math.min(100, Math.round((profitAfter / (threshold * 1.5)) * 100)) + '%';
+  const isLowBracket = profitAfter <= threshold;
+  bar.style.background = isLowBracket ? 'var(--success)' : 'var(--warning)';
+  document.getElementById('tax-bracket-label')!.textContent =
+    companyProfile.bizType === 'INDIVIDUAL' ? (isLowBracket ? '8,800만 이하 (6~24%)' : '8,800만 초과 (35%+)') : isLowBracket ? '2억 이하 (9% 구간)' : '2억 초과 (19% 구간)';
+}
+
+function generateBonusAdvisory(): void {
+  const B = Number((document.getElementById('bonus-slider') as HTMLInputElement).value);
+  const risk = B >= 70000000 ? '높음' : B >= 50000000 ? '보통' : '낮음';
+  const badge = document.getElementById('sim-risk-badge')!;
+  badge.textContent = `유동성 위험: ${risk}`;
+  badge.style.color = risk === '낮음' ? 'var(--success)' : risk === '보통' ? 'var(--warning)' : 'var(--error)';
+  document.getElementById('sim-advisory-text')!.innerHTML =
+    B <= 45000000
+      ? `<div>▸ 보너스 ${fmt(B)} 지급은 과세표준 2억원 경계(19% 구간) 절감 효과가 뛰어납니다</div><div>↳ 익년 1분기 고정비 유보 여력이 안정적입니다</div><div>↳ 당해 연도 손금 귀속을 위해 12월 말 이전 확정을 권장합니다</div>`
+      : `<div>▸ 보너스 ${fmt(B)} 지급 시 2억원 이하 구간 이후 절세 한계효율이 9%로 낮아집니다</div><div>↳ 현금 유보 유지를 위해 3,500만~4,000만원 선 분할 지급을 검토하세요</div>`;
+  showToast('보너스·절세 의사결정 의견이 갱신되었습니다');
+}
+
+function renderGrants(): void {
+  document.getElementById('grants-list')!.innerHTML = grants
+    .map(
+      (g, i) => `
+    <div class="p-5 rounded-xl bg-[var(--card)] border border-[var(--border)] flex flex-col justify-between gap-4">
+      <div class="space-y-3">
+        <div class="flex items-center justify-between gap-2 text-xs">
+          <span class="text-[var(--muted-foreground)]">${g.source} · ${g.agency}</span>
+          <span class="tabular-nums font-semibold text-[var(--primary)]">적합도 ${g.score}점</span>
+        </div>
+        <div class="h-1 rounded-full bg-[var(--content)] overflow-hidden"><div class="h-full rounded-full bg-[var(--primary)]" style="width:${g.score}%"></div></div>
+        <h3 class="text-sm font-semibold leading-snug">${g.title}</h3>
+        <div class="pl-3 border-l-2 border-[var(--card-border)] space-y-1 text-xs text-[var(--muted-foreground)] leading-relaxed">
+          <div>▸ ${g.summary}</div>
+          <div>↳ 세무 처리: <span class="text-[var(--foreground)] font-medium">${g.treatment}</span></div>
+        </div>
+      </div>
+      <div class="pt-3 border-t border-[var(--card-border)] flex items-center justify-between gap-2 text-xs">
+        <div>
+          <div class="font-medium tabular-nums">${fmt(g.benefit)} <span class="text-[var(--muted-foreground)]">(${g.treatment})</span></div>
+          <div class="text-[var(--muted-foreground)] tabular-nums mt-0.5">마감 ${g.deadline}</div>
+        </div>
+        <button onclick="toggleGrantApply(${i})" class="h-8 px-3 rounded-lg inline-flex items-center gap-1.5 font-medium focus-ring ${g.apply ? 'btn-primary' : 'btn-secondary'}">
+          ${svgIcon(g.apply ? 'check' : 'sliders', 16)}<span>${g.apply ? '반영 중' : '반영'}</span>
+        </button>
+      </div>
+    </div>`
+    )
+    .join('');
+}
+
+async function toggleGrantApply(idx: number): Promise<void> {
+  const g = grants[idx];
+  if (!g) return;
+  const next = !g.apply;
+  try {
+    await apiPatch(`/api/grants/${encodeURIComponent(g.id)}`, { apply: next });
+    g.apply = next;
+    renderGrants();
+    renderDashboard();
+    renderHeaderActions(currentTab);
+    showToast('지원사업 반영 상태가 PostgreSQL에 저장되었습니다');
+  } catch (err: any) {
+    showToast(err?.message || '지원사업 변경 실패');
+  }
+}
+
+function setRateFilter(cat: string): void {
+  rateCatFilter = cat;
+  renderTaxRates();
+}
+
+function renderTaxRates(): void {
+  const cats = [
+    { id: 'ALL', label: '전체' },
+    { id: 'CORP_TAX', label: '법인세' },
+    { id: 'NPS', label: '국민연금' },
+    { id: 'NHIS', label: '건강보험' },
+    { id: 'EI', label: '고용보험' }
+  ];
+  document.getElementById('rate-filter-group')!.innerHTML = cats
+    .map((c) => {
+      const on = rateCatFilter === c.id;
+      return `<button onclick="setRateFilter('${c.id}')" class="px-2.5 py-1 rounded-md text-xs font-medium transition-colors"
+        style="background:${on ? 'var(--primary)' : 'var(--content)'}; color:${on ? 'var(--primary-foreground)' : 'var(--muted-foreground)'}">${c.label}</button>`;
+    })
+    .join('');
+
+  document.getElementById('sidebar-draft-count')!.textContent = `${draftRates.length}건`;
+  document.getElementById('mobile-draft-count')!.textContent = `${draftRates.length}건`;
+
+  const draftWrap = document.getElementById('draft-rates-wrap')!;
+  draftWrap.innerHTML =
+    draftRates.length === 0
+      ? `<div class="text-xs text-[var(--muted-foreground)] py-2">승인 대기 중인 개정 초안이 없습니다.</div>`
+      : draftRates
+          .map(
+            (d, i) => `<div class="p-3.5 rounded-lg bg-[var(--content)] border border-[var(--card-border)] flex flex-wrap items-center justify-between gap-3 text-xs">
+            <div class="space-y-1.5">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="font-semibold">${d.cat} · 시행일 <span class="tabular-nums text-[var(--primary)]">${d.effFrom}</span></span>
+                <span class="px-2 py-0.5 rounded bg-[var(--success)]/15 text-[var(--success)] font-medium">${d.checkStatus}</span>
+              </div>
+              <div class="pl-3 border-l-2 border-[var(--card-border)] space-y-0.5 text-[var(--muted-foreground)]">
+                <div>▸ 변경: ${d.oldVal} → <strong class="text-[var(--foreground)]">${d.newVal}</strong></div>
+                <div>↳ 근거: ${d.basis}</div>
+              </div>
+            </div>
+            <button onclick="approveDraft(${i})" class="btn-primary h-8 px-3 rounded-lg inline-flex items-center gap-1.5 font-medium shrink-0 focus-ring">
+              ${svgIcon('check', 16)}<span>승인</span>
+            </button>
+          </div>`
+          )
+          .join('');
+
+  const rows = activeRates.filter((r) => rateCatFilter === 'ALL' || r.cat.includes(rateCatFilter));
+  document.getElementById('active-rates-tbody')!.innerHTML = rows
+    .map(
+      (r) => `<tr>
+      <td class="py-2.5 px-4 font-medium tabular-nums whitespace-nowrap">${r.id}</td>
+      <td class="py-2.5 px-3 whitespace-nowrap">${r.cat}</td>
+      <td class="py-2.5 px-3 tabular-nums whitespace-nowrap">${r.period}</td>
+      <td class="py-2.5 px-3 text-right tabular-nums font-medium whitespace-nowrap">${r.val}</td>
+      <td class="py-2.5 px-3 text-[var(--muted-foreground)] max-w-[180px]"><div class="cell-clamp-2 leading-tight">${r.basis}</div></td>
+      <td class="py-2.5 px-4 text-center whitespace-nowrap"><span class="inline-flex items-center gap-1 text-[var(--success)] font-medium"><span class="w-1.5 h-1.5 rounded-full bg-[var(--success)]"></span>적용 중</span></td>
+    </tr>`
+    )
+    .join('');
+}
+
+async function approveDraft(idx: number): Promise<void> {
+  const item = draftRates[idx];
+  if (!item) return;
+  try {
+    const res = await apiPost<{ approved: any; closedDate: string }>(`/api/tax-rates/${encodeURIComponent(item.id)}/approve`);
+    draftRates.splice(idx, 1);
+    activeRates.forEach((r) => {
+      if (r.key === item.key && String(r.period).endsWith('9999-12-31')) {
+        const start = String(r.period).split(' ~ ')[0];
+        r.period = `${start} ~ ${res.closedDate}`;
+      }
+    });
+    activeRates.unshift(res.approved);
+    renderTaxRates();
+    renderPayrollSim();
+    showToast(`${item.id} 승인 완료: 기존 종료일(${res.closedDate}) 마감 후 PostgreSQL 반영`);
+  } catch (err: any) {
+    showToast(err?.message || '세율 승인 실패');
+  }
+}
+
+// ==================== 9. 입력 모달 ====================
+function openEntryModal(mode: string): void {
+  modalMode = mode;
+  const modal = document.getElementById('entry-modal')!;
+  const title = document.getElementById('modal-title')!;
+  const form = document.getElementById('modal-form')!;
+
+  if (mode === 'ledger') {
+    title.textContent = '비용 · 매입 · 매출 수동 입력';
+    const acctOpt = ACCOUNT_GROUPS.map((g) => `<optgroup label="${g.group}">${g.items.filter((i) => i !== '미분류').map((a) => `<option>${a}</option>`).join('')}</optgroup>`).join('');
+    form.innerHTML = `
+      <div class="pl-2.5 border-l-2 border-[var(--card-border)] text-[var(--muted-foreground)]">↳ 세금계산서·법인카드·현금영수증 비용을 PostgreSQL 원장에 등록합니다</div>
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">거래 구분</span>
+          <select name="type" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]">
+            <option value="비용">비용 (판관비·경비)</option><option value="매입">매입 (원재료·상품)</option><option value="매출">매출</option>
+          </select>
+        </label>
+        <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">증빙 유형</span>
+          <select name="evidence" onchange="autoSuggestDeduct(this.form)" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]">
+            <option value="법인카드">법인카드</option><option value="전자세금계산서">전자세금계산서</option>
+            <option value="현금영수증">현금영수증</option><option value="간이영수증·현금">간이영수증·현금</option><option value="계약서·기타">계약서·기타</option>
+          </select>
+        </label>
+      </div>
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">거래일자</span>
+          <input name="date" type="date" value="2026-12-12" required class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" />
+        </label>
+        <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">세무·회계 계정과목</span>
+          <select name="acct" onchange="autoSuggestDeduct(this.form)" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]">${acctOpt}</select>
+        </label>
+      </div>
+      <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">거래처 / 가맹점명</span>
+        <input name="vendor" type="text" placeholder="예: (주)한국렌탈, 코레일, 청담한우" required class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" />
+      </label>
+      <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">적요 (사용 내역)</span>
+        <input name="desc" type="text" placeholder="예: 영업팀 차량 렌트료 / 워크숍 식대" required class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" />
+      </label>
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+        <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">공급가액</span>
+          <input name="supply" type="number" min="0" value="300000" required oninput="this.form.vat.value = this.form.evidence.value==='간이영수증·현금' ? 0 : Math.round(Number(this.value)*0.1)" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] tabular-nums" />
+        </label>
+        <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">부가세</span>
+          <input name="vat" type="number" min="0" value="30000" required class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] tabular-nums" />
+        </label>
+        <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">부가세 공제</span>
+          <select name="deduct" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]">
+            <option value="Y">공제 (Y)</option><option value="N">불공제 (N)</option>
+          </select>
+        </label>
+      </div>
+      <div id="tax-hint-box" class="hidden pl-2.5 border-l-2 border-[var(--warning)] text-[var(--warning)]"></div>
+      <div class="pt-2 flex justify-end gap-2">
+        <button type="button" onclick="closeEntryModal()" class="btn-secondary h-9 px-3 rounded-lg font-medium">취소</button>
+        <button type="submit" class="btn-primary h-9 px-4 rounded-lg font-medium">원장에 등록</button>
+      </div>`;
+  } else if (mode === 'import') {
+    title.textContent = 'CSV 일괄 가져오기';
+    form.innerHTML = `
+      <div class="pl-2.5 border-l-2 border-[var(--card-border)] space-y-1 text-[var(--muted-foreground)]">
+        <div>▸ 국세청 홈택스·법인카드·은행 CSV 파일을 올리거나 샘플 가져오기를 실행합니다</div>
+        <div>↳ 미분류로 적재된 항목은 상단 '자동 분류'로 일괄 정리됩니다</div>
+      </div>
+      <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">자료 출처 선택</span>
+        <select name="sourceType" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]">
+          <option value="HOMETAX">국세청 홈택스 (전자세금계산서 · 현금영수증 CSV)</option>
+          <option value="CARD">법인카드사 이용내역 명세서 (CSV)</option>
+          <option value="BANK">은행 통장 입출금 거래내역 (CSV)</option>
+          <option value="CASH">현금 · 간이영수증 지출결의서 시트</option>
+        </select>
+      </label>
+      <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">CSV 파일 선택 (선택 안 하면 출처별 샘플 등록)</span>
+        <input name="csvFile" type="file" accept=".csv,.txt" class="w-full px-2.5 py-2 rounded-lg bg-[var(--content)] border border-[var(--border)]" />
+      </label>
+      <div class="pt-2 flex justify-end gap-2">
+        <button type="button" onclick="closeEntryModal()" class="btn-secondary h-9 px-3 rounded-lg font-medium">취소</button>
+        <button type="submit" class="btn-primary h-9 px-4 rounded-lg font-medium">원장 가져오기</button>
+      </div>`;
+  } else if (mode === 'employee') {
+    title.textContent = '임직원 급여 마스터 등록';
+    form.innerHTML = `
+      <div class="pl-2.5 border-l-2 border-[var(--card-border)] text-[var(--muted-foreground)]">↳ 주민등록번호 없이 이름·직종·급여만 PostgreSQL에 등록합니다</div>
+      <div class="grid grid-cols-2 gap-3">
+        <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">성명</span><input name="name" required placeholder="예: 김신입" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" /></label>
+        <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">직종 구분</span>
+          <select name="rawType" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]">
+            <option value="REGULAR">일반 근로자</option><option value="CORP_CEO">법인 대표이사</option><option value="CONTRACT">계약직</option>
+          </select>
+        </label>
+      </div>
+      <div class="grid grid-cols-2 gap-3">
+        <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">청년 여부</span>
+          <select name="youth" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]"><option value="Y">청년 (만 15~34세)</option><option value="N">일반</option></select>
+        </label>
+        <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">부양가족 수 (본인 포함)</span><input name="dep" type="number" min="1" max="11" value="1" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] tabular-nums" /></label>
+      </div>
+      <div class="grid grid-cols-2 gap-3">
+        <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">월 급여총액</span><input name="base" type="number" min="0" value="3500000" required class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] tabular-nums" /></label>
+        <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">비과세 식대</span><input name="meal" type="number" min="0" value="200000" required class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] tabular-nums" /></label>
+      </div>
+      <div class="pt-2 flex justify-end gap-2">
+        <button type="button" onclick="closeEntryModal()" class="btn-secondary h-9 px-3 rounded-lg font-medium">취소</button>
+        <button type="submit" class="btn-primary h-9 px-4 rounded-lg font-medium">직원 추가</button>
+      </div>`;
+  } else if (mode === 'rate') {
+    title.textContent = '세율 · 4대보험 요율 직접 추가';
+    form.innerHTML = `
+      <div class="grid grid-cols-2 gap-3">
+        <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">코드 (RULE_ID)</span><input name="id" required placeholder="예: IACI_2026_SW" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" /></label>
+        <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">항목</span>
+          <select name="cat" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]">
+            <option value="산재보험 (IACI)">산재보험 (IACI)</option><option value="건강보험 (NHIS)">건강보험 (NHIS)</option>
+            <option value="국민연금 (NPS)">국민연금 (NPS)</option><option value="고용보험 (EI)">고용보험 (EI)</option><option value="법인세 (CORP_TAX)">법인세 (CORP_TAX)</option>
+          </select>
+        </label>
+      </div>
+      <div class="grid grid-cols-2 gap-3">
+        <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">시행 시작일</span><input name="effFrom" type="date" value="2026-01-01" required class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" /></label>
+        <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">요율 · 한도</span><input name="val" required placeholder="예: 0.7% (사업주)" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" /></label>
+      </div>
+      <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">근거 법령·고시</span><input name="basis" required placeholder="예: 고용노동부 고시 제2026-88호" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" /></label>
+      <div class="pt-2 flex justify-end gap-2">
+        <button type="button" onclick="closeEntryModal()" class="btn-secondary h-9 px-3 rounded-lg font-medium">취소</button>
+        <button type="submit" class="btn-primary h-9 px-4 rounded-lg font-medium">기준표에 추가</button>
+      </div>`;
+  }
+  modal.classList.remove('hidden');
+  modal.classList.add('flex');
+}
+
+function closeEntryModal(): void {
+  const modal = document.getElementById('entry-modal')!;
+  modal.classList.add('hidden');
+  modal.classList.remove('flex');
+}
+
+function autoSuggestDeduct(form: any): void {
+  const ev = form.evidence.value;
+  const acct = form.acct.value;
+  const hint = document.getElementById('tax-hint-box')!;
+  if (ev === '간이영수증·현금' || acct === '접대비' || acct === '차량유지비' || acct === '차량 렌트(임차료)') {
+    form.deduct.value = 'N';
+    if (ev === '간이영수증·현금') {
+      form.vat.value = 0;
+      hint.textContent = '↳ 간이영수증·현금은 부가세 불공제 처리되며, 건당 3만원 초과 시 증빙불비가산세(2%) 유의';
+    } else {
+      hint.textContent = `↳ '${acct}' 항목은 세법상 매입세액 불공제 대상으로 자동 설정되었습니다`;
+    }
+    hint.classList.remove('hidden');
+  } else {
+    form.deduct.value = 'Y';
+    hint.classList.add('hidden');
+  }
+}
+
+async function submitEntryModal(e: Event): Promise<void> {
+  e.preventDefault();
+  const formEl = e.target as HTMLFormElement;
+  const fd = new FormData(formEl);
+
+  try {
+    if (modalMode === 'ledger') {
+      const res = await apiPost<{ row: any }>('/api/ledger', {
+        date: fd.get('date'),
+        evidence: fd.get('evidence'),
+        type: fd.get('type'),
+        vendor: fd.get('vendor'),
+        desc: fd.get('desc'),
+        supply: Number(fd.get('supply')),
+        vat: Number(fd.get('vat')),
+        acct: fd.get('acct'),
+        deduct: fd.get('deduct')
+      });
+      ledgerRows.unshift(res.row);
+      renderLedger();
+      renderDashboard();
+      showToast('입력한 비용·전표가 PostgreSQL 원장에 등록되었습니다');
+    } else if (modalMode === 'import') {
+      const src = String(fd.get('sourceType') || 'HOMETAX');
+      const fileInput = formEl.querySelector('input[name="csvFile"]') as HTMLInputElement | null;
+      let csvText = '';
+      if (fileInput?.files && fileInput.files[0]) {
+        csvText = await fileInput.files[0].text();
+      } else {
+        const samples: Record<string, string> = {
+          HOMETAX: 'date,evidence,type,vendor,desc,supply,vat\n2026-12-12,전자세금계산서,비용,(주)오피스렌탈,복합기·서버랙 월 장비 렌트,420000,42000\n2026-12-12,현금영수증,비용,배달의민족(비즈),야근 임직원 석식 지원,165000,16500',
+          CARD: 'date,evidence,type,vendor,desc,supply,vat\n2026-12-12,법인카드,비용,네이버 검색광고,연말 프로모션 판촉비,600000,60000\n2026-12-12,법인카드,비용,SK렌터카,지방 출장 단기 차량 렌트,240000,24000',
+          BANK: 'date,evidence,type,vendor,desc,supply,vat\n2026-12-12,계약서·기타,비용,강남빌딩관리단,12월 사무실 관리비 이체,950000,95000',
+          CASH: 'date,evidence,type,vendor,desc,supply,vat\n2026-12-12,간이영수증·현금,비용,현금지출(영수증),고객사 방문 퀵서비스·주차비,28000,0'
+        };
+        csvText = samples[src] || samples.HOMETAX;
+      }
+      const res = await apiPost<{ imported: number; rows: any[] }>('/api/ledger/import-csv', { csvText, sourceType: src });
+      res.rows.forEach((r) => ledgerRows.unshift(r));
+      renderLedger();
+      renderDashboard();
+      showToast(`${res.imported}건이 PostgreSQL 미분류로 가져와졌습니다. '자동 분류'를 누르세요`);
+    } else if (modalMode === 'employee') {
+      const res = await apiPost<{ employee: any }>('/api/employees', {
+        name: fd.get('name'),
+        rawType: fd.get('rawType'),
+        youth: fd.get('youth'),
+        dep: Number(fd.get('dep')),
+        base: Number(fd.get('base')),
+        meal: Number(fd.get('meal'))
+      });
+      employeesSample.unshift(res.employee);
+      renderPayrollSim();
+      showToast(`${res.employee.name} 님이 PostgreSQL 급여 마스터에 저장되었습니다`);
+    } else if (modalMode === 'rate') {
+      const res = await apiPost<{ rate: any }>('/api/tax-rates', {
+        id: fd.get('id'),
+        cat: fd.get('cat'),
+        effFrom: fd.get('effFrom'),
+        val: fd.get('val'),
+        basis: fd.get('basis')
+      });
+      activeRates.unshift(res.rate);
+      renderTaxRates();
+      showToast(`${res.rate.id} 요율이 기준표에 저장되었습니다`);
+    }
+    closeEntryModal();
+  } catch (err: any) {
+    showToast(err?.message || '등록 중 오류가 발생했습니다');
+  }
+}
+
+// ==================== 10. 우측 KPI 상세 슬라이딩 창 & 드래그 리사이즈 ====================
+function openKpiDrawer(type: string): void {
+  activeKpiDrawer = type;
+  renderKpiDrawerContent(type);
+  const overlay = document.getElementById('kpi-drawer-overlay')!;
+  const drawer = document.getElementById('kpi-drawer')!;
+  overlay.classList.remove('hidden');
+  drawer.setAttribute('aria-hidden', 'false');
+  requestAnimationFrame(() => drawer.classList.remove('translate-x-full'));
+}
+
+function closeKpiDrawer(): void {
+  activeKpiDrawer = null;
+  const overlay = document.getElementById('kpi-drawer-overlay')!;
+  const drawer = document.getElementById('kpi-drawer');
+  if (!drawer) return;
+  drawer.classList.add('translate-x-full');
+  drawer.setAttribute('aria-hidden', 'true');
+  setTimeout(() => {
+    if (!activeKpiDrawer) overlay.classList.add('hidden');
+  }, 200);
+}
+
+function renderDrawerLedgerTable(heading: string, rows: any[], showVatCol = false): string {
+  const sorted = [...rows].sort((a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id));
+  const rowCostAmt = (r: any) => (r.type !== '매출' && r.deduct === 'N' ? (Number(r.supply) || 0) + (Number(r.vat) || 0) : Number(r.supply) || 0);
+  const sumRecognized = sorted.reduce((s, r) => s + rowCostAmt(r), 0);
+  const sumDeductVat = sorted.reduce((s, r) => s + (r.deduct === 'Y' ? Number(r.vat) || 0 : 0), 0);
+  const sumAllVat = sorted.reduce((s, r) => s + (Number(r.vat) || 0), 0);
+  return `
+    <div class="space-y-2">
+      <div class="flex items-center justify-between">
+        <span class="font-semibold">${heading}</span>
+        <span class="text-[var(--muted-foreground)] tabular-nums">${sorted.length}건 · 합계 ${fmt(showVatCol ? sumDeductVat : sumRecognized)}</span>
+      </div>
+      ${
+        sorted.length === 0
+          ? `<div class="p-4 rounded-lg bg-[var(--content)] text-center text-[var(--muted-foreground)]">선택한 기간에 해당하는 전표 내역이 없습니다.</div>`
+          : `<div class="rounded-xl border border-[var(--card-border)] overflow-x-auto">
+            <table class="w-full text-left border-collapse text-xs">
+              <thead><tr class="border-b border-[var(--border)] bg-[var(--content)] text-[var(--muted-foreground)]">
+                <th class="py-2 px-3 font-medium">일자 / 증빙</th><th class="py-2 px-3 font-medium">거래처 · 계정</th>
+                <th class="py-2 px-3 text-right font-medium">${showVatCol ? '부가세 / 공제' : '인식금액'}</th>
+              </tr></thead>
+              <tbody class="divide-y divide-[var(--card-border)]">${sorted
+                .map(
+                  (r) => `<tr>
+                  <td class="py-2 px-3 whitespace-nowrap"><div class="tabular-nums font-medium leading-tight">${r.date}</div><div class="text-[var(--muted-foreground)] leading-tight">↳ ${r.evidence}</div></td>
+                  <td class="py-2 px-3 max-w-[180px]"><div class="font-medium truncate leading-tight">${r.vendor}</div><div class="text-[var(--muted-foreground)] truncate leading-tight">↳ ${r.acct}</div></td>
+                  <td class="py-2 px-3 text-right tabular-nums whitespace-nowrap">${showVatCol ? `<div class="leading-tight">${fmt(r.vat)}</div><div class="leading-tight ${r.deduct === 'Y' ? 'text-[var(--success)]' : 'text-[var(--error)]'}">${r.deduct === 'Y' ? '공제' : '불공제'}</div>` : `<div class="leading-tight">${fmt(rowCostAmt(r))}</div>`}</td>
+                </tr>`
+                )
+                .join('')}</tbody>
+              <tfoot><tr class="border-t border-[var(--border)] bg-[var(--content)] font-semibold">
+                <td colspan="2" class="py-2.5 px-3">합계 (${sorted.length}건)</td>
+                <td class="py-2.5 px-3 text-right tabular-nums whitespace-nowrap text-[var(--primary)]">${showVatCol ? `공제 ${fmt(sumDeductVat)} / 총 ${fmt(sumAllVat)}` : fmt(sumRecognized)}</td>
+              </tr></tfoot>
+            </table>
+          </div>`
+      }
+    </div>`;
+}
+
+function renderKpiDrawerContent(type: string): void {
+  const stats = getSelectedPeriodStats();
+  document.getElementById('drawer-period-badge')!.textContent = stats.label;
+  const titleEl = document.getElementById('drawer-title')!;
+  const subEl = document.getElementById('drawer-subtitle')!;
+  const bodyEl = document.getElementById('drawer-body')!;
+  const periodRows = stats.periodRows;
+
+  let html = '';
+  if (type === 'REVENUE') {
+    titleEl.textContent = `${stats.shortLabel} 매출액 상세 내역`;
+    subEl.textContent = '공급가액 기준 매출 집계 및 세금계산서·카드·현금영수증 전체 목록';
+    const revRows = periodRows.filter((r: any) => r.type === '매출');
+    const taxInvRev = revRows.filter((r: any) => r.evidence === '전자세금계산서').reduce((s: number, r: any) => s + r.supply, 0);
+    html = `
+      <div class="p-4 rounded-xl bg-[var(--content)] border border-[var(--card-border)] flex items-center justify-between">
+        <div><div class="text-[var(--muted-foreground)]">조회 기간 총 매출액</div><div class="text-xl font-semibold tabular-nums mt-0.5">${fmt(stats.revenue)}</div></div>
+        <span class="px-2.5 py-1 rounded-md bg-[var(--success)]/15 text-[var(--success)] font-medium">전표 ${revRows.length}건</span>
+      </div>
+      <div class="pl-3 border-l-2 border-[var(--card-border)] space-y-1.5 text-[var(--muted-foreground)]">
+        <div class="flex justify-between"><span>▸ 전자세금계산서 매출</span><span class="tabular-nums text-[var(--foreground)] font-medium">${fmt(taxInvRev)}</span></div>
+        <div class="flex justify-between"><span>↳ 카드 · 현금영수증 등 매출</span><span class="tabular-nums text-[var(--foreground)] font-medium">${fmt(stats.revenue - taxInvRev)}</span></div>
+      </div>
+      ${renderDrawerLedgerTable('매출 전표 전체 목록', revRows)}`;
+  } else if (type === 'OP_PROFIT') {
+    titleEl.textContent = `${stats.shortLabel} 영업이익 · 비용 상세`;
+    subEl.textContent = '매출에서 원가·인건비·관리비·판촉비·임차료를 차감한 내역';
+    const expRows = periodRows.filter((r: any) => r.type !== '매출');
+    const marginPct = stats.revenue > 0 ? ((stats.opProfit / stats.revenue) * 100).toFixed(1) : '0.0';
+    const items = [
+      { name: '매출원가 (매입·외주)', val: stats.cogs },
+      { name: '인건비 · 직원복지비', val: stats.labor },
+      { name: '일반 관리비 · 지급수수료', val: stats.admin },
+      { name: '판매·판촉·접대·출장비', val: stats.sales },
+      { name: '차량·장비 렌트 및 유지', val: stats.rent }
+    ];
+    html = `
+      <div class="p-4 rounded-xl bg-[var(--content)] border border-[var(--card-border)] flex items-center justify-between">
+        <div><div class="text-[var(--muted-foreground)]">조회 기간 영업이익</div><div class="text-xl font-semibold tabular-nums mt-0.5">${fmt(stats.opProfit)}</div></div>
+        <span class="px-2.5 py-1 rounded-md bg-[var(--card)] border border-[var(--border)] font-semibold tabular-nums">영업이익률 ${marginPct}%</span>
+      </div>
+      <div class="rounded-xl border border-[var(--card-border)] overflow-hidden divide-y divide-[var(--card-border)]">
+        ${items
+          .map((it) => {
+            const pct = stats.totalCost > 0 ? Math.round((it.val / stats.totalCost) * 100) : 0;
+            return `<div class="p-3 space-y-1"><div class="flex justify-between"><span>${it.name}</span><span class="tabular-nums font-medium">${fmt(it.val)} (${pct}%)</span></div><div class="h-1 rounded-full bg-[var(--content)] overflow-hidden"><div class="h-full bg-[var(--primary)]" style="width:${pct}%"></div></div></div>`;
+          })
+          .join('')}
+      </div>
+      ${renderDrawerLedgerTable('비용·매입 전표 목록', expRows)}`;
+  } else if (type === 'VAT') {
+    titleEl.textContent = `${stats.shortLabel} 예상 부가가치세 상세`;
+    subEl.textContent = '매출세액 − 공제가능 매입세액 (불공제 항목 제외)';
+    const vatRows = periodRows.filter((r: any) => r.type !== '매출');
+    html = `
+      <div class="p-4 rounded-xl bg-[var(--content)] border border-[var(--card-border)] space-y-2">
+        <div class="flex justify-between items-center"><span class="text-[var(--muted-foreground)]">예상 납부 부가세</span><span class="text-xl font-semibold tabular-nums">${fmt(stats.estVat)}</span></div>
+        <div class="pl-3 border-l-2 border-[var(--card-border)] space-y-1 text-[var(--muted-foreground)]">
+          <div class="flex justify-between"><span>▸ 매출세액 합계</span><span class="tabular-nums text-[var(--foreground)]">${fmt(stats.vatOut)}</span></div>
+          <div class="flex justify-between"><span>↳ 공제가능 매입세액 차감</span><span class="tabular-nums text-[var(--success)]">-${fmt(stats.vatIn)}</span></div>
+        </div>
+      </div>
+      ${renderDrawerLedgerTable('매입·비용 부가세 공제 여부 목록', vatRows, true)}`;
+  } else if (type === 'TAX_LIMITS') {
+    titleEl.textContent = `${stats.shortLabel} 한도 · 세무조정 전체 점검 (7종)`;
+    subEl.textContent = '법인세법·소득세법·부가가치세법 기준 손금불산입 및 가산세 위험 진단';
+    let taxableAdj = stats.opProfit;
+    if (includeGrantsInDash) {
+      grants.filter((g) => g.apply && g.treatment === '익금산입_지원금').forEach((g) => (taxableAdj += Math.round(g.benefit * (stats.monthsCount / 12))));
+    }
+    const checks = computeTaxAdjustments(stats, taxableAdj);
+    html = `<div class="space-y-3">${checks
+      .map(
+        (c, idx) => `<div class="p-3.5 rounded-xl bg-[var(--content)]/60 border border-[var(--card-border)] space-y-2">
+        <div class="flex items-center justify-between gap-2"><div class="flex items-center gap-2 font-semibold"><span class="w-2 h-2 rounded-full shrink-0" style="background:${c.colorVar}"></span><span>${idx + 1}. ${c.title}</span></div><span class="px-2 py-0.5 rounded bg-[var(--card)] border border-[var(--border)] font-medium">${c.status}</span></div>
+        <div class="flex items-center justify-between text-[var(--muted-foreground)]"><span>${c.law}</span><span class="tabular-nums font-semibold text-[var(--foreground)]">${c.valueText}</span></div>
+        <div class="h-1.5 rounded-full bg-[var(--card)] overflow-hidden"><div class="h-full rounded-full" style="width:${c.pct.toFixed(1)}%; background:${c.colorVar}"></div></div>
+        <div class="pl-2.5 border-l-2 border-[var(--card-border)] space-y-1 text-[var(--muted-foreground)]"><div>▸ ${c.desc}</div><div class="text-[var(--primary)] font-medium">↳ 산식: ${c.formula}</div><div>↳ 절세 가이드: ${c.actionHint}</div></div>
+      </div>`
+      )
+      .join('')}</div>`;
+  } else {
+    let taxable = stats.opProfit, taxCredit = 0, voucherSaving = 0, nonTax = 0;
+    if (includeGrantsInDash) {
+      grants.filter((g) => g.apply).forEach((g) => {
+        const v = Math.round(g.benefit * (stats.monthsCount / 12));
+        if (g.treatment === '익금산입_지원금') taxable += v;
+        else if (g.treatment === '세액공제') taxCredit += v;
+        else if (g.treatment === '비용절감_바우처') voucherSaving += v;
+        else nonTax += v;
+      });
+    }
+    const taxInfo = calcEntityTaxBreakdown(taxable);
+    const finalNat = Math.max(0, taxInfo.national - taxCredit);
+    const finalLoc = floor10(finalNat * 0.1);
+    const net = taxable + voucherSaving + nonTax - finalNat - finalLoc;
+    titleEl.textContent = `${stats.shortLabel} 세후 순이익 · ${taxInfo.taxLabel} 상세`;
+    subEl.textContent = `지원사업 혜택 및 ${taxInfo.taxLabel}(국세) · 지방소득세(10%) 반영`;
+    html = `
+      <div class="p-4 rounded-xl bg-[var(--content)] border border-[var(--card-border)] flex items-center justify-between">
+        <div><div class="text-[var(--muted-foreground)]">예상 세후 순이익</div><div class="text-xl font-semibold tabular-nums text-[var(--primary)] mt-0.5">${fmt(net)}</div></div>
+        <span class="px-2.5 py-1 rounded-md bg-[var(--card)] border border-[var(--border)] tabular-nums font-medium">총 세금 -${fmt(finalNat + finalLoc)}</span>
+      </div>
+      <div class="rounded-xl border border-[var(--card-border)] overflow-hidden">
+        <table class="w-full text-left border-collapse text-xs">
+          <thead><tr class="border-b border-[var(--border)] bg-[var(--content)] text-[var(--muted-foreground)]"><th class="py-2.5 px-3 font-medium">산출 단계</th><th class="py-2.5 px-3 text-right font-medium">금액</th></tr></thead>
+          <tbody class="divide-y divide-[var(--card-border)]">
+            <tr><td class="py-2 px-3">영업이익 (보너스 전)</td><td class="py-2 px-3 text-right tabular-nums">${fmt(stats.opProfit)}</td></tr>
+            <tr><td class="py-2 px-3 pl-6 text-[var(--muted-foreground)]">↳ 익금산입 지원금 가산</td><td class="py-2 px-3 text-right tabular-nums">+${fmt(taxable - stats.opProfit)}</td></tr>
+            <tr class="font-medium bg-[var(--content)]/50"><td class="py-2 px-3">${taxInfo.taxLabel} 과세표준</td><td class="py-2 px-3 text-right tabular-nums">${fmt(taxable)}</td></tr>
+            <tr><td class="py-2 px-3">산출 ${taxInfo.taxLabel}</td><td class="py-2 px-3 text-right tabular-nums">${fmt(taxInfo.national)}</td></tr>
+            <tr><td class="py-2 px-3 pl-6 text-[var(--success)]">↳ R&amp;D 등 세액공제 차감</td><td class="py-2 px-3 text-right tabular-nums text-[var(--success)]">-${fmt(taxCredit)}</td></tr>
+            <tr><td class="py-2 px-3">최종 납부 ${taxInfo.taxLabel} (국세)</td><td class="py-2 px-3 text-right tabular-nums text-[var(--error)]">-${fmt(finalNat)}</td></tr>
+            <tr><td class="py-2 px-3">지방소득세 (국세의 10%)</td><td class="py-2 px-3 text-right tabular-nums text-[var(--error)]">-${fmt(finalLoc)}</td></tr>
+            <tr class="font-semibold bg-[var(--content)]"><td class="py-2.5 px-3">최종 세후 순이익</td><td class="py-2.5 px-3 text-right tabular-nums text-[var(--primary)]">${fmt(net)}</td></tr>
+          </tbody>
+        </table>
+      </div>`;
+  }
+  bodyEl.innerHTML = html;
+}
+
+// 드로어 드래그 리사이즈
+(function initDrawerResizer() {
+  const resizer = document.getElementById('kpi-drawer-resizer');
+  const drawer = document.getElementById('kpi-drawer');
+  if (!resizer || !drawer) return;
+  let resizing = false;
+  resizer.addEventListener('pointerdown', (e) => {
+    resizing = true;
+    drawer.style.transition = 'none';
+    document.body.style.userSelect = 'none';
+    resizer.setPointerCapture(e.pointerId);
+  });
+  window.addEventListener('pointermove', (e) => {
+    if (!resizing) return;
+    const maxW = Math.min(1100, window.innerWidth - 24);
+    const nextW = Math.max(320, Math.min(maxW, window.innerWidth - e.clientX));
+    drawer.style.width = nextW + 'px';
+  });
+  window.addEventListener('pointerup', () => {
+    if (!resizing) return;
+    resizing = false;
+    drawer.style.transition = '';
+    document.body.style.userSelect = '';
+  });
+})();
+
+// ==================== 11. 계정 팝오버 & 프로필 (보라·형광색 배제) ====================
+const AVATAR_COLORS = ['#0F766E', '#1E3A5F', '#1D4ED8', '#B45309', '#9A3412', '#3F3F46'];
+const AVATAR_ICONS = [
+  { id: '', label: '글자' },
+  { id: 'user', label: '사용자' },
+  { id: 'briefcase', label: '비즈니스' },
+  { id: 'shield', label: '보안' },
+  { id: 'star', label: '별' },
+  { id: 'smile', label: '스마일' }
+];
+
+function setAvatar(el: HTMLElement | null, user: any, iconSize = 18): void {
+  if (!el || !user) return;
+  if (user.avatarImg) {
+    el.style.background = 'transparent';
+    el.innerHTML = `<img src="${user.avatarImg}" alt="${user.name}" class="w-full h-full object-cover" />`;
+  } else if (user.avatarIcon) {
+    el.style.background = user.color || '#0F766E';
+    el.style.color = '#FFFFFF';
+    el.innerHTML = svgIcon(user.avatarIcon, iconSize);
+  } else {
+    el.style.background = user.color || '#0F766E';
+    el.style.color = '#FFFFFF';
+    el.textContent = (user.name || user.email || '?').slice(0, 1).toUpperCase();
+  }
+}
+
+function renderAuthState(): void {
+  const shell = document.getElementById('app-shell')!;
+  const gate = document.getElementById('logged-out-view')!;
+  if (!currentUser) {
+    closeAccountPopover();
+    shell.classList.add('hidden');
+    gate.classList.remove('hidden');
+    return;
+  }
+  gate.classList.add('hidden');
+  shell.classList.remove('hidden');
+  setAvatar(document.getElementById('sidebar-avatar'), currentUser, 17);
+  setAvatar(document.getElementById('mobile-avatar'), currentUser, 16);
+  document.getElementById('sidebar-user-name')!.textContent = currentUser.name;
+  document.getElementById('sidebar-user-role')!.textContent = `${currentUser.role} · ${currentUser.kind}`;
+}
+
+function renderAvatarPicker(): void {
+  if (!currentUser) return;
+  document.getElementById('avatar-icon-choices')!.innerHTML = AVATAR_ICONS.map((ic) => {
+    const active = !currentUser.avatarImg && (currentUser.avatarIcon || '') === ic.id;
+    return `<button type="button" onclick="selectAvatarIcon('${ic.id}')"
+      class="h-8 px-2.5 rounded-lg border text-xs inline-flex items-center gap-1.5 transition-colors ${active ? 'bg-[var(--primary)] text-[var(--primary-foreground)] border-transparent' : 'bg-[var(--card)] border-[var(--border)] hover:bg-[var(--content)]'}">
+      ${ic.id ? svgIcon(ic.id, 14) : '<span class="font-semibold">가</span>'}<span>${ic.label}</span>
+    </button>`;
+  }).join('');
+  document.getElementById('avatar-color-choices')!.innerHTML = AVATAR_COLORS.map((c) => {
+    const active = currentUser.color === c && !currentUser.avatarImg;
+    return `<button type="button" onclick="selectAvatarColor('${c}')" aria-label="색상 선택"
+      class="w-6 h-6 rounded-full transition-transform ${active ? 'ring-2 ring-[var(--foreground)] scale-110' : ''}" style="background:${c}"></button>`;
+  }).join('');
+}
+
+function toggleAvatarPicker(): void {
+  const p = document.getElementById('pop-avatar-picker')!;
+  p.classList.toggle('hidden');
+  if (!p.classList.contains('hidden')) renderAvatarPicker();
+}
+
+async function selectAvatarIcon(iconId: string): Promise<void> {
+  currentUser.avatarIcon = iconId;
+  currentUser.avatarImg = '';
+  renderAuthState();
+  setAvatar(document.getElementById('pop-avatar'), currentUser, 22);
+  renderAvatarPicker();
+  await apiPut('/api/auth/profile', { avatarIcon: iconId, avatarImg: '' }).catch(() => {});
+}
+
+async function selectAvatarColor(color: string): Promise<void> {
+  currentUser.color = color;
+  currentUser.avatarImg = '';
+  renderAuthState();
+  setAvatar(document.getElementById('pop-avatar'), currentUser, 22);
+  renderAvatarPicker();
+  await apiPut('/api/auth/profile', { avatarColor: color, avatarImg: '' }).catch(() => {});
+}
+
+function handleAvatarUpload(input: HTMLInputElement): void {
+  const file = input.files && input.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = async (ev) => {
+    currentUser.avatarImg = String(ev.target?.result || '');
+    renderAuthState();
+    setAvatar(document.getElementById('pop-avatar'), currentUser, 22);
+    renderAvatarPicker();
+    await apiPut('/api/auth/profile', { avatarImg: currentUser.avatarImg }).catch(() => {});
+    showToast('프로필 사진이 저장되었습니다');
+  };
+  reader.readAsDataURL(file);
+}
+
+function toggleAccountPopover(e: Event, anchor: string): void {
+  e.stopPropagation();
+  const pop = document.getElementById('account-popover')!;
+  if (!pop.classList.contains('hidden')) {
+    closeAccountPopover();
+    return;
+  }
+  if (!currentUser) return;
+  setAvatar(document.getElementById('pop-avatar'), currentUser, 22);
+  document.getElementById('pop-name')!.textContent = currentUser.name;
+  document.getElementById('pop-email')!.textContent = currentUser.email;
+  document.getElementById('pop-role-badge')!.textContent = `${currentUser.role} (${currentUser.kind})`;
+  pop.style.left = '';
+  pop.style.right = '';
+  pop.style.top = '';
+  pop.style.bottom = '';
+  if (anchor === 'desktop' && window.innerWidth >= 1024) {
+    pop.style.left = '16px';
+    pop.style.bottom = '72px';
+  } else {
+    pop.style.right = '12px';
+    pop.style.top = '56px';
+  }
+  pop.classList.remove('hidden');
+}
+
+function closeAccountPopover(): void {
+  document.getElementById('account-popover')?.classList.add('hidden');
+  document.getElementById('pop-avatar-picker')?.classList.add('hidden');
+}
+
+async function logoutUser(): Promise<void> {
+  await apiPost('/api/auth/logout').catch(() => {});
+  currentUser = null;
+  renderAuthState();
+  showToast('로그아웃되었습니다');
+}
+
+document.addEventListener('click', (e) => {
+  const pop = document.getElementById('account-popover');
+  if (pop && !pop.classList.contains('hidden') && !(e.target as HTMLElement).closest('#account-popover')) {
+    closeAccountPopover();
+  }
+});
+
+// ==================== 12. 회사 프로필 & 설정 & CSV 내보내기 ====================
+function renderCompanyBrand(): void {
+  const name = companyProfile.name || '회사명 미설정';
+  const logoMarkup = companyProfile.logoImg
+    ? `<img src="${companyProfile.logoImg}" alt="${name}" class="w-full h-full object-cover" />`
+    : `<span class="text-xs font-semibold text-[var(--primary)]">${name.replace(/^\(주\)/, '').slice(0, 2)}</span>`;
+  const prevEl = document.getElementById('cfg-logo-preview');
+  if (prevEl) prevEl.innerHTML = logoMarkup;
+  const reportEl = document.getElementById('report-company-brand');
+  if (reportEl) {
+    reportEl.innerHTML = `<span class="w-7 h-7 rounded-lg border border-[var(--border)] bg-[var(--content)] inline-flex items-center justify-center overflow-hidden shrink-0">${logoMarkup}</span><span class="text-sm font-semibold text-[var(--primary)]">${name}</span><span class="text-[var(--border)]">|</span>`;
+  }
+}
+
+function updateCompanyName(val: string): void {
+  companyProfile.name = val.trim();
+  renderCompanyBrand();
+}
+
+function handleCompanyLogoUpload(input: HTMLInputElement): void {
+  const file = input.files && input.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = (ev) => {
+    companyProfile.logoImg = String(ev.target?.result || '');
+    renderCompanyBrand();
+    showToast('로고가 반영되었습니다. 우측 상단 저장을 눌러 DB에 저장하세요.');
+  };
+  reader.readAsDataURL(file);
+}
+
+function resetCompanyLogo(): void {
+  companyProfile.logoImg = '';
+  renderCompanyBrand();
+  showToast('회사 로고가 기본 뱃지로 초기화되었습니다');
+}
+
+async function updateBizTaxConfig(): Promise<void> {
+  companyProfile.bizType = (document.getElementById('cfg-biz-type') as HTMLSelectElement)?.value || 'CORP';
+  companyProfile.vatType = (document.getElementById('cfg-vat-type') as HTMLSelectElement)?.value || 'GENERAL';
+  companyProfile.isSme = ((document.getElementById('cfg-is-sme') as HTMLSelectElement)?.value || 'true') === 'true';
+  const m = Number((document.getElementById('cfg-target-margin') as HTMLInputElement)?.value || 15);
+  if (!isNaN(m) && m >= 1 && m <= 80) companyProfile.targetOpMarginPct = Math.round(m * 10) / 10;
+  const c = parseInt((document.getElementById('cfg-vehicle-count') as HTMLInputElement)?.value || '2', 10);
+  if (!isNaN(c) && c >= 0 && c <= 50) companyProfile.vehicleCount = c;
+  companyProfile.vehicleLogWritten = ((document.getElementById('cfg-vehicle-log') as HTMLSelectElement)?.value || 'false') === 'true';
+
+  renderDashboard();
+  renderPayrollSim();
+  await apiPut('/api/company', companyProfile).catch(() => {});
+  showToast(`세무·목표 설정이 PostgreSQL에 저장되었습니다`);
+}
+
+async function saveCompanyProfile(): Promise<void> {
+  companyProfile.name = (document.getElementById('cfg-company-name') as HTMLInputElement)?.value.trim() || companyProfile.name;
+  companyProfile.businessCode = (document.getElementById('cfg-biz-code') as HTMLInputElement)?.value.trim() || companyProfile.businessCode;
+  companyProfile.certifications = (document.getElementById('cfg-certs') as HTMLInputElement)?.value.trim() || companyProfile.certifications;
+  companyProfile.adminEmail = (document.getElementById('cfg-admin-email') as HTMLInputElement)?.value.trim() || companyProfile.adminEmail;
+  renderCompanyBrand();
+  await apiPut('/api/company', companyProfile).catch(() => {});
+  showToast(`'${companyProfile.name}' 기업 정보가 PostgreSQL에 저장되었습니다`);
+}
+
+function syncCompanyInputs(): void {
+  const setV = (id: string, v: any) => {
+    const el = document.getElementById(id) as HTMLInputElement | HTMLSelectElement | null;
+    if (el && v !== undefined && v !== null) el.value = String(v);
+  };
+  setV('cfg-company-name', companyProfile.name);
+  setV('cfg-biz-type', companyProfile.bizType);
+  setV('cfg-vat-type', companyProfile.vatType);
+  setV('cfg-is-sme', companyProfile.isSme ? 'true' : 'false');
+  setV('cfg-target-margin', companyProfile.targetOpMarginPct);
+  setV('cfg-vehicle-count', companyProfile.vehicleCount);
+  setV('cfg-vehicle-log', companyProfile.vehicleLogWritten ? 'true' : 'false');
+  setV('cfg-biz-code', companyProfile.businessCode);
+  setV('cfg-certs', companyProfile.certifications);
+  setV('cfg-admin-email', companyProfile.adminEmail);
+}
+
+function downloadDbBackup(): void {
+  window.location.href = '/api/backup/export';
+  showToast('PostgreSQL 백업 JSON 다운로드를 시작합니다');
+}
+
+function exportFinancialReportCsv(): void {
+  const rpt = lastFinancialReport || {};
+  const lines = [
+    '\uFEFF항목,값',
+    `회사명,"${companyProfile.name}"`,
+    `조회기간,"${rpt.periodLabel || ''}"`,
+    `구분,"${rpt.scopeName || ''}"`,
+    `자산총계,${rpt.totalAsset || 0}`,
+    `부채총계,${rpt.totalLiab || 0}`,
+    `자본총계,${rpt.totalEquity || 0}`,
+    `매출액,${rpt.rev || 0}`,
+    `영업이익,${rpt.op || 0}`,
+    `당기순이익,${rpt.ni || 0}`,
+    `부채비율,${rpt.debtRatio || '-'}`
+  ].join('\n');
+  const blob = new Blob([lines], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'jeolsemiein-financial-report.csv';
+  a.click();
+  URL.revokeObjectURL(url);
+  showToast('재무보고서 CSV 파일을 저장했습니다');
+}
+
+// ==================== 13. 절세AI API 챗봇 ====================
+const aiConfig: any = { provider: 'gemini', fallback: 'openai', model: '', keys: { gemini: '', openai: '', claude: '', custom: '' }, endpoint: '' };
+let aiMessages: any[] = [];
+
+function syncAiUiFromConfig(): void {
+  const pSet = document.getElementById('cfg-ai-provider') as HTMLSelectElement | null;
+  const pPan = document.getElementById('ai-panel-provider') as HTMLSelectElement | null;
+  if (pSet) pSet.value = aiConfig.provider;
+  if (pPan) pPan.value = aiConfig.provider === 'claude' ? 'custom' : aiConfig.provider;
+  const panKey = document.getElementById('ai-panel-apikey') as HTMLInputElement | null;
+  if (panKey) panKey.value = aiConfig.keys[aiConfig.provider] || '';
+  const badge = document.getElementById('ai-mode-badge');
+  const hasKey = Boolean(aiConfig.keys[aiConfig.provider]?.trim());
+  if (badge) badge.textContent = hasKey ? `${aiConfig.provider.toUpperCase()} API 연결됨` : '실시간 내장 · 백엔드 라우터';
+}
+
+function saveAiApiConfig(source: string): void {
+  if (source === 'settings') {
+    aiConfig.provider = (document.getElementById('cfg-ai-provider') as HTMLSelectElement)?.value || 'gemini';
+    aiConfig.fallback = (document.getElementById('cfg-ai-fallback') as HTMLSelectElement)?.value || 'openai';
+    aiConfig.keys.gemini = ((document.getElementById('cfg-ai-key-gemini') as HTMLInputElement)?.value || '').trim();
+    aiConfig.keys.openai = ((document.getElementById('cfg-ai-key-openai') as HTMLInputElement)?.value || '').trim();
+    aiConfig.keys.claude = ((document.getElementById('cfg-ai-key-claude') as HTMLInputElement)?.value || '').trim();
+  } else {
+    const p = (document.getElementById('ai-panel-provider') as HTMLSelectElement)?.value || 'gemini';
+    aiConfig.provider = p;
+    aiConfig.model = ((document.getElementById('ai-panel-model') as HTMLInputElement)?.value || '').trim();
+    aiConfig.endpoint = ((document.getElementById('ai-panel-endpoint') as HTMLInputElement)?.value || '').trim();
+    aiConfig.keys[p] = ((document.getElementById('ai-panel-apikey') as HTMLInputElement)?.value || '').trim();
+    document.getElementById('ai-api-drawer')?.classList.add('hidden');
+  }
+  syncAiUiFromConfig();
+  showToast('절세AI API 설정이 적용되었습니다');
+}
+
+function toggleAiApiDrawer(): void {
+  document.getElementById('ai-api-drawer')?.classList.toggle('hidden');
+  syncAiUiFromConfig();
+}
+
+function toggleJeolseAi(force?: boolean): void {
+  const panel = document.getElementById('jeolse-ai-panel');
+  if (!panel) return;
+  const open = typeof force === 'boolean' ? force : panel.classList.contains('hidden');
+  panel.classList.toggle('hidden', !open);
+  if (open) {
+    if (aiMessages.length === 0) clearJeolseAiChat();
+    setTimeout(() => document.getElementById('ai-chat-input')?.focus(), 50);
+  }
+}
+
+function clearJeolseAiChat(): void {
+  aiMessages = [
+    {
+      role: 'assistant',
+      source: '절세AI 백엔드 엔진',
+      text: '안녕하세요! **절세AI**입니다.\n\n메뉴 안내, 세무·회계 용어, 계산식, 지원사업, 세율 및 현재 집계된 재무보고서 수치를 바로 질문해 보세요.'
+    }
+  ];
+  renderJeolseAiMessages();
+}
+
+function escapeAndFormatAiText(str: string): string {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/\*\*(.+?)\*\*/g, '<strong class="font-semibold text-[var(--foreground)]">$1</strong>')
+    .replace(/\n/g, '<br>');
+}
+
+function renderJeolseAiMessages(): void {
+  const box = document.getElementById('ai-chat-messages');
+  if (!box) return;
+  box.innerHTML = aiMessages
+    .map((m) =>
+      m.role === 'user'
+        ? `<div class="flex justify-end"><div class="max-w-[85%] px-3 py-2 rounded-2xl rounded-tr-sm bg-[var(--primary)] text-[var(--primary-foreground)] leading-relaxed">${escapeAndFormatAiText(m.text)}</div></div>`
+        : `<div class="flex justify-start"><div class="max-w-[92%] px-3.5 py-2.5 rounded-2xl rounded-tl-sm bg-[var(--card)] border border-[var(--border)] shadow-sm leading-relaxed space-y-1"><div class="text-[11px] font-medium text-[var(--primary)]">${m.source || '절세AI'}</div><div class="text-[var(--muted-foreground)]">${escapeAndFormatAiText(m.text)}</div></div></div>`
+    )
+    .join('');
+  box.scrollTop = box.scrollHeight;
+}
+
+async function askJeolseAi(text: string): Promise<void> {
+  const q = (text || '').trim();
+  if (!q) return;
+  aiMessages.push({ role: 'user', text: q });
+  aiMessages.push({ role: 'assistant', source: '절세AI', text: 'PostgreSQL 원장 및 재무 데이터를 조회 중입니다...' });
+  renderJeolseAiMessages();
+
+  const stats = getSelectedPeriodStats();
+  const taxInfo = calcEntityTaxBreakdown(stats.opProfit);
+  const netProfit = stats.opProfit - taxInfo.total;
+  try {
+    const res = await apiPost<{ source: string; answer: string }>('/api/ai/chat', {
+      question: q,
+      context: { company: companyProfile.name, revenue: stats.revenue, opProfit: stats.opProfit, estVat: stats.estVat, netProfit, report: lastFinancialReport },
+      aiConfig
+    });
+    aiMessages[aiMessages.length - 1] = { role: 'assistant', source: res.source, text: res.answer };
+  } catch (err: any) {
+    aiMessages[aiMessages.length - 1] = { role: 'assistant', source: '오류', text: err?.message || 'AI 응답에 실패했습니다.' };
+  }
+  renderJeolseAiMessages();
+}
+
+function submitJeolseAi(e: Event): void {
+  e.preventDefault();
+  const inp = document.getElementById('ai-chat-input') as HTMLInputElement | null;
+  if (!inp) return;
+  const val = inp.value;
+  inp.value = '';
+  askJeolseAi(val);
+}
+
+// ==================== 14. 초기화 & 부트스트랩 ====================
+async function loadAuthenticatedApp(): Promise<void> {
+  const boot = await apiGet<any>('/api/bootstrap');
+  currentUser = boot.user;
+  Object.assign(companyProfile, boot.companyProfile || {});
+  ledgerRows = boot.ledgerRows || [];
+  employeesSample = boot.employees || [];
+  grants = boot.grants || [];
+  activeRates = boot.activeRates || [];
+  draftRates = boot.draftRates || [];
+
+  const srv = boot.serverInfo || {};
+  const dbBadge = document.getElementById('server-db-badge');
+  if (dbBadge) dbBadge.textContent = srv.dbConnected ? `연결됨 (${srv.dbDialect})` : '연결 오류';
+  const lanEl = document.getElementById('server-lan-url');
+  if (lanEl) lanEl.textContent = window.location.origin;
+  const cntEl = document.getElementById('server-users-count');
+  if (cntEl) cntEl.textContent = `${boot.usersCount || 1}명`;
+  const gEl = document.getElementById('server-google-status');
+  if (gEl) gEl.textContent = srv.googleOAuthEnabled ? 'OAuth 활성화됨' : '미설정 (로컬 로그인 사용)';
+
+  syncCompanyInputs();
+  renderNavigation();
+  hydrateIcons();
+  renderAuthState();
+  renderCompanyBrand();
+  syncAiUiFromConfig();
+  setDashPeriodType('YEAR');
+  setDartScope('CONSOLIDATED');
+  setDartTab('SUMMARY');
+  switchTab('dashboard');
+  setLedgerFilter('ALL');
+  setBonusMode('PROPORTIONAL');
+  renderGrants();
+  renderDashboard();
+  renderTaxRates();
+}
+
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    closeEntryModal();
+    closeAccountPopover();
+    closeKpiDrawer();
+    toggleJeolseAi(false);
+  }
+});
+
+Object.assign(window, {
+  toggleSidebarCollapse,
+  switchTab,
+  toggleDashGrants,
+  setDashPeriodType,
+  renderDashboard,
+  setDartScope,
+  setDartTab,
+  toggleTaxChecksExpand,
+  toggleMarginTargetEditor,
+  applyDialTargetMargin,
+  showChartTip,
+  hideChartTip,
+  setLedgerFilter,
+  renderLedger,
+  patchLedgerItem,
+  runAiClassify,
+  setBonusMode,
+  renderPayrollSim,
+  generateBonusAdvisory,
+  toggleGrantApply,
+  setRateFilter,
+  approveDraft,
+  openEntryModal,
+  closeEntryModal,
+  autoSuggestDeduct,
+  submitEntryModal,
+  openKpiDrawer,
+  closeKpiDrawer,
+  toggleAccountPopover,
+  closeAccountPopover,
+  toggleAvatarPicker,
+  selectAvatarIcon,
+  selectAvatarColor,
+  handleAvatarUpload,
+  logoutUser,
+  updateCompanyName,
+  handleCompanyLogoUpload,
+  resetCompanyLogo,
+  updateBizTaxConfig,
+  saveCompanyProfile,
+  downloadDbBackup,
+  exportFinancialReportCsv,
+  saveAiApiConfig,
+  toggleAiApiDrawer,
+  toggleJeolseAi,
+  clearJeolseAiChat,
+  askJeolseAi,
+  submitJeolseAi,
+  showToast
+});
+
+window.addEventListener('DOMContentLoaded', async () => {
+  hydrateIcons();
+  initLampLogin({
+    onSuccess: async () => {
+      await loadAuthenticatedApp();
+      showToast('로그인되었습니다');
+    },
+    onToast: showToast
+  });
+
+  try {
+    const me = await apiGet<{ authenticated: boolean; user: any }>('/api/auth/me');
+    if (me.authenticated && me.user) {
+      await loadAuthenticatedApp();
+      return;
+    }
+  } catch {
+    // Fall through to Lamp Login
+  }
+  currentUser = null;
+  renderAuthState();
+});

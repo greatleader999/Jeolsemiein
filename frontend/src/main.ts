@@ -231,10 +231,10 @@ function renderHeaderActions(tabId: string): void {
         <span class="w-2 h-2 rounded-full ${includeGrantsInDash ? 'bg-[var(--success)]' : 'bg-[var(--muted-foreground)]'}"></span>
         <span>지원사업 ${includeGrantsInDash ? '반영 중' : '미반영'}</span>
       </button>
-      <button onclick="exportFinancialReportCsv()" data-tip-title="세무사 내보내기" data-tip="원장 및 재무보고서 요약 CSV를 다운로드합니다."
+      <button onclick="exportFinancialReportCsv()" data-tip-title="경영 대시보드 다운로드" data-tip="원장 및 재무보고서 요약 CSV를 다운로드합니다."
         class="btn-primary h-9 px-3.5 rounded-lg inline-flex items-center gap-2 text-xs font-medium focus-ring">
         ${svgIcon('download')}
-        <span class="hidden sm:inline">세무사 내보내기</span>
+        <span class="hidden sm:inline">경영 대시보드 다운로드</span>
       </button>`;
   } else if (tabId === 'ledger') {
     box.innerHTML = `

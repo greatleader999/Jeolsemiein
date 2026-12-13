@@ -137,6 +137,8 @@ class EmployeeCreateRequest(BaseModel):
     childcareAllowance: int = Field(ge=0, default=0)
     researchAllowance: int = Field(ge=0, default=0)
     customBonus: int = Field(ge=0, default=0)
+    hireDate: str = ""
+    resignDate: str = ""
 
 
 class EmployeeUpdateRequest(BaseModel):
@@ -150,6 +152,8 @@ class EmployeeUpdateRequest(BaseModel):
     childcareAllowance: int = Field(ge=0, default=0)
     researchAllowance: int = Field(ge=0, default=0)
     customBonus: int = Field(ge=0, default=0)
+    hireDate: str = ""
+    resignDate: str = ""
 
 
 class BonusScheduleRequest(BaseModel):
@@ -163,6 +167,10 @@ class PayrollPostLedgerRequest(BaseModel):
     month: int = Field(ge=1, le=12)
     bonusMode: Literal["PROPORTIONAL", "EQUAL", "STAFF_ONLY", "INDIVIDUAL"] = "PROPORTIONAL"
     bonusTotal: int = Field(ge=0, default=0)
+
+
+class PayrollPostYearRequest(BaseModel):
+    year: int = Field(ge=2020, le=2100)
 
 
 class BonusSimRequest(BaseModel):
@@ -881,7 +889,27 @@ def _serialize_employee(emp: MasterEmployee) -> dict[str, Any]:
         "childcareAllowance": int(emp.non_tax_childcare),
         "researchAllowance": int(emp.non_tax_research),
         "customBonus": int(emp.custom_bonus),
+        "hireDate": emp.hire_date or "2026-01-01",
+        "resignDate": emp.resign_date or "",
     }
+
+
+def _validate_employee_dates(hire_raw: str, resign_raw: str, default_hire: str = "") -> tuple[str, str]:
+    hire_clean = hire_raw.strip()[:10] or default_hire or f"{date.today().year:04d}-01-01"
+    try:
+        hire_d = date.fromisoformat(hire_clean)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="입사일은 YYYY-MM-DD 형식이어야 합니다.") from exc
+    resign_clean = resign_raw.strip()[:10]
+    if resign_clean:
+        try:
+            resign_d = date.fromisoformat(resign_clean)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail="퇴사일은 YYYY-MM-DD 형식이어야 합니다.") from exc
+        if resign_d < hire_d:
+            raise HTTPException(status_code=400, detail="퇴사일은 입사일보다 빠를 수 없습니다.")
+        return hire_d.isoformat(), resign_d.isoformat()
+    return hire_d.isoformat(), ""
 
 
 def _load_bonus_schedule(cfg: dict[str, str]) -> dict[str, dict[str, Any]]:
@@ -941,12 +969,15 @@ def create_employee(
         "SOLE_OWNER": "개인 대표",
         "CONTRACT": "계약직",
     }.get(req.rawType, "일반 근로")
+    hire_date_val, resign_date_val = _validate_employee_dates(req.hireDate, req.resignDate)
     emp = MasterEmployee(
         emp_id=emp_id,
         name=clean_name,
         email=f"{emp_id.lower()}@jeolsemiein.local",
         employment_type=label,
         raw_type=req.rawType,
+        hire_date=hire_date_val,
+        resign_date=resign_date_val,
         is_youth=req.youth.upper(),
         dependents_count=req.dep,
         base_salary=req.base,
@@ -985,9 +1016,14 @@ def update_employee(
         "SOLE_OWNER": "개인 대표",
         "CONTRACT": "계약직",
     }.get(req.rawType, "일반 근로")
+    hire_date_val, resign_date_val = _validate_employee_dates(
+        req.hireDate, req.resignDate, default_hire=emp.hire_date or "2026-01-01"
+    )
     emp.name = clean_name
     emp.raw_type = req.rawType
     emp.employment_type = label
+    emp.hire_date = hire_date_val
+    emp.resign_date = resign_date_val
     emp.is_youth = req.youth.upper()
     emp.dependents_count = req.dep
     emp.base_salary = req.base
@@ -1026,27 +1062,26 @@ def save_payroll_bonus_schedule(
     return {"schedule": sched}
 
 
-@router.post("/payroll/post-ledger")
-def post_monthly_payroll_to_ledger(
-    req: PayrollPostLedgerRequest,
-    _user: User = Depends(get_current_user),
-    db: Session = Depends(get_db),
-):
-    cfg = {c.key: c.value for c in db.query(CompanyConfig).all()}
-    emps = [_serialize_employee(e) for e in db.query(MasterEmployee).all()]
-    rates = [
-        {"rule_id": r.rule_id, "rule_key": r.rule_key, "rate_value": r.rate_value, "rate_display": r.rate_display}
-        for r in db.query(ConfigTaxRate).filter(ConfigTaxRate.status == "ACTIVE").all()
-    ]
+def _upsert_payroll_ledger_month(
+    db: Session,
+    year: int,
+    month: int,
+    bonus_mode: str,
+    bonus_total: int,
+    emps: list[dict[str, Any]],
+    entity_type: str,
+    rates: list[dict[str, Any]],
+) -> tuple[dict[str, Any], TxLedger, TxLedger]:
     summary = calculate_monthly_payroll_settlement(
         employees=emps,
-        bonus_mode=req.bonusMode,
-        bonus_total=req.bonusTotal,
-        entity_type=cfg.get("biz_type", "CORP"),
+        bonus_mode=bonus_mode,
+        bonus_total=bonus_total,
+        entity_type=entity_type,
         active_rates=rates,
+        year=year,
+        month=month,
     )
-    sched = _save_bonus_schedule_month(db, req.month, req.bonusMode, summary["grossBonus"] if req.bonusMode == "INDIVIDUAL" else req.bonusTotal)
-    tx_date = f"{req.year:04d}-{req.month:02d}-25"
+    tx_date = f"{year:04d}-{month:02d}-25"
 
     def _upsert_tx(tx_id: str, account: str, vendor: str, desc: str, amt: int) -> TxLedger:
         row = db.query(TxLedger).filter(TxLedger.tx_id == tx_id).first()
@@ -1080,18 +1115,46 @@ def post_monthly_payroll_to_ledger(
         return row
 
     pay_row = _upsert_tx(
-        f"PAY-{req.year:04d}-{req.month:02d}",
+        f"PAY-{year:04d}-{month:02d}",
         "인건비(급여·상여)",
-        f"{req.year}년 {req.month}월 급여·상여",
+        f"{year}년 {month}월 급여·상여",
         f"임직원 {summary['employeeCount']}명 기본급({summary['grossBase']:,}원) + 상여({summary['grossBonus']:,}원)",
         summary["deductibleGross"],
     )
     ins_row = _upsert_tx(
-        f"INS-{req.year:04d}-{req.month:02d}",
+        f"INS-{year:04d}-{month:02d}",
         "직원복지(4대보험)",
-        f"{req.year}년 {req.month}월 4대보험(사업주)",
+        f"{year}년 {month}월 4대보험(사업주)",
         f"임직원 {summary['employeeCount']}명 당월 급여·상여 사업주 부담 4대보험",
         summary["employerIns"],
+    )
+    return summary, pay_row, ins_row
+
+
+@router.post("/payroll/post-ledger")
+def post_monthly_payroll_to_ledger(
+    req: PayrollPostLedgerRequest,
+    _user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    cfg = {c.key: c.value for c in db.query(CompanyConfig).all()}
+    emps = [_serialize_employee(e) for e in db.query(MasterEmployee).all()]
+    rates = [
+        {"rule_id": r.rule_id, "rule_key": r.rule_key, "rate_value": r.rate_value, "rate_display": r.rate_display}
+        for r in db.query(ConfigTaxRate).filter(ConfigTaxRate.status == "ACTIVE").all()
+    ]
+    summary, pay_row, ins_row = _upsert_payroll_ledger_month(
+        db=db,
+        year=req.year,
+        month=req.month,
+        bonus_mode=req.bonusMode,
+        bonus_total=req.bonusTotal,
+        emps=emps,
+        entity_type=cfg.get("biz_type", "CORP"),
+        rates=rates,
+    )
+    sched = _save_bonus_schedule_month(
+        db, req.month, req.bonusMode, summary["grossBonus"] if req.bonusMode == "INDIVIDUAL" else req.bonusTotal
     )
     db.commit()
     db.refresh(pay_row)
@@ -1100,11 +1163,61 @@ def post_monthly_payroll_to_ledger(
         "ok": True,
         "year": req.year,
         "month": req.month,
+        "employeeCount": summary["employeeCount"],
         "grossPay": summary["grossPay"],
         "grossBonus": summary["grossBonus"],
         "employerIns": summary["employerIns"],
         "rows": [serialize_ledger_row(pay_row), serialize_ledger_row(ins_row)],
         "schedule": sched,
+    }
+
+
+@router.post("/payroll/post-year-ledger")
+def post_annual_payroll_to_ledger(
+    req: PayrollPostYearRequest,
+    _user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    cfg = {c.key: c.value for c in db.query(CompanyConfig).all()}
+    emps = [_serialize_employee(e) for e in db.query(MasterEmployee).all()]
+    rates = [
+        {"rule_id": r.rule_id, "rule_key": r.rule_key, "rate_value": r.rate_value, "rate_display": r.rate_display}
+        for r in db.query(ConfigTaxRate).filter(ConfigTaxRate.status == "ACTIVE").all()
+    ]
+    sched = _load_bonus_schedule(cfg)
+    entity_type = cfg.get("biz_type", "CORP")
+
+    posted_rows = []
+    annual_gross = 0
+    annual_ins = 0
+    for m in range(1, 13):
+        m_cfg = sched.get(str(m), {"mode": "PROPORTIONAL", "total": 0})
+        mode = str(m_cfg.get("mode") or "PROPORTIONAL")
+        total = int(m_cfg.get("total") or 0)
+        summary, pay_row, ins_row = _upsert_payroll_ledger_month(
+            db=db,
+            year=req.year,
+            month=m,
+            bonus_mode=mode,
+            bonus_total=total,
+            emps=emps,
+            entity_type=entity_type,
+            rates=rates,
+        )
+        annual_gross += summary["grossPay"]
+        annual_ins += summary["employerIns"]
+        posted_rows.extend([pay_row, ins_row])
+
+    db.commit()
+    for r in posted_rows:
+        db.refresh(r)
+    return {
+        "ok": True,
+        "year": req.year,
+        "monthsPosted": 12,
+        "annualGrossPay": annual_gross,
+        "annualEmployerIns": annual_ins,
+        "rows": [serialize_ledger_row(r) for r in posted_rows],
     }
 
 

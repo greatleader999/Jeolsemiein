@@ -688,7 +688,7 @@
             <div class="px-4 py-3 border-b border-[var(--card-border)] flex flex-wrap items-center justify-between gap-2 text-xs">
               <div class="space-y-0.5">
                 <span class="font-semibold block">월별 급여명세서</span>
-                <span class="text-[var(--muted-foreground)] pl-2.5 border-l-2 border-[var(--card-border)] inline-block">↳ 행 클릭 시 기본급·비과세(식대·차량·보육·연구)·개인별 보너스 수정·삭제</span>
+                <span class="text-[var(--muted-foreground)] pl-2.5 border-l-2 border-[var(--card-border)] inline-block">↳ 월별 입사·퇴사 자동 이월 (행 클릭 시 급여·비과세·보너스·입사/퇴사일 수정)</span>
               </div>
               <div class="flex flex-wrap items-center gap-2">
                 <label class="inline-flex items-center gap-1.5 text-[var(--muted-foreground)]">
@@ -700,11 +700,15 @@
                     <option value="9">9월</option><option value="10">10월</option><option value="11">11월</option><option value="12" selected>12월</option>
                   </select>
                 </label>
-                <button type="button" onclick="postMonthlyPayrollToLedger()" data-tip-title="당월 급여 결산 반영" data-tip="선택한 월의 급여·상여와 사업주 4대보험을 매입·매출·비용 원장과 결산에 반영합니다."
+                <button type="button" onclick="postMonthlyPayrollToLedger()" data-tip-title="당월 급여 결산 반영" data-tip="선택한 월의 재직 인원 기준 급여·상여·4대보험을 원장과 결산에 반영합니다."
                   class="btn-secondary h-8 px-2.5 rounded-lg inline-flex items-center gap-1.5 font-medium focus-ring">
                   <span data-icon="check"></span><span>결산 반영</span>
                 </button>
-                <button onclick="openEntryModal('employee')" data-tip-title="직원 등록" data-tip="신규 임직원의 기본급·비과세 수당·고용유형을 직접 입력해 PostgreSQL에 저장합니다."
+                <button type="button" onclick="postAnnualPayrollToLedger()" data-tip-title="1~12월 일괄 결산 반영" data-tip="월별 입사·퇴사 인원변동과 월별 보너스 설정을 1월~12월 전체 원장에 한 번에 반영합니다."
+                  class="btn-secondary h-8 px-2.5 rounded-lg inline-flex items-center gap-1.5 font-medium focus-ring text-[var(--primary)]">
+                  <span data-icon="refresh"></span><span>연간(1~12월) 결산 반영</span>
+                </button>
+                <button onclick="openEntryModal('employee')" data-tip-title="직원 등록" data-tip="신규 임직원의 기본급·비과세·입사일을 입력해 선택한 월부터 이후 월에 자동 반영합니다."
                   class="btn-secondary h-8 px-2.5 rounded-lg inline-flex items-center gap-1.5 font-medium focus-ring">
                   <span data-icon="plus"></span><span>직원 등록</span>
                 </button>

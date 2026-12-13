@@ -1357,11 +1357,26 @@ async function runAiClassify(): Promise<void> {
 }
 
 // ==================== 8. 급여·보너스 · 지원사업 · 세율 ====================
+function isEmpActiveInMonth(e: any, year: number, month: number): boolean {
+  const targetYm = `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}`;
+  const hireYm = String(e.hireDate || '2000-01-01').trim().slice(0, 7) || '2000-01';
+  if (hireYm > targetYm) return false;
+  const resignRaw = String(e.resignDate || '').trim();
+  if (resignRaw && resignRaw.slice(0, 7) < targetYm) return false;
+  return true;
+}
+
+function getMonthActiveEmployees(year: number, month: number): any[] {
+  return employeesSample.filter((e) => isEmpActiveInMonth(e, year, month));
+}
+
 function syncBonusScheduleCurrentMonth(): void {
   const slider = document.getElementById('bonus-slider') as HTMLInputElement | null;
+  const yearNum = Number(dashYear) || 2026;
+  const monthEmps = getMonthActiveEmployees(yearNum, payrollMonth);
   const total =
     bonusMode === 'INDIVIDUAL'
-      ? employeesSample.reduce((s, e) => s + (Number(e.customBonus) || 0), 0)
+      ? monthEmps.reduce((s, e) => s + (Number(e.customBonus) || 0), 0)
       : Number(slider?.value || 0);
   payrollBonusSchedule[String(payrollMonth)] = { mode: bonusMode, total };
 }
@@ -1407,7 +1422,8 @@ function setBonusMode(m: 'PROPORTIONAL' | 'EQUAL' | 'STAFF_ONLY' | 'INDIVIDUAL',
   const slider = document.getElementById('bonus-slider') as HTMLInputElement | null;
   if (slider) {
     if (m === 'INDIVIDUAL') {
-      const sum = employeesSample.reduce((s, e) => s + (Number(e.customBonus) || 0), 0);
+      const yearNum = Number(dashYear) || 2026;
+      const sum = getMonthActiveEmployees(yearNum, payrollMonth).reduce((s, e) => s + (Number(e.customBonus) || 0), 0);
       slider.value = String(Math.min(100000000, sum));
     }
   }
@@ -1476,8 +1492,9 @@ function estimateMonthlyWithholdingTax(monthlyTaxable: number, monthBonus: numbe
 }
 
 function getEffectiveMonthBonusTotal(): number {
+  const yearNum = Number(dashYear) || 2026;
   if (bonusMode === 'INDIVIDUAL') {
-    return employeesSample.reduce((s, e) => s + (Number(e.customBonus) || 0), 0);
+    return getMonthActiveEmployees(yearNum, payrollMonth).reduce((s, e) => s + (Number(e.customBonus) || 0), 0);
   }
   const slider = document.getElementById('bonus-slider') as HTMLInputElement | null;
   return Number(slider?.value || 0);
@@ -1486,14 +1503,18 @@ function getEffectiveMonthBonusTotal(): number {
 function renderPayrollSim(): void {
   const slider = document.getElementById('bonus-slider') as HTMLInputElement | null;
   if (!slider) return;
+  const yearNum = Number(dashYear) || 2026;
+  const monthEmps = getMonthActiveEmployees(yearNum, payrollMonth);
+  const prevMonthCount = payrollMonth > 1 ? getMonthActiveEmployees(yearNum, payrollMonth - 1).length : monthEmps.length;
+  const deltaHead = payrollMonth > 1 ? monthEmps.length - prevMonthCount : 0;
   const B = getEffectiveMonthBonusTotal();
   document.getElementById('bonus-display')!.textContent = fmt(B);
   const summaryBar = document.getElementById('payroll-summary-bar');
 
-  if (employeesSample.length === 0) {
+  if (monthEmps.length === 0) {
     document.getElementById('payroll-tbody')!.innerHTML =
-      '<tr><td colspan="8" class="py-6 px-4 text-center text-[var(--muted-foreground)]">등록된 임직원이 없습니다. 상단 \'+ 직원 등록\'으로 추가하세요.</td></tr>';
-    if (summaryBar) summaryBar.innerHTML = '<span class="text-[var(--muted-foreground)]">당월 등록된 임직원이 없습니다.</span>';
+      `<tr><td colspan="8" class="py-6 px-4 text-center text-[var(--muted-foreground)]">${yearNum}년 ${payrollMonth}월 재직 중인 임직원이 없습니다. 상단 '+ 직원 등록'으로 추가하세요.</td></tr>`;
+    if (summaryBar) summaryBar.innerHTML = `<span class="text-[var(--muted-foreground)]">${payrollMonth}월 재직 인원이 0명입니다.</span>`;
     document.getElementById('sim-ins-delta')!.textContent = fmt(0);
     document.getElementById('sim-tax-saving')!.textContent = fmt(0);
     document.getElementById('sim-net-cashout')!.textContent = fmt(0);
@@ -1502,8 +1523,8 @@ function renderPayrollSim(): void {
 
   const ins = getActiveInsuranceRates();
   const isIndiv = companyProfile.bizType === 'INDIVIDUAL';
-  const totalBase = employeesSample.reduce((s, e) => s + (Number(e.base) || 0), 0);
-  const staffCount = employeesSample.filter((e) => e.rawType !== 'CORP_CEO' && e.rawType !== 'SOLE_OWNER').length;
+  const totalBase = monthEmps.reduce((s, e) => s + (Number(e.base) || 0), 0);
+  const staffCount = monthEmps.filter((e) => e.rawType !== 'CORP_CEO' && e.rawType !== 'SOLE_OWNER').length;
 
   let companyBase = 0;
   let companyNonTax = 0;
@@ -1514,13 +1535,13 @@ function renderPayrollSim(): void {
   let ownerBonusTotal = 0;
 
   // Simulation scaling for top macro tax-saving KPIs
-  const headCount = Math.max(20, employeesSample.length);
-  const staffHeadCount = Math.max(1, headCount - (employeesSample.length - staffCount));
-  const scaleAll = headCount / employeesSample.length;
+  const headCount = Math.max(20, monthEmps.length);
+  const staffHeadCount = Math.max(1, headCount - (monthEmps.length - staffCount));
+  const scaleAll = headCount / monthEmps.length;
   const scaleStaff = staffCount > 0 ? staffHeadCount / staffCount : 1;
   let simBonusInsWeighted = 0;
 
-  document.getElementById('payroll-tbody')!.innerHTML = employeesSample
+  document.getElementById('payroll-tbody')!.innerHTML = monthEmps
     .map((e) => {
       const isOwner = e.rawType === 'CORP_CEO' || e.rawType === 'SOLE_OWNER';
       const skipSoleOwner = isIndiv && isOwner;
@@ -1536,7 +1557,7 @@ function renderPayrollSim(): void {
       if (bonusMode === 'INDIVIDUAL') monthBonus = Number(e.customBonus) || 0;
       else if (bonusMode === 'PROPORTIONAL' && totalBase > 0) monthBonus = Math.round(B * (base / totalBase));
       else if (bonusMode === 'STAFF_ONLY') monthBonus = isOwner || staffCount <= 0 ? 0 : Math.round(B / staffCount);
-      else monthBonus = Math.round(B / employeesSample.length);
+      else monthBonus = Math.round(B / monthEmps.length);
       if (isOwner) ownerBonusTotal += monthBonus;
 
       // Employer 4대보험 (당월 급여 + 상여 합산, backend calculate_monthly_payroll_settlement와 동일 수식)
@@ -1588,9 +1609,13 @@ function renderPayrollSim(): void {
 
       const typeDisplay = skipSoleOwner ? '개인대표 (경비불산입)' : e.type;
       const nonTaxTitle = `식대 ${fmt(e.meal || 0)} · 차량 ${fmt(e.carAllowance || 0)} · 보육 ${fmt(e.childcareAllowance || 0)} · 연구 ${fmt(e.researchAllowance || 0)}`;
+      const isNewThisMonth = String(e.hireDate || '').slice(0, 7) === `${String(yearNum).padStart(4, '0')}-${String(payrollMonth).padStart(2, '0')}`;
+      const newBadge = isNewThisMonth
+        ? '<span class="ml-1 px-1.5 py-0.5 rounded bg-[var(--success)]/15 text-[var(--success)] text-[10px] font-medium">입사</span>'
+        : '';
 
-      return `<tr onclick="openEditEmployeeModal('${escHtml(e.id)}')" title="클릭하여 임직원 급여·비과세·보너스 수정 또는 삭제" class="cursor-pointer hover:bg-[var(--content)]/80 transition-colors">
-        <td class="py-2.5 px-4 whitespace-nowrap"><span class="tabular-nums text-[var(--muted-foreground)]">${escHtml(e.id)}</span> <span class="font-medium">${escHtml(e.name)}</span></td>
+      return `<tr onclick="openEditEmployeeModal('${escHtml(e.id)}')" title="클릭하여 임직원 급여·비과세·보너스·입사/퇴사일 수정" class="cursor-pointer hover:bg-[var(--content)]/80 transition-colors">
+        <td class="py-2.5 px-4 whitespace-nowrap"><span class="tabular-nums text-[var(--muted-foreground)]">${escHtml(e.id)}</span> <span class="font-medium">${escHtml(e.name)}</span>${newBadge}</td>
         <td class="py-2.5 px-3 whitespace-nowrap">${escHtml(typeDisplay)}</td>
         <td class="py-2.5 px-3 text-right tabular-nums whitespace-nowrap">${fmt(base)}</td>
         <td class="py-2.5 px-3 text-right tabular-nums whitespace-nowrap text-[var(--primary)]" title="${escHtml(nonTaxTitle)}">${fmt(nonTaxTotal)}</td>
@@ -1605,8 +1630,14 @@ function renderPayrollSim(): void {
   if (summaryBar) {
     const companyGross = companyBase + companyBonus;
     const companyTotalCost = companyGross + companyErIns;
+    const deltaLabel =
+      deltaHead > 0
+        ? ` <span class="text-[var(--success)]">(전월 대비 +${deltaHead}명)</span>`
+        : deltaHead < 0
+        ? ` <span class="text-[var(--warning)]">(전월 대비 ${deltaHead}명)</span>`
+        : '';
     summaryBar.innerHTML = `
-      <span class="font-semibold text-[var(--primary)]">${payrollMonth}월 회사 합계 (${employeesSample.length}명)</span>
+      <span class="font-semibold text-[var(--primary)]">${payrollMonth}월 재직 ${monthEmps.length}명${deltaLabel}</span>
       <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-[var(--muted-foreground)]">
         <span>급여+상여 <strong class="text-[var(--foreground)]">${fmt(companyGross)}</strong></span>
         <span>비과세 <strong class="text-[var(--primary)]">${fmt(companyNonTax)}</strong></span>
@@ -1641,17 +1672,14 @@ function renderPayrollSim(): void {
 }
 
 async function postMonthlyPayrollToLedger(): Promise<void> {
-  if (employeesSample.length === 0) {
-    showToast('결산에 반영할 임직원이 없습니다');
-    return;
-  }
-  const B = getEffectiveMonthBonusTotal();
   const yearNum = Number(dashYear) || 2026;
+  const B = getEffectiveMonthBonusTotal();
   try {
     const res = await apiPost<{
       ok: boolean;
       year: number;
       month: number;
+      employeeCount: number;
       grossPay: number;
       grossBonus: number;
       employerIns: number;
@@ -1672,9 +1700,39 @@ async function postMonthlyPayrollToLedger(): Promise<void> {
     syncYearOptions(String(yearNum));
     renderLedger();
     renderDashboard();
-    showToast(`${yearNum}년 ${payrollMonth}월 급여·상여(${fmt(res.grossPay)}) + 사업주 4대보험(${fmt(res.employerIns)})이 원장 및 결산에 반영되었습니다`);
+    showToast(`${yearNum}년 ${payrollMonth}월(${res.employeeCount}명) 급여·상여(${fmt(res.grossPay)}) + 4대보험(${fmt(res.employerIns)}) 결산 반영 완료`);
   } catch (err: any) {
     showToast(err?.message || '급여 결산 반영 중 오류가 발생했습니다');
+  }
+}
+
+async function postAnnualPayrollToLedger(): Promise<void> {
+  const yearNum = Number(dashYear) || 2026;
+  try {
+    await apiPut('/api/payroll/bonus-schedule', {
+      month: payrollMonth,
+      mode: bonusMode,
+      total: getEffectiveMonthBonusTotal()
+    }).catch(() => {});
+    const res = await apiPost<{
+      ok: boolean;
+      year: number;
+      monthsPosted: number;
+      annualGrossPay: number;
+      annualEmployerIns: number;
+      rows: any[];
+    }>('/api/payroll/post-year-ledger', { year: yearNum });
+    for (const row of res.rows || []) {
+      const idx = ledgerRows.findIndex((r) => r.id === row.id);
+      if (idx >= 0) ledgerRows[idx] = row;
+      else ledgerRows.unshift(row);
+    }
+    syncYearOptions(String(yearNum));
+    renderLedger();
+    renderDashboard();
+    showToast(`${yearNum}년 1~12월 월별 인원변동 반영 완료 (연간 급여 ${fmt(res.annualGrossPay)} · 사업주 4대보험 ${fmt(res.annualEmployerIns)})`);
+  } catch (err: any) {
+    showToast(err?.message || '연간 급여 일괄 결산 반영 실패');
   }
 }
 
@@ -1952,8 +2010,12 @@ function buildEmployeeModalFieldsHtml(emp?: any): string {
   const isEdit = Boolean(emp);
   const rawType = emp?.rawType || 'REGULAR';
   const youth = emp?.youth || 'N';
+  const yearNum = Number(dashYear) || 2026;
+  const defaultHire = `${yearNum}-${String(payrollMonth).padStart(2, '0')}-01`;
+  const hireVal = emp?.hireDate || defaultHire;
+  const resignVal = emp?.resignDate || '';
   return `
-    <div class="pl-2.5 border-l-2 border-[var(--card-border)] text-[var(--muted-foreground)]">↳ 주민등록번호 없이 급여·비과세 수당(없으면 0)·개인별 보너스를 PostgreSQL에 저장합니다</div>
+    <div class="pl-2.5 border-l-2 border-[var(--card-border)] text-[var(--muted-foreground)]">↳ 입사일부터 이후 월에 자동 이월 반영되며, 퇴사일 지정 시 해당 월 이후부터 제외됩니다</div>
     <div class="grid grid-cols-2 gap-3">
       <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">성명</span><input name="name" required value="${escHtml(emp?.name || '')}" placeholder="예: 김신입" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" /></label>
       <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">직종 구분</span>
@@ -1965,6 +2027,10 @@ function buildEmployeeModalFieldsHtml(emp?: any): string {
           <option value="CONTRACT" ${rawType === 'CONTRACT' ? 'selected' : ''}>계약직</option>
         </select>
       </label>
+    </div>
+    <div class="grid grid-cols-2 gap-3">
+      <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">입사일 (적용 시작)</span><input name="hireDate" type="date" value="${escHtml(hireVal)}" required class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] tabular-nums" /></label>
+      <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">퇴사일 (미입력 시 계속 재직)</span><input name="resignDate" type="date" value="${escHtml(resignVal)}" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] tabular-nums" /></label>
     </div>
     <div class="grid grid-cols-2 gap-3">
       <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">청년 여부</span>
@@ -1987,13 +2053,52 @@ function buildEmployeeModalFieldsHtml(emp?: any): string {
     <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">개인별 보너스 ('개인별 배분' 선택 시 당월 지급액 · 없으면 0)</span>
       <input name="customBonus" type="number" min="0" value="${Number(emp?.customBonus) || 0}" required class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] tabular-nums" />
     </label>
-    <div class="pt-2 flex items-center ${isEdit ? 'justify-between' : 'justify-end'} gap-2">
-      ${isEdit ? '<button type="button" onclick="deleteEditingEmployee()" class="btn-secondary h-9 px-3 rounded-lg font-medium text-[var(--error)]">삭제</button>' : ''}
+    <div class="pt-2 flex flex-wrap items-center ${isEdit ? 'justify-between' : 'justify-end'} gap-2">
+      ${
+        isEdit
+          ? `<div class="flex items-center gap-1.5">
+              ${payrollMonth > 1 ? `<button type="button" onclick="resignEditingEmployeeFromMonth()" class="btn-secondary h-9 px-2.5 rounded-lg font-medium text-[var(--warning)]">${payrollMonth}월부터 퇴사</button>` : ''}
+              <button type="button" onclick="deleteEditingEmployee()" class="btn-secondary h-9 px-2.5 rounded-lg font-medium text-[var(--error)]">완전 삭제</button>
+            </div>`
+          : ''
+      }
       <div class="flex items-center gap-2">
         <button type="button" onclick="closeEntryModal()" class="btn-secondary h-9 px-3 rounded-lg font-medium">취소</button>
         <button type="submit" class="btn-primary h-9 px-4 rounded-lg font-medium">${isEdit ? '수정 저장' : '직원 추가'}</button>
       </div>
     </div>`;
+}
+
+async function resignEditingEmployeeFromMonth(): Promise<void> {
+  if (!editingEmployeeId || payrollMonth <= 1) return;
+  const emp = employeesSample.find((e) => e.id === editingEmployeeId);
+  if (!emp) return;
+  const yearNum = Number(dashYear) || 2026;
+  const lastDayPrevMonth = new Date(yearNum, payrollMonth - 1, 0);
+  const resignIso = `${lastDayPrevMonth.getFullYear()}-${String(lastDayPrevMonth.getMonth() + 1).padStart(2, '0')}-${String(lastDayPrevMonth.getDate()).padStart(2, '0')}`;
+  try {
+    const res = await apiPut<{ employee: any }>(`/api/employees/${encodeURIComponent(editingEmployeeId)}`, {
+      name: emp.name,
+      rawType: emp.rawType,
+      youth: emp.youth,
+      dep: Number(emp.dep) || 1,
+      base: Number(emp.base) || 0,
+      meal: Number(emp.meal) || 0,
+      carAllowance: Number(emp.carAllowance) || 0,
+      childcareAllowance: Number(emp.childcareAllowance) || 0,
+      researchAllowance: Number(emp.researchAllowance) || 0,
+      customBonus: Number(emp.customBonus) || 0,
+      hireDate: emp.hireDate || `${yearNum}-01-01`,
+      resignDate: resignIso
+    });
+    const idx = employeesSample.findIndex((item) => item.id === editingEmployeeId);
+    if (idx >= 0) employeesSample[idx] = res.employee;
+    closeEntryModal();
+    renderPayrollSim();
+    showToast(`${res.employee.name} 님은 ${payrollMonth}월부터 퇴사 처리되었습니다 (1~${payrollMonth - 1}월 기록 유지)`);
+  } catch (err: any) {
+    showToast(err?.message || '퇴사 처리 중 오류가 발생했습니다');
+  }
 }
 
 function openEditEmployeeModal(empId: string): void {
@@ -2119,11 +2224,13 @@ async function submitEntryModal(e: Event): Promise<void> {
         carAllowance: Number(fd.get('carAllowance') || 0),
         childcareAllowance: Number(fd.get('childcareAllowance') || 0),
         researchAllowance: Number(fd.get('researchAllowance') || 0),
-        customBonus: Number(fd.get('customBonus') || 0)
+        customBonus: Number(fd.get('customBonus') || 0),
+        hireDate: String(fd.get('hireDate') || ''),
+        resignDate: String(fd.get('resignDate') || '')
       });
       employeesSample.unshift(res.employee);
       renderPayrollSim();
-      showToast(`${res.employee.name} 님이 PostgreSQL 급여 마스터에 저장되었습니다`);
+      showToast(`${res.employee.name} 님이 ${String(res.employee.hireDate).slice(0, 7)}부터 급여 마스터에 반영되었습니다`);
     } else if (modalMode === 'employee_edit' && editingEmployeeId) {
       const res = await apiPut<{ employee: any }>(`/api/employees/${encodeURIComponent(editingEmployeeId)}`, {
         name: fd.get('name'),
@@ -2135,7 +2242,9 @@ async function submitEntryModal(e: Event): Promise<void> {
         carAllowance: Number(fd.get('carAllowance') || 0),
         childcareAllowance: Number(fd.get('childcareAllowance') || 0),
         researchAllowance: Number(fd.get('researchAllowance') || 0),
-        customBonus: Number(fd.get('customBonus') || 0)
+        customBonus: Number(fd.get('customBonus') || 0),
+        hireDate: String(fd.get('hireDate') || ''),
+        resignDate: String(fd.get('resignDate') || '')
       });
       const idx = employeesSample.findIndex((emp) => emp.id === editingEmployeeId);
       if (idx >= 0) employeesSample[idx] = res.employee;
@@ -2990,6 +3099,7 @@ Object.assign(window, {
   onBonusMonthChange,
   onBonusSliderInput,
   postMonthlyPayrollToLedger,
+  postAnnualPayrollToLedger,
   renderPayrollSim,
   generateBonusAdvisory,
   toggleGrantApply,
@@ -2997,6 +3107,7 @@ Object.assign(window, {
   approveDraft,
   openEntryModal,
   openEditEmployeeModal,
+  resignEditingEmployeeFromMonth,
   deleteEditingEmployee,
   closeEntryModal,
   autoSuggestDeduct,

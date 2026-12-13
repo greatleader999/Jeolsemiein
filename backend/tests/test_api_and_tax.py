@@ -1166,3 +1166,76 @@ def test_payroll_nontax_allowances_individual_bonus_and_ledger_posting(monkeypat
     finally:
         get_engine().dispose()
         get_settings.cache_clear()
+
+
+def test_monthly_headcount_hire_resign_and_annual_settlement(monkeypatch):
+    """Verify monthly hire/resign carry-forward, EXECUTIVE role, and 1-12M annual settlement posting."""
+    monkeypatch.setenv("JEOLSEMIEIN_TEST_DB_URL", "sqlite:///:memory:")
+    from app.config import get_settings
+    from app.database import get_engine
+
+    get_settings.cache_clear()
+
+    try:
+        with TestClient(app) as client:
+            login = client.post(
+                "/api/auth/login",
+                json={"email": "admin@jeolsemiein.local", "password": "jeolsemiein2026!"},
+            )
+            assert login.status_code == 200
+
+            # 1. 퇴사일 < 입사일 오류 차단 (400)
+            bad_dates = client.post(
+                "/api/employees",
+                json={
+                    "name": "날짜오류",
+                    "rawType": "EXECUTIVE",
+                    "youth": "N",
+                    "dep": 1,
+                    "base": 6000000,
+                    "meal": 200000,
+                    "hireDate": "2026-06-01",
+                    "resignDate": "2026-05-01",
+                },
+            )
+            assert bad_dates.status_code == 400
+
+            # 2. 5월 입사·7월 말 퇴사(8월부터 제외) 임원 등록 (EMP001~006 6명 -> 5~7월 7명, 8월 이후 6명)
+            new_exec = client.post(
+                "/api/employees",
+                json={
+                    "name": "최상무",
+                    "rawType": "EXECUTIVE",
+                    "youth": "N",
+                    "dep": 2,
+                    "base": 7000000,
+                    "meal": 200000,
+                    "hireDate": "2026-05-01",
+                    "resignDate": "2026-07-31",
+                },
+            )
+            assert new_exec.status_code == 200
+            exec_emp = new_exec.json()["employee"]
+            assert exec_emp["type"] == "임원"
+            assert exec_emp["hireDate"] == "2026-05-01"
+            assert exec_emp["resignDate"] == "2026-07-31"
+
+            # 3. 12월 보너스 0으로 초기화 후 연간(1~12월) 결산 일괄 반영
+            client.put("/api/payroll/bonus-schedule", json={"month": 12, "mode": "PROPORTIONAL", "total": 0})
+            ann = client.post("/api/payroll/post-year-ledger", json={"year": 2026})
+            assert ann.status_code == 200
+            ann_data = ann.json()
+            assert ann_data["monthsPosted"] == 12
+            assert len(ann_data["rows"]) == 24
+
+            by_id = {r["id"]: r for r in ann_data["rows"]}
+            # 4월(6명) -> 5월(7명, +700만) -> 7월(7명 유지) -> 8월(6명, -700만)
+            assert by_id["PAY-2026-05"]["supply"] - by_id["PAY-2026-04"]["supply"] == 7_000_000
+            assert by_id["PAY-2026-06"]["supply"] == by_id["PAY-2026-05"]["supply"]
+            assert by_id["PAY-2026-07"]["supply"] == by_id["PAY-2026-05"]["supply"]
+            assert by_id["PAY-2026-08"]["supply"] == by_id["PAY-2026-04"]["supply"]
+            assert by_id["INS-2026-05"]["supply"] > by_id["INS-2026-04"]["supply"]
+            assert by_id["INS-2026-08"]["supply"] == by_id["INS-2026-04"]["supply"]
+    finally:
+        get_engine().dispose()
+        get_settings.cache_clear()

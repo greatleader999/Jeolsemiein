@@ -67,12 +67,18 @@ def init_db() -> None:
     Base.metadata.create_all(bind=engine)
     try:
         existing_cols = {c["name"] for c in inspect(engine).get_columns("master_employees")}
-        new_emp_cols = ("non_tax_car", "non_tax_childcare", "non_tax_research", "custom_bonus")
-        missing = [col for col in new_emp_cols if col not in existing_cols]
+        new_emp_cols = {
+            "non_tax_car": "BIGINT NOT NULL DEFAULT 0",
+            "non_tax_childcare": "BIGINT NOT NULL DEFAULT 0",
+            "non_tax_research": "BIGINT NOT NULL DEFAULT 0",
+            "custom_bonus": "BIGINT NOT NULL DEFAULT 0",
+            "resign_date": "VARCHAR(10) NOT NULL DEFAULT ''",
+        }
+        missing = [(col, ddl) for col, ddl in new_emp_cols.items() if col not in existing_cols]
         if missing:
             with engine.begin() as conn:
-                for col in missing:
-                    conn.execute(text(f"ALTER TABLE master_employees ADD COLUMN {col} BIGINT NOT NULL DEFAULT 0"))
+                for col, ddl in missing:
+                    conn.execute(text(f"ALTER TABLE master_employees ADD COLUMN {col} {ddl}"))
     except Exception:
         pass
 

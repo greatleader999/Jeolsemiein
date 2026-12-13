@@ -69,6 +69,7 @@ class MasterEmployee(Base):
     employment_type: Mapped[str] = mapped_column(String(32), nullable=False, default="일반 근로")
     raw_type: Mapped[str] = mapped_column(String(32), nullable=False, default="REGULAR")
     hire_date: Mapped[str] = mapped_column(String(10), nullable=False, default="2026-01-01")
+    resign_date: Mapped[str] = mapped_column(String(10), nullable=False, default="")
     is_youth: Mapped[str] = mapped_column(String(1), nullable=False, default="N")
     dependents_count: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     children_8_20_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)

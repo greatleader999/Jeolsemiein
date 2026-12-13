@@ -178,12 +178,30 @@ def simulate_year_end_bonus(
     }
 
 
+def is_employee_active_in_month(emp: dict[str, Any], year: int, month: int) -> bool:
+    """Return True if employee is active during the given YYYY-MM (hire_ym <= target_ym <= resign_ym)."""
+    if str(emp.get("status", "ACTIVE")) != "ACTIVE":
+        return False
+    target_ym = f"{year:04d}-{month:02d}"
+    hire_ym = str(emp.get("hireDate") or emp.get("hire_date") or "2000-01-01").strip()[:7] or "2000-01"
+    if hire_ym > target_ym:
+        return False
+    resign_raw = str(emp.get("resignDate") or emp.get("resign_date") or "").strip()
+    if resign_raw:
+        resign_ym = resign_raw[:7]
+        if resign_ym < target_ym:
+            return False
+    return True
+
+
 def calculate_monthly_payroll_settlement(
     employees: list[dict[str, Any]],
     bonus_mode: str,
     bonus_total: int,
     entity_type: str = "CORP",
     active_rates: list[dict[str, Any]] | None = None,
+    year: int | None = None,
+    month: int | None = None,
 ) -> dict[str, Any]:
     """Calculate exact monthly company payroll, bonus, and employer 4-insurance for TxLedger settlement."""
     mode = str(bonus_mode or "PROPORTIONAL").upper()
@@ -191,7 +209,10 @@ def calculate_monthly_payroll_settlement(
     is_sole = is_individual_entity(entity_type)
     ins = _extract_insurance_rates(active_rates)
 
-    active_emps = [e for e in employees if str(e.get("status", "ACTIVE")) == "ACTIVE"]
+    if year is not None and month is not None:
+        active_emps = [e for e in employees if is_employee_active_in_month(e, year, month)]
+    else:
+        active_emps = [e for e in employees if str(e.get("status", "ACTIVE")) == "ACTIVE"]
 
     def _is_owner(e: dict[str, Any]) -> bool:
         return str(e.get("rawType") or e.get("raw_type") or "").upper() in {"CORP_CEO", "SOLE_OWNER"}

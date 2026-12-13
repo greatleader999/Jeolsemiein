@@ -349,7 +349,7 @@ $VenvPip = Join-Path $VenvDir 'Scripts\pip.exe'
 if (-not (Test-Path $VenvPython)) {
     & $pythonExe -m venv $VenvDir
 }
-& $VenvPip install -q -r (Join-Path $BackendDir 'requirements.txt')
+& $VenvPython -m pip install --disable-pip-version-check -q -r (Join-Path $BackendDir 'requirements.txt')
 
 # Register uninstaller in Windows Control Panel -> Programs and Features (HKCU)
 $uninstallRegPath = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\JeolsemieinERP'

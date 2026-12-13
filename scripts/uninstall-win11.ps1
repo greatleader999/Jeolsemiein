@@ -84,30 +84,36 @@ if ($psqlExe) {
 `$bak = "`$hba.jeolsemiein.bak"
 `$psql = '$($psqlExe.Replace("'", "''"))'
 `$svc = '$($svcName.Replace("'", "''"))'
-Copy-Item -Path `$hba -Destination `$bak -Force
+`$env:PGPASSWORD = ""
+if (-not (Test-Path `$bak)) {
+    Copy-Item -Path `$hba -Destination `$bak -Force
+}
 try {
     `$updated = (Get-Content -Path `$hba) | ForEach-Object {
         if (`$_ -match '^\s*host\s+\S+\s+\S+\s+(127\.0\.0\.1/32|::1/128)\s+\S+') {
             `$_ -replace '\s+(scram-sha-256|md5|password)\s*$', ' trust'
         } else { `$_ }
     }
-    Set-Content -Path `$hba -Value `$updated -Encoding ASCII
+    [System.IO.File]::WriteAllLines(`$hba, [string[]]`$updated, (New-Object System.Text.UTF8Encoding(`$false)))
     Restart-Service -Name `$svc -Force
-    for (`$w = 0; `$w -lt 15; `$w++) {
-        `$null = & `$psql -w -U postgres -h localhost -tAc "SELECT 1;" 2>`$null
+    `$ErrorActionPreference = 'Continue'
+    for (`$w = 0; `$w -lt 20; `$w++) {
+        `$null = & `$psql -w -U postgres -h 127.0.0.1 -p 5432 -d postgres -tAc "SELECT 1;" 2>`$null
         if (`$LASTEXITCODE -eq 0) { break }
         Start-Sleep -Seconds 1
     }
-    & `$psql -w -U postgres -h localhost -c "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = 'jeolsemiein' AND pid <> pg_backend_pid();" 2>`$null | Out-Null
-    & `$psql -w -U postgres -h localhost -c "DROP DATABASE IF EXISTS jeolsemiein;" | Out-Null
-    & `$psql -w -U postgres -h localhost -c "DROP USER IF EXISTS jeolsemiein;" | Out-Null
+    & `$psql -w -U postgres -h 127.0.0.1 -p 5432 -d postgres -c "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = 'jeolsemiein' AND pid <> pg_backend_pid();" 2>`$null | Out-Null
+    & `$psql -w -U postgres -h 127.0.0.1 -p 5432 -d postgres -c "DROP DATABASE IF EXISTS jeolsemiein;" 2>`$null | Out-Null
+    & `$psql -w -U postgres -h 127.0.0.1 -p 5432 -d postgres -c "DROP USER IF EXISTS jeolsemiein;" 2>`$null | Out-Null
+    `$ErrorActionPreference = 'Stop'
 } finally {
+    `$ErrorActionPreference = 'Stop'
     if (Test-Path `$bak) {
         Copy-Item -Path `$bak -Destination `$hba -Force
         Remove-Item -Path `$bak -Force -ErrorAction SilentlyContinue
     }
     Restart-Service -Name `$svc -Force
-    for (`$w = 0; `$w -lt 15; `$w++) {
+    for (`$w = 0; `$w -lt 20; `$w++) {
         `$tcp = New-Object System.Net.Sockets.TcpClient
         try { `$tcp.Connect('127.0.0.1', 5432); if (`$tcp.Connected) { `$tcp.Close(); break } } catch {}
         `$tcp.Dispose()

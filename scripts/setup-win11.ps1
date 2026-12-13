@@ -124,7 +124,9 @@ function Provision-LocalPostgresElevated {
     $pgSvc = Get-Service -Name "postgresql*" -ErrorAction SilentlyContinue | Select-Object -First 1
     $svcName = if ($pgSvc) { $pgSvc.Name } else { "postgresql-x64-16" }
 
-    $tmpProvision = Join-Path $env:TEMP ("jeolsemiein_pg_prov_" + [guid]::NewGuid().ToString("N") + ".ps1")
+    $tmpId = [guid]::NewGuid().ToString("N")
+    $tmpProvision = Join-Path $env:TEMP ("jeolsemiein_pg_prov_" + $tmpId + ".ps1")
+    $tmpLog = Join-Path $env:TEMP ("jeolsemiein_pg_prov_" + $tmpId + ".log")
     $escPass = $AppDbPass.Replace("'", "''")
     $scriptBody = @"
 `$ErrorActionPreference = 'Stop'
@@ -132,38 +134,83 @@ function Provision-LocalPostgresElevated {
 `$bak = "`$hba.jeolsemiein.bak"
 `$psql = '$($PsqlPath.Replace("'", "''"))'
 `$svc = '$($svcName.Replace("'", "''"))'
-Copy-Item -Path `$hba -Destination `$bak -Force
+`$logFile = '$($tmpLog.Replace("'", "''"))'
+`$env:PGPASSWORD = ""
+
+function Invoke-PsqlSafe {
+    param([string[]]`$PsqlArgs)
+    `$prev = `$ErrorActionPreference
+    `$ErrorActionPreference = 'Continue'
+    try {
+        `$out = & `$psql @PsqlArgs 2>&1
+        `$code = `$LASTEXITCODE
+        return @{ Code = `$code; Output = ((`$out | Out-String).Trim()) }
+    } finally {
+        `$ErrorActionPreference = `$prev
+    }
+}
+
 try {
+    if (-not (Test-Path `$bak)) {
+        Copy-Item -Path `$hba -Destination `$bak -Force
+    }
     `$lines = Get-Content -Path `$hba
     `$updated = `$lines | ForEach-Object {
         if (`$_ -match '^\s*host\s+\S+\s+\S+\s+(127\.0\.0\.1/32|::1/128)\s+\S+') {
             `$_ -replace '\s+(scram-sha-256|md5|password)\s*$', ' trust'
         } else { `$_ }
     }
-    Set-Content -Path `$hba -Value `$updated -Encoding ASCII
+    [System.IO.File]::WriteAllLines(`$hba, [string[]]`$updated, (New-Object System.Text.UTF8Encoding(`$false)))
     Restart-Service -Name `$svc -Force
-    for (`$w = 0; `$w -lt 15; `$w++) {
-        `$null = & `$psql -w -U postgres -h localhost -tAc "SELECT 1;" 2>`$null
-        if (`$LASTEXITCODE -eq 0) { break }
+
+    `$ready = `$false
+    `$lastProbeOut = ""
+    for (`$w = 0; `$w -lt 20; `$w++) {
+        `$probe = Invoke-PsqlSafe @('-w', '-U', 'postgres', '-h', '127.0.0.1', '-p', '5432', '-d', 'postgres', '-tAc', 'SELECT 1;')
+        if (`$probe.Code -eq 0) {
+            `$ready = `$true
+            break
+        }
+        `$lastProbeOut = `$probe.Output
         Start-Sleep -Seconds 1
     }
-    `$roleExists = ([string](& `$psql -w -U postgres -h localhost -tAc "SELECT 1 FROM pg_roles WHERE rolname='jeolsemiein';")).Trim()
-    if (`$roleExists -ne "1") {
-        & `$psql -w -U postgres -h localhost -c "CREATE USER jeolsemiein WITH PASSWORD '$escPass';" | Out-Null
+    if (-not `$ready) {
+        throw "PostgreSQL did not become ready on 127.0.0.1:5432 within 20s: `$lastProbeOut"
+    }
+
+    `$roleProbe = Invoke-PsqlSafe @('-w', '-U', 'postgres', '-h', '127.0.0.1', '-p', '5432', '-d', 'postgres', '-tAc', "SELECT 1 FROM pg_roles WHERE rolname='jeolsemiein';")
+    if (`$roleProbe.Code -ne 0) {
+        throw "Failed to query pg_roles: `$(`$roleProbe.Output)"
+    }
+    if (`$roleProbe.Output.Trim() -ne "1") {
+        `$r1 = Invoke-PsqlSafe @('-w', '-U', 'postgres', '-h', '127.0.0.1', '-p', '5432', '-d', 'postgres', '-c', "CREATE USER jeolsemiein WITH PASSWORD '$escPass';")
     } else {
-        & `$psql -w -U postgres -h localhost -c "ALTER USER jeolsemiein WITH PASSWORD '$escPass';" | Out-Null
+        `$r1 = Invoke-PsqlSafe @('-w', '-U', 'postgres', '-h', '127.0.0.1', '-p', '5432', '-d', 'postgres', '-c', "ALTER USER jeolsemiein WITH PASSWORD '$escPass';")
     }
-    `$dbExists = ([string](& `$psql -w -U postgres -h localhost -tAc "SELECT 1 FROM pg_database WHERE datname='jeolsemiein';")).Trim()
-    if (`$dbExists -ne "1") {
-        & `$psql -w -U postgres -h localhost -c "CREATE DATABASE jeolsemiein OWNER jeolsemiein;" | Out-Null
+    if (`$r1.Code -ne 0) {
+        throw "Failed to create/alter role jeolsemiein: `$(`$r1.Output)"
     }
+
+    `$dbProbe = Invoke-PsqlSafe @('-w', '-U', 'postgres', '-h', '127.0.0.1', '-p', '5432', '-d', 'postgres', '-tAc', "SELECT 1 FROM pg_database WHERE datname='jeolsemiein';")
+    if (`$dbProbe.Code -ne 0) {
+        throw "Failed to query pg_database: `$(`$dbProbe.Output)"
+    }
+    if (`$dbProbe.Output.Trim() -ne "1") {
+        `$r2 = Invoke-PsqlSafe @('-w', '-U', 'postgres', '-h', '127.0.0.1', '-p', '5432', '-d', 'postgres', '-c', "CREATE DATABASE jeolsemiein OWNER jeolsemiein;")
+        if (`$r2.Code -ne 0) {
+            throw "Failed to create database jeolsemiein: `$(`$r2.Output)"
+        }
+    }
+} catch {
+    [System.IO.File]::WriteAllText(`$logFile, (`$_ | Out-String), (New-Object System.Text.UTF8Encoding(`$false)))
+    exit 1
 } finally {
     if (Test-Path `$bak) {
         Copy-Item -Path `$bak -Destination `$hba -Force
         Remove-Item -Path `$bak -Force -ErrorAction SilentlyContinue
     }
     Restart-Service -Name `$svc -Force
-    for (`$w = 0; `$w -lt 15; `$w++) {
+    for (`$w = 0; `$w -lt 20; `$w++) {
         `$tcp = New-Object System.Net.Sockets.TcpClient
         try { `$tcp.Connect('127.0.0.1', 5432); if (`$tcp.Connected) { `$tcp.Close(); break } } catch {}
         `$tcp.Dispose()
@@ -176,10 +223,18 @@ try {
         Write-Host "Provisioning local PostgreSQL database automatically (1-time UAC confirmation, no password needed)..." -ForegroundColor Cyan
         $proc = Start-Process powershell -Verb RunAs -Wait -PassThru -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $tmpProvision)
         if ($proc.ExitCode -ne 0) {
+            $errDetail = ""
+            if (Test-Path $tmpLog) {
+                $errDetail = (Get-Content -Path $tmpLog -Raw -ErrorAction SilentlyContinue).Trim()
+            }
+            if ($errDetail) {
+                throw "Elevated PostgreSQL provisioning failed (exit $($proc.ExitCode)): $errDetail"
+            }
             throw "Elevated PostgreSQL provisioning failed (exit $($proc.ExitCode))."
         }
     } finally {
         Remove-Item -Path $tmpProvision -Force -ErrorAction SilentlyContinue
+        Remove-Item -Path $tmpLog -Force -ErrorAction SilentlyContinue
     }
 }
 
@@ -213,15 +268,21 @@ if ($pgProbeExit -ne 0) {
 
     if ($superReady) {
         $escPass = $dbPass.Replace("'", "''")
-        $roleExists = ([string](& $psqlExe -w -U postgres -h localhost -tAc "SELECT 1 FROM pg_roles WHERE rolname='jeolsemiein';")).Trim()
-        if ($roleExists -ne "1") {
-            & $psqlExe -w -U postgres -h localhost -c "CREATE USER jeolsemiein WITH PASSWORD '$escPass';" | Out-Null
-        } else {
-            & $psqlExe -w -U postgres -h localhost -c "ALTER USER jeolsemiein WITH PASSWORD '$escPass';" | Out-Null
-        }
-        $dbExists = ([string](& $psqlExe -w -U postgres -h localhost -tAc "SELECT 1 FROM pg_database WHERE datname='jeolsemiein';")).Trim()
-        if ($dbExists -ne "1") {
-            & $psqlExe -w -U postgres -h localhost -c "CREATE DATABASE jeolsemiein OWNER jeolsemiein;" | Out-Null
+        $prevPrefSuper = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        try {
+            $roleExists = ([string](& $psqlExe -w -U postgres -h 127.0.0.1 -p 5432 -d postgres -tAc "SELECT 1 FROM pg_roles WHERE rolname='jeolsemiein';")).Trim()
+            if ($roleExists -ne "1") {
+                & $psqlExe -w -U postgres -h 127.0.0.1 -p 5432 -d postgres -c "CREATE USER jeolsemiein WITH PASSWORD '$escPass';" | Out-Null
+            } else {
+                & $psqlExe -w -U postgres -h 127.0.0.1 -p 5432 -d postgres -c "ALTER USER jeolsemiein WITH PASSWORD '$escPass';" | Out-Null
+            }
+            $dbExists = ([string](& $psqlExe -w -U postgres -h 127.0.0.1 -p 5432 -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname='jeolsemiein';")).Trim()
+            if ($dbExists -ne "1") {
+                & $psqlExe -w -U postgres -h 127.0.0.1 -p 5432 -d postgres -c "CREATE DATABASE jeolsemiein OWNER jeolsemiein;" | Out-Null
+            }
+        } finally {
+            $ErrorActionPreference = $prevPrefSuper
         }
     } else {
         Provision-LocalPostgresElevated -PsqlPath $psqlExe -AppDbPass $dbPass

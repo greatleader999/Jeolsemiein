@@ -11,15 +11,38 @@ if (-not (Test-Path $EnvFile) -and (Test-Path $EnvExample)) {
     Copy-Item $EnvExample $EnvFile
 }
 
-# 2. Check Python 3.12+
+# 2. Check real Python 3.10+ (skip Windows Store AppExecutionAlias stub)
 Write-Host "[2/6] Checking Python..."
-if (-not (Get-Command python -ErrorAction SilentlyContinue)) {
+function Find-RealPython {
+    $candidates = @()
+    $cmd = Get-Command python -ErrorAction SilentlyContinue
+    if ($cmd) { $candidates += $cmd.Source }
+    $candidates += Get-ChildItem "$env:LOCALAPPDATA\Programs\Python\Python3*\python.exe" -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | ForEach-Object { $_.FullName }
+    $candidates += Get-ChildItem "C:\Program Files\Python3*\python.exe" -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | ForEach-Object { $_.FullName }
+
+    foreach ($cand in ($candidates | Select-Object -Unique)) {
+        if (-not $cand -or ($cand -like '*\WindowsApps\*')) { continue }
+        $prevPref = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        & $cand -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)" 2>$null
+        $ok = ($LASTEXITCODE -eq 0)
+        $ErrorActionPreference = $prevPref
+        if ($ok) { return $cand }
+    }
+    return $null
+}
+
+$pythonExe = Find-RealPython
+if (-not $pythonExe) {
     if (Get-Command winget -ErrorAction SilentlyContinue) {
         Write-Host "Installing Python 3.12 via winget..."
-        winget install -e --id Python.Python.3.12 --accept-source-agreements --accept-package-agr
+        winget install -e --id Python.Python.3.12 --accept-source-agreements --accept-package-agreements
         $env:PATH = "$env:LOCALAPPDATA\Programs\Python\Python312;$env:LOCALAPPDATA\Programs\Python\Python312\Scripts;$env:PATH"
-    } else {
-        throw "Python 3.12 is required. Install from https://www.python.org/downloads/"
+        $pythonExe = Find-RealPython
+    }
+    if (-not $pythonExe) {
+        Start-Process "https://www.python.org/downloads/"
+        throw "Python 3.12 is required. Install from https://www.python.org/downloads/ and re-run Start_Jeolsemiein_Win11.bat."
     }
 }
 
@@ -55,33 +78,49 @@ if ($pgService -and $pgService.Status -ne 'Running') {
 
 # Create DB & role idempotently if needed
 $env:PGPASSWORD = if ($env:PGPASSWORD) { $env:PGPASSWORD } else { "jeolsemiein2026" }
-$testAppUser = & $psqlExe -U jeolsemiein -h localhost -d jeolsemiein -tAc "SELECT 1;" 2>$null
-if ($LASTEXITCODE -ne 0) {
+$prevPref = $ErrorActionPreference
+$ErrorActionPreference = 'Continue'
+$null = & $psqlExe -U jeolsemiein -h localhost -d jeolsemiein -tAc "SELECT 1;" 2>$null
+$pgProbeExit = $LASTEXITCODE
+$ErrorActionPreference = $prevPref
+
+if ($pgProbeExit -ne 0) {
     Write-Host "Provisioning PostgreSQL role/database 'jeolsemiein'..."
     $superPw = Read-Host "Enter your local PostgreSQL 'postgres' superuser password (only needed once)" -AsSecureString
     $plainPw = [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($superPw))
     $env:PGPASSWORD = $plainPw
-    $roleExists = & $psqlExe -U postgres -h localhost -tAc "SELECT 1 FROM pg_roles WHERE rolname='jeolsemiein';"
+    $roleExists = (& $psqlExe -U postgres -h localhost -tAc "SELECT 1 FROM pg_roles WHERE rolname='jeolsemiein';").Trim()
     if ($roleExists -ne "1") {
         & $psqlExe -U postgres -h localhost -c "CREATE USER jeolsemiein WITH PASSWORD 'jeolsemiein2026';"
     }
-    $dbExists = & $psqlExe -U postgres -h localhost -tAc "SELECT 1 FROM pg_database WHERE datname='jeolsemiein';"
+    $dbExists = (& $psqlExe -U postgres -h localhost -tAc "SELECT 1 FROM pg_database WHERE datname='jeolsemiein';").Trim()
     if ($dbExists -ne "1") {
         & $psqlExe -U postgres -h localhost -c "CREATE DATABASE jeolsemiein OWNER jeolsemiein;"
     }
     $env:PGPASSWORD = ""
 }
 
-# 4. Frontend dist check
+# 4. Frontend dist check (auto-install Node.js LTS via winget if needed)
 Write-Host "[4/6] Checking frontend bundle..."
 if (-not (Test-Path (Join-Path $FrontendDist 'index.html'))) {
     if (-not (Get-Command npm -ErrorAction SilentlyContinue)) {
-        throw "frontend/dist is missing and Node.js is not installed."
+        if (Get-Command winget -ErrorAction SilentlyContinue) {
+            Write-Host "Installing Node.js LTS via winget..."
+            winget install -e --id OpenJS.NodeJS.LTS --accept-source-agreements --accept-package-agreements
+            $env:PATH = "$env:ProgramFiles\nodejs;$env:PATH"
+        }
+    }
+    if (-not (Get-Command npm -ErrorAction SilentlyContinue)) {
+        Start-Process "https://nodejs.org/en/download"
+        throw "Node.js is required to build frontend/dist. Install Node.js LTS and re-run Start_Jeolsemiein_Win11.bat."
     }
     Push-Location $FrontendDir
-    npm ci --no-audit --no-fund
-    npm run build
-    Pop-Location
+    try {
+        npm ci --no-audit --no-fund
+        npm run build
+    } finally {
+        Pop-Location
+    }
 }
 
 # 5. Python venv
@@ -91,7 +130,7 @@ $VenvPython = Join-Path $VenvDir 'Scripts\python.exe'
 $VenvPip = Join-Path $VenvDir 'Scripts\pip.exe'
 
 if (-not (Test-Path $VenvPython)) {
-    python -m venv $VenvDir
+    & $pythonExe -m venv $VenvDir
 }
 & $VenvPip install -q -r (Join-Path $BackendDir 'requirements.txt')
 

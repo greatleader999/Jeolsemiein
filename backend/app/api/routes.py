@@ -312,6 +312,7 @@ def bootstrap(user: User = Depends(get_current_user), db: Session = Depends(get_
             "score": g.fit_score,
             "benefit": int(g.est_cash_benefit),
             "treatment": g.tax_treatment,
+            "minTaxExempt": g.min_tax_exempt == "Y",
             "apply": bool(g.apply_to_sim),
             "summary": g.summary,
         }

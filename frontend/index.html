@@ -175,8 +175,9 @@
               <path d="M45 24H52V31" stroke="#F0FDFA" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round" />
               <path d="M32 52H52" stroke="#F0FDFA" stroke-opacity="0.45" stroke-width="2.6" stroke-linecap="round" />
             </svg>
-            <div class="sidebar-label min-w-0">
-              <div class="text-[13px] font-semibold tracking-tight leading-tight whitespace-nowrap">절세미인 <span class="font-normal text-[var(--muted-foreground)]">(節稅美人)</span></div>
+            <div class="sidebar-label min-w-0 leading-tight">
+              <div class="text-[13px] font-semibold tracking-tight whitespace-nowrap">절세미인</div>
+              <div class="text-[10px] font-normal text-[var(--muted-foreground)] whitespace-nowrap">(節稅美人)</div>
             </div>
           </button>
           <button type="button" id="desktop-ai-btn" onclick="toggleJeolseAi()"
@@ -390,8 +391,8 @@
               <div class="space-y-4">
                 <div class="flex items-center justify-between gap-2">
                   <div class="flex items-center gap-2 min-w-0">
-                    <h2 class="text-sm font-semibold truncate">한도 · 세무조정 점검</h2>
-                    <span id="tax-checks-count-badge" class="px-1.5 py-0.5 rounded bg-[var(--content)] border border-[var(--card-border)] text-[11px] tabular-nums text-[var(--muted-foreground)]">7항목</span>
+                    <h2 class="text-sm font-semibold whitespace-nowrap">한도 · 세무조정 점검</h2>
+                    <span id="tax-checks-count-badge" class="px-1.5 py-0.5 rounded bg-[var(--content)] border border-[var(--card-border)] text-[11px] tabular-nums text-[var(--muted-foreground)] whitespace-nowrap shrink-0">7항목</span>
                   </div>
                   <div class="flex items-center gap-1 shrink-0">
                     <button type="button" id="btn-toggle-checks" onclick="toggleTaxChecksExpand()" data-tip-title="점검 항목 펼치기/접기" data-tip="기본 3개 핵심 한도 외에 적격증빙·부가세 불공제·가지급금·기부금 등 전체 7개 세무조정 점검 항목을 펼쳐 봅니다."

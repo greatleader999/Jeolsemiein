@@ -16,12 +16,20 @@ if errorlevel 1 (
   exit /b 1
 )
 
+docker info >nul 2>&1
+if errorlevel 1 (
+  echo [Error] Docker Desktop is installed, but the Docker daemon is not running.
+  echo Start Docker Desktop first, wait until it is ready, then run this file again.
+  pause
+  exit /b 1
+)
+
 if not exist ".env" if exist ".env.example" copy /y ".env.example" ".env" >nul
 
 echo [1/3] Starting PostgreSQL 16 + Jeolsemiein (FastAPI backend)...
 docker compose up -d --build
 if errorlevel 1 (
-  echo [Error] Failed to start Docker containers. Check that Docker Desktop is running.
+  echo [Error] Failed to start Docker containers. Check the error output above.
   pause
   exit /b 1
 )

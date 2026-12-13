@@ -22,6 +22,7 @@ from app.services.tax_service import (  # noqa: E402
     calc_entertainment_limit,
     calc_vehicle_limit,
     calculate_income_or_corp_tax,
+    calculate_vat_estimate,
 )
 
 
@@ -59,6 +60,43 @@ def test_deterministic_tax_and_caps():
 
     car = calc_vehicle_limit(vehicle_count=2, log_written=False, months_count=12)
     assert car["annualLimit"] == 30_000_000
+
+
+def test_sme_minimum_tax_floor_and_vat_rules():
+    # 중소기업 최저한세 7%: 과세표준 2억 산출세액 1,800만, 최저한세 1,400만 -> 일반 공제 최대 400만 제한
+    res_gen = calculate_income_or_corp_tax(200_000_000, entity_type="CORP", is_sme=True, general_credits=10_000_000)
+    assert res_gen["calculatedNational"] == 18_000_000
+    assert res_gen["minTaxFloor"] == 14_000_000
+    assert res_gen["national"] == 14_000_000
+
+    # R&D 등 최저한세 적용 제외 세액공제(exempt_credits)는 1,400만 하한 아래로도 추가 공제 가능
+    res_ex = calculate_income_or_corp_tax(200_000_000, entity_type="CORP", is_sme=True, exempt_credits=10_000_000)
+    assert res_ex["national"] == 8_000_000
+
+    # 개인 일반과세자(연 10억 이하) 신용카드·현금영수증 매출발행 세액공제 1.3% (연 1,000만 한도)
+    vat_indiv = calculate_vat_estimate(
+        {"monthsCount": 12, "revenue": 100_000_000, "vatOut": 10_000_000, "vatIn": 2_000_000, "cardSalesGross": 110_000_000, "deductiblePurchaseGross": 0},
+        vat_type="GENERAL",
+        entity_type="INDIVIDUAL",
+    )
+    assert vat_indiv["cardCredit"] == 1_430_000
+    assert vat_indiv["estVat"] == 10_000_000 - 2_000_000 - 1_430_000
+
+    # 간이과세자 연환산 공급대가 4,800만 미만 납부면제 / 이상 시 30%*10% - 0.5%
+    vat_simp_ex = calculate_vat_estimate(
+        {"monthsCount": 12, "revenue": 40_000_000, "vatOut": 4_000_000, "vatIn": 0, "cardSalesGross": 0, "deductiblePurchaseGross": 0},
+        vat_type="SIMPLIFIED",
+        entity_type="INDIVIDUAL",
+    )
+    assert vat_simp_ex["exempted"] is True and vat_simp_ex["estVat"] == 0
+
+    vat_simp_pay = calculate_vat_estimate(
+        {"monthsCount": 12, "revenue": 70_000_000, "vatOut": 0, "vatIn": 0, "cardSalesGross": 0, "deductiblePurchaseGross": 20_000_000},
+        vat_type="SIMPLIFIED",
+        entity_type="INDIVIDUAL",
+    )
+    assert vat_simp_pay["exempted"] is False
+    assert vat_simp_pay["estVat"] == 2_000_000  # (7,000만*30%*10%)=210만 - (2,000만*0.5%)=10만
 
 
 def test_bonus_simulator_sole_owner_exclusion():

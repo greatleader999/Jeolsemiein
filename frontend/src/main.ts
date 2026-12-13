@@ -386,7 +386,7 @@ function getSelectedPeriodStats() {
 
   const periodRows = ledgerRows.filter((r) => chosen.months.includes(Number(String(r.date).slice(5, 7)) - 1));
   let revenue = 0, totalCost = 0, cogs = 0, labor = 0, sales = 0, rent = 0, admin = 0;
-  let vatOut = 0, vatIn = 0, deductiblePurchaseGross = 0;
+  let vatOut = 0, vatIn = 0, deductiblePurchaseGross = 0, cardSalesGross = 0;
 
   periodRows.forEach((r) => {
     const sup = Number(r.supply) || 0;
@@ -394,6 +394,9 @@ function getSelectedPeriodStats() {
     if (r.type === '매출') {
       revenue += sup;
       vatOut += v;
+      if (['법인카드', '현금영수증', 'CORP_CARD', 'CASH_RECEIPT'].includes(r.evidence)) {
+        cardSalesGross += sup + v;
+      }
     } else {
       const costAmt = r.deduct === 'N' ? sup + v : sup;
       totalCost += costAmt;
@@ -415,6 +418,9 @@ function getSelectedPeriodStats() {
   const opProfit = revenue - totalCost;
   let estVat = 0;
   let simplifiedExempt = false;
+  let cardIssuanceCredit = 0;
+  let simplifiedOut = 0;
+  let simplifiedCredit = 0;
   if (companyProfile.vatType === 'EXEMPT') {
     estVat = 0;
   } else if (companyProfile.vatType === 'SIMPLIFIED') {
@@ -423,12 +429,16 @@ function getSelectedPeriodStats() {
       estVat = 0;
       simplifiedExempt = true;
     } else {
-      const simplifiedOut = Math.round((revenue + vatOut) * 0.3 * 0.1);
-      const simplifiedCredit = Math.round(deductiblePurchaseGross * 0.005);
+      simplifiedOut = Math.round((revenue + vatOut) * 0.3 * 0.1);
+      simplifiedCredit = Math.round(deductiblePurchaseGross * 0.005);
       estVat = floor10(Math.max(0, simplifiedOut - simplifiedCredit));
     }
   } else {
-    estVat = Math.max(0, vatOut - vatIn);
+    const annualGrossEst = (revenue + vatOut) * (12 / chosen.months.length);
+    if (companyProfile.bizType === 'INDIVIDUAL' && annualGrossEst <= 1000000000 && cardSalesGross > 0) {
+      cardIssuanceCredit = Math.min(Math.round(10000000 * (chosen.months.length / 12)), Math.round(cardSalesGross * 0.013));
+    }
+    estVat = Math.max(0, vatOut - vatIn - cardIssuanceCredit);
   }
 
   const catMap: Record<string, string> = {
@@ -459,9 +469,84 @@ function getSelectedPeriodStats() {
     months: chosen.months,
     monthsCount: chosen.months.length,
     revenue, totalCost, cogs, sga, labor, admin, sales, rent, opProfit,
-    vatOut, vatIn, estVat, simplifiedExempt, periodRows,
+    vatOut, vatIn, estVat, simplifiedExempt, cardIssuanceCredit, simplifiedOut, simplifiedCredit, periodRows,
     catSummary: keyword ? `검색 "${keyword}" 매칭 ${matchedLedger.length}건` : catMap[cat],
     matchedLedger
+  };
+}
+
+function computeDashboardTaxSummary(stats: any) {
+  const rowCost = (r: any) => (r.type !== '매출' && r.deduct === 'N' ? (Number(r.supply) || 0) + (Number(r.vat) || 0) : Number(r.supply) || 0);
+  const entUsed = stats.periodRows.filter((r: any) => r.acct === '접대비').reduce((s: number, r: any) => s + rowCost(r), 0);
+  const annualRev = ledgerRows.filter((r) => r.type === '매출').reduce((s, r) => s + r.supply, 0);
+  const entLimit = calcEntertainmentLimit(annualRev, companyProfile.isSme, stats.monthsCount).periodLimit;
+  const entDisallowed = Math.max(0, entUsed - entLimit);
+
+  const carUsed = stats.periodRows.filter((r: any) => r.acct === '차량유지비' || r.acct === '차량 렌트(임차료)').reduce((s: number, r: any) => s + rowCost(r), 0);
+  const carLimit = calcVehicleLimit(companyProfile.vehicleCount, companyProfile.vehicleLogWritten, stats.monthsCount).periodLimit;
+  const carDisallowed = Math.max(0, carUsed - carLimit);
+
+  let grantIncomeAdd = 0, generalCredits = 0, exemptCredits = 0, voucherSaving = 0, nonTax = 0, appliedCount = 0;
+  if (includeGrantsInDash) {
+    grants
+      .filter((g) => g.apply)
+      .forEach((g) => {
+        appliedCount++;
+        const ratio = stats.monthsCount / 12;
+        const val = Math.round(g.benefit * ratio);
+        if (g.treatment === '익금산입_지원금') grantIncomeAdd += val;
+        else if (g.treatment === '세액공제') {
+          if (g.minTaxExempt || String(g.id).startsWith('KST')) exemptCredits += val;
+          else generalCredits += val;
+        } else if (g.treatment === '비용절감_바우처') voucherSaving += val;
+        else nonTax += val;
+      });
+  }
+
+  const taxable = Math.max(0, stats.opProfit + entDisallowed + carDisallowed + grantIncomeAdd);
+  const taxInfo = calcEntityTaxBreakdown(taxable);
+  const isCorpSme = companyProfile.bizType !== 'INDIVIDUAL' && companyProfile.isSme;
+  const minTaxFloor = isCorpSme ? floor10(taxable * 0.07) : 0;
+
+  let afterGeneral = taxInfo.national;
+  let generalCreditsApplied = 0;
+  if (generalCredits > 0) {
+    if (isCorpSme) {
+      const allowed = Math.max(0, taxInfo.national - minTaxFloor);
+      generalCreditsApplied = Math.min(generalCredits, allowed);
+      afterGeneral = taxInfo.national - generalCreditsApplied;
+    } else {
+      generalCreditsApplied = Math.min(generalCredits, taxInfo.national);
+      afterGeneral = taxInfo.national - generalCreditsApplied;
+    }
+  }
+  const exemptCreditsApplied = Math.min(exemptCredits, afterGeneral);
+  const finalNational = Math.max(0, afterGeneral - exemptCreditsApplied);
+  const finalLocal = floor10(finalNational * 0.1);
+  const finalTaxTotal = finalNational + finalLocal;
+  const net = stats.opProfit + grantIncomeAdd + voucherSaving + nonTax - finalTaxTotal;
+
+  return {
+    entUsed,
+    entLimit,
+    entDisallowed,
+    carUsed,
+    carLimit,
+    carDisallowed,
+    grantIncomeAdd,
+    generalCreditsApplied,
+    exemptCreditsApplied,
+    totalCreditsApplied: generalCreditsApplied + exemptCreditsApplied,
+    voucherSaving,
+    nonTax,
+    appliedCount,
+    taxable,
+    taxInfo,
+    minTaxFloor,
+    finalNational,
+    finalLocal,
+    finalTaxTotal,
+    net
   };
 }
 
@@ -774,7 +859,7 @@ function drawMonthlyChart(): void {
   const maxVal = Math.max(160, ...mTotals.map((d) => Math.ceil(Math.max(d.rev, d.cost) / 40) * 40));
   const step = plotW / mTotals.length;
 
-  let svg = `<svg viewBox="0 0 ${W} ${H}" class="w-full min-w-[540px] h-auto">`;
+  let svg = `<svg viewBox="0 0 ${W} ${H}" class="w-full min-w-[440px] h-auto">`;
   [0, 0.25, 0.5, 0.75, 1]
     .map((r) => Math.round(maxVal * r))
     .forEach((v) => {
@@ -875,23 +960,27 @@ function renderDartStatements(stats: any, taxCredit = 0): void {
   const endCash = beginCash + netCashFlow;
 
   const receivables = Math.round(162000000 * mult);
-  const currAsset = endCash + receivables;
+  const rawCurrAsset = endCash + receivables;
   const nonCurrAsset = Math.round(290000000 * mult);
-  const totalAsset = currAsset + nonCurrAsset;
   const capStock = 100000000;
   const capSurplus = 45000000;
   const prevRetained = Math.round(248000000 * mult);
   const endRetained = prevRetained + ni;
   const totalEquity = capStock + capSurplus + endRetained + oci;
+  const assetGuard = Math.max(0, totalEquity - (rawCurrAsset + nonCurrAsset));
+  const currAsset = rawCurrAsset + assetGuard;
+  const totalAsset = currAsset + nonCurrAsset;
   const totalLiab = totalAsset - totalEquity;
   const currLiab = Math.round(totalLiab * 0.68);
   const nonCurrLiab = totalLiab - currLiab;
 
   const prevReceivables = Math.round(receivables * 0.86);
-  const prevCurrAsset = beginCash + prevReceivables;
+  const rawPrevCurrAsset = beginCash + prevReceivables;
   const prevNonCurrAsset = Math.round(nonCurrAsset * 0.94);
-  const prevAsset = prevCurrAsset + prevNonCurrAsset;
   const prevEq = capStock + capSurplus + prevRetained;
+  const prevAssetGuard = Math.max(0, prevEq - (rawPrevCurrAsset + prevNonCurrAsset));
+  const prevCurrAsset = rawPrevCurrAsset + prevAssetGuard;
+  const prevAsset = prevCurrAsset + prevNonCurrAsset;
   const prevLiab = prevAsset - prevEq;
   const prevCurrLiab = Math.round(prevLiab * 0.68);
   const prevNonCurrLiab = prevLiab - prevCurrLiab;
@@ -1039,25 +1128,8 @@ function renderDartStatements(stats: any, taxCredit = 0): void {
 
 function renderDashboard(): void {
   const stats = getSelectedPeriodStats();
-  const baseProfit = stats.opProfit;
-  let taxable = baseProfit, taxCredit = 0, voucherSaving = 0, nonTax = 0, appliedCount = 0;
-  if (includeGrantsInDash) {
-    grants
-      .filter((g) => g.apply)
-      .forEach((g) => {
-        appliedCount++;
-        const ratio = stats.monthsCount / 12;
-        if (g.treatment === '익금산입_지원금') taxable += Math.round(g.benefit * ratio);
-        else if (g.treatment === '세액공제') taxCredit += Math.round(g.benefit * ratio);
-        else if (g.treatment === '비용절감_바우처') voucherSaving += Math.round(g.benefit * ratio);
-        else nonTax += Math.round(g.benefit * ratio);
-      });
-  }
-  const taxInfo = calcEntityTaxBreakdown(taxable);
-  const finalNational = Math.max(0, taxInfo.national - taxCredit);
-  const finalLocal = floor10(finalNational * 0.1);
-  const finalTaxTotal = finalNational + finalLocal;
-  const net = taxable + voucherSaving + nonTax - finalTaxTotal;
+  const taxSum = computeDashboardTaxSummary(stats);
+  const { taxable, taxInfo, totalCreditsApplied, finalTaxTotal, net, appliedCount, entUsed, entLimit } = taxSum;
   const marginPct = stats.revenue > 0 ? (stats.opProfit / stats.revenue) * 100 : 0;
 
   document.getElementById('dash-query-badge')!.textContent = stats.label;
@@ -1072,9 +1144,15 @@ function renderDashboard(): void {
   const nonDeductCnt = stats.periodRows.filter((r: any) => r.type !== '매출' && r.deduct === 'N').length;
   const vatBadgeEl = document.getElementById('kpi-vat-badge')!;
   vatBadgeEl.textContent =
-    companyProfile.vatType === 'EXEMPT' ? '면세사업자' : companyProfile.vatType === 'SIMPLIFIED' ? (stats.simplifiedExempt ? '납부면제(4,800만↓)' : '간이과세 적용') : `불공제 ${nonDeductCnt}건 제외`;
+    companyProfile.vatType === 'EXEMPT' ? '면세사업자' : companyProfile.vatType === 'SIMPLIFIED' ? (stats.simplifiedExempt ? '납부면제(4,800만↓)' : '간이과세 적용') : stats.cardIssuanceCredit > 0 ? '카드발행공제 반영' : `불공제 ${nonDeductCnt}건 제외`;
   document.getElementById('kpi-vat-sub')!.textContent =
-    companyProfile.vatType === 'EXEMPT' ? '부가세 신고 의무 없음 (면세)' : `매출세액 ${fmt(stats.vatOut)} − 공제 ${fmt(stats.vatIn)}`;
+    companyProfile.vatType === 'EXEMPT'
+      ? '부가세 신고 의무 없음 (면세)'
+      : companyProfile.vatType === 'SIMPLIFIED'
+        ? `공급대가×30%×10% ${fmt(stats.simplifiedOut)} − 매입공제 ${fmt(stats.simplifiedCredit)}`
+        : stats.cardIssuanceCredit > 0
+          ? `매출 ${fmt(stats.vatOut)} − 매입 ${fmt(stats.vatIn)} − 카드공제 ${fmt(stats.cardIssuanceCredit)}`
+          : `매출세액 ${fmt(stats.vatOut)} − 공제 ${fmt(stats.vatIn)}`;
   document.getElementById('kpi-net-profit')!.textContent = fmt(net);
   document.getElementById('kpi-grant-badge')!.textContent = `지원사업 ${appliedCount}건 포함`;
   document.getElementById('kpi-corp-tax')!.textContent = `예상 ${taxInfo.taxLabel}+지방세 ${fmt(finalTaxTotal)} 차감 후`;
@@ -1107,15 +1185,10 @@ function renderDashboard(): void {
   const cntBadge = document.getElementById('tax-checks-count-badge');
   if (cntBadge) cntBadge.textContent = `${allChecks.length}항목`;
 
-  const entUsed = stats.periodRows
-    .filter((r: any) => r.acct === '접대비')
-    .reduce((s: number, r: any) => s + (r.deduct === 'N' ? r.supply + r.vat : r.supply), 0);
-  const annualRev = ledgerRows.filter((r) => r.type === '매출').reduce((s, r) => s + r.supply, 0);
-  const entLimit = calcEntertainmentLimit(annualRev, companyProfile.isSme, stats.monthsCount).periodLimit;
   renderDashboardDials(taxable, marginPct, stats, entUsed, entLimit);
 
   drawMonthlyChart();
-  renderDartStatements(stats, taxCredit);
+  renderDartStatements(stats, totalCreditsApplied);
   if (activeKpiDrawer) renderKpiDrawerContent(activeKpiDrawer);
 }
 
@@ -1237,8 +1310,12 @@ function getActiveInsuranceRates() {
     return m ? Number(m[1]) / 100 : fallback;
   };
   let npsCap = 6170000;
-  if (npsRow && String(npsRow.val).includes('637')) npsCap = 6370000;
-  return { npsRate: parsePct(npsRow, 0.045), npsCap, nhisRate: parsePct(nhisRow, 0.03545), ltcRateOfNhis: 0.1295, eiEmpRate: parsePct(eiRow, 0.0115, /사업주\s*([\d.]+)%/), iaciRate: 0.007 };
+  let npsMin = 390000;
+  if (npsRow && String(npsRow.val).includes('637')) {
+    npsCap = 6370000;
+    npsMin = 400000;
+  }
+  return { npsRate: parsePct(npsRow, 0.045), npsMin, npsCap, nhisRate: parsePct(nhisRow, 0.03545), nhisAnnualMax: 119150700 * 12, ltcRateOfNhis: 0.1295, eiEmpRate: parsePct(eiRow, 0.0115, /사업주\s*([\d.]+)%/), iaciRate: 0.007 };
 }
 
 function renderPayrollSim(): void {
@@ -1268,10 +1345,11 @@ function renderPayrollSim(): void {
       if (isOwner) ownerBonusTotal += share;
 
       const monthlyTaxable = Math.max(0, e.base - e.meal);
-      const npsBefore = Math.min(monthlyTaxable, ins.npsCap);
-      const npsAfter = Math.min(monthlyTaxable + share / 12, ins.npsCap);
+      const npsBefore = Math.min(ins.npsCap, Math.max(ins.npsMin, monthlyTaxable));
+      const npsAfter = Math.min(ins.npsCap, Math.max(ins.npsMin, monthlyTaxable + share / 12));
       const npsDelta = isIndiv && isOwner ? 0 : floor10(12 * Math.max(0, npsAfter - npsBefore) * ins.npsRate);
-      const nhisBaseDelta = isIndiv && isOwner ? 0 : floor10(share * ins.nhisRate);
+      const eligibleNhisShare = Math.max(0, Math.min(share, ins.nhisAnnualMax - monthlyTaxable * 12));
+      const nhisBaseDelta = isIndiv && isOwner ? 0 : floor10(eligibleNhisShare * ins.nhisRate);
       const ltcDelta = isIndiv && isOwner ? 0 : floor10(nhisBaseDelta * ins.ltcRateOfNhis);
       const nhisDelta = nhisBaseDelta + ltcDelta;
       const eiIaci = isOwner ? 0 : floor10(share * ins.eiEmpRate) + floor10(share * ins.iaciRate);
@@ -1801,25 +1879,32 @@ function renderKpiDrawerContent(type: string): void {
       ${renderDrawerLedgerTable('비용·매입 전표 목록', expRows)}`;
   } else if (type === 'VAT') {
     titleEl.textContent = `${stats.shortLabel} 예상 부가가치세 상세`;
-    subEl.textContent = '매출세액 − 공제가능 매입세액 (불공제 항목 제외)';
+    subEl.textContent =
+      companyProfile.vatType === 'EXEMPT'
+        ? '면세사업자 (부가세 신고·납부 면제)'
+        : companyProfile.vatType === 'SIMPLIFIED'
+          ? '간이과세자 = (공급대가×부가가치율 30%×10%) − (적격매입×0.5%)'
+          : '매출세액 − 공제가능 매입세액 − 개인 신용카드발행공제(해당 시)';
     const vatRows = periodRows.filter((r: any) => r.type !== '매출');
     html = `
       <div class="p-4 rounded-xl bg-[var(--content)] border border-[var(--card-border)] space-y-2">
         <div class="flex justify-between items-center"><span class="text-[var(--muted-foreground)]">예상 납부 부가세</span><span class="text-xl font-semibold tabular-nums">${fmt(stats.estVat)}</span></div>
         <div class="pl-3 border-l-2 border-[var(--card-border)] space-y-1 text-[var(--muted-foreground)]">
-          <div class="flex justify-between"><span>▸ 매출세액 합계</span><span class="tabular-nums text-[var(--foreground)]">${fmt(stats.vatOut)}</span></div>
-          <div class="flex justify-between"><span>↳ 공제가능 매입세액 차감</span><span class="tabular-nums text-[var(--success)]">-${fmt(stats.vatIn)}</span></div>
+          ${
+            companyProfile.vatType === 'SIMPLIFIED'
+              ? `<div class="flex justify-between"><span>▸ 간이과세 산출세액 (공급대가×30%×10%)</span><span class="tabular-nums text-[var(--foreground)]">${fmt(stats.simplifiedOut)}</span></div>
+                 <div class="flex justify-between"><span>↳ 매입세액공제 (적격매입×0.5%)</span><span class="tabular-nums text-[var(--success)]">-${fmt(stats.simplifiedCredit)}</span></div>`
+              : `<div class="flex justify-between"><span>▸ 매출세액 합계</span><span class="tabular-nums text-[var(--foreground)]">${fmt(stats.vatOut)}</span></div>
+                 <div class="flex justify-between"><span>↳ 공제가능 매입세액 차감</span><span class="tabular-nums text-[var(--success)]">-${fmt(stats.vatIn)}</span></div>
+                 ${stats.cardIssuanceCredit > 0 ? `<div class="flex justify-between"><span>↳ 개인사업자 신용카드발행공제 (1.3%)</span><span class="tabular-nums text-[var(--success)]">-${fmt(stats.cardIssuanceCredit)}</span></div>` : ''}`
+          }
         </div>
       </div>
       ${renderDrawerLedgerTable('매입·비용 부가세 공제 여부 목록', vatRows, true)}`;
   } else if (type === 'TAX_LIMITS') {
     titleEl.textContent = `${stats.shortLabel} 한도 · 세무조정 전체 점검 (7종)`;
     subEl.textContent = '법인세법·소득세법·부가가치세법 기준 손금불산입 및 가산세 위험 진단';
-    let taxableAdj = stats.opProfit;
-    if (includeGrantsInDash) {
-      grants.filter((g) => g.apply && g.treatment === '익금산입_지원금').forEach((g) => (taxableAdj += Math.round(g.benefit * (stats.monthsCount / 12))));
-    }
-    const checks = computeTaxAdjustments(stats, taxableAdj);
+    const checks = computeTaxAdjustments(stats, computeDashboardTaxSummary(stats).taxable);
     html = `<div class="space-y-3">${checks
       .map(
         (c, idx) => `<div class="p-3.5 rounded-xl bg-[var(--content)]/60 border border-[var(--card-border)] space-y-2">
@@ -1831,38 +1916,29 @@ function renderKpiDrawerContent(type: string): void {
       )
       .join('')}</div>`;
   } else {
-    let taxable = stats.opProfit, taxCredit = 0, voucherSaving = 0, nonTax = 0;
-    if (includeGrantsInDash) {
-      grants.filter((g) => g.apply).forEach((g) => {
-        const v = Math.round(g.benefit * (stats.monthsCount / 12));
-        if (g.treatment === '익금산입_지원금') taxable += v;
-        else if (g.treatment === '세액공제') taxCredit += v;
-        else if (g.treatment === '비용절감_바우처') voucherSaving += v;
-        else nonTax += v;
-      });
-    }
-    const taxInfo = calcEntityTaxBreakdown(taxable);
-    const finalNat = Math.max(0, taxInfo.national - taxCredit);
-    const finalLoc = floor10(finalNat * 0.1);
-    const net = taxable + voucherSaving + nonTax - finalNat - finalLoc;
+    const taxSum = computeDashboardTaxSummary(stats);
+    const { entDisallowed, carDisallowed, grantIncomeAdd, totalCreditsApplied, voucherSaving, nonTax, taxable, taxInfo, minTaxFloor, finalNational, finalLocal, finalTaxTotal, net } = taxSum;
     titleEl.textContent = `${stats.shortLabel} 세후 순이익 · ${taxInfo.taxLabel} 상세`;
-    subEl.textContent = `지원사업 혜택 및 ${taxInfo.taxLabel}(국세) · 지방소득세(10%) 반영`;
+    subEl.textContent = `세무조정(한도초과) · 지원사업 · ${taxInfo.taxLabel} · 지방소득세(10%) 반영`;
     html = `
       <div class="p-4 rounded-xl bg-[var(--content)] border border-[var(--card-border)] flex items-center justify-between">
         <div><div class="text-[var(--muted-foreground)]">예상 세후 순이익</div><div class="text-xl font-semibold tabular-nums text-[var(--primary)] mt-0.5">${fmt(net)}</div></div>
-        <span class="px-2.5 py-1 rounded-md bg-[var(--card)] border border-[var(--border)] tabular-nums font-medium">총 세금 -${fmt(finalNat + finalLoc)}</span>
+        <span class="px-2.5 py-1 rounded-md bg-[var(--card)] border border-[var(--border)] tabular-nums font-medium">총 세금 -${fmt(finalTaxTotal)}</span>
       </div>
       <div class="rounded-xl border border-[var(--card-border)] overflow-hidden">
         <table class="w-full text-left border-collapse text-xs">
           <thead><tr class="border-b border-[var(--border)] bg-[var(--content)] text-[var(--muted-foreground)]"><th class="py-2.5 px-3 font-medium">산출 단계</th><th class="py-2.5 px-3 text-right font-medium">금액</th></tr></thead>
           <tbody class="divide-y divide-[var(--card-border)]">
             <tr><td class="py-2 px-3">영업이익 (보너스 전)</td><td class="py-2 px-3 text-right tabular-nums">${fmt(stats.opProfit)}</td></tr>
-            <tr><td class="py-2 px-3 pl-6 text-[var(--muted-foreground)]">↳ 익금산입 지원금 가산</td><td class="py-2 px-3 text-right tabular-nums">+${fmt(taxable - stats.opProfit)}</td></tr>
+            <tr><td class="py-2 px-3 pl-6 text-[var(--muted-foreground)]">↳ 익금산입 지원금 가산</td><td class="py-2 px-3 text-right tabular-nums">+${fmt(grantIncomeAdd)}</td></tr>
+            ${entDisallowed + carDisallowed > 0 ? `<tr><td class="py-2 px-3 pl-6 text-[var(--warning)]">↳ 접대비·승용차 한도초과 손금불산입</td><td class="py-2 px-3 text-right tabular-nums text-[var(--warning)]">+${fmt(entDisallowed + carDisallowed)}</td></tr>` : ''}
             <tr class="font-medium bg-[var(--content)]/50"><td class="py-2 px-3">${taxInfo.taxLabel} 과세표준</td><td class="py-2 px-3 text-right tabular-nums">${fmt(taxable)}</td></tr>
             <tr><td class="py-2 px-3">산출 ${taxInfo.taxLabel}</td><td class="py-2 px-3 text-right tabular-nums">${fmt(taxInfo.national)}</td></tr>
-            <tr><td class="py-2 px-3 pl-6 text-[var(--success)]">↳ R&amp;D 등 세액공제 차감</td><td class="py-2 px-3 text-right tabular-nums text-[var(--success)]">-${fmt(taxCredit)}</td></tr>
-            <tr><td class="py-2 px-3">최종 납부 ${taxInfo.taxLabel} (국세)</td><td class="py-2 px-3 text-right tabular-nums text-[var(--error)]">-${fmt(finalNat)}</td></tr>
-            <tr><td class="py-2 px-3">지방소득세 (국세의 10%)</td><td class="py-2 px-3 text-right tabular-nums text-[var(--error)]">-${fmt(finalLoc)}</td></tr>
+            <tr><td class="py-2 px-3 pl-6 text-[var(--success)]">↳ R&amp;D 등 세액공제 차감</td><td class="py-2 px-3 text-right tabular-nums text-[var(--success)]">-${fmt(totalCreditsApplied)}</td></tr>
+            ${minTaxFloor > 0 ? `<tr><td class="py-2 px-3 pl-6 text-[var(--muted-foreground)]">↳ 참고: 중소기업 최저한세 (7%)</td><td class="py-2 px-3 text-right tabular-nums text-[var(--muted-foreground)]">${fmt(minTaxFloor)}</td></tr>` : ''}
+            ${voucherSaving + nonTax > 0 ? `<tr><td class="py-2 px-3 pl-6 text-[var(--success)]">↳ 비용절감·비과세 지원금 가산</td><td class="py-2 px-3 text-right tabular-nums text-[var(--success)]">+${fmt(voucherSaving + nonTax)}</td></tr>` : ''}
+            <tr><td class="py-2 px-3">최종 납부 ${taxInfo.taxLabel} (국세)</td><td class="py-2 px-3 text-right tabular-nums text-[var(--error)]">-${fmt(finalNational)}</td></tr>
+            <tr><td class="py-2 px-3">지방소득세 (국세의 10%)</td><td class="py-2 px-3 text-right tabular-nums text-[var(--error)]">-${fmt(finalLocal)}</td></tr>
             <tr class="font-semibold bg-[var(--content)]"><td class="py-2.5 px-3">최종 세후 순이익</td><td class="py-2.5 px-3 text-right tabular-nums text-[var(--primary)]">${fmt(net)}</td></tr>
           </tbody>
         </table>
@@ -2243,12 +2319,11 @@ async function askJeolseAi(text: string): Promise<void> {
   renderJeolseAiMessages();
 
   const stats = getSelectedPeriodStats();
-  const taxInfo = calcEntityTaxBreakdown(stats.opProfit);
-  const netProfit = stats.opProfit - taxInfo.total;
+  const taxSum = computeDashboardTaxSummary(stats);
   try {
     const res = await apiPost<{ source: string; answer: string }>('/api/ai/chat', {
       question: q,
-      context: { company: companyProfile.name, revenue: stats.revenue, opProfit: stats.opProfit, estVat: stats.estVat, netProfit, report: lastFinancialReport },
+      context: { company: companyProfile.name, revenue: stats.revenue, opProfit: stats.opProfit, estVat: stats.estVat, netProfit: taxSum.net, report: lastFinancialReport },
       aiConfig
     });
     aiMessages[aiMessages.length - 1] = { role: 'assistant', source: res.source, text: res.answer };

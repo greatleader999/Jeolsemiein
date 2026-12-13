@@ -1283,3 +1283,81 @@ def test_mid_month_hire_proration_in_payslip_settlement(monkeypatch):
     finally:
         get_engine().dispose()
         get_settings.cache_clear()
+
+
+def test_admin_account_edit_password_roles_and_non_admin_guard(monkeypatch):
+    """Verify admin account edit/password change, 관리임원/CFO roles, and non-admin 403 restriction."""
+    monkeypatch.setenv("JEOLSEMIEIN_TEST_DB_URL", "sqlite:///:memory:")
+    from app.config import get_settings
+    from app.database import get_engine
+
+    get_settings.cache_clear()
+
+    try:
+        with TestClient(app) as client:
+            login = client.post(
+                "/api/auth/login",
+                json={"email": "admin@jeolsemiein.local", "password": "jeolsemiein2026!"},
+            )
+            assert login.status_code == 200
+
+            # 1. 관리자(대표자) 계정에서 관리임원/CFO 계정 생성, 편집 및 비밀번호 변경 검증
+            users_admin = client.get("/api/auth/users")
+            assert users_admin.status_code == 200
+            assert users_admin.json()["isAdmin"] is True
+
+            cfo_res = client.post(
+                "/api/auth/users",
+                json={"email": "cfo@company.kr", "name": "최재무", "role": "CFO", "password": "cfo-pass-111"},
+            )
+            assert cfo_res.status_code == 200
+            cfo_id = cfo_res.json()["user"]["id"]
+            assert cfo_res.json()["user"]["role"] == "CFO"
+
+            staff_res = client.post(
+                "/api/auth/users",
+                json={"email": "acct@company.kr", "name": "박경리", "role": "경리담당", "password": "acct-pass-111"},
+            )
+            assert staff_res.status_code == 200
+            staff_id = staff_res.json()["user"]["id"]
+
+            # 관리자가 개인 계정 정보(성명/역할=관리임원) 및 비밀번호 직접 수정
+            edit_res = client.patch(
+                f"/api/auth/users/{cfo_id}",
+                json={"name": "최전무", "role": "관리임원", "newPassword": "cfo-pass-222"},
+            )
+            assert edit_res.status_code == 200
+            assert edit_res.json()["user"]["name"] == "최전무"
+            assert edit_res.json()["user"]["role"] == "관리임원"
+
+            # 2. 변경된 비밀번호로 해당 계정 로그인 및 관리임원의 관리자 권한 확인
+            client.post("/api/auth/logout")
+            cfo_login = client.post(
+                "/api/auth/login",
+                json={"email": "cfo@company.kr", "password": "cfo-pass-222"},
+            )
+            assert cfo_login.status_code == 200
+            assert client.get("/api/auth/users").json()["isAdmin"] is True
+
+            # 3. 일반 사용자(경리담당)로 로그인 시 계정 목록은 본인만 보이고 관리 API는 403 차단
+            client.post("/api/auth/logout")
+            staff_login = client.post(
+                "/api/auth/login",
+                json={"email": "acct@company.kr", "password": "acct-pass-111"},
+            )
+            assert staff_login.status_code == 200
+            staff_users = client.get("/api/auth/users")
+            assert staff_users.status_code == 200
+            assert staff_users.json()["isAdmin"] is False
+            assert len(staff_users.json()["users"]) == 1
+            assert staff_users.json()["users"][0]["id"] == staff_id
+
+            assert client.post(
+                "/api/auth/users",
+                json={"email": "unauth@company.kr", "name": "불가", "role": "경리담당", "password": "pass-1234"},
+            ).status_code == 403
+            assert client.patch(f"/api/auth/users/{cfo_id}", json={"name": "변조"}).status_code == 403
+            assert client.delete(f"/api/auth/users/{cfo_id}").status_code == 403
+    finally:
+        get_engine().dispose()
+        get_settings.cache_clear()

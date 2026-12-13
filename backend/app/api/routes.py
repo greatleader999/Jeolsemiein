@@ -538,13 +538,34 @@ def register(req: RegisterRequest, response: Response, db: Session = Depends(get
     return {"user": serialize_user(user)}
 
 
+def _is_admin_user(db: Session, user: User) -> bool:
+    if (user.role or "").strip() in {"대표자", "관리임원", "CFO"}:
+        return True
+    if user.email.strip().lower() == "admin@jeolsemiein.local":
+        return True
+    row = db.query(CompanyConfig).filter(CompanyConfig.key == "admin_email").first()
+    if row and row.value and user.email.strip().lower() == row.value.strip().lower():
+        return True
+    return False
+
+
+def _require_admin_user(db: Session, user: User) -> None:
+    if not _is_admin_user(db, user):
+        raise HTTPException(
+            status_code=403,
+            detail="관리자 계정(대표자·관리임원·CFO)만 사용자 계정을 관리할 수 있습니다.",
+        )
+
+
 @router.get("/auth/users")
 def list_users(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    rows = db.query(User).order_by(User.id.asc()).all()
+    is_admin = _is_admin_user(db, current_user)
+    rows = db.query(User).order_by(User.id.asc()).all() if is_admin else [current_user]
     return {
+        "isAdmin": is_admin,
         "users": [
             {
                 **serialize_user(u),
@@ -552,7 +573,7 @@ def list_users(
                 "isSelf": u.id == current_user.id,
             }
             for u in rows
-        ]
+        ],
     }
 
 
@@ -574,9 +595,10 @@ def change_own_password(
 @router.post("/auth/users")
 def create_managed_user(
     req: AdminUserCreateRequest,
-    _current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    _require_admin_user(db, current_user)
     email = req.email.strip().lower()
     if "@" not in email or not email.split("@", 1)[0] or "." not in email.split("@", 1)[1]:
         raise HTTPException(status_code=400, detail="올바른 이메일 주소를 입력하세요.")
@@ -616,6 +638,7 @@ def patch_managed_user(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    _require_admin_user(db, current_user)
     target = db.query(User).filter(User.id == user_id).first()
     if not target:
         raise HTTPException(status_code=404, detail="계정을 찾을 수 없습니다.")
@@ -647,6 +670,7 @@ def delete_managed_user(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    _require_admin_user(db, current_user)
     if user_id == current_user.id:
         raise HTTPException(status_code=400, detail="현재 로그인한 본인 계정은 삭제할 수 없습니다.")
     target = db.query(User).filter(User.id == user_id).first()

@@ -159,6 +159,9 @@ let activeKpiDrawer: string | null = null;
 let rateCatFilter = 'ALL';
 let modalMode: string | null = null;
 let editingEmployeeId: string | null = null;
+let editingUserId: number | null = null;
+let isCurrentUserAdmin = false;
+const USER_ROLES = ['대표자', '관리임원', 'CFO', '경리담당', '인사담당', '외부 세무사'];
 
 let companyProfile = {
   name: '(주)퍼펙트텍',
@@ -2031,6 +2034,7 @@ function openEntryModal(mode: string): void {
 
 function closeEntryModal(): void {
   editingEmployeeId = null;
+  editingUserId = null;
   const modal = document.getElementById('entry-modal')!;
   modal.classList.add('hidden');
   modal.classList.remove('flex');
@@ -2280,6 +2284,29 @@ async function submitEntryModal(e: Event): Promise<void> {
       if (idx >= 0) employeesSample[idx] = res.employee;
       renderPayrollSim();
       showToast(`${res.employee.name} 님 급여 정보가 수정되었습니다`);
+    } else if (modalMode === 'user_edit' && editingUserId !== null) {
+      const name = String(fd.get('name') || '').trim();
+      const role = String(fd.get('role') || '경리담당').trim();
+      const isActiveVal = fd.get('isActive');
+      const newPassword = String(fd.get('newPassword') || '');
+      if (!name) {
+        showToast('성명을 입력하세요');
+        return;
+      }
+      if (newPassword && newPassword.length < 4) {
+        showToast('새 비밀번호는 4자 이상 입력하세요');
+        return;
+      }
+      const payload: any = { name, role };
+      if (isActiveVal !== null) payload.isActive = String(isActiveVal) === 'true';
+      if (newPassword) payload.newPassword = newPassword;
+      const res = await apiPatch<{ user: any }>(`/api/auth/users/${editingUserId}`, payload);
+      if (res.user?.isSelf) {
+        currentUser = { ...currentUser, ...res.user };
+        renderAuthState();
+      }
+      await loadManagedUsers();
+      showToast(`${res.user?.name || name} 계정 정보가 수정되었습니다`);
     } else if (modalMode === 'rate') {
       const res = await apiPost<{ rate: any }>('/api/tax-rates', {
         id: fd.get('id'),
@@ -2785,10 +2812,13 @@ let managedUsers: any[] = [];
 function renderManagedUsers(): void {
   const tbody = document.getElementById('managed-users-tbody');
   if (!tbody) return;
+  const createRow = document.getElementById('admin-create-user-row');
+  if (createRow) createRow.classList.toggle('hidden', !isCurrentUserAdmin);
   const cntEl = document.getElementById('server-users-count');
   if (cntEl) cntEl.textContent = `${managedUsers.length}명`;
   tbody.innerHTML = managedUsers
     .map((u) => {
+      const uid = Number(u.id);
       const authBadges = [
         u.hasPassword ? `<span class="px-1.5 py-0.5 rounded bg-[var(--primary)]/15 text-[var(--primary)] font-medium">이메일·PW</span>` : '',
         u.googleLinked ? `<span class="px-1.5 py-0.5 rounded bg-[var(--content)] border border-[var(--border)] text-[var(--foreground)] font-medium">Google</span>` : ''
@@ -2798,13 +2828,23 @@ function renderManagedUsers(): void {
       const activeBadge = u.isActive
         ? `<span class="text-[var(--success)] font-medium">활성</span>`
         : `<span class="text-[var(--muted-foreground)]">비활성</span>`;
-      const actionBtns = u.isSelf
-        ? `<span class="text-[var(--muted-foreground)]">현재 접속 중</span>`
-        : `<div class="inline-flex items-center gap-1.5">
-            <button type="button" onclick="toggleManagedUserActive(${Number(u.id)}, ${!u.isActive})" class="btn-secondary h-7 px-2 rounded-md text-[11px] font-medium">${u.isActive ? '잠금' : '해제'}</button>
-            <button type="button" onclick="deleteManagedUser(${Number(u.id)})" class="btn-secondary h-7 px-2 rounded-md text-[11px] font-medium text-[var(--error)]">삭제</button>
-          </div>`;
-      return `<tr>
+      let actionBtns = `<span class="text-[var(--muted-foreground)]">${u.isSelf ? '현재 접속 중' : '-'}</span>`;
+      if (isCurrentUserAdmin) {
+        actionBtns = u.isSelf
+          ? `<div class="inline-flex items-center gap-1.5">
+              <button type="button" onclick="event.stopPropagation(); openEditManagedUserModal(${uid})" class="btn-secondary h-7 px-2 rounded-md text-[11px] font-medium">편집</button>
+              <span class="text-[var(--muted-foreground)] text-[11px]">현재 접속 중</span>
+            </div>`
+          : `<div class="inline-flex items-center gap-1.5">
+              <button type="button" onclick="event.stopPropagation(); openEditManagedUserModal(${uid})" class="btn-secondary h-7 px-2 rounded-md text-[11px] font-medium">편집</button>
+              <button type="button" onclick="event.stopPropagation(); toggleManagedUserActive(${uid}, ${!u.isActive})" class="btn-secondary h-7 px-2 rounded-md text-[11px] font-medium">${u.isActive ? '잠금' : '해제'}</button>
+              <button type="button" onclick="event.stopPropagation(); deleteManagedUser(${uid})" class="btn-secondary h-7 px-2 rounded-md text-[11px] font-medium text-[var(--error)]">삭제</button>
+            </div>`;
+      }
+      const rowAttrs = isCurrentUserAdmin
+        ? `onclick="openEditManagedUserModal(${uid})" title="클릭하여 계정 정보·역할·비밀번호 수정 또는 삭제" class="cursor-pointer hover:bg-[var(--content)]/80 transition-colors"`
+        : '';
+      return `<tr ${rowAttrs}>
         <td class="py-2 px-3 tabular-nums whitespace-nowrap">${escHtml(u.email)}</td>
         <td class="py-2 px-3 whitespace-nowrap font-medium">${escHtml(u.name)}</td>
         <td class="py-2 px-3 whitespace-nowrap">${escHtml(u.role)}</td>
@@ -2817,10 +2857,74 @@ function renderManagedUsers(): void {
 
 async function loadManagedUsers(): Promise<void> {
   try {
-    const res = await apiGet<{ users: any[] }>('/api/auth/users');
+    const res = await apiGet<{ isAdmin?: boolean; users: any[] }>('/api/auth/users');
+    isCurrentUserAdmin = Boolean(res.isAdmin);
     managedUsers = res.users || [];
     renderManagedUsers();
   } catch {}
+}
+
+function openEditManagedUserModal(userId: number): void {
+  if (!isCurrentUserAdmin) return;
+  const u = managedUsers.find((item) => Number(item.id) === Number(userId));
+  if (!u) return;
+  modalMode = 'user_edit';
+  editingUserId = Number(u.id);
+  const modal = document.getElementById('entry-modal')!;
+  const title = document.getElementById('modal-title')!;
+  const form = document.getElementById('modal-form')!;
+
+  const roleOpts = USER_ROLES.map((r) => `<option value="${r}" ${u.role === r ? 'selected' : ''}>${r}</option>`).join('');
+  title.textContent = `계정 편집 · 비밀번호 변경 (${u.email})`;
+  form.innerHTML = `
+    <div class="pl-2.5 border-l-2 border-[var(--card-border)] text-[var(--muted-foreground)]">↳ 관리자 권한으로 개인 계정의 성명·역할·활성 상태·비밀번호를 수정하거나 삭제합니다</div>
+    <div class="space-y-1">
+      <div class="text-[var(--muted-foreground)]">이메일</div>
+      <div class="px-2.5 py-1.5 rounded-lg bg-[var(--content)]/60 border border-[var(--card-border)] tabular-nums text-[var(--foreground)]">${escHtml(u.email)}</div>
+    </div>
+    <div class="grid grid-cols-2 gap-3">
+      <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">성명</span>
+        <input name="name" required value="${escHtml(u.name)}" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" />
+      </label>
+      <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">역할</span>
+        <select name="role" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]">${roleOpts}</select>
+      </label>
+    </div>
+    <div class="grid grid-cols-2 gap-3">
+      <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">계정 상태</span>
+        <select name="isActive" ${u.isSelf ? 'disabled' : ''} class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]">
+          <option value="true" ${u.isActive ? 'selected' : ''}>활성</option>
+          <option value="false" ${!u.isActive ? 'selected' : ''}>잠금 (비활성)</option>
+        </select>
+      </label>
+      <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">새 비밀번호 변경 (선택)</span>
+        <input name="newPassword" type="password" minlength="4" placeholder="변경 시에만 4자 이상 입력" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" />
+      </label>
+    </div>
+    <div class="pt-2 flex items-center ${u.isSelf ? 'justify-end' : 'justify-between'} gap-2">
+      ${u.isSelf ? '' : '<button type="button" onclick="deleteEditingManagedUser()" class="btn-secondary h-9 px-3 rounded-lg font-medium text-[var(--error)]">계정 삭제</button>'}
+      <div class="flex items-center gap-2">
+        <button type="button" onclick="closeEntryModal()" class="btn-secondary h-9 px-3 rounded-lg font-medium">취소</button>
+        <button type="submit" class="btn-primary h-9 px-4 rounded-lg font-medium">수정 저장</button>
+      </div>
+    </div>`;
+  modal.classList.remove('hidden');
+  modal.classList.add('flex');
+}
+
+async function deleteEditingManagedUser(): Promise<void> {
+  if (editingUserId === null) return;
+  const u = managedUsers.find((item) => Number(item.id) === editingUserId);
+  const label = u ? `${u.name} (${u.email})` : String(editingUserId);
+  if (!window.confirm(`${label} 계정을 삭제하시겠습니까?`)) return;
+  try {
+    await apiDelete(`/api/auth/users/${editingUserId}`);
+    closeEntryModal();
+    await loadManagedUsers();
+    showToast(`${label} 계정이 삭제되었습니다`);
+  } catch (err: any) {
+    showToast(err?.message || '계정 삭제 실패');
+  }
 }
 
 async function saveMyPassword(): Promise<void> {
@@ -3161,6 +3265,8 @@ Object.assign(window, {
   saveGmailSmtpConfig,
   saveMyPassword,
   createManagedUser,
+  openEditManagedUserModal,
+  deleteEditingManagedUser,
   toggleManagedUserActive,
   deleteManagedUser,
   exportFinancialReportCsv,

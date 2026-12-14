@@ -1361,3 +1361,138 @@ def test_admin_account_edit_password_roles_and_non_admin_guard(monkeypatch):
     finally:
         get_engine().dispose()
         get_settings.cache_clear()
+
+
+def test_ai_settings_persistence_masking_test_endpoint_and_fallback_analysis(monkeypatch):
+    """Verify AI settings persistence, masking/backup redaction, live /api/ai/test diagnostics, and fallback analysis."""
+    import httpx
+
+    monkeypatch.setenv("JEOLSEMIEIN_TEST_DB_URL", "sqlite:///:memory:")
+    from app.config import get_settings
+    from app.database import get_engine
+    from app.services import llm_router
+
+    get_settings.cache_clear()
+
+    try:
+        with TestClient(app) as client:
+            login = client.post(
+                "/api/auth/login",
+                json={"email": "admin@jeolsemiein.local", "password": "jeolsemiein2026!"},
+            )
+            assert login.status_code == 200
+
+            # 1. PUT /api/settings/ai 영구 저장 및 마스킹 검증
+            secret_gem = "AIzaSyTestSecretKey1234567890ABCD"
+            save_res = client.put(
+                "/api/settings/ai",
+                json={
+                    "provider": "gemini",
+                    "fallback": "openai",
+                    "model": "gemini-2.5-flash",
+                    "fallbackModel": "gpt-4.1-mini",
+                    "keys": {"gemini": secret_gem},
+                },
+            )
+            assert save_res.status_code == 200
+            ai_set = save_res.json()["aiSettings"]
+            assert ai_set["provider"] == "gemini"
+            assert ai_set["model"] == "gemini-2.5-flash"
+            assert ai_set["hasKeys"]["gemini"] is True
+            assert ai_set["maskedKeys"]["gemini"] != secret_gem
+            assert "AIza" in ai_set["maskedKeys"]["gemini"]
+            assert secret_gem not in str(ai_set)
+
+            # 2. bootstrap 마스킹 노출 및 backup export 비밀키 제외 검증
+            boot = client.get("/api/bootstrap").json()
+            assert boot["aiSettings"]["hasKeys"]["gemini"] is True
+            assert secret_gem not in str(boot)
+
+            backup = client.get("/api/backup/export").json()
+            assert "ai_key_gemini" not in backup["company"]
+            assert "ai_key_openai" not in backup["company"]
+            assert secret_gem not in str(backup)
+
+            # 3. POST /api/ai/test 키 미등록 공급자 실패 메시지 검증
+            no_key_test = client.post("/api/ai/test", json={"provider": "claude", "model": "claude-sonnet-4-20250514"})
+            assert no_key_test.status_code == 200
+            assert no_key_test.json()["ok"] is False
+            assert "API 키가 등록되어 있지 않습니다" in no_key_test.json()["message"]
+
+            # 4. POST /api/ai/test 및 /api/ai/chat 모의 Gemini 정상 응답(thought 파트 제외) 검증
+            class _FakeClient:
+                def __init__(self, mode: str):
+                    self.mode = mode
+
+                async def __aenter__(self):
+                    return self
+
+                async def __aexit__(self, exc_type, exc, tb):
+                    return False
+
+                async def post(self, url, **kwargs):
+                    req = httpx.Request("POST", url)
+                    if self.mode == "ok_thought":
+                        return httpx.Response(
+                            200,
+                            request=req,
+                            json={
+                                "candidates": [
+                                    {
+                                        "content": {
+                                            "parts": [
+                                                {"text": "internal reasoning thought", "thought": True},
+                                                {"text": "2026년 중소기업 법인세율은 2억 이하 9%입니다."},
+                                            ]
+                                        }
+                                    }
+                                ]
+                            },
+                        )
+                    return httpx.Response(
+                        404,
+                        request=req,
+                        json={"error": {"message": "models/gemini-4-hydrogen is not found"}},
+                    )
+
+            monkeypatch.setattr(llm_router.httpx, "AsyncClient", lambda *a, **kw: _FakeClient("ok_thought"))
+            ok_test = client.post("/api/ai/test", json={})
+            assert ok_test.status_code == 200
+            assert ok_test.json()["ok"] is True
+            assert "연결 정상" in ok_test.json()["message"]
+
+            # 빈 키를 보내도 DB에 저장된 Gemini 키로 정상 호출 + thought 파트 제외 확인
+            chat_ok = client.post(
+                "/api/ai/chat",
+                json={"question": "올해 중소기업 법인률이 어떤지 분석해줘", "aiConfig": {"provider": "gemini", "keys": {}}},
+            )
+            assert chat_ok.status_code == 200
+            assert chat_ok.json()["source"] == "Gemini (gemini-2.5-flash)"
+            assert "internal reasoning thought" not in chat_ok.json()["answer"]
+            assert "9%" in chat_ok.json()["answer"]
+
+            # 5. 외부 API 404 오류 시 상세 오류 + 내장 엔진 법인세율 분석 폴백 검증
+            monkeypatch.setattr(llm_router.httpx, "AsyncClient", lambda *a, **kw: _FakeClient("err_404"))
+            fail_test = client.post("/api/ai/test", json={"provider": "gemini", "model": "gemini-4-hydrogen"})
+            assert fail_test.status_code == 200
+            assert fail_test.json()["ok"] is False
+            assert "HTTP 404" in fail_test.json()["message"]
+            assert "not found" in fail_test.json()["message"]
+
+            chat_fb = client.post(
+                "/api/ai/chat",
+                json={
+                    "question": "올해 중소기업 법인률이 어떤지 분석해줘",
+                    "context": {"company": "(주)퍼펙트텍", "bizType": "CORP", "isSme": True, "opProfit": 150000000},
+                    "aiConfig": {"provider": "gemini", "model": "gemini-4-hydrogen"},
+                },
+            )
+            assert chat_fb.status_code == 200
+            fb_data = chat_fb.json()
+            assert "폴백" in fb_data["source"]
+            assert "HTTP 404" in fb_data["answer"]
+            assert "9%" in fb_data["answer"]
+            assert "19%" in fb_data["answer"]
+    finally:
+        get_engine().dispose()
+        get_settings.cache_clear()

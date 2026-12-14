@@ -3020,8 +3020,42 @@ function exportFinancialReportCsv(): void {
 }
 
 // ==================== 13. 절세AI API 챗봇 ====================
-const aiConfig: any = { provider: 'gemini', fallback: 'openai', model: '', fallbackModel: '', keys: { gemini: '', openai: '', claude: '', custom: '' }, endpoint: '' };
+const aiConfig: any = {
+  provider: 'gemini',
+  fallback: 'openai',
+  model: '',
+  fallbackModel: '',
+  keys: { gemini: '', openai: '', claude: '', custom: '' },
+  hasKeys: { gemini: false, openai: false, claude: false, custom: false },
+  maskedKeys: { gemini: '', openai: '', claude: '', custom: '' },
+  endpoint: ''
+};
 let aiMessages: any[] = [];
+
+function applyServerAiSettings(aiSettings: any): void {
+  if (!aiSettings || typeof aiSettings !== 'object') return;
+  if (aiSettings.provider) aiConfig.provider = aiSettings.provider;
+  if (aiSettings.fallback) aiConfig.fallback = aiSettings.fallback;
+  aiConfig.model = aiSettings.model || '';
+  aiConfig.fallbackModel = aiSettings.fallbackModel || '';
+  aiConfig.endpoint = aiSettings.endpoint || '';
+  aiConfig.hasKeys = { gemini: false, openai: false, claude: false, custom: false, ...(aiSettings.hasKeys || {}) };
+  aiConfig.maskedKeys = { gemini: '', openai: '', claude: '', custom: '', ...(aiSettings.maskedKeys || {}) };
+
+  const keyPlaceholders: Record<string, [string, string]> = {
+    gemini: ['cfg-ai-key-gemini', '미입력 시 절세AI 내장 실시간 엔진 동작'],
+    openai: ['cfg-ai-key-openai', 'API 키 입력 시 OpenAI 호환 호출'],
+    claude: ['cfg-ai-key-claude', '미등록 — 변경 시 입력']
+  };
+  Object.entries(keyPlaceholders).forEach(([prov, [elId, defPh]]) => {
+    const el = document.getElementById(elId) as HTMLInputElement | null;
+    if (!el) return;
+    el.placeholder = aiConfig.hasKeys?.[prov]
+      ? `저장됨 (${aiConfig.maskedKeys?.[prov] || '등록됨'}) — 변경 시에만 입력`
+      : defPh;
+  });
+  syncAiUiFromConfig();
+}
 
 function syncAiUiFromConfig(): void {
   const pSet = document.getElementById('cfg-ai-provider') as HTMLSelectElement | null;
@@ -3036,36 +3070,95 @@ function syncAiUiFromConfig(): void {
   if (mSet) mSet.value = aiConfig.model || '';
   if (fmSet) fmSet.value = aiConfig.fallbackModel || '';
   if (mPan) mPan.value = aiConfig.model || '';
+  const epPan = document.getElementById('ai-panel-endpoint') as HTMLInputElement | null;
+  if (epPan) epPan.value = aiConfig.endpoint || '';
   const panKey = document.getElementById('ai-panel-apikey') as HTMLInputElement | null;
-  if (panKey) panKey.value = aiConfig.keys[aiConfig.provider] || '';
+  if (panKey) {
+    panKey.value = aiConfig.keys[aiConfig.provider] || '';
+    panKey.placeholder = aiConfig.hasKeys?.[aiConfig.provider]
+      ? `저장됨 (${aiConfig.maskedKeys?.[aiConfig.provider] || '등록됨'}) — 변경 시에만 입력`
+      : 'API 키 입력 (비워두면 내장 실시간 엔진으로 응답)';
+  }
   const badge = document.getElementById('ai-mode-badge');
-  const hasKey = Boolean(aiConfig.keys[aiConfig.provider]?.trim());
+  const hasKey = Boolean(aiConfig.keys[aiConfig.provider]?.trim() || aiConfig.hasKeys?.[aiConfig.provider]);
   if (badge) {
     badge.textContent = hasKey
-      ? `${aiConfig.provider.toUpperCase()}${aiConfig.model ? ' · ' + aiConfig.model : ''} API 연결됨`
+      ? `${aiConfig.provider.toUpperCase()}${aiConfig.model ? ' · ' + aiConfig.model : ''} API 설정됨`
       : '실시간 내장 · 백엔드 라우터';
   }
 }
 
-function saveAiApiConfig(source: string): void {
+function collectAiFormPayload(source: string): Record<string, any> {
   if (source === 'settings') {
-    aiConfig.provider = (document.getElementById('cfg-ai-provider') as HTMLSelectElement)?.value || 'gemini';
-    aiConfig.fallback = (document.getElementById('cfg-ai-fallback') as HTMLSelectElement)?.value || 'openai';
-    aiConfig.model = ((document.getElementById('cfg-ai-model') as HTMLInputElement)?.value || '').trim();
-    aiConfig.fallbackModel = ((document.getElementById('cfg-ai-fallback-model') as HTMLInputElement)?.value || '').trim();
-    aiConfig.keys.gemini = ((document.getElementById('cfg-ai-key-gemini') as HTMLInputElement)?.value || '').trim();
-    aiConfig.keys.openai = ((document.getElementById('cfg-ai-key-openai') as HTMLInputElement)?.value || '').trim();
-    aiConfig.keys.claude = ((document.getElementById('cfg-ai-key-claude') as HTMLInputElement)?.value || '').trim();
-  } else {
-    const p = (document.getElementById('ai-panel-provider') as HTMLSelectElement)?.value || 'gemini';
-    aiConfig.provider = p;
-    aiConfig.model = ((document.getElementById('ai-panel-model') as HTMLInputElement)?.value || '').trim();
-    aiConfig.endpoint = ((document.getElementById('ai-panel-endpoint') as HTMLInputElement)?.value || '').trim();
-    aiConfig.keys[p] = ((document.getElementById('ai-panel-apikey') as HTMLInputElement)?.value || '').trim();
-    document.getElementById('ai-api-drawer')?.classList.add('hidden');
+    const provider = (document.getElementById('cfg-ai-provider') as HTMLSelectElement)?.value || 'gemini';
+    const fallback = (document.getElementById('cfg-ai-fallback') as HTMLSelectElement)?.value || 'openai';
+    const model = ((document.getElementById('cfg-ai-model') as HTMLInputElement)?.value || '').trim();
+    const fallbackModel = ((document.getElementById('cfg-ai-fallback-model') as HTMLInputElement)?.value || '').trim();
+    const keys: Record<string, string> = {};
+    const gKey = ((document.getElementById('cfg-ai-key-gemini') as HTMLInputElement)?.value || '').trim();
+    const oKey = ((document.getElementById('cfg-ai-key-openai') as HTMLInputElement)?.value || '').trim();
+    const cKey = ((document.getElementById('cfg-ai-key-claude') as HTMLInputElement)?.value || '').trim();
+    if (gKey) keys.gemini = gKey;
+    if (oKey) keys.openai = oKey;
+    if (cKey) keys.claude = cKey;
+    return { provider, fallback, model, fallbackModel, keys };
   }
-  syncAiUiFromConfig();
-  showToast(`절세AI 설정 적용 완료 (${aiConfig.provider.toUpperCase()}${aiConfig.model ? ' / ' + aiConfig.model : ''})`);
+  const provider = (document.getElementById('ai-panel-provider') as HTMLSelectElement)?.value || 'gemini';
+  const model = ((document.getElementById('ai-panel-model') as HTMLInputElement)?.value || '').trim();
+  const endpoint = ((document.getElementById('ai-panel-endpoint') as HTMLInputElement)?.value || '').trim();
+  const keyVal = ((document.getElementById('ai-panel-apikey') as HTMLInputElement)?.value || '').trim();
+  const keys: Record<string, string> = {};
+  if (keyVal) keys[provider] = keyVal;
+  return { provider, model, endpoint, keys };
+}
+
+async function saveAiApiConfig(source: string): Promise<void> {
+  const payload = collectAiFormPayload(source);
+  try {
+    const res = await apiPut<{ aiSettings: any }>('/api/settings/ai', payload);
+    aiConfig.keys = { gemini: '', openai: '', claude: '', custom: '' };
+    ['cfg-ai-key-gemini', 'cfg-ai-key-openai', 'cfg-ai-key-claude', 'ai-panel-apikey'].forEach((id) => {
+      const inp = document.getElementById(id) as HTMLInputElement | null;
+      if (inp) inp.value = '';
+    });
+    applyServerAiSettings(res.aiSettings);
+    if (source !== 'settings') {
+      document.getElementById('ai-api-drawer')?.classList.add('hidden');
+    }
+    showToast(`절세AI 설정 PostgreSQL 저장 완료 (${aiConfig.provider.toUpperCase()}${aiConfig.model ? ' / ' + aiConfig.model : ''})`);
+  } catch (err: any) {
+    showToast(err?.message || 'AI 설정 저장에 실패했습니다.');
+  }
+}
+
+async function testAiConnection(source = 'settings'): Promise<void> {
+  const payload = collectAiFormPayload(source);
+  const statusBox = document.getElementById('cfg-ai-test-status');
+  const btn = document.getElementById('btn-test-ai-conn') as HTMLButtonElement | null;
+  if (btn) btn.disabled = true;
+  if (statusBox) {
+    statusBox.className = 'px-3 py-2 rounded-lg border border-[var(--border)] bg-[var(--content)] text-[var(--muted-foreground)] text-xs leading-relaxed';
+    statusBox.textContent = '외부 AI API 실제 연결 및 응답을 테스트하는 중입니다...';
+  }
+  try {
+    const res = await apiPost<{ ok: boolean; provider: string; model: string; latencyMs: number; message: string }>('/api/ai/test', payload);
+    if (statusBox) {
+      statusBox.className = res.ok
+        ? 'px-3 py-2 rounded-lg border border-emerald-500/40 bg-emerald-500/10 text-emerald-300 text-xs leading-relaxed'
+        : 'px-3 py-2 rounded-lg border border-rose-500/40 bg-rose-500/10 text-rose-300 text-xs leading-relaxed';
+      statusBox.textContent = res.message;
+    }
+    showToast(res.message);
+  } catch (err: any) {
+    const msg = err?.message || '연결 테스트 요청에 실패했습니다.';
+    if (statusBox) {
+      statusBox.className = 'px-3 py-2 rounded-lg border border-rose-500/40 bg-rose-500/10 text-rose-300 text-xs leading-relaxed';
+      statusBox.textContent = msg;
+    }
+    showToast(msg);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
 }
 
 function toggleAiApiDrawer(): void {
@@ -3126,11 +3219,37 @@ async function askJeolseAi(text: string): Promise<void> {
 
   const stats = getSelectedPeriodStats();
   const taxSum = computeDashboardTaxSummary(stats);
+  const nonEmptyKeys: Record<string, string> = {};
+  Object.entries(aiConfig.keys || {}).forEach(([k, v]) => {
+    const trimmed = String(v || '').trim();
+    if (trimmed) nonEmptyKeys[k] = trimmed;
+  });
+  const runtimeAiPayload: Record<string, any> = {
+    provider: aiConfig.provider,
+    fallback: aiConfig.fallback,
+    model: aiConfig.model,
+    fallbackModel: aiConfig.fallbackModel,
+    endpoint: aiConfig.endpoint,
+    keys: nonEmptyKeys
+  };
   try {
     const res = await apiPost<{ source: string; answer: string }>('/api/ai/chat', {
       question: q,
-      context: { company: companyProfile.name, revenue: stats.revenue, opProfit: stats.opProfit, estVat: stats.estVat, netProfit: taxSum.net, report: lastFinancialReport },
-      aiConfig
+      context: {
+        company: companyProfile.name,
+        bizType: companyProfile.bizType,
+        isSme: companyProfile.isSme,
+        employeeCount: employeesSample.length,
+        revenue: stats.revenue,
+        opProfit: stats.opProfit,
+        estVat: stats.estVat,
+        netProfit: taxSum.net,
+        report: lastFinancialReport,
+        activeRates: (activeRates || []).slice(0, 20).map((r: any) => ({ id: r.id, cat: r.cat, val: r.val, basis: r.basis })),
+        draftRates: (draftRates || []).slice(0, 10).map((r: any) => ({ id: r.id, cat: r.cat, val: r.val, basis: r.basis })),
+        grants: (grants || []).slice(0, 10).map((g: any) => ({ title: g.title, agency: g.agency, deadline: g.deadline, benefit: g.benefit, apply: Boolean(g.apply) }))
+      },
+      aiConfig: runtimeAiPayload
     });
     aiMessages[aiMessages.length - 1] = { role: 'assistant', source: res.source, text: res.answer };
   } catch (err: any) {
@@ -3187,7 +3306,11 @@ async function loadAuthenticatedApp(): Promise<void> {
   hydrateIcons();
   renderAuthState();
   renderCompanyBrand();
-  syncAiUiFromConfig();
+  if (boot.aiSettings) {
+    applyServerAiSettings(boot.aiSettings);
+  } else {
+    syncAiUiFromConfig();
+  }
   syncYearOptions('2026');
   setDashPeriodType('YEAR');
   setDartScope('CONSOLIDATED');
@@ -3271,6 +3394,7 @@ Object.assign(window, {
   deleteManagedUser,
   exportFinancialReportCsv,
   saveAiApiConfig,
+  testAiConnection,
   toggleAiApiDrawer,
   toggleJeolseAi,
   clearJeolseAiChat,

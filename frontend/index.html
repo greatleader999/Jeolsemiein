@@ -868,10 +868,10 @@
               <div class="flex items-center justify-between gap-2">
                 <h2 class="text-sm font-semibold">AI 공급자 · API 키 보안</h2>
                 <div class="flex items-center gap-2">
-                  <button onclick="showToast('절세AI 백엔드 라우터 연결 정상')" data-tip-title="공급자 연결 테스트" data-tip="등록된 기본 및 폴백 AI API 키가 정상 응답하는지 확인합니다." class="btn-secondary px-2.5 py-1.5 rounded-lg inline-flex items-center gap-1.5 font-medium focus-ring">
+                  <button id="btn-test-ai-conn" type="button" onclick="testAiConnection('settings')" data-tip-title="공급자 연결 테스트" data-tip="등록된 기본 AI 공급자 및 상세 모델명이 실제 응답하는지 즉시 검증합니다." class="btn-secondary px-2.5 py-1.5 rounded-lg inline-flex items-center gap-1.5 font-medium focus-ring">
                     <span data-icon="refresh"></span><span>연결 테스트</span>
                   </button>
-                  <button onclick="saveAiApiConfig('settings')" data-tip-title="비밀키 안전 저장" data-tip="입력한 API 키와 공급자를 절세AI 챗봇에 즉시 반영합니다." class="btn-primary px-3 py-1.5 rounded-lg inline-flex items-center gap-1.5 font-medium focus-ring">
+                  <button type="button" onclick="saveAiApiConfig('settings')" data-tip-title="비밀키 안전 저장" data-tip="입력한 API 키와 공급자·모델 설정을 PostgreSQL에 영구 저장합니다." class="btn-primary px-3 py-1.5 rounded-lg inline-flex items-center gap-1.5 font-medium focus-ring">
                     <span data-icon="lock"></span><span>저장</span>
                   </button>
                 </div>
@@ -890,7 +890,7 @@
                   </label>
                   <label class="space-y-1.5 block">
                     <span class="text-[var(--muted-foreground)]">상세 모델명:</span>
-                    <input id="cfg-ai-model" type="text" placeholder="예: gemini-2.5-flash (비우면 기본값)" class="w-full px-3 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" />
+                    <input id="cfg-ai-model" type="text" placeholder="예: gemini-2.5-flash, gemini-2.5-pro (비우면 기본값)" class="w-full px-3 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" />
                   </label>
                 </div>
                 <div class="space-y-2.5">
@@ -922,6 +922,7 @@
                   <span class="sm:w-28 text-[var(--muted-foreground)] shrink-0">Claude 키</span>
                   <input id="cfg-ai-key-claude" type="password" placeholder="미등록 — 변경 시 입력" class="w-full sm:flex-1 px-3 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" />
                 </div>
+                <div id="cfg-ai-test-status" class="hidden px-3 py-2 rounded-lg border text-xs leading-relaxed"></div>
               </div>
 
               <div class="pt-3 border-t border-[var(--card-border)] space-y-2">
@@ -1229,7 +1230,10 @@
       <input id="ai-panel-endpoint" type="text" placeholder="호환 엔드포인트 (예: https://api.openai.com/v1/chat/completions)" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--card)] border border-[var(--border)]" />
       <div class="flex items-center justify-between gap-2">
         <span class="text-[var(--muted-foreground)] truncate">현재 기간·재무제표·세율표를 함께 전달합니다</span>
-        <button type="button" onclick="saveAiApiConfig('panel')" class="btn-primary px-3 py-1 rounded-lg font-medium shrink-0">API 적용</button>
+        <div class="flex items-center gap-1.5 shrink-0">
+          <button type="button" onclick="testAiConnection('panel')" class="btn-secondary px-2.5 py-1 rounded-lg font-medium">연결 테스트</button>
+          <button type="button" onclick="saveAiApiConfig('panel')" class="btn-primary px-3 py-1 rounded-lg font-medium">API 적용</button>
+        </div>
       </div>
     </div>
 

@@ -49,7 +49,7 @@ from app.services.ledger_service import (
     serialize_ledger_row,
     update_ledger_entry,
 )
-from app.services.llm_router import answer_jeolse_ai
+from app.services.llm_router import answer_jeolse_ai, test_jeolse_ai_connection
 from app.services.payroll_service import calculate_monthly_payroll_settlement, simulate_year_end_bonus
 from app.services.rate_service import add_active_rate, approve_draft_rate, serialize_rate
 
@@ -197,6 +197,16 @@ class AiChatRequest(BaseModel):
     question: str
     context: dict[str, Any] = {}
     aiConfig: dict[str, Any] = {}
+
+
+class AiSettingsPatchRequest(BaseModel):
+    provider: str | None = None
+    fallback: str | None = None
+    model: str | None = None
+    fallbackModel: str | None = None
+    endpoint: str | None = None
+    keys: dict[str, str] | None = None
+    clearKeys: list[str] | None = None
 
 
 class GoogleOAuthConfigRequest(BaseModel):
@@ -760,6 +770,7 @@ def bootstrap(user: User = Depends(get_current_user), db: Session = Depends(get_
     settings = get_settings()
     g_creds = get_google_oauth_credentials(db)
     smtp_creds = get_gmail_smtp_credentials(db)
+    persisted_ai = _load_persisted_ai_config(db)
     return {
         "user": serialize_user(user),
         "usersCount": db.query(User).count(),
@@ -770,6 +781,7 @@ def bootstrap(user: User = Depends(get_current_user), db: Session = Depends(get_
         "grants": grants,
         "activeRates": active_rates,
         "draftRates": draft_rates,
+        "aiSettings": _serialize_ai_settings(persisted_ai),
         "serverInfo": {
             "dbConnected": ok,
             "dbDialect": dialect,
@@ -779,9 +791,9 @@ def bootstrap(user: User = Depends(get_current_user), db: Session = Depends(get_
             "gmailSmtpEnabled": bool(smtp_creds["user"] and smtp_creds["app_password"]),
             "smtpGmailUser": smtp_creds["user"],
             "maskedKeys": {
-                "gemini": mask_secret(settings.gemini_api_key),
-                "openai": mask_secret(settings.openai_api_key),
-                "claude": mask_secret(settings.claude_api_key),
+                "gemini": mask_secret(persisted_ai["keys"].get("gemini") or settings.gemini_api_key),
+                "openai": mask_secret(persisted_ai["keys"].get("openai") or settings.openai_api_key),
+                "claude": mask_secret(persisted_ai["keys"].get("claude") or settings.claude_api_key),
                 "googleSecret": mask_secret(g_creds["client_secret"]),
                 "gmailAppPw": mask_secret(smtp_creds["app_password"]),
             },
@@ -1330,15 +1342,141 @@ def approve_rate(
     return res
 
 
+AI_PROVIDERS = {"gemini", "openai", "claude", "custom"}
+AI_SECRET_KEYS = {"ai_key_gemini", "ai_key_openai", "ai_key_claude", "ai_key_custom"}
+SECRET_CONFIG_KEYS = {"google_client_secret", "smtp_gmail_app_password"} | AI_SECRET_KEYS
+
+
+def _upsert_company_cfg(db: Session, key: str, value: str) -> None:
+    row = db.query(CompanyConfig).filter(CompanyConfig.key == key).first()
+    if row:
+        row.value = value
+    else:
+        db.add(CompanyConfig(key=key, value=value, description=key))
+
+
+def _load_persisted_ai_config(db: Session) -> dict[str, Any]:
+    settings = get_settings()
+    cfg = {c.key: c.value for c in db.query(CompanyConfig).all()}
+    provider = str(cfg.get("ai_provider") or settings.ai_default_provider or "gemini").strip().lower()
+    if provider not in AI_PROVIDERS:
+        provider = "gemini"
+    fallback = str(cfg.get("ai_fallback") or settings.ai_fallback_provider or "openai").strip().lower()
+    if fallback not in AI_PROVIDERS:
+        fallback = "openai"
+    return {
+        "provider": provider,
+        "fallback": fallback,
+        "model": str(cfg.get("ai_model") if "ai_model" in cfg else settings.ai_model or "").strip(),
+        "fallbackModel": str(cfg.get("ai_fallback_model") or "").strip(),
+        "endpoint": str(cfg.get("ai_endpoint") if "ai_endpoint" in cfg else settings.ai_endpoint or "").strip(),
+        "keys": {
+            "gemini": str(cfg.get("ai_key_gemini") or settings.gemini_api_key or "").strip(),
+            "openai": str(cfg.get("ai_key_openai") or settings.openai_api_key or "").strip(),
+            "claude": str(cfg.get("ai_key_claude") or settings.claude_api_key or "").strip(),
+            "custom": str(cfg.get("ai_key_custom") or settings.custom_api_key or "").strip(),
+        },
+    }
+
+
+def _serialize_ai_settings(ai_cfg: dict[str, Any]) -> dict[str, Any]:
+    keys = ai_cfg.get("keys") or {}
+    return {
+        "provider": ai_cfg.get("provider", "gemini"),
+        "fallback": ai_cfg.get("fallback", "openai"),
+        "model": ai_cfg.get("model", ""),
+        "fallbackModel": ai_cfg.get("fallbackModel", ""),
+        "endpoint": ai_cfg.get("endpoint", ""),
+        "hasKeys": {p: bool(str(keys.get(p) or "").strip()) for p in AI_PROVIDERS},
+        "maskedKeys": {p: mask_secret(str(keys.get(p) or "").strip()) for p in AI_PROVIDERS},
+    }
+
+
+def _merge_runtime_ai_config(db: Session, incoming: dict[str, Any] | None) -> dict[str, Any]:
+    merged = _load_persisted_ai_config(db)
+    inc = incoming or {}
+    prov = str(inc.get("provider") or "").strip().lower()
+    if prov in AI_PROVIDERS:
+        merged["provider"] = prov
+    fb = str(inc.get("fallback") or "").strip().lower()
+    if fb in AI_PROVIDERS:
+        merged["fallback"] = fb
+    if inc.get("model") is not None:
+        m = str(inc.get("model") or "").strip()
+        if m:
+            merged["model"] = m
+    if inc.get("fallbackModel") is not None:
+        fm = str(inc.get("fallbackModel") or "").strip()
+        if fm:
+            merged["fallbackModel"] = fm
+    if inc.get("endpoint") is not None:
+        ep = str(inc.get("endpoint") or "").strip()
+        if ep:
+            merged["endpoint"] = ep
+    inc_keys = inc.get("keys")
+    if isinstance(inc_keys, dict):
+        for p in AI_PROVIDERS:
+            val = str(inc_keys.get(p) or "").strip()
+            if val:
+                merged["keys"][p] = val
+    return merged
+
+
+@router.put("/settings/ai")
+def save_ai_settings(
+    req: AiSettingsPatchRequest,
+    _user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    if req.provider is not None:
+        prov = req.provider.strip().lower()
+        if prov not in AI_PROVIDERS:
+            raise HTTPException(status_code=400, detail="지원하지 않는 AI 공급자입니다.")
+        _upsert_company_cfg(db, "ai_provider", prov)
+    if req.fallback is not None:
+        fb = req.fallback.strip().lower()
+        if fb and fb not in AI_PROVIDERS:
+            raise HTTPException(status_code=400, detail="지원하지 않는 폴백 AI 공급자입니다.")
+        _upsert_company_cfg(db, "ai_fallback", fb)
+    if req.model is not None:
+        _upsert_company_cfg(db, "ai_model", req.model.strip())
+    if req.fallbackModel is not None:
+        _upsert_company_cfg(db, "ai_fallback_model", req.fallbackModel.strip())
+    if req.endpoint is not None:
+        _upsert_company_cfg(db, "ai_endpoint", req.endpoint.strip())
+    if req.keys:
+        for p, val in req.keys.items():
+            pname = str(p).strip().lower()
+            if pname in AI_PROVIDERS and str(val or "").strip():
+                _upsert_company_cfg(db, f"ai_key_{pname}", str(val).strip())
+    if req.clearKeys:
+        for p in req.clearKeys:
+            pname = str(p).strip().lower()
+            if pname in AI_PROVIDERS:
+                _upsert_company_cfg(db, f"ai_key_{pname}", "")
+    db.commit()
+    return {"aiSettings": _serialize_ai_settings(_load_persisted_ai_config(db))}
+
+
+@router.post("/ai/test")
+async def ai_test_connection(
+    req: AiSettingsPatchRequest | None = None,
+    _user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    incoming = req.model_dump(exclude_none=True) if req else {}
+    merged = _merge_runtime_ai_config(db, incoming)
+    return await test_jeolse_ai_connection(merged)
+
+
 @router.post("/ai/chat")
 async def ai_chat(
     req: AiChatRequest,
     _user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
 ):
-    return await answer_jeolse_ai(req.question, req.context, req.aiConfig)
-
-
-SECRET_CONFIG_KEYS = {"google_client_secret", "smtp_gmail_app_password"}
+    merged = _merge_runtime_ai_config(db, req.aiConfig)
+    return await answer_jeolse_ai(req.question, req.context, merged)
 
 
 def _build_backup_snapshot(db: Session) -> dict[str, Any]:

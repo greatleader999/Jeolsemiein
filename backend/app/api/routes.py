@@ -106,6 +106,9 @@ class CompanyPatchRequest(BaseModel):
     vehicleCount: int | None = Field(default=None, ge=0, le=500)
     vehicleLogWritten: bool | None = None
     businessCode: str | None = None
+    mainProducts: str | None = None
+    businessField: str | None = None
+    companyStage: str | None = None
     certifications: str | None = None
     region: str | None = None
     hqRegion: str | None = None
@@ -748,6 +751,9 @@ def bootstrap(user: User = Depends(get_current_user), db: Session = Depends(get_
         "vehicleCount": int(cfg.get("vehicle_count", "2") or 0),
         "vehicleLogWritten": cfg.get("vehicle_log_written", "false").lower() == "true",
         "businessCode": cfg.get("business_code", "722000 (소프트웨어 개발)"),
+        "mainProducts": cfg.get("company_main_products", ""),
+        "businessField": cfg.get("company_business_field", ""),
+        "companyStage": cfg.get("company_stage", "GENERAL_SME"),
         "certifications": cfg.get("certifications", "중소기업, 벤처기업, 기업부설연구소"),
         "region": hq_region,
         "hqRegion": hq_region,
@@ -835,6 +841,9 @@ def update_company(
         "vehicle_count": str(req.vehicleCount) if req.vehicleCount is not None else None,
         "vehicle_log_written": ("true" if req.vehicleLogWritten else "false") if req.vehicleLogWritten is not None else None,
         "business_code": req.businessCode,
+        "company_main_products": req.mainProducts.strip() if req.mainProducts is not None else None,
+        "company_business_field": req.businessField.strip() if req.businessField is not None else None,
+        "company_stage": req.companyStage.strip().upper() if req.companyStage is not None else None,
         "certifications": req.certifications,
         "company_region": eff_hq,
         "company_region_hq": eff_hq,

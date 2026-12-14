@@ -157,7 +157,7 @@ let bonusMode: 'PROPORTIONAL' | 'EQUAL' | 'STAFF_ONLY' | 'INDIVIDUAL' = 'PROPORT
 let taxChecksExpanded = false;
 let activeKpiDrawer: string | null = null;
 let rateCatFilter = 'ALL';
-let grantFilter: 'ALL' | 'GOV' | 'LOCAL' | 'APPLIED' = 'ALL';
+let grantFilter: string = 'ALL';
 let grantSyncMeta: any = null;
 let modalMode: string | null = null;
 let editingEmployeeId: string | null = null;
@@ -175,6 +175,9 @@ let companyProfile = {
   vehicleCount: 2,
   vehicleLogWritten: false,
   businessCode: '722000 (소프트웨어 개발)',
+  mainProducts: '',
+  businessField: '',
+  companyStage: 'GENERAL_SME',
   certifications: '중소기업, 벤처기업, 기업부설연구소',
   region: '서울',
   hqRegion: '서울',
@@ -1803,15 +1806,20 @@ function generateBonusAdvisory(): void {
   showToast('보너스·절세 의사결정 의견이 갱신되었습니다');
 }
 
-const LOCAL_SOURCES = ['서울', '경기', '인천', '부산', '대구', '대전', '광주', '울산', '세종', '강원', '충북', '충남', '전북', '전남', '경북', '경남', '제주', '지자체'];
+const GRANT_CATEGORY_FILTERS = [
+  '창업',
+  '초기창업',
+  '재창업',
+  '기술창업',
+  '국가R&D',
+  '지자체R&D',
+  '세제혜택',
+  '근로자혜택',
+  '복지혜택',
+  '지자체 지원'
+] as const;
 
-function isLocalGrant(g: any): boolean {
-  const src = String(g?.source || '');
-  const title = String(g?.title || '');
-  return LOCAL_SOURCES.some((r) => src.includes(r) || title.startsWith(r));
-}
-
-function setGrantFilter(filter: 'ALL' | 'GOV' | 'LOCAL' | 'APPLIED'): void {
+function setGrantFilter(filter: string): void {
   grantFilter = filter;
   renderGrants();
 }
@@ -1868,16 +1876,22 @@ function renderGrants(): void {
     const bizLabel = companyProfile.bizType === 'CORP' ? '법인사업자' : '개인사업자';
     const smeLabel = companyProfile.isSme ? '중소기업' : '일반기업';
     const sitesText = getConfiguredSitesSummary();
-    critEl.innerHTML = `▸ 매칭 기준: <span class="text-[var(--foreground)] font-medium">${escHtml(sitesText)}</span> · ${bizLabel}(${smeLabel}) · 업종 <span class="text-[var(--foreground)]">${escHtml(companyProfile.businessCode)}</span> · 인증 <span class="text-[var(--foreground)]">${escHtml(companyProfile.certifications)}</span> · 재직 ${activeEmps.length}명(청년 ${youthCnt}명)`;
+    const extraInfo = [
+      companyProfile.mainProducts ? `제품 ${companyProfile.mainProducts}` : '',
+      companyProfile.businessField ? `분야 ${companyProfile.businessField}` : ''
+    ].filter(Boolean).join(' · ');
+    critEl.innerHTML = `▸ 매칭 기준: <span class="text-[var(--foreground)] font-medium">${escHtml(sitesText)}</span> · ${bizLabel}(${smeLabel}) · 업종 <span class="text-[var(--foreground)]">${escHtml(companyProfile.businessCode)}</span>${extraInfo ? ` · <span class="text-[var(--foreground)]">${escHtml(extraInfo)}</span>` : ''} · 인증 <span class="text-[var(--foreground)]">${escHtml(companyProfile.certifications)}</span> · 재직 ${activeEmps.length}명(청년 ${youthCnt}명)`;
   }
 
   const filterBar = document.getElementById('grants-filter-bar');
   if (filterBar) {
-    const btns: Array<{ id: 'ALL' | 'GOV' | 'LOCAL' | 'APPLIED'; label: string }> = [
+    const btns: Array<{ id: string; label: string }> = [
       { id: 'ALL', label: `전체 (${grants.length})` },
-      { id: 'GOV', label: `중앙부처 (${grants.filter((g) => !isLocalGrant(g)).length})` },
-      { id: 'LOCAL', label: `지자체 (${grants.filter((g) => isLocalGrant(g)).length})` },
-      { id: 'APPLIED', label: `반영 중 (${grants.filter((g) => g.apply).length})` }
+      { id: 'APPLIED', label: `반영 중 (${grants.filter((g) => g.apply).length})` },
+      ...GRANT_CATEGORY_FILTERS.map((cat) => ({
+        id: cat,
+        label: `${cat} (${grants.filter((g) => (g.category || g.detail?.category) === cat).length})`
+      }))
     ];
     filterBar.innerHTML = btns
       .map(
@@ -1890,10 +1904,9 @@ function renderGrants(): void {
 
   const todayMs = new Date(new Date().toISOString().slice(0, 10)).getTime();
   const visible = grants.filter((g) => {
-    if (grantFilter === 'GOV') return !isLocalGrant(g);
-    if (grantFilter === 'LOCAL') return isLocalGrant(g);
+    if (grantFilter === 'ALL') return true;
     if (grantFilter === 'APPLIED') return Boolean(g.apply);
-    return true;
+    return (g.category || g.detail?.category) === grantFilter;
   });
 
   const listEl = document.getElementById('grants-list');
@@ -1916,12 +1929,14 @@ function renderGrants(): void {
             : `<span class="px-1.5 py-0.5 rounded bg-[var(--content)] text-[var(--muted-foreground)] border border-[var(--card-border)] text-[11px] tabular-nums">D-${dDays}</span>`;
       const safeUrl = /^https?:\/\//i.test(String(g.url || '')) ? escHtml(g.url) : '';
       const aiLabel = g.detail?.aiVerified ? '절세AI 검토' : '적합도';
+      const catLabel = g.category || g.detail?.category || '';
       return `
     <div onclick="openGrantDrawer('${escHtml(g.id)}')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openGrantDrawer('${escHtml(g.id)}');}" role="button" tabindex="0"
       class="p-5 rounded-xl bg-[var(--card)] border border-[var(--border)] hover:border-[var(--primary)] transition-colors cursor-pointer flex flex-col justify-between gap-4 focus-ring">
       <div class="space-y-3">
         <div class="flex items-center justify-between gap-2 text-xs">
           <div class="flex items-center gap-1.5 min-w-0">
+            ${catLabel ? `<span class="px-1.5 py-0.5 rounded bg-[var(--primary)]/12 border border-[var(--primary)]/30 text-[var(--primary)] font-medium shrink-0">${escHtml(catLabel)}</span>` : ''}
             <span class="px-1.5 py-0.5 rounded bg-[var(--content)] border border-[var(--card-border)] text-[var(--foreground)] font-medium shrink-0">${escHtml(g.source)}</span>
             <span class="text-[var(--muted-foreground)] truncate">${escHtml(g.agency)}</span>
           </div>
@@ -2516,7 +2531,8 @@ function renderGrantDrawerContent(grantId: string): void {
   }
 
   const det = g.detail || {};
-  document.getElementById('drawer-period-badge')!.textContent = `${g.source} · 적합도 ${g.score}점`;
+  const catLabel = g.category || det.category || '';
+  document.getElementById('drawer-period-badge')!.textContent = `${catLabel ? catLabel + ' · ' : ''}${g.source} · 적합도 ${g.score}점`;
   document.getElementById('drawer-title')!.textContent = g.title;
   document.getElementById('drawer-subtitle')!.textContent = `${g.agency} · 마감 ${g.deadline} · ${g.treatment}`;
 
@@ -3020,17 +3036,23 @@ async function updateBizTaxConfig(): Promise<void> {
   companyProfile.labRegion = (document.getElementById('cfg-lab-region') as HTMLSelectElement)?.value ?? '';
   companyProfile.factoryRegion = (document.getElementById('cfg-factory-region') as HTMLSelectElement)?.value ?? '';
   companyProfile.region = companyProfile.hqRegion;
+  companyProfile.companyStage = (document.getElementById('cfg-company-stage') as HTMLSelectElement)?.value || 'GENERAL_SME';
+  companyProfile.mainProducts = ((document.getElementById('cfg-main-products') as HTMLInputElement)?.value || '').trim();
+  companyProfile.businessField = ((document.getElementById('cfg-business-field') as HTMLInputElement)?.value || '').trim();
 
   renderDashboard();
   renderPayrollSim();
   await apiPut('/api/company', companyProfile).catch(() => {});
   await syncGrantsNow(true);
-  showToast(`세무·소재지 설정 저장 및 맞춤 지원사업(${grants.length}건) 갱신 완료`);
+  showToast(`세무·소재지·사업 분야 저장 및 맞춤 지원사업(${grants.length}건) 갱신 완료`);
 }
 
 async function saveCompanyProfile(): Promise<void> {
   companyProfile.name = (document.getElementById('cfg-company-name') as HTMLInputElement)?.value.trim() || companyProfile.name;
   companyProfile.businessCode = (document.getElementById('cfg-biz-code') as HTMLInputElement)?.value.trim() || companyProfile.businessCode;
+  companyProfile.companyStage = (document.getElementById('cfg-company-stage') as HTMLSelectElement)?.value || 'GENERAL_SME';
+  companyProfile.mainProducts = ((document.getElementById('cfg-main-products') as HTMLInputElement)?.value || '').trim();
+  companyProfile.businessField = ((document.getElementById('cfg-business-field') as HTMLInputElement)?.value || '').trim();
   companyProfile.hqRegion = (document.getElementById('cfg-hq-region') as HTMLSelectElement)?.value ?? '';
   companyProfile.labRegion = (document.getElementById('cfg-lab-region') as HTMLSelectElement)?.value ?? '';
   companyProfile.factoryRegion = (document.getElementById('cfg-factory-region') as HTMLSelectElement)?.value ?? '';
@@ -3065,6 +3087,9 @@ function syncCompanyInputs(): void {
   setV('cfg-vehicle-count', companyProfile.vehicleCount);
   setV('cfg-vehicle-log', companyProfile.vehicleLogWritten ? 'true' : 'false');
   setV('cfg-biz-code', companyProfile.businessCode);
+  setV('cfg-company-stage', companyProfile.companyStage || 'GENERAL_SME');
+  setV('cfg-main-products', companyProfile.mainProducts || '');
+  setV('cfg-business-field', companyProfile.businessField || '');
   setV('cfg-hq-region', companyProfile.hqRegion ?? companyProfile.region ?? '');
   setV('cfg-lab-region', companyProfile.labRegion ?? '');
   setV('cfg-factory-region', companyProfile.factoryRegion ?? '');

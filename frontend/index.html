@@ -860,6 +860,26 @@
                   <input id="cfg-biz-code" type="text" value="722000 (소프트웨어 개발)" class="w-full px-3 py-2 rounded-lg bg-[var(--content)] border border-[var(--border)]" />
                 </label>
                 <label class="space-y-1.5 block">
+                  <span class="text-[var(--muted-foreground)]">기업 성장 · 창업 구분</span>
+                  <select id="cfg-company-stage" onchange="updateBizTaxConfig()" class="w-full px-3 py-2 rounded-lg bg-[var(--content)] border border-[var(--border)]">
+                    <option value="GENERAL_SME" selected>일반 중소기업</option>
+                    <option value="PRE_STARTUP">예비·신규 창업</option>
+                    <option value="EARLY_STARTUP">초기창업 (업력 3년 이내)</option>
+                    <option value="GROWTH_STARTUP">창업도약기 (업력 3~7년)</option>
+                    <option value="TECH_STARTUP">기술창업 (벤처·TIPS)</option>
+                    <option value="RESTARTUP">재창업 기업</option>
+                    <option value="SMALL_BIZ">소상공인·자영업</option>
+                  </select>
+                </label>
+                <label class="space-y-1.5 block">
+                  <span class="text-[var(--muted-foreground)]">주요 생산 제품 · 서비스</span>
+                  <input id="cfg-main-products" type="text" placeholder="예: AI 세무회계 ERP, 클라우드 SaaS, 스마트센서" class="w-full px-3 py-2 rounded-lg bg-[var(--content)] border border-[var(--border)]" />
+                </label>
+                <label class="space-y-1.5 block">
+                  <span class="text-[var(--muted-foreground)]">주요 사업 분야</span>
+                  <input id="cfg-business-field" type="text" placeholder="예: AI·SW, R&D, 제조, 바이오, 수출, 이커머스" class="w-full px-3 py-2 rounded-lg bg-[var(--content)] border border-[var(--border)]" />
+                </label>
+                <label class="space-y-1.5 block">
                   <span class="text-[var(--muted-foreground)]">본사 소재지 (지자체 공고 매칭)</span>
                   <select id="cfg-hq-region" onchange="updateBizTaxConfig()" data-region-empty="미지정" class="w-full px-3 py-2 rounded-lg bg-[var(--content)] border border-[var(--border)]">
                     <option value="">미지정 (전국 공고만 매칭)</option>

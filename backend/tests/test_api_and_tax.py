@@ -1843,3 +1843,84 @@ def test_multisite_grant_matching_and_jeolse_ai_verification(monkeypatch):
     finally:
         get_engine().dispose()
         get_settings.cache_clear()
+
+
+def test_company_products_field_stage_and_10_category_grant_matching(monkeypatch):
+    """Verify mainProducts, businessField, companyStage persistence and 10-category grant coverage & stage gating."""
+    monkeypatch.setenv("JEOLSEMIEIN_TEST_DB_URL", "sqlite:///:memory:")
+    from app.config import get_settings
+    from app.database import get_engine
+    from app.services import grant_service
+
+    get_settings.cache_clear()
+
+    async def _no_live_feed(*args, **kwargs):
+        return [], False
+
+    monkeypatch.setattr(grant_service, "fetch_live_bizinfo_grants", _no_live_feed)
+
+    try:
+        with TestClient(app) as client:
+            login = client.post(
+                "/api/auth/login",
+                json={"email": "admin@jeolsemiein.local", "password": "jeolsemiein2026!"},
+            )
+            assert login.status_code == 200
+
+            # 1. 초기창업 + AI/기술창업/재창업 분야 + 주요 제품 설정 -> 10대 카테고리 전수 매칭 검증
+            upd = client.put(
+                "/api/company",
+                json={
+                    "mainProducts": "AI 세무 ERP, 클라우드 SaaS",
+                    "businessField": "AI, 기술창업, 재창업",
+                    "companyStage": "EARLY_STARTUP",
+                    "hqRegion": "서울",
+                },
+            )
+            assert upd.status_code == 200
+
+            boot = client.get("/api/bootstrap").json()
+            cp = boot["companyProfile"]
+            assert cp["mainProducts"] == "AI 세무 ERP, 클라우드 SaaS"
+            assert cp["businessField"] == "AI, 기술창업, 재창업"
+            assert cp["companyStage"] == "EARLY_STARTUP"
+
+            sync_early = client.post("/api/grants/sync")
+            assert sync_early.status_code == 200
+            early_grants = sync_early.json()["grants"]
+            cats = {g["category"] for g in early_grants}
+            expected_10 = {
+                "창업",
+                "초기창업",
+                "재창업",
+                "기술창업",
+                "국가R&D",
+                "지자체R&D",
+                "세제혜택",
+                "근로자혜택",
+                "복지혜택",
+                "지자체 지원",
+            }
+            assert expected_10.issubset(cats)
+            for g in early_grants:
+                assert g["detail"]["category"] == g["category"]
+
+            # 2. 일반 중소기업(GENERAL_SME) + 일반 사업분야 변경 시 재창업 제외 및 R&D/세제/근로자/복지/지자체 유지 검증
+            client.put(
+                "/api/company",
+                json={
+                    "mainProducts": "스마트 센서, 산업용 장비",
+                    "businessField": "제조, R&D",
+                    "companyStage": "GENERAL_SME",
+                    "hqRegion": "경기",
+                },
+            )
+            sync_gen = client.post("/api/grants/sync")
+            assert sync_gen.status_code == 200
+            gen_grants = sync_gen.json()["grants"]
+            gen_cats = {g["category"] for g in gen_grants}
+            assert "재창업" not in gen_cats
+            assert {"국가R&D", "지자체R&D", "세제혜택", "근로자혜택", "복지혜택", "지자체 지원"}.issubset(gen_cats)
+    finally:
+        get_engine().dispose()
+        get_settings.cache_clear()

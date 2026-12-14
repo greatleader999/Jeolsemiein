@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import time
 from typing import Any
 from urllib.parse import urlparse
@@ -10,6 +11,8 @@ from urllib.parse import urlparse
 import httpx
 
 from app.config import get_settings
+
+logger = logging.getLogger(__name__)
 
 DEFAULT_MODELS = {
     "gemini": "gemini-2.5-flash",
@@ -207,7 +210,6 @@ async def _call_single_provider(
             json={
                 "systemInstruction": {"parts": [{"text": sys_prompt}]},
                 "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
-                "generationConfig": {"temperature": 0.2},
             },
         )
         resp.raise_for_status()
@@ -244,7 +246,6 @@ async def _call_single_provider(
         headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
         json={
             "model": model,
-            "temperature": 0.2,
             "messages": [
                 {"role": "system", "content": sys_prompt},
                 {"role": "user", "content": user_prompt},
@@ -253,8 +254,16 @@ async def _call_single_provider(
     )
     resp.raise_for_status()
     choices = resp.json().get("choices") or []
-    content = ((choices[0].get("message") or {}).get("content") if choices else "") or ""
-    text = str(content).strip()
+    raw_content = ((choices[0].get("message") or {}).get("content") if choices else "") or ""
+    if isinstance(raw_content, list):
+        parts = [
+            str(b.get("text") or "").strip()
+            for b in raw_content
+            if isinstance(b, dict) and b.get("text")
+        ]
+        text = "\n".join(p for p in parts if p).strip()
+    else:
+        text = str(raw_content).strip()
     if not text:
         raise ValueError("Empty OpenAI response text")
     return f"{provider.upper()} ({model})", text
@@ -324,11 +333,13 @@ async def answer_jeolse_ai(
     primary_provider = str(rt.get("provider") or settings.ai_default_provider or "gemini").lower()
     fallback_provider = str(rt.get("fallback") or settings.ai_fallback_provider or "").lower()
 
-    candidates: list[tuple[str, str, bool]] = [
-        (primary_provider, str(rt.get("model") or settings.ai_model or "").strip(), False)
-    ]
-    if fallback_provider and fallback_provider != primary_provider:
-        candidates.append((fallback_provider, str(rt.get("fallbackModel") or "").strip(), True))
+    primary_model = str(rt.get("model") or settings.ai_model or "").strip()
+    fallback_model = str(rt.get("fallbackModel") or "").strip()
+    candidates: list[tuple[str, str, bool]] = [(primary_provider, primary_model, False)]
+    if fallback_provider and (
+        fallback_provider != primary_provider or (fallback_model and fallback_model != primary_model)
+    ):
+        candidates.append((fallback_provider, fallback_model, True))
 
     active_candidates = [
         (prov, mod, is_fb, _resolve_api_key(prov, keys, settings))
@@ -357,9 +368,11 @@ async def answer_jeolse_ai(
                 )
                 if is_fb:
                     source = f"{source} [폴백]"
+                logger.info("JeolseAI answered via %s", source)
                 return {"source": source, "answer": text}
             except Exception as exc:
                 last_exc = exc
+                logger.warning("JeolseAI candidate %s (%s) failed: %s", prov, mod or "default", _extract_http_error_detail(exc))
 
     fallback = _builtin_jeolse_answer(question, context)
     detail = _extract_http_error_detail(last_exc) if last_exc else "Unknown error"

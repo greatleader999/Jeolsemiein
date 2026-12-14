@@ -1496,3 +1496,110 @@ def test_ai_settings_persistence_masking_test_endpoint_and_fallback_analysis(mon
     finally:
         get_engine().dispose()
         get_settings.cache_clear()
+
+
+def test_openai_custom_model_no_temperature_and_fallback_routing(monkeypatch):
+    """Verify OpenAI/Gemini payloads omit fixed temperature and support cross/same-provider custom model fallback."""
+    import httpx
+
+    monkeypatch.setenv("JEOLSEMIEIN_TEST_DB_URL", "sqlite:///:memory:")
+    from app.config import get_settings
+    from app.database import get_engine
+    from app.services import llm_router
+
+    get_settings.cache_clear()
+
+    try:
+        with TestClient(app) as client:
+            login = client.post(
+                "/api/auth/login",
+                json={"email": "admin@jeolsemiein.local", "password": "jeolsemiein2026!"},
+            )
+            assert login.status_code == 200
+
+            save_res = client.put(
+                "/api/settings/ai",
+                json={
+                    "provider": "openai",
+                    "model": "gpt-6-luna",
+                    "fallback": "gemini",
+                    "fallbackModel": "gemini-4-hydrogen",
+                    "keys": {"openai": "sk-test-openai-key", "gemini": "AIza-test-gem-key"},
+                },
+            )
+            assert save_res.status_code == 200
+
+            recorded: list[tuple[str, dict]] = []
+
+            class _RoutingClient:
+                def __init__(self, fail_models: set[str] | None = None):
+                    self.fail_models = fail_models or set()
+
+                async def __aenter__(self):
+                    return self
+
+                async def __aexit__(self, exc_type, exc, tb):
+                    return False
+
+                async def post(self, url, **kwargs):
+                    body = kwargs.get("json") or {}
+                    req = httpx.Request("POST", url)
+                    recorded.append((url, body))
+                    model_name = str(body.get("model") or "")
+                    if not model_name and ":generateContent" in url:
+                        model_name = url.split("/models/")[1].split(":")[0]
+
+                    if model_name in self.fail_models:
+                        return httpx.Response(503, request=req, json={"error": {"message": f"{model_name} unavailable"}})
+
+                    if "openai.com" in url:
+                        assert "temperature" not in body
+                        return httpx.Response(
+                            200,
+                            request=req,
+                            json={"choices": [{"message": {"content": [{"type": "text", "text": "OpenAI direct reply"}]}}]},
+                        )
+
+                    assert "generationConfig" not in body
+                    return httpx.Response(
+                        200,
+                        request=req,
+                        json={"candidates": [{"content": {"parts": [{"text": f"Gemini reply ({model_name})"}]}}]},
+                    )
+
+            # 1. 기본 모델(gpt-6-luna) 직접 응답 및 temperature 미전송 검증
+            monkeypatch.setattr(llm_router.httpx, "AsyncClient", lambda *a, **kw: _RoutingClient())
+            res_primary = client.post("/api/ai/chat", json={"question": "매출 요약"})
+            assert res_primary.status_code == 200
+            assert res_primary.json()["source"] == "OPENAI (gpt-6-luna)"
+            assert res_primary.json()["answer"] == "OpenAI direct reply"
+
+            # 2. 기본 모델 장애 시 지정 폴백(gemini / gemini-4-hydrogen) 전환 검증
+            recorded.clear()
+            monkeypatch.setattr(llm_router.httpx, "AsyncClient", lambda *a, **kw: _RoutingClient({"gpt-6-luna"}))
+            res_fb = client.post("/api/ai/chat", json={"question": "매출 요약"})
+            assert res_fb.status_code == 200
+            assert res_fb.json()["source"] == "Gemini (gemini-4-hydrogen) [폴백]"
+            assert "gemini-4-hydrogen" in res_fb.json()["answer"]
+
+            # 3. 동일 공급자 내 다른 상세 모델 폴백(gemini / gemini-4-hydrogen -> gemini-2.5-flash) 검증
+            recorded.clear()
+            monkeypatch.setattr(llm_router.httpx, "AsyncClient", lambda *a, **kw: _RoutingClient({"gemini-4-hydrogen"}))
+            res_same_prov = client.post(
+                "/api/ai/chat",
+                json={
+                    "question": "매출 요약",
+                    "aiConfig": {
+                        "provider": "gemini",
+                        "model": "gemini-4-hydrogen",
+                        "fallback": "gemini",
+                        "fallbackModel": "gemini-2.5-flash",
+                    },
+                },
+            )
+            assert res_same_prov.status_code == 200
+            assert res_same_prov.json()["source"] == "Gemini (gemini-2.5-flash) [폴백]"
+            assert len(recorded) == 2
+    finally:
+        get_engine().dispose()
+        get_settings.cache_clear()

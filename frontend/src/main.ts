@@ -808,6 +808,7 @@ function buildDialCard(cfg: {
   accentColor: string;
   tipTitle: string;
   tipBody: string;
+  onClickExpr?: string;
 }): string {
   const clamped = Math.max(0, Math.min(1, cfg.ratio));
   const startDeg = 160;
@@ -829,9 +830,12 @@ function buildDialCard(cfg: {
     clamped > 0.01 ? `<path d="${describeArc(cx, cy, r, startDeg, needleDeg)}" fill="none" stroke="${cfg.accentColor}" stroke-width="11" stroke-linecap="round" />` : '';
   const tipPt = polarToCartesian(cx, cy, r - 12, needleDeg);
   const tailPt = polarToCartesian(cx, cy, 12, needleDeg + 180);
+  const clickAttr = cfg.onClickExpr
+    ? ` onclick="if(!event.target.closest('button,input,form')){${cfg.onClickExpr}}"`
+    : '';
 
   return `
-    <div class="p-4 rounded-xl bg-[var(--card)] border border-[var(--border)] flex flex-col items-center justify-between gap-2" data-tip-title="${cfg.tipTitle}" data-tip="${cfg.tipBody}">
+    <div${clickAttr} class="p-4 rounded-xl bg-[var(--card)] border border-[var(--border)] ${cfg.onClickExpr ? 'hover:border-[var(--primary)] cursor-pointer transition-colors' : ''} flex flex-col items-center justify-between gap-2" data-tip-title="${cfg.tipTitle}" data-tip="${cfg.tipBody}">
       <div class="w-full flex items-center justify-between gap-2 text-xs">
         <span class="font-semibold">${cfg.title}</span>
         ${cfg.metaHtml || `<span class="text-[var(--muted-foreground)] tabular-nums">${cfg.meta || ''}</span>`}
@@ -847,6 +851,90 @@ function buildDialCard(cfg: {
         <text x="${cx}" y="${cy + 42}" text-anchor="middle" font-size="12" fill="var(--muted-foreground)">${cfg.subText}</text>
       </svg>
     </div>`;
+}
+
+const DEFAULT_DASHBOARD_GAUGES = ['op_margin', 'corp_tax_200m', 'ent_limit'];
+
+const DASHBOARD_GAUGES: Array<{ id: string; label: string; desc: string }> = [
+  { id: 'op_margin', label: '영업이익률 계기판', desc: '목표 영업이익률 대비 실적' },
+  { id: 'corp_tax_200m', label: '과세표준 세율 구간', desc: '법인 2억(9%·19%) / 개인 8,800만' },
+  { id: 'ent_limit', label: '접대비 한도 소진율', desc: '중소·일반 매출 한도 대비 사용률' },
+  { id: 'car_limit', label: '업무용 승용차 한도', desc: '보유 대수·운행일지 기준 한도율' },
+  { id: 'gross_margin', label: '매출총이익률', desc: '(매출 − 매출원가) ÷ 매출액' },
+  { id: 'labor_ratio', label: '매출 대비 인건비율', desc: '급여·4대보험·복리후생 비중' },
+  { id: 'vat_deduct_rate', label: '매입 부가세 공제율', desc: '적격증빙 매입세액 공제 비중' },
+  { id: 'debt_ratio', label: '부채비율 (재무안정성)', desc: '부채총계 ÷ 자본총계 (200% 이하)' },
+  { id: 'effective_tax_rate', label: '실효세율 (절세율)', desc: '세액공제 반영 후 실질 세금 비율' }
+];
+
+let selectedDashboardGauges: string[] = [...DEFAULT_DASHBOARD_GAUGES];
+
+function getGaugeStorageKey(): string {
+  const email = String(currentUser?.email || 'default').trim().toLowerCase();
+  return `jeolsemiein_gauges_${email}`;
+}
+
+function loadUserSelectedGauges(): void {
+  const validIds = new Set(DASHBOARD_GAUGES.map((g) => g.id));
+  try {
+    const raw = localStorage.getItem(getGaugeStorageKey());
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        selectedDashboardGauges = parsed.filter((id) => validIds.has(id));
+        renderGaugeSettingsPanel();
+        return;
+      }
+    }
+  } catch {
+    // Fallback to defaults
+  }
+  selectedDashboardGauges = [...DEFAULT_DASHBOARD_GAUGES];
+  renderGaugeSettingsPanel();
+}
+
+function saveUserSelectedGauges(ids: string[]): void {
+  const validIds = new Set(DASHBOARD_GAUGES.map((g) => g.id));
+  selectedDashboardGauges = DASHBOARD_GAUGES.map((g) => g.id).filter((id) => validIds.has(id) && ids.includes(id));
+  try {
+    localStorage.setItem(getGaugeStorageKey(), JSON.stringify(selectedDashboardGauges));
+  } catch {
+    // Ignore storage error
+  }
+  renderGaugeSettingsPanel();
+  renderDashboard();
+}
+
+function toggleDashboardGauge(id: string): void {
+  const exists = selectedDashboardGauges.includes(id);
+  const next = exists ? selectedDashboardGauges.filter((g) => g !== id) : [...selectedDashboardGauges, id];
+  saveUserSelectedGauges(next);
+}
+
+function setDashboardGaugePreset(preset: 'ALL' | 'DEFAULT'): void {
+  const next = preset === 'ALL' ? DASHBOARD_GAUGES.map((g) => g.id) : [...DEFAULT_DASHBOARD_GAUGES];
+  saveUserSelectedGauges(next);
+  showToast(preset === 'ALL' ? '전체 9개 게이지가 대시보드에 표시됩니다' : '기본 3개 게이지로 초기화되었습니다');
+}
+
+function renderGaugeSettingsPanel(): void {
+  const wrap = document.getElementById('cfg-gauge-list');
+  const cntEl = document.getElementById('cfg-gauge-count');
+  if (cntEl) cntEl.textContent = `${selectedDashboardGauges.length} / ${DASHBOARD_GAUGES.length}`;
+  if (!wrap) return;
+  wrap.innerHTML = DASHBOARD_GAUGES.map((g) => {
+    const checked = selectedDashboardGauges.includes(g.id);
+    return `
+      <label class="p-2.5 rounded-lg border cursor-pointer flex items-start gap-2 transition-colors ${
+        checked ? 'bg-[var(--primary)]/10 border-[var(--primary)]/40' : 'bg-[var(--content)] border-[var(--card-border)] hover:border-[var(--primary)]/30'
+      }">
+        <input type="checkbox" ${checked ? 'checked' : ''} onchange="toggleDashboardGauge('${g.id}')" class="mt-0.5 accent-[var(--primary)] cursor-pointer" />
+        <div class="min-w-0 leading-tight">
+          <div class="font-medium text-[var(--foreground)] truncate">${escHtml(g.label)}</div>
+          <div class="text-[11px] text-[var(--muted-foreground)] mt-0.5 truncate">${escHtml(g.desc)}</div>
+        </div>
+      </label>`;
+  }).join('');
 }
 
 function toggleMarginTargetEditor(force?: boolean): void {
@@ -878,59 +966,173 @@ async function applyDialTargetMargin(e: Event): Promise<void> {
   }
 }
 
-function renderDashboardDials(taxableBase: number, opMarginPct = 15.9, stats: any = null, entUsed = 0, entLimit = 36000000): void {
+function renderDashboardDials(stats: any, taxSum: any, opMarginPct = 15.9): void {
   const wrap = document.getElementById('dashboard-dials');
   if (!wrap) return;
+  if (selectedDashboardGauges.length === 0) {
+    wrap.classList.add('hidden');
+    wrap.innerHTML = '';
+    return;
+  }
+  wrap.classList.remove('hidden');
+
+  const { taxable, entUsed, entLimit, carUsed, carLimit, finalTaxTotal } = taxSum;
   const isIndiv = companyProfile.bizType === 'INDIVIDUAL';
   const bracketLimit = isIndiv ? 88000000 : 200000000;
-  const isLowTax = taxableBase <= bracketLimit;
-  const taxBaseMan = Math.round(taxableBase / 10000).toLocaleString('ko-KR');
-  const revEok = stats ? (stats.revenue / 100000000).toFixed(2) : '14.80';
+  const isLowTax = taxable <= bracketLimit;
+  const taxBaseMan = Math.round(taxable / 10000).toLocaleString('ko-KR');
+  const rev = stats ? Number(stats.revenue) || 0 : 0;
+  const revEok = (rev / 100000000).toFixed(2);
   const targetMargin = Math.max(1, Number(companyProfile.targetOpMarginPct) || 15);
   const marginRatio = opMarginPct / (targetMargin * 1.6);
   const entRatio = entLimit > 0 ? entUsed / entLimit : 0;
+  const carRatio = carLimit > 0 ? carUsed / carLimit : carUsed > 0 ? 1 : 0;
 
-  wrap.innerHTML = [
-    buildDialCard({
-      title: '영업이익률 계기판',
-      metaHtml: `<button type="button" onclick="toggleMarginTargetEditor()" class="px-2 py-0.5 rounded bg-[var(--content)] border border-[var(--border)] hover:border-[var(--primary)] text-[var(--primary)] font-medium tabular-nums inline-flex items-center gap-1 focus-ring">목표 ${targetMargin.toFixed(1)}% ✎</button>`,
-      extraHtml: `
-        <form id="margin-target-editor" onsubmit="applyDialTargetMargin(event)" class="hidden w-full p-2 rounded-lg bg-[var(--content)] border border-[var(--border)] flex items-center justify-between gap-2 text-xs">
-          <span class="text-[var(--muted-foreground)] shrink-0">목표율(%)</span>
-          <input id="dial-target-margin-input" type="number" min="1" max="80" step="0.5" value="${targetMargin}" class="w-20 px-2 py-1 rounded bg-[var(--card)] border border-[var(--border)] tabular-nums text-right" />
-          <button type="submit" class="btn-primary px-2.5 py-1 rounded font-medium shrink-0">적용</button>
-        </form>`,
-      valueText: `${opMarginPct.toFixed(1)}%`,
-      subText: `매출 ${revEok}억원 · ${opMarginPct >= targetMargin ? '목표 초과' : '목표 미달'}`,
-      ratio: marginRatio,
-      zones: [{ from: 0, to: 0.4, color: 'var(--error)' }, { from: 0.4, to: 0.65, color: 'var(--warning)' }, { from: 0.65, to: 1, color: 'var(--success)' }],
-      accentColor: opMarginPct >= targetMargin ? 'var(--success)' : 'var(--warning)',
-      tipTitle: '영업이익률 계기판',
-      tipBody: `영업이익 ÷ 매출액 × 100 비율을 목표 영업이익률(${targetMargin.toFixed(1)}%)과 비교합니다.`
-    }),
-    buildDialCard({
-      title: isIndiv ? '종소세 8,800만 구간' : '법인세 2억원 구간',
-      meta: `${isIndiv ? '개인 24%' : '9%'} vs ${isIndiv ? '35%' : '19%'}`,
-      valueText: `${taxBaseMan}만`,
-      subText: isLowTax ? '저율 구간 안정' : '상위 세율 구간',
-      ratio: taxableBase / (bracketLimit * 1.4),
-      zones: [{ from: 0, to: 0.71, color: 'var(--success)' }, { from: 0.71, to: 1, color: 'var(--warning)' }],
-      accentColor: isLowTax ? 'var(--primary)' : 'var(--warning)',
-      tipTitle: '과세표준 구간 게이지',
-      tipBody: isIndiv ? '종합소득 과세표준 8,800만원 기준 게이지입니다.' : '법인세 과세표준 2억원 기준 게이지입니다.'
-    }),
-    buildDialCard({
-      title: '접대비 한도 소진율',
-      meta: `${companyProfile.isSme ? '중소' : '일반'} · 한도 ${Math.round(entLimit / 10000).toLocaleString('ko-KR')}만`,
-      valueText: `${(entRatio * 100).toFixed(1)}%`,
-      subText: `사용 ${Math.round(entUsed / 10000).toLocaleString('ko-KR')}만 / ${Math.round(entLimit / 10000).toLocaleString('ko-KR')}만`,
-      ratio: entRatio,
-      zones: [{ from: 0, to: 0.65, color: 'var(--success)' }, { from: 0.65, to: 0.85, color: 'var(--warning)' }, { from: 0.85, to: 1, color: 'var(--error)' }],
-      accentColor: entRatio > 0.85 ? 'var(--error)' : 'var(--primary)',
-      tipTitle: '접대비 손금한도 소진율',
-      tipBody: `${companyProfile.isSme ? '중소기업 기본 3,600만원' : '일반기업 기본 1,200만원'} + 매출 구간 추가한도 대비 실제 사용률입니다.`
-    })
-  ].join('');
+  const grossProfit = rev - (Number(stats?.cogs) || 0);
+  const grossMarginPct = rev > 0 ? (grossProfit / rev) * 100 : 0;
+  const laborAmt = Number(stats?.labor) || 0;
+  const laborPct = rev > 0 ? (laborAmt / rev) * 100 : 0;
+
+  const expVatTotal = (stats?.periodRows || [])
+    .filter((r: any) => r.type !== '매출')
+    .reduce((s: number, r: any) => s + (Number(r.vat) || 0), 0);
+  const vatDeductPct = expVatTotal > 0 ? ((Number(stats?.vatIn) || 0) / expVatTotal) * 100 : 100;
+
+  const totalLiab = Number(lastStatementMetrics.totalLiab) || 0;
+  const totalEquity = Number(lastStatementMetrics.totalEquity) || 0;
+  const debtPct = totalEquity > 0 ? (totalLiab / totalEquity) * 100 : 0;
+  const effTaxPct = stats?.opProfit > 0 ? (finalTaxTotal / stats.opProfit) * 100 : 0;
+
+  const builders: Record<string, () => string> = {
+    op_margin: () =>
+      buildDialCard({
+        title: '영업이익률 계기판',
+        metaHtml: `<button type="button" onclick="event.stopPropagation(); toggleMarginTargetEditor()" class="px-2 py-0.5 rounded bg-[var(--content)] border border-[var(--border)] hover:border-[var(--primary)] text-[var(--primary)] font-medium tabular-nums inline-flex items-center gap-1 focus-ring">목표 ${targetMargin.toFixed(1)}% ✎</button>`,
+        extraHtml: `
+          <form id="margin-target-editor" onsubmit="applyDialTargetMargin(event)" class="hidden w-full p-2 rounded-lg bg-[var(--content)] border border-[var(--border)] flex items-center justify-between gap-2 text-xs">
+            <span class="text-[var(--muted-foreground)] shrink-0">목표율(%)</span>
+            <input id="dial-target-margin-input" type="number" min="1" max="80" step="0.5" value="${targetMargin}" class="w-20 px-2 py-1 rounded bg-[var(--card)] border border-[var(--border)] tabular-nums text-right" />
+            <button type="submit" class="btn-primary px-2.5 py-1 rounded font-medium shrink-0">적용</button>
+          </form>`,
+        valueText: `${opMarginPct.toFixed(1)}%`,
+        subText: `매출 ${revEok}억원 · ${opMarginPct >= targetMargin ? '목표 초과' : '목표 미달'}`,
+        ratio: marginRatio,
+        zones: [{ from: 0, to: 0.4, color: 'var(--error)' }, { from: 0.4, to: 0.65, color: 'var(--warning)' }, { from: 0.65, to: 1, color: 'var(--success)' }],
+        accentColor: opMarginPct >= targetMargin ? 'var(--success)' : 'var(--warning)',
+        tipTitle: '영업이익률 계기판',
+        tipBody: `영업이익 ÷ 매출액 × 100 비율을 목표 영업이익률(${targetMargin.toFixed(1)}%)과 비교합니다.`,
+        onClickExpr: "openKpiDrawer('OP_PROFIT')"
+      }),
+    corp_tax_200m: () =>
+      buildDialCard({
+        title: isIndiv ? '종소세 8,800만 구간' : '법인세 2억원 구간',
+        meta: `${isIndiv ? '개인 24%' : '9%'} vs ${isIndiv ? '35%' : '19%'}`,
+        valueText: `${taxBaseMan}만`,
+        subText: isLowTax ? '저율 구간 안정' : '상위 세율 구간',
+        ratio: taxable / (bracketLimit * 1.4),
+        zones: [{ from: 0, to: 0.71, color: 'var(--success)' }, { from: 0.71, to: 1, color: 'var(--warning)' }],
+        accentColor: isLowTax ? 'var(--primary)' : 'var(--warning)',
+        tipTitle: '과세표준 구간 게이지',
+        tipBody: isIndiv ? '종합소득 과세표준 8,800만원 기준 게이지입니다.' : '법인세 과세표준 2억원 기준 게이지입니다.',
+        onClickExpr: "openKpiDrawer('NET_PROFIT')"
+      }),
+    ent_limit: () =>
+      buildDialCard({
+        title: '접대비 한도 소진율',
+        meta: `${companyProfile.isSme ? '중소' : '일반'} · 한도 ${Math.round(entLimit / 10000).toLocaleString('ko-KR')}만`,
+        valueText: `${(entRatio * 100).toFixed(1)}%`,
+        subText: `사용 ${Math.round(entUsed / 10000).toLocaleString('ko-KR')}만 / ${Math.round(entLimit / 10000).toLocaleString('ko-KR')}만`,
+        ratio: entRatio,
+        zones: [{ from: 0, to: 0.65, color: 'var(--success)' }, { from: 0.65, to: 0.85, color: 'var(--warning)' }, { from: 0.85, to: 1, color: 'var(--error)' }],
+        accentColor: entRatio > 0.85 ? 'var(--error)' : 'var(--primary)',
+        tipTitle: '접대비 손금한도 소진율',
+        tipBody: `${companyProfile.isSme ? '중소기업 기본 3,600만원' : '일반기업 기본 1,200만원'} + 매출 구간 추가한도 대비 실제 사용률입니다.`,
+        onClickExpr: "openKpiDrawer('TAX_LIMITS')"
+      }),
+    car_limit: () =>
+      buildDialCard({
+        title: '업무용 승용차 한도',
+        meta: `${companyProfile.vehicleCount}대 · 한도 ${Math.round(carLimit / 10000).toLocaleString('ko-KR')}만`,
+        valueText: `${(carRatio * 100).toFixed(1)}%`,
+        subText: `사용 ${Math.round(carUsed / 10000).toLocaleString('ko-KR')}만 · ${carUsed > carLimit ? '한도 초과' : '한도 이내'}`,
+        ratio: Math.min(1.2, carRatio) / 1.2,
+        zones: [{ from: 0, to: 0.7, color: 'var(--success)' }, { from: 0.7, to: 0.83, color: 'var(--warning)' }, { from: 0.83, to: 1, color: 'var(--error)' }],
+        accentColor: carUsed > carLimit ? 'var(--error)' : 'var(--primary)',
+        tipTitle: '업무용 승용차 손금한도 소진율',
+        tipBody: '운행기록부 미작성 시 대당 연 1,500만 원 한도 대비 차량유지·렌트비 집행 비율입니다.',
+        onClickExpr: "openKpiDrawer('TAX_LIMITS')"
+      }),
+    gross_margin: () =>
+      buildDialCard({
+        title: '매출총이익률',
+        meta: `원가 ${Math.round((Number(stats?.cogs) || 0) / 10000).toLocaleString('ko-KR')}만`,
+        valueText: `${grossMarginPct.toFixed(1)}%`,
+        subText: `총이익 ${Math.round(grossProfit / 10000).toLocaleString('ko-KR')}만원`,
+        ratio: grossMarginPct / 100,
+        zones: [{ from: 0, to: 0.3, color: 'var(--error)' }, { from: 0.3, to: 0.55, color: 'var(--warning)' }, { from: 0.55, to: 1, color: 'var(--success)' }],
+        accentColor: grossMarginPct >= 40 ? 'var(--success)' : 'var(--primary)',
+        tipTitle: '매출총이익률',
+        tipBody: '(매출액 − 매출원가) ÷ 매출액 × 100으로 직접 원가 효율을 점검합니다.',
+        onClickExpr: "openStatementItemDrawer('GROSS')"
+      }),
+    labor_ratio: () =>
+      buildDialCard({
+        title: '매출 대비 인건비율',
+        meta: `인건비 ${Math.round(laborAmt / 10000).toLocaleString('ko-KR')}만`,
+        valueText: `${laborPct.toFixed(1)}%`,
+        subText: laborPct <= 35 ? '적정 인건비 비중' : laborPct <= 50 ? '보통 수준' : '고정비 주의',
+        ratio: Math.min(80, laborPct) / 80,
+        zones: [{ from: 0, to: 0.45, color: 'var(--success)' }, { from: 0.45, to: 0.7, color: 'var(--warning)' }, { from: 0.7, to: 1, color: 'var(--error)' }],
+        accentColor: laborPct > 50 ? 'var(--warning)' : 'var(--primary)',
+        tipTitle: '매출 대비 인건비율',
+        tipBody: '인건비·4대보험·복리후생비 ÷ 매출액 × 100 비율입니다.',
+        onClickExpr: "openStatementItemDrawer('LABOR')"
+      }),
+    vat_deduct_rate: () =>
+      buildDialCard({
+        title: '매입 부가세 공제율',
+        meta: `공제 ${Math.round((Number(stats?.vatIn) || 0) / 10000).toLocaleString('ko-KR')}만`,
+        valueText: `${vatDeductPct.toFixed(1)}%`,
+        subText: `매입세액 총 ${Math.round(expVatTotal / 10000).toLocaleString('ko-KR')}만`,
+        ratio: vatDeductPct / 100,
+        zones: [{ from: 0, to: 0.5, color: 'var(--error)' }, { from: 0.5, to: 0.8, color: 'var(--warning)' }, { from: 0.8, to: 1, color: 'var(--success)' }],
+        accentColor: vatDeductPct >= 80 ? 'var(--success)' : 'var(--warning)',
+        tipTitle: '매입 부가세 공제율',
+        tipBody: '총 매입 부가세 중 적격증빙(세금계산서·법인카드 등)으로 공제받는 비율입니다.',
+        onClickExpr: "openKpiDrawer('VAT')"
+      }),
+    debt_ratio: () =>
+      buildDialCard({
+        title: '부채비율 (재무안정)',
+        meta: '안정 기준 200%↓',
+        valueText: `${debtPct.toFixed(1)}%`,
+        subText: debtPct <= 100 ? '매우 안정' : debtPct <= 200 ? '양호 구간' : '재무 레버리지 주의',
+        ratio: Math.min(250, debtPct) / 250,
+        zones: [{ from: 0, to: 0.4, color: 'var(--success)' }, { from: 0.4, to: 0.8, color: 'var(--warning)' }, { from: 0.8, to: 1, color: 'var(--error)' }],
+        accentColor: debtPct <= 200 ? 'var(--primary)' : 'var(--error)',
+        tipTitle: '부채비율 (부채 ÷ 자본)',
+        tipBody: '부채총계 ÷ 자본총계 × 100 비율로 재무 건전성을 점검합니다.',
+        onClickExpr: "openStatementItemDrawer('DEBT_RATIO')"
+      }),
+    effective_tax_rate: () =>
+      buildDialCard({
+        title: '실효세율 (세금부담)',
+        meta: `예상세액 ${Math.round(finalTaxTotal / 10000).toLocaleString('ko-KR')}만`,
+        valueText: `${effTaxPct.toFixed(1)}%`,
+        subText: effTaxPct <= 10 ? '절세·공제 우수' : '세율 최적화 점검',
+        ratio: Math.min(35, effTaxPct) / 35,
+        zones: [{ from: 0, to: 0.35, color: 'var(--success)' }, { from: 0.35, to: 0.65, color: 'var(--warning)' }, { from: 0.65, to: 1, color: 'var(--error)' }],
+        accentColor: effTaxPct <= 12 ? 'var(--success)' : 'var(--primary)',
+        tipTitle: '실효세율',
+        tipBody: '최종 납부세액(지방소득세 포함) ÷ 영업이익 × 100으로 실질 세부담률을 표시합니다.',
+        onClickExpr: "openKpiDrawer('NET_PROFIT')"
+      })
+  };
+
+  wrap.innerHTML = selectedDashboardGauges
+    .map((id) => (builders[id] ? builders[id]() : ''))
+    .filter(Boolean)
+    .join('');
 }
 
 function drawMonthlyChart(): void {
@@ -1238,7 +1440,7 @@ function renderDartStatements(stats: any, taxSum: any): void {
 function renderDashboard(): void {
   const stats = getSelectedPeriodStats();
   const taxSum = computeDashboardTaxSummary(stats);
-  const { taxable, taxInfo, finalTaxTotal, net, appliedCount, entUsed, entLimit } = taxSum;
+  const { taxable, taxInfo, finalTaxTotal, net, appliedCount } = taxSum;
   const marginPct = stats.revenue > 0 ? (stats.opProfit / stats.revenue) * 100 : 0;
 
   document.getElementById('dash-query-badge')!.textContent = stats.label;
@@ -1294,10 +1496,9 @@ function renderDashboard(): void {
   const cntBadge = document.getElementById('tax-checks-count-badge');
   if (cntBadge) cntBadge.textContent = `${allChecks.length}항목`;
 
-  renderDashboardDials(taxable, marginPct, stats, entUsed, entLimit);
-
   drawMonthlyChart();
   renderDartStatements(stats, taxSum);
+  renderDashboardDials(stats, taxSum, marginPct);
   if (activeKpiDrawer) {
     if (activeKpiDrawer.startsWith('GRANT:')) {
       renderGrantDrawerContent(activeKpiDrawer.slice(6));
@@ -3644,48 +3845,7 @@ function syncCompanyInputs(): void {
 
 function downloadDbBackup(): void {
   window.location.href = '/api/backup/export';
-  showToast('PostgreSQL 백업 JSON 다운로드를 시작합니다');
-}
-
-async function saveGoogleOAuthConfig(): Promise<void> {
-  const clientId = ((document.getElementById('cfg-google-client-id') as HTMLInputElement)?.value || '').trim();
-  const clientSecret = ((document.getElementById('cfg-google-client-secret') as HTMLInputElement)?.value || '').trim();
-  try {
-    const res = await apiPut<{ enabled: boolean; maskedClientSecret: string }>('/api/auth/google/config', {
-      clientId,
-      clientSecret,
-      redirectUri: ''
-    });
-    const gEl = document.getElementById('server-google-status');
-    if (gEl) gEl.textContent = res.enabled ? 'OAuth 활성화됨' : '미설정 (로컬 로그인 사용)';
-    const secInp = document.getElementById('cfg-google-client-secret') as HTMLInputElement | null;
-    if (secInp && res.maskedClientSecret) {
-      secInp.value = '';
-      secInp.placeholder = `등록됨 (${res.maskedClientSecret})`;
-    }
-    showToast(res.enabled ? 'Sign in with Google OAuth가 활성화되었습니다' : 'Google OAuth 설정이 저장되었습니다');
-  } catch (err: any) {
-    showToast(err?.message || 'Google OAuth 설정 저장 실패');
-  }
-}
-
-async function saveGmailSmtpConfig(): Promise<void> {
-  const smtpUser = ((document.getElementById('cfg-smtp-gmail-user') as HTMLInputElement)?.value || '').trim();
-  const smtpAppPassword = ((document.getElementById('cfg-smtp-gmail-app-pw') as HTMLInputElement)?.value || '').trim();
-  try {
-    const res = await apiPut<{ enabled: boolean; maskedAppPassword: string }>('/api/auth/smtp/config', {
-      smtpUser,
-      smtpAppPassword
-    });
-    const pwInp = document.getElementById('cfg-smtp-gmail-app-pw') as HTMLInputElement | null;
-    if (pwInp && res.maskedAppPassword) {
-      pwInp.value = '';
-      pwInp.placeholder = `등록됨 (${res.maskedAppPassword})`;
-    }
-    showToast(res.enabled ? 'Gmail 비밀번호 재설정 메일 발송이 활성화되었습니다' : 'Gmail 발송 설정이 저장되었습니다');
-  } catch (err: any) {
-    showToast(err?.message || 'Gmail 발송 설정 저장 실패');
-  }
+  showToast('DB 백업 JSON 다운로드를 시작합니다');
 }
 
 let managedUsers: any[] = [];
@@ -4331,26 +4491,22 @@ async function loadAuthenticatedApp(): Promise<void> {
 
   const srv = boot.serverInfo || {};
   const dbBadge = document.getElementById('server-db-badge');
-  if (dbBadge) dbBadge.textContent = srv.dbConnected ? `연결됨 (${srv.dbDialect})` : '연결 오류';
+  if (dbBadge) {
+    dbBadge.textContent = srv.dbConnected ? 'DB 연결됨' : 'DB 끊김';
+    dbBadge.className = srv.dbConnected
+      ? 'px-2 py-0.5 rounded-md bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 font-medium'
+      : 'px-2 py-0.5 rounded-md bg-rose-500/15 border border-rose-500/30 text-rose-400 font-medium';
+  }
   const lanEl = document.getElementById('server-lan-url');
   if (lanEl) lanEl.textContent = window.location.origin;
   const cntEl = document.getElementById('server-users-count');
   if (cntEl) cntEl.textContent = `${boot.usersCount || 1}명`;
   const gEl = document.getElementById('server-google-status');
-  if (gEl) gEl.textContent = srv.googleOAuthEnabled ? 'OAuth 활성화됨' : '미설정 (로컬 로그인 사용)';
-  const gCbEl = document.getElementById('server-google-callback');
-  if (gCbEl) gCbEl.textContent = `${window.location.origin}/api/auth/google/callback`;
-  const gCidEl = document.getElementById('cfg-google-client-id') as HTMLInputElement | null;
-  if (gCidEl && srv.googleClientId) gCidEl.value = srv.googleClientId;
-  const gSecEl = document.getElementById('cfg-google-client-secret') as HTMLInputElement | null;
-  if (gSecEl && srv.maskedKeys?.googleSecret) gSecEl.placeholder = `등록됨 (${srv.maskedKeys.googleSecret})`;
-  const smtpUserEl = document.getElementById('cfg-smtp-gmail-user') as HTMLInputElement | null;
-  if (smtpUserEl && srv.smtpGmailUser) smtpUserEl.value = srv.smtpGmailUser;
-  const smtpPwEl = document.getElementById('cfg-smtp-gmail-app-pw') as HTMLInputElement | null;
-  if (smtpPwEl && srv.maskedKeys?.gmailAppPw) smtpPwEl.placeholder = `등록됨 (${srv.maskedKeys.gmailAppPw})`;
+  if (gEl) gEl.textContent = srv.googleOAuthEnabled ? 'Google OAuth 활성화됨' : 'Google 계정 선택 로그인 사용';
   const bizInfoEl = document.getElementById('cfg-bizinfo-key') as HTMLInputElement | null;
   if (bizInfoEl && srv.maskedKeys?.bizinfo) bizInfoEl.placeholder = `등록됨 (${srv.maskedKeys.bizinfo}) — 변경 시에만 입력`;
 
+  loadUserSelectedGauges();
   syncCompanyInputs();
   renderNavigation();
   hydrateIcons();
@@ -4440,8 +4596,8 @@ Object.assign(window, {
   updateBizTaxConfig,
   saveCompanyProfile,
   downloadDbBackup,
-  saveGoogleOAuthConfig,
-  saveGmailSmtpConfig,
+  toggleDashboardGauge,
+  setDashboardGaugePreset,
   saveMyPassword,
   createManagedUser,
   openEditManagedUserModal,

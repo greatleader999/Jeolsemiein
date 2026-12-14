@@ -977,17 +977,18 @@
                 <div id="cfg-ai-test-status" class="hidden px-3 py-2 rounded-lg border text-xs leading-relaxed"></div>
               </div>
 
-              <div class="pt-3 border-t border-[var(--card-border)] space-y-2">
-                <div class="flex items-center justify-between">
-                  <span class="font-semibold">허용 로그인 계정 · 역할 관리</span>
-                  <button onclick="toggleAccountPopover(event, 'inline')" class="btn-secondary px-2.5 py-1 rounded-md font-medium inline-flex items-center gap-1">
-                    <span data-icon="user"></span><span>계정 메뉴 열기</span>
-                  </button>
+              <div class="pt-3 border-t border-[var(--card-border)] space-y-2.5">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <span class="font-semibold">대시보드 게이지 표시 설정</span>
+                    <span id="cfg-gauge-count" class="ml-1.5 px-1.5 py-0.5 rounded bg-[var(--content)] border border-[var(--card-border)] text-[11px] tabular-nums text-[var(--primary)] font-medium">3 / 9</span>
+                  </div>
+                  <div class="flex items-center gap-1.5">
+                    <button type="button" onclick="setDashboardGaugePreset('ALL')" class="btn-secondary px-2 py-1 rounded-md font-medium">전체 선택</button>
+                    <button type="button" onclick="setDashboardGaugePreset('DEFAULT')" class="btn-secondary px-2 py-1 rounded-md font-medium">기본 3개</button>
+                  </div>
                 </div>
-                <div class="pl-2.5 border-l-2 border-[var(--card-border)] text-[var(--muted-foreground)] space-y-0.5">
-                  <div>▸ 사내 이메일(비밀번호) 및 <span class="text-[var(--foreground)] font-medium">Google 계정</span> 독립 로그인 지원</div>
-                  <div>↳ 아래 '계정 관리'에서 비밀번호 변경 및 사내 사용자 추가·비활성화를 관리합니다</div>
-                </div>
+                <div id="cfg-gauge-list" class="grid grid-cols-1 sm:grid-cols-2 gap-2"></div>
               </div>
             </div>
           </div>
@@ -1068,15 +1069,15 @@
             </div>
           </div>
 
-          <!-- 사내 서버 · PostgreSQL DB 상태 · 백업 -->
+          <!-- 사내 서버 · DB 상태 · 백업 -->
           <div class="p-5 rounded-xl bg-[var(--card)] border border-[var(--border)] space-y-4 text-xs">
             <div class="flex flex-wrap items-center justify-between gap-2">
               <div class="flex flex-wrap items-center gap-2">
-                <h2 class="text-sm font-semibold">사내 서버 · PostgreSQL DB 상태 · 백업</h2>
+                <h2 class="text-sm font-semibold">사내 서버 · DB 상태 · 백업</h2>
                 <span id="server-db-badge" class="px-2 py-0.5 rounded-md bg-[var(--content)] border border-[var(--border)] text-[var(--primary)] font-medium">연결 확인 중</span>
               </div>
               <div class="flex flex-wrap items-center gap-2">
-                <button type="button" onclick="downloadDbBackup()" data-tip-title="PostgreSQL 스냅샷 백업" data-tip="현재 PostgreSQL에 저장된 원장·직원·지원사업 데이터를 JSON 파일로 내려받습니다."
+                <button type="button" onclick="downloadDbBackup()" data-tip-title="DB 스냅샷 백업" data-tip="현재 데이터베이스에 저장된 원장·직원·지원사업 데이터를 JSON 파일로 내려받습니다."
                   class="btn-primary px-3 py-1.5 rounded-lg inline-flex items-center gap-1.5 font-medium focus-ring">
                   <span data-icon="download"></span><span>DB 백업 다운로드</span>
                 </button>
@@ -1098,40 +1099,7 @@
               </div>
             </div>
 
-            <div class="grid grid-cols-1 lg:grid-cols-12 gap-3 pt-2 border-t border-[var(--card-border)] items-end">
-              <label class="lg:col-span-5 space-y-1.5 block">
-                <span class="text-[var(--muted-foreground)]">Google OAuth Client ID (선택 · Sign in with Google 활성화용)</span>
-                <input id="cfg-google-client-id" type="text" placeholder="xxx.apps.googleusercontent.com" class="w-full px-3 py-2 rounded-lg bg-[var(--content)] border border-[var(--border)] tabular-nums" />
-              </label>
-              <label class="lg:col-span-5 space-y-1.5 block">
-                <span class="text-[var(--muted-foreground)]">Google OAuth Client Secret (선택)</span>
-                <input id="cfg-google-client-secret" type="password" placeholder="등록 시 Sign in with Google 즉시 활성화" class="w-full px-3 py-2 rounded-lg bg-[var(--content)] border border-[var(--border)]" />
-              </label>
-              <div class="lg:col-span-2 flex justify-end">
-                <button type="button" onclick="saveGoogleOAuthConfig()" class="btn-secondary w-full h-9 px-3 rounded-lg inline-flex items-center justify-center gap-1.5 font-medium focus-ring">
-                  <span data-icon="lock"></span><span>OAuth 저장</span>
-                </button>
-              </div>
-            </div>
-
-            <div class="grid grid-cols-1 lg:grid-cols-12 gap-3 pt-2 border-t border-[var(--card-border)] items-end">
-              <label class="lg:col-span-5 space-y-1.5 block">
-                <span class="text-[var(--muted-foreground)]">Gmail 발신 계정 (비밀번호 찾기 코드 발송용 · 선택)</span>
-                <input id="cfg-smtp-gmail-user" type="email" placeholder="sender@gmail.com" class="w-full px-3 py-2 rounded-lg bg-[var(--content)] border border-[var(--border)]" />
-              </label>
-              <label class="lg:col-span-5 space-y-1.5 block">
-                <span class="text-[var(--muted-foreground)]">Google 16자리 앱 비밀번호 (Gmail 2단계 인증 후 발급)</span>
-                <input id="cfg-smtp-gmail-app-pw" type="password" placeholder="xxxx xxxx xxxx xxxx" class="w-full px-3 py-2 rounded-lg bg-[var(--content)] border border-[var(--border)]" />
-              </label>
-              <div class="lg:col-span-2 flex justify-end">
-                <button type="button" onclick="saveGmailSmtpConfig()" class="btn-secondary w-full h-9 px-3 rounded-lg inline-flex items-center justify-center gap-1.5 font-medium focus-ring">
-                  <span data-icon="check"></span><span>Gmail 발송 저장</span>
-                </button>
-              </div>
-            </div>
-
             <div class="pl-2.5 border-l-2 border-[var(--card-border)] text-[var(--muted-foreground)] space-y-0.5">
-              <div>▸ Google Cloud Console 리디렉션 URI: <code id="server-google-callback" class="text-[var(--foreground)]">/api/auth/google/callback</code></div>
               <div>▸ 같은 사내 네트워크(Wi-Fi / LAN)의 직원 PC·태블릿·모바일에서 서버 IP(<code class="text-[var(--foreground)]">:8000</code>)로 동시 접속할 수 있습니다</div>
               <div>↳ 백엔드 세무·급여·AI 엔진은 오픈소스 Python(FastAPI + SQLAlchemy + PostgreSQL) 서버에서 실행됩니다</div>
             </div>

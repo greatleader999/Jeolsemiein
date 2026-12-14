@@ -4421,7 +4421,8 @@ async function askJeolseAi(text: string): Promise<void> {
   const q = (text || '').trim();
   if (!q) return;
   aiMessages.push({ role: 'user', text: q });
-  aiMessages.push({ role: 'assistant', source: '절세AI', text: 'PostgreSQL 원장 및 재무 데이터를 조회 중입니다...' });
+  const companyLabel = (companyProfile.name || '기업').trim();
+  aiMessages.push({ role: 'assistant', source: '절세AI', text: `${companyLabel} 원장 및 재무 데이터를 조회 중입니다...` });
   renderJeolseAiMessages();
 
   const stats = getSelectedPeriodStats();

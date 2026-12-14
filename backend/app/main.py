@@ -9,7 +9,7 @@ from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from app.api.routes import router as api_router
@@ -63,6 +63,13 @@ def create_app() -> FastAPI:
     assets_dir = FRONTEND_DIST / "assets"
     if assets_dir.is_dir():
         app.mount("/assets", StaticFiles(directory=str(assets_dir)), name="assets")
+
+    @app.get("/favicon.ico", include_in_schema=False)
+    def serve_favicon():
+        favicon_svg = FRONTEND_DIST / "favicon.svg"
+        if favicon_svg.is_file():
+            return FileResponse(str(favicon_svg), media_type="image/svg+xml")
+        return Response(status_code=204)
 
     @app.get("/{full_path:path}", include_in_schema=False)
     def serve_spa(full_path: str):

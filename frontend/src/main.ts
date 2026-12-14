@@ -157,6 +157,8 @@ let bonusMode: 'PROPORTIONAL' | 'EQUAL' | 'STAFF_ONLY' | 'INDIVIDUAL' = 'PROPORT
 let taxChecksExpanded = false;
 let activeKpiDrawer: string | null = null;
 let rateCatFilter = 'ALL';
+let grantFilter: 'ALL' | 'GOV' | 'LOCAL' | 'APPLIED' = 'ALL';
+let grantSyncMeta: any = null;
 let modalMode: string | null = null;
 let editingEmployeeId: string | null = null;
 let editingUserId: number | null = null;
@@ -174,6 +176,7 @@ let companyProfile = {
   vehicleLogWritten: false,
   businessCode: '722000 (소프트웨어 개발)',
   certifications: '중소기업, 벤처기업, 기업부설연구소',
+  region: '서울',
   adminEmail: 'admin@jeolsemiein.local'
 };
 
@@ -265,7 +268,7 @@ function renderHeaderActions(tabId: string): void {
       </button>`;
   } else if (tabId === 'grants') {
     box.innerHTML = `
-      <button onclick="showToast('최신 지원사업 매칭 목록이 동기화되어 있습니다')" class="btn-primary h-9 px-3.5 rounded-lg inline-flex items-center gap-2 text-xs font-medium focus-ring">
+      <button id="btn-sync-grants" onclick="syncGrantsNow()" data-tip-title="정부·지자체 공고 즉시 동기화" data-tip="기업마당 공고와 현재 회사 업종·소재지·보유 인증·청년 인원 조건을 대조해 맞춤 지원사업을 갱신합니다." class="btn-primary h-9 px-3.5 rounded-lg inline-flex items-center gap-2 text-xs font-medium focus-ring">
         ${svgIcon('refresh')}<span>공고 동기화</span>
       </button>`;
   } else if (tabId === 'taxrates') {
@@ -1782,18 +1785,119 @@ function generateBonusAdvisory(): void {
   showToast('보너스·절세 의사결정 의견이 갱신되었습니다');
 }
 
+const LOCAL_SOURCES = ['서울', '경기', '인천', '부산', '대구', '대전', '광주', '울산', '세종', '강원', '충북', '충남', '전북', '전남', '경북', '경남', '제주', '지자체'];
+
+function isLocalGrant(g: any): boolean {
+  const src = String(g?.source || '');
+  const title = String(g?.title || '');
+  return LOCAL_SOURCES.some((r) => src.includes(r) || title.startsWith(r));
+}
+
+function setGrantFilter(filter: 'ALL' | 'GOV' | 'LOCAL' | 'APPLIED'): void {
+  grantFilter = filter;
+  renderGrants();
+}
+
+async function syncGrantsNow(silent = false): Promise<void> {
+  const btn = document.getElementById('btn-sync-grants') as HTMLButtonElement | null;
+  if (btn) btn.disabled = true;
+  try {
+    const res = await apiPost<{ grants: any[]; grantSyncMeta: any; syncedCount: number; liveCount: number }>('/api/grants/sync', {});
+    grants = res.grants || [];
+    grantSyncMeta = res.grantSyncMeta || null;
+    renderGrants();
+    renderDashboard();
+    renderHeaderActions(currentTab);
+    if (!silent) {
+      showToast(res.grantSyncMeta?.lastSyncStatus || `맞춤 지원사업 ${grants.length}건 동기화 완료`);
+    }
+  } catch (err: any) {
+    if (!silent) showToast(err?.message || '지원사업 공고 동기화에 실패했습니다.');
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
 function renderGrants(): void {
-  document.getElementById('grants-list')!.innerHTML = grants
-    .map(
-      (g, i) => `
+  const syncEl = document.getElementById('grants-sync-meta');
+  if (syncEl) {
+    if (grantSyncMeta?.lastSyncAt) {
+      const lastDate = grantSyncMeta.lastSyncAt.slice(0, 10);
+      const nextDate = grantSyncMeta.nextSyncAt ? grantSyncMeta.nextSyncAt.slice(0, 10) : '-';
+      syncEl.textContent = `최근 점검 ${lastDate} · 다음 주간 자동 점검 ${nextDate} · ${grantSyncMeta.lastSyncStatus || ''}`;
+    } else {
+      syncEl.textContent = `초기 매칭 ${grants.length}건 (서버 기동·매주 자동 점검 및 상단 '공고 동기화'로 즉시 갱신)`;
+    }
+  }
+
+  const critEl = document.getElementById('grants-match-criteria');
+  if (critEl) {
+    const activeEmps = employeesSample.filter((e) => e.status !== 'RESIGNED' && !e.resignDate);
+    const youthCnt = activeEmps.filter((e) => String(e.youth || '').toUpperCase() === 'Y').length;
+    const bizLabel = companyProfile.bizType === 'CORP' ? '법인사업자' : '개인사업자';
+    const smeLabel = companyProfile.isSme ? '중소기업' : '일반기업';
+    critEl.innerHTML = `▸ 매칭 기준: <span class="text-[var(--foreground)] font-medium">${escHtml(companyProfile.region || '서울')}</span> · ${bizLabel}(${smeLabel}) · 업종 <span class="text-[var(--foreground)]">${escHtml(companyProfile.businessCode)}</span> · 인증 <span class="text-[var(--foreground)]">${escHtml(companyProfile.certifications)}</span> · 재직 ${activeEmps.length}명(청년 ${youthCnt}명)`;
+  }
+
+  const filterBar = document.getElementById('grants-filter-bar');
+  if (filterBar) {
+    const btns: Array<{ id: 'ALL' | 'GOV' | 'LOCAL' | 'APPLIED'; label: string }> = [
+      { id: 'ALL', label: `전체 (${grants.length})` },
+      { id: 'GOV', label: `중앙부처 (${grants.filter((g) => !isLocalGrant(g)).length})` },
+      { id: 'LOCAL', label: `지자체 (${grants.filter((g) => isLocalGrant(g)).length})` },
+      { id: 'APPLIED', label: `반영 중 (${grants.filter((g) => g.apply).length})` }
+    ];
+    filterBar.innerHTML = btns
+      .map(
+        (b) => `<button type="button" onclick="setGrantFilter('${b.id}')" class="px-2.5 py-1 rounded-full border text-xs font-medium transition-colors ${
+          grantFilter === b.id ? 'bg-[var(--primary)] text-[var(--primary-foreground)] border-[var(--primary)]' : 'bg-[var(--content)] text-[var(--muted-foreground)] border-[var(--card-border)] hover:border-[var(--primary)]'
+        }">${b.label}</button>`
+      )
+      .join('');
+  }
+
+  const todayMs = new Date(new Date().toISOString().slice(0, 10)).getTime();
+  const visible = grants.filter((g) => {
+    if (grantFilter === 'GOV') return !isLocalGrant(g);
+    if (grantFilter === 'LOCAL') return isLocalGrant(g);
+    if (grantFilter === 'APPLIED') return Boolean(g.apply);
+    return true;
+  });
+
+  const listEl = document.getElementById('grants-list');
+  if (!listEl) return;
+  if (visible.length === 0) {
+    listEl.innerHTML = `<div class="col-span-full p-8 rounded-xl bg-[var(--card)] border border-[var(--border)] text-center text-xs text-[var(--muted-foreground)]">선택한 조건에 해당하는 공고가 없습니다. 우측 상단 '공고 동기화' 또는 필터 변경을 확인하세요.</div>`;
+    return;
+  }
+
+  listEl.innerHTML = visible
+    .map((g) => {
+      const idx = grants.indexOf(g);
+      const dlMs = new Date(String(g.deadline || '').slice(0, 10)).getTime();
+      const dDays = !isNaN(dlMs) ? Math.ceil((dlMs - todayMs) / 86400000) : null;
+      const dBadge =
+        dDays === null
+          ? ''
+          : dDays <= 14
+            ? `<span class="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-400 border border-amber-500/30 text-[11px] font-medium tabular-nums">D-${Math.max(0, dDays)}</span>`
+            : `<span class="px-1.5 py-0.5 rounded bg-[var(--content)] text-[var(--muted-foreground)] border border-[var(--card-border)] text-[11px] tabular-nums">D-${dDays}</span>`;
+      const safeUrl = /^https?:\/\//i.test(String(g.url || '')) ? escHtml(g.url) : '';
+      return `
     <div class="p-5 rounded-xl bg-[var(--card)] border border-[var(--border)] flex flex-col justify-between gap-4">
       <div class="space-y-3">
         <div class="flex items-center justify-between gap-2 text-xs">
-          <span class="text-[var(--muted-foreground)]">${escHtml(g.source)} · ${escHtml(g.agency)}</span>
-          <span class="tabular-nums font-semibold text-[var(--primary)]">적합도 ${g.score}점</span>
+          <div class="flex items-center gap-1.5 min-w-0">
+            <span class="px-1.5 py-0.5 rounded bg-[var(--content)] border border-[var(--card-border)] text-[var(--foreground)] font-medium shrink-0">${escHtml(g.source)}</span>
+            <span class="text-[var(--muted-foreground)] truncate">${escHtml(g.agency)}</span>
+          </div>
+          <span class="tabular-nums font-semibold text-[var(--primary)] shrink-0">적합도 ${g.score}점</span>
         </div>
         <div class="h-1 rounded-full bg-[var(--content)] overflow-hidden"><div class="h-full rounded-full bg-[var(--primary)]" style="width:${g.score}%"></div></div>
-        <h3 class="text-sm font-semibold leading-snug">${escHtml(g.title)}</h3>
+        <div class="flex items-start justify-between gap-2">
+          <h3 class="text-sm font-semibold leading-snug">${escHtml(g.title)}</h3>
+          ${dBadge}
+        </div>
         <div class="pl-3 border-l-2 border-[var(--card-border)] space-y-1 text-xs text-[var(--muted-foreground)] leading-relaxed">
           <div>▸ ${escHtml(g.summary)}</div>
           <div>↳ 세무 처리: <span class="text-[var(--foreground)] font-medium">${escHtml(g.treatment)}</span></div>
@@ -1802,14 +1906,17 @@ function renderGrants(): void {
       <div class="pt-3 border-t border-[var(--card-border)] flex items-center justify-between gap-2 text-xs">
         <div>
           <div class="font-medium tabular-nums">${fmt(g.benefit)} <span class="text-[var(--muted-foreground)]">(${escHtml(g.treatment)})</span></div>
-          <div class="text-[var(--muted-foreground)] tabular-nums mt-0.5">마감 ${escHtml(g.deadline)}</div>
+          <div class="text-[var(--muted-foreground)] tabular-nums mt-0.5 flex items-center gap-2">
+            <span>마감 ${escHtml(g.deadline)}</span>
+            ${safeUrl ? `<a href="${safeUrl}" target="_blank" rel="noopener noreferrer" class="text-[var(--primary)] hover:underline">공고원문 ↗</a>` : ''}
+          </div>
         </div>
-        <button onclick="toggleGrantApply(${i})" class="h-8 px-3 rounded-lg inline-flex items-center gap-1.5 font-medium focus-ring ${g.apply ? 'btn-primary' : 'btn-secondary'}">
+        <button onclick="toggleGrantApply(${idx})" class="h-8 px-3 rounded-lg inline-flex items-center gap-1.5 font-medium focus-ring shrink-0 ${g.apply ? 'btn-primary' : 'btn-secondary'}">
           ${svgIcon(g.apply ? 'check' : 'sliders', 16)}<span>${g.apply ? '반영 중' : '반영'}</span>
         </button>
       </div>
-    </div>`
-    )
+    </div>`;
+    })
     .join('');
 }
 
@@ -2727,21 +2834,33 @@ async function updateBizTaxConfig(): Promise<void> {
   const c = parseInt((document.getElementById('cfg-vehicle-count') as HTMLInputElement)?.value || '2', 10);
   if (!isNaN(c) && c >= 0 && c <= 50) companyProfile.vehicleCount = c;
   companyProfile.vehicleLogWritten = ((document.getElementById('cfg-vehicle-log') as HTMLSelectElement)?.value || 'false') === 'true';
+  companyProfile.region = (document.getElementById('cfg-company-region') as HTMLSelectElement)?.value || companyProfile.region || '서울';
 
   renderDashboard();
   renderPayrollSim();
   await apiPut('/api/company', companyProfile).catch(() => {});
-  showToast(`세무·목표 설정이 PostgreSQL에 저장되었습니다`);
+  await syncGrantsNow(true);
+  showToast(`세무·지역 설정 저장 및 맞춤 지원사업(${grants.length}건) 갱신 완료`);
 }
 
 async function saveCompanyProfile(): Promise<void> {
   companyProfile.name = (document.getElementById('cfg-company-name') as HTMLInputElement)?.value.trim() || companyProfile.name;
   companyProfile.businessCode = (document.getElementById('cfg-biz-code') as HTMLInputElement)?.value.trim() || companyProfile.businessCode;
+  companyProfile.region = (document.getElementById('cfg-company-region') as HTMLSelectElement)?.value || companyProfile.region || '서울';
   companyProfile.certifications = (document.getElementById('cfg-certs') as HTMLInputElement)?.value.trim() || companyProfile.certifications;
   companyProfile.adminEmail = (document.getElementById('cfg-admin-email') as HTMLInputElement)?.value.trim() || companyProfile.adminEmail;
+  const bizKeyEl = document.getElementById('cfg-bizinfo-key') as HTMLInputElement | null;
+  const bizKeyVal = (bizKeyEl?.value || '').trim();
+  const payload: Record<string, any> = { ...companyProfile };
+  if (bizKeyVal) payload.bizinfoApiKey = bizKeyVal;
   renderCompanyBrand();
-  await apiPut('/api/company', companyProfile).catch(() => {});
-  showToast(`'${companyProfile.name}' 기업 정보가 PostgreSQL에 저장되었습니다`);
+  await apiPut('/api/company', payload).catch(() => {});
+  if (bizKeyEl && bizKeyVal) {
+    bizKeyEl.value = '';
+    bizKeyEl.placeholder = '저장됨 — 변경 시에만 입력';
+  }
+  await syncGrantsNow(true);
+  showToast(`'${companyProfile.name}' 정보 저장 및 맞춤 지원사업(${grants.length}건) 재매칭 완료`);
 }
 
 function syncCompanyInputs(): void {
@@ -2757,8 +2876,13 @@ function syncCompanyInputs(): void {
   setV('cfg-vehicle-count', companyProfile.vehicleCount);
   setV('cfg-vehicle-log', companyProfile.vehicleLogWritten ? 'true' : 'false');
   setV('cfg-biz-code', companyProfile.businessCode);
+  setV('cfg-company-region', companyProfile.region || '서울');
   setV('cfg-certs', companyProfile.certifications);
   setV('cfg-admin-email', companyProfile.adminEmail);
+  const activeEmps = employeesSample.filter((e) => e.status !== 'RESIGNED' && !e.resignDate);
+  const youthCnt = activeEmps.filter((e) => String(e.youth || '').toUpperCase() === 'Y').length;
+  const ratio = activeEmps.length > 0 ? Math.round((youthCnt / activeEmps.length) * 100) : 0;
+  setV('cfg-emp-summary', `${activeEmps.length}명 / 청년 ${youthCnt}명 (${ratio}%)`);
 }
 
 function downloadDbBackup(): void {
@@ -3444,6 +3568,7 @@ async function loadAuthenticatedApp(): Promise<void> {
     payrollBonusSchedule = boot.payrollBonusSchedule;
   }
   grants = boot.grants || [];
+  grantSyncMeta = boot.grantSyncMeta || null;
   activeRates = boot.activeRates || [];
   draftRates = boot.draftRates || [];
 
@@ -3466,6 +3591,8 @@ async function loadAuthenticatedApp(): Promise<void> {
   if (smtpUserEl && srv.smtpGmailUser) smtpUserEl.value = srv.smtpGmailUser;
   const smtpPwEl = document.getElementById('cfg-smtp-gmail-app-pw') as HTMLInputElement | null;
   if (smtpPwEl && srv.maskedKeys?.gmailAppPw) smtpPwEl.placeholder = `등록됨 (${srv.maskedKeys.gmailAppPw})`;
+  const bizInfoEl = document.getElementById('cfg-bizinfo-key') as HTMLInputElement | null;
+  if (bizInfoEl && srv.maskedKeys?.bizinfo) bizInfoEl.placeholder = `등록됨 (${srv.maskedKeys.bizinfo}) — 변경 시에만 입력`;
 
   syncCompanyInputs();
   renderNavigation();
@@ -3525,6 +3652,8 @@ Object.assign(window, {
   postAnnualPayrollToLedger,
   renderPayrollSim,
   generateBonusAdvisory,
+  syncGrantsNow,
+  setGrantFilter,
   toggleGrantApply,
   setRateFilter,
   approveDraft,

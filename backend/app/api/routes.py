@@ -49,6 +49,7 @@ from app.services.ledger_service import (
     serialize_ledger_row,
     update_ledger_entry,
 )
+from app.services.grant_service import get_grant_sync_meta, normalize_region, serialize_grant, sync_grants_for_company
 from app.services.llm_router import answer_jeolse_ai, test_jeolse_ai_connection
 from app.services.payroll_service import calculate_monthly_payroll_settlement, simulate_year_end_bonus
 from app.services.rate_service import add_active_rate, approve_draft_rate, serialize_rate
@@ -100,6 +101,8 @@ class CompanyPatchRequest(BaseModel):
     vehicleLogWritten: bool | None = None
     businessCode: str | None = None
     certifications: str | None = None
+    region: str | None = None
+    bizinfoApiKey: str | None = None
     adminEmail: str | None = None
 
 
@@ -733,6 +736,7 @@ def bootstrap(user: User = Depends(get_current_user), db: Session = Depends(get_
         "vehicleLogWritten": cfg.get("vehicle_log_written", "false").lower() == "true",
         "businessCode": cfg.get("business_code", "722000 (소프트웨어 개발)"),
         "certifications": cfg.get("certifications", "중소기업, 벤처기업, 기업부설연구소"),
+        "region": normalize_region(cfg.get("company_region", "서울")),
         "adminEmail": cfg.get("admin_email", user.email),
     }
 
@@ -746,22 +750,10 @@ def bootstrap(user: User = Depends(get_current_user), db: Session = Depends(get_
     ]
     bonus_schedule = _load_bonus_schedule(cfg)
     grants = [
-        {
-            "id": g.grant_id,
-            "source": g.source,
-            "title": g.title,
-            "agency": g.agency,
-            "deadline": g.deadline,
-            "url": g.url,
-            "score": g.fit_score,
-            "benefit": int(g.est_cash_benefit),
-            "treatment": g.tax_treatment,
-            "minTaxExempt": g.min_tax_exempt == "Y",
-            "apply": bool(g.apply_to_sim),
-            "summary": g.summary,
-        }
+        serialize_grant(g)
         for g in db.query(GrantMatched).order_by(GrantMatched.fit_score.desc()).all()
     ]
+    grant_sync_meta = get_grant_sync_meta(db)
     all_rates = db.query(ConfigTaxRate).all()
     active_rates = [serialize_rate(r) for r in all_rates if r.status == "ACTIVE"]
     draft_rates = [serialize_rate(r) for r in all_rates if r.status == "DRAFT"]
@@ -779,6 +771,7 @@ def bootstrap(user: User = Depends(get_current_user), db: Session = Depends(get_
         "employees": employees,
         "payrollBonusSchedule": bonus_schedule,
         "grants": grants,
+        "grantSyncMeta": grant_sync_meta,
         "activeRates": active_rates,
         "draftRates": draft_rates,
         "aiSettings": _serialize_ai_settings(persisted_ai),
@@ -796,6 +789,7 @@ def bootstrap(user: User = Depends(get_current_user), db: Session = Depends(get_
                 "claude": mask_secret(persisted_ai["keys"].get("claude") or settings.claude_api_key),
                 "googleSecret": mask_secret(g_creds["client_secret"]),
                 "gmailAppPw": mask_secret(smtp_creds["app_password"]),
+                "bizinfo": mask_secret(cfg.get("bizinfo_api_key") or os.environ.get("BIZINFO_API_KEY", "")),
             },
         },
     }
@@ -820,6 +814,8 @@ def update_company(
         "vehicle_log_written": ("true" if req.vehicleLogWritten else "false") if req.vehicleLogWritten is not None else None,
         "business_code": req.businessCode,
         "certifications": req.certifications,
+        "company_region": normalize_region(req.region) if req.region is not None else None,
+        "bizinfo_api_key": req.bizinfoApiKey.strip() if (req.bizinfoApiKey is not None and req.bizinfoApiKey.strip()) else None,
         "admin_email": req.adminEmail,
     }
     for k, v in mapping.items():
@@ -1292,6 +1288,14 @@ def simulate_bonus(
     )
 
 
+@router.post("/grants/sync")
+async def sync_grants(
+    _user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    return await sync_grants_for_company(db, fetch_external=True)
+
+
 @router.patch("/grants/{grant_id}")
 def toggle_grant(
     grant_id: str,
@@ -1344,7 +1348,7 @@ def approve_rate(
 
 AI_PROVIDERS = {"gemini", "openai", "claude", "custom"}
 AI_SECRET_KEYS = {"ai_key_gemini", "ai_key_openai", "ai_key_claude", "ai_key_custom"}
-SECRET_CONFIG_KEYS = {"google_client_secret", "smtp_gmail_app_password"} | AI_SECRET_KEYS
+SECRET_CONFIG_KEYS = {"google_client_secret", "smtp_gmail_app_password", "bizinfo_api_key"} | AI_SECRET_KEYS
 
 
 def _upsert_company_cfg(db: Session, key: str, value: str) -> None:

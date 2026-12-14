@@ -1603,3 +1603,130 @@ def test_openai_custom_model_no_temperature_and_fallback_routing(monkeypatch):
     finally:
         get_engine().dispose()
         get_settings.cache_clear()
+
+
+def test_weekly_grant_sync_company_matching_region_filter_and_secret_redaction(monkeypatch):
+    """Verify weekly auto-sync schedule, region/profile grant matching, apply preservation, live feed ingestion, and key redaction."""
+    from datetime import datetime, timedelta, timezone
+
+    import httpx
+
+    monkeypatch.setenv("JEOLSEMIEIN_TEST_DB_URL", "sqlite:///:memory:")
+    from app.config import get_settings
+    from app.database import get_engine, get_session_factory
+    from app.models import CompanyConfig
+    from app.services import grant_service
+
+    get_settings.cache_clear()
+
+    class _FakeBizinfoClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc, tb):
+            return False
+
+        async def get(self, url, **kwargs):
+            req = httpx.Request("GET", url)
+            if "bizinfoApi.do" in url:
+                return httpx.Response(
+                    200,
+                    request=req,
+                    json={
+                        "jsonArray": [
+                            {
+                                "pblancId": "LIVE-BSN-9001",
+                                "pblancNm": "부산시 AI·SW 기업 해외진출 R&D 바우처",
+                                "jrsdInsttNm": "부산광역시",
+                                "reqstBeginEndDe": "2026-12-01 ~ 2099-12-31",
+                                "pblancUrl": "https://www.bizinfo.go.kr/live-bsn-9001",
+                                "bsnsSumryCn": "부산 소재 소프트웨어·AI 중소기업 연구개발 지원",
+                            },
+                            {
+                                "pblancId": "LIVE-EXP-0001",
+                                "pblancNm": "만료된 테스트 공고",
+                                "jrsdInsttNm": "중기부",
+                                "reqstBeginEndDe": "2020-01-01 ~ 2020-12-31",
+                                "pblancUrl": "https://www.bizinfo.go.kr/expired",
+                                "bsnsSumryCn": "만료 공고",
+                            },
+                        ]
+                    },
+                )
+            return httpx.Response(404, request=req)
+
+    monkeypatch.setattr(grant_service.httpx, "AsyncClient", _FakeBizinfoClient)
+
+    try:
+        with TestClient(app) as client:
+            login = client.post(
+                "/api/auth/login",
+                json={"email": "admin@jeolsemiein.local", "password": "jeolsemiein2026!"},
+            )
+            assert login.status_code == 200
+
+            # 1. 초기 상태: 주간 동기화 필요(is_weekly_sync_due == True)
+            with get_session_factory()() as db:
+                assert grant_service.is_weekly_sync_due(db) is True
+
+            # 2. 서울 기준 동기화: 서울시 공고 포함, 부산시 공고 제외, 기존 apply=True 보존
+            sync_seoul = client.post("/api/grants/sync")
+            assert sync_seoul.status_code == 200
+            seoul_data = sync_seoul.json()
+            seoul_ids = {g["id"] for g in seoul_data["grants"]}
+            assert "SBA-2026-312" in seoul_ids
+            assert "BSN-2026-224" not in seoul_ids
+            assert seoul_data["grantSyncMeta"]["lastSyncAt"]
+            assert seoul_data["grantSyncMeta"]["nextSyncAt"]
+
+            # KST-2026-0881 (전국 세액공제) 시뮬 반영 상태 확인
+            kst = next(g for g in seoul_data["grants"] if g["id"] == "KST-2026-0881")
+            assert kst["apply"] is True
+
+            # 방금 동기화 직후에는 7일 주기 미만이라 자동 동기화 대기
+            with get_session_factory()() as db:
+                assert grant_service.is_weekly_sync_due(db) is False
+                # 8일 전으로 타임스탬프 변경 시 주간 동기화 도래(True) 확인
+                row = db.query(CompanyConfig).filter(CompanyConfig.key == "grants_last_sync_at").first()
+                assert row is not None
+                row.value = (datetime.now(timezone.utc) - timedelta(days=8)).isoformat()
+                db.commit()
+                assert grant_service.is_weekly_sync_due(db) is True
+
+            # 3. 소재 지역을 부산으로 변경 + 기업마당 API 키 등록 후 재동기화
+            secret_biz_key = "bizinfo-secret-key-9999"
+            upd = client.put(
+                "/api/company",
+                json={"region": "부산", "bizinfoApiKey": secret_biz_key},
+            )
+            assert upd.status_code == 200
+
+            sync_busan = client.post("/api/grants/sync")
+            assert sync_busan.status_code == 200
+            busan_grants = sync_busan.json()["grants"]
+            busan_ids = {g["id"] for g in busan_grants}
+            assert "BSN-2026-224" in busan_ids
+            assert "LIVE-BSN-9001" in busan_ids
+            assert "SBA-2026-312" not in busan_ids
+            assert "LIVE-EXP-0001" not in busan_ids
+            assert next(g for g in busan_grants if g["id"] == "KST-2026-0881")["apply"] is True
+
+            live_item = next(g for g in busan_grants if g["id"] == "LIVE-BSN-9001")
+            assert "부산" in live_item["summary"]
+            assert live_item["score"] >= 80
+
+            # 4. bootstrap 마스킹 및 backup export 비밀키 제외 검증
+            boot = client.get("/api/bootstrap").json()
+            assert boot["companyProfile"]["region"] == "부산"
+            assert boot["grantSyncMeta"]["bizinfoKeySet"] is True
+            assert secret_biz_key not in str(boot)
+
+            backup = client.get("/api/backup/export").json()
+            assert "bizinfo_api_key" not in backup["company"]
+            assert secret_biz_key not in str(backup)
+    finally:
+        get_engine().dispose()
+        get_settings.cache_clear()

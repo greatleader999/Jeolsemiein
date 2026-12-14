@@ -3262,8 +3262,8 @@ function renderAiMarkdown(raw: string): string {
       const body = formatAiInlineMarkdown(headingMatch[2].trim());
       const cls =
         level <= 2
-          ? 'mt-2.5 mb-1 pl-2 border-l-2 border-[var(--primary)] text-[13px] font-semibold text-[var(--foreground)]'
-          : 'mt-2 mb-0.5 pl-2 border-l-2 border-[var(--primary)]/70 text-xs font-semibold text-[var(--foreground)]';
+          ? 'mt-2.5 mb-1 text-[13px] font-semibold text-[var(--foreground)]'
+          : 'mt-2 mb-0.5 text-xs font-semibold text-[var(--foreground)]';
       blocks.push(`<h${Math.min(4, Math.max(3, level))} class="${cls}">${body}</h${Math.min(4, Math.max(3, level))}>`);
       i += 1;
       continue;
@@ -3310,7 +3310,7 @@ function renderAiMarkdown(raw: string): string {
         i += 1;
       }
       blocks.push(
-        `<blockquote class="my-1.5 pl-2.5 py-1 border-l-2 border-[var(--primary)] bg-[var(--content)]/60 rounded-r-md text-[var(--muted-foreground)] leading-relaxed space-y-0.5">${quoteLines.map((q) => `<div>${q}</div>`).join('')}</blockquote>`
+        `<blockquote class="my-1.5 pl-2.5 py-1 border-l-2 border-[var(--border)] bg-[var(--content)]/60 rounded-r-md text-[var(--muted-foreground)] leading-relaxed space-y-0.5">${quoteLines.map((q) => `<div>${q}</div>`).join('')}</blockquote>`
       );
       continue;
     }
@@ -3326,11 +3326,11 @@ function renderAiMarkdown(raw: string): string {
         const content = formatAiInlineMarkdown(m[2].trim());
         if (nested) {
           listItems.push(
-            `<div class="flex items-start gap-1.5 pl-5 border-l border-[var(--card-border)] ml-2 leading-relaxed"><span class="text-[var(--primary)]/80 shrink-0 select-none">↳</span><div class="min-w-0 flex-1">${content}</div></div>`
+            `<div class="flex items-start gap-1.5 pl-5 border-l border-[var(--card-border)] ml-2 leading-relaxed"><span class="text-[var(--muted-foreground)]/80 shrink-0 select-none">↳</span><div class="min-w-0 flex-1">${content}</div></div>`
           );
         } else {
           listItems.push(
-            `<div class="flex items-start gap-1.5 pl-2 leading-relaxed"><span class="text-[var(--primary)] shrink-0 select-none">•</span><div class="min-w-0 flex-1">${content}</div></div>`
+            `<div class="flex items-start gap-1.5 pl-2 leading-relaxed"><span class="text-[var(--muted-foreground)] shrink-0 select-none">•</span><div class="min-w-0 flex-1">${content}</div></div>`
           );
         }
         i += 1;
@@ -3348,7 +3348,7 @@ function renderAiMarkdown(raw: string): string {
         const indentLen = m[1].replace(/\t/g, '  ').length;
         const pad = indentLen >= 2 ? 'pl-5' : 'pl-2';
         listItems.push(
-          `<div class="flex items-start gap-1.5 ${pad} leading-relaxed"><span class="font-semibold tabular-nums text-[var(--primary)] shrink-0">${m[2]}.</span><div class="min-w-0 flex-1">${formatAiInlineMarkdown(m[3].trim())}</div></div>`
+          `<div class="flex items-start gap-1.5 ${pad} leading-relaxed"><span class="font-semibold tabular-nums text-[var(--foreground)] shrink-0">${m[2]}.</span><div class="min-w-0 flex-1">${formatAiInlineMarkdown(m[3].trim())}</div></div>`
         );
         i += 1;
       }
@@ -3370,7 +3370,7 @@ function renderJeolseAiMessages(): void {
     .map((m) =>
       m.role === 'user'
         ? `<div class="flex justify-end"><div class="max-w-[85%] px-3 py-2 rounded-2xl rounded-tr-sm bg-[var(--primary)] text-[var(--primary-foreground)] leading-relaxed">${escHtml(m.text).replace(/\n/g, '<br>')}</div></div>`
-        : `<div class="flex justify-start"><div class="max-w-[94%] px-3.5 py-2.5 rounded-2xl rounded-tl-sm bg-[var(--card)] border border-[var(--border)] shadow-sm leading-relaxed space-y-1.5"><div class="text-[11px] font-medium text-[var(--primary)]">${escHtml(m.source || '절세AI')}</div><div class="text-[var(--muted-foreground)] space-y-1.5">${renderAiMarkdown(m.text)}</div></div></div>`
+        : `<div class="flex justify-start"><div class="max-w-[94%] px-3.5 py-2.5 rounded-2xl rounded-tl-sm bg-[var(--card)] border border-[var(--border)] shadow-sm leading-relaxed"><div class="text-[var(--muted-foreground)] space-y-1.5">${renderAiMarkdown(m.text)}</div></div></div>`
     )
     .join('');
   box.scrollTop = box.scrollHeight;

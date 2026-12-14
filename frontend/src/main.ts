@@ -134,8 +134,8 @@ const TABS = [
   { id: 'dashboard', label: '경영 대시보드', meta: '2026년 12월 누적 가결산', icon: 'dashboard', tip: '누적 손익, 부가세·법인세 예상액과 월별 추이를 한눈에 확인합니다.' },
   { id: 'ledger', label: '매입·매출·비용', meta: '세금계산서·법인카드·현금 영수증 원장', icon: 'ledger', tip: '매출·매입뿐 아니라 관리비·인건비·접대비 등 모든 비용을 입력·분류합니다.' },
   { id: 'payroll', label: '급여·보너스', meta: '임직원 4대보험·절세 시뮬레이션', icon: 'payroll', tip: '보너스 지급액에 따른 4대보험·법인세 절감액과 현금유출을 계산합니다.' },
-  { id: 'grants', label: '지원사업', meta: '정부·지자체 매칭 공고', icon: 'grants', tip: '기업 조건에 맞는 지원사업을 탐색하고 예상 손익에 반영합니다.' },
   { id: 'taxrates', label: '세율·4대보험', meta: '유효기간별 법령 기준표', icon: 'rates', tip: '개정 세율 초안을 검토·승인하고 기준표를 관리합니다.' },
+  { id: 'grants', label: '지원사업', meta: '정부·지자체 매칭 공고', icon: 'grants', tip: '기업 조건에 맞는 지원사업을 탐색하고 예상 손익에 반영합니다.' },
   { id: 'settings', label: '설정', meta: '기업 프로필·PostgreSQL 서버·AI 키', icon: 'settings', tip: '사업자 정보, AI 공급자 및 서버/백업 상태를 관리합니다.' }
 ];
 

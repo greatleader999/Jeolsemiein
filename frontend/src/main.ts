@@ -156,6 +156,8 @@ let payrollBonusSchedule: Record<string, { mode: string; total: number }> = {
 let bonusMode: 'PROPORTIONAL' | 'EQUAL' | 'STAFF_ONLY' | 'INDIVIDUAL' = 'PROPORTIONAL';
 let taxChecksExpanded = false;
 let activeKpiDrawer: string | null = null;
+let activeDrawerSubFilter = 'ALL';
+let lastStatementMetrics: Record<string, any> = {};
 let rateCatFilter = 'ALL';
 let grantFilter: string = 'ALL';
 let grantSyncMeta: any = null;
@@ -1088,14 +1090,34 @@ function renderDartStatements(stats: any, taxSum: any): void {
   const prevOpPct = prevRev > 0 ? ((prevOp / prevRev) * 100).toFixed(1) + '%' : '0.0%';
 
   lastFinancialReport = { scopeName, periodLabel: stats.label, isBalanced, totalAsset, totalLiab, totalEquity, rev, op, ni, debtRatio, opPct };
+  lastStatementMetrics = {
+    scopeName,
+    periodLabel: stats.label,
+    shortLabel: stats.shortLabel,
+    monthsCount: stats.monthsCount,
+    rev, prevRev, cogs, prevCogs, gross, prevGross, sga, prevSga,
+    labor, prevLabor, admin, prevAdmin, sales, prevSales, rent, prevRent,
+    op, prevOp, nonOpNet, prevNonOpNet, ebt, prevEbt, tax, prevTax,
+    taxLabel: taxInfo.taxLabel, ni, prevNi, oci, prevOci, totalComp, prevTotalComp,
+    totalAsset, prevAsset, currAsset, prevCurrAsset, endCash, beginCash,
+    dispReceivables, dispPrevReceivables, nonCurrAsset, prevNonCurrAsset,
+    totalLiab, prevLiab, currLiab, prevCurrLiab, nonCurrLiab, prevNonCurrLiab,
+    totalEquity, prevEq, capStock, capSurplus, prevRetained, endRetained,
+    cfOp, prevCfOp, cfNonCash: nonCashAdd, prevCfNonCash, cfWc: wcDelta, prevCfWc,
+    cfInv, prevCfInv, cfFin, prevCfFin, netCashFlow, prevNetCash, prevBeginCash,
+    debtRatio, prevDebtRatio, opPct, prevOpPct
+  };
 
   const escAttr = (s: string) => String(s || '').replace(/"/g, '&quot;');
-  const row = (name: string, cur: number | string, prev: number | string, bold = false, indent = false, tipDesc = '', tipFormula = '') => {
+  const row = (name: string, cur: number | string, prev: number | string, bold = false, indent = false, tipDesc = '', tipFormula = '', drillKey = '') => {
     const cleanTitle = name.replace(/^[I|V|X]+\.\s*/, '');
     const labelMarkup = tipDesc
       ? `<span tabindex="0" class="border-b border-dotted border-[var(--muted-foreground)]/60 cursor-help focus-ring" data-tip-title="${escAttr(cleanTitle)}" data-tip="${escAttr(tipDesc)}" data-tip-formula="${escAttr(tipFormula)}">${indent ? '↳ ' : ''}${name}</span>`
       : `${indent ? '↳ ' : ''}${name}`;
-    return `<tr class="${bold ? 'bg-[var(--content)]/70 font-semibold' : 'hover:bg-[var(--content)]/40'}">
+    const clickAttr = drillKey
+      ? ` onclick="openStatementItemDrawer('${drillKey}')" title="클릭하여 우측 상세 창에서 내역을 확인합니다"`
+      : '';
+    return `<tr${clickAttr} class="${bold ? 'bg-[var(--content)]/70 font-semibold' : 'hover:bg-[var(--content)]/40'} ${drillKey ? 'cursor-pointer hover:bg-[var(--primary)]/10 transition-colors' : ''}">
       <td class="py-2.5 px-4 whitespace-nowrap ${indent ? 'pl-8 text-[var(--muted-foreground)]' : ''}">${labelMarkup}</td>
       <td class="py-2.5 px-4 text-right tabular-nums whitespace-nowrap">${typeof cur === 'number' ? fmt(cur) : cur}</td>
       <td class="py-2.5 px-4 text-right tabular-nums whitespace-nowrap text-[var(--muted-foreground)]">${typeof prev === 'number' ? fmt(prev) : prev}</td>
@@ -1108,14 +1130,14 @@ function renderDartStatements(stats: any, taxSum: any): void {
         <th class="py-2.5 px-4 font-medium">요약 ${scopeName}재무정보 항목</th><th class="py-2.5 px-4 text-right font-medium">${stats.label}</th><th class="py-2.5 px-4 text-right font-medium">전기말(2025년)</th>
       </tr></thead>
       <tbody class="divide-y divide-[var(--card-border)]">
-        ${row('자산총계', totalAsset, prevAsset, true, false, '기업이 보유한 경제적 자원의 총합계입니다.', '유동자산 + 비유동자산 = 부채총계 + 자본총계')}
-        ${row('부채총계', totalLiab, prevLiab, false, false, '미래에 상환할 의무 총액입니다.', '유동부채 + 비유동부채')}
-        ${row('자본총계', totalEquity, prevEq, true, false, '자산에서 부채를 뺀 순자산입니다.', '자본금 + 자본잉여금 + 이익잉여금 + 기타포괄손익')}
-        ${row('매출액', rev, prevRev, false, false, '주된 영업활동으로 발생한 공급가액 합계입니다.', '매출 전표 공급가액 합계')}
-        ${row('영업이익', op, prevOp, true, false, '본업의 수익성 핵심 지표입니다.', '매출액 − 매출원가 − 판매비와관리비')}
-        ${row('당기순이익', ni, prevNi, true, false, '영업외손익과 세금을 차감한 최종 순이익입니다.', '영업이익 + 영업외순손익 − 법인세(종소세)비용')}
-        ${row('부채비율 (부채/자본)', debtRatio, prevDebtRatio, false, false, '자기자본 대비 타인자본 비율(200% 이하 양호)입니다.', '(부채총계 ÷ 자본총계) × 100')}
-        ${row('영업이익률', opPct, prevOpPct, false, false, '매출 대비 영업이익 비율입니다.', '(영업이익 ÷ 매출액) × 100')}
+        ${row('자산총계', totalAsset, prevAsset, true, false, '기업이 보유한 경제적 자원의 총합계입니다.', '유동자산 + 비유동자산 = 부채총계 + 자본총계', 'ASSETS')}
+        ${row('부채총계', totalLiab, prevLiab, false, false, '미래에 상환할 의무 총액입니다.', '유동부채 + 비유동부채', 'LIAB')}
+        ${row('자본총계', totalEquity, prevEq, true, false, '자산에서 부채를 뺀 순자산입니다.', '자본금 + 자본잉여금 + 이익잉여금 + 기타포괄손익', 'EQUITY')}
+        ${row('매출액', rev, prevRev, false, false, '주된 영업활동으로 발생한 공급가액 합계입니다.', '매출 전표 공급가액 합계', 'REV')}
+        ${row('영업이익', op, prevOp, true, false, '본업의 수익성 핵심 지표입니다.', '매출액 − 매출원가 − 판매비와관리비', 'OP')}
+        ${row('당기순이익', ni, prevNi, true, false, '영업외손익과 세금을 차감한 최종 순이익입니다.', '영업이익 + 영업외순손익 − 법인세(종소세)비용', 'NI')}
+        ${row('부채비율 (부채/자본)', debtRatio, prevDebtRatio, false, false, '자기자본 대비 타인자본 비율(200% 이하 양호)입니다.', '(부채총계 ÷ 자본총계) × 100', 'DEBT_RATIO')}
+        ${row('영업이익률', opPct, prevOpPct, false, false, '매출 대비 영업이익 비율입니다.', '(영업이익 ÷ 매출액) × 100', 'OP_PCT')}
       </tbody></table>`;
   } else if (dartTab === 'BS') {
     wrap.innerHTML = `<table class="w-full text-left border-collapse text-xs">
@@ -1123,19 +1145,19 @@ function renderDartStatements(stats: any, taxSum: any): void {
         <th class="py-2.5 px-4 font-medium">${scopeName} 재무상태표 계정</th><th class="py-2.5 px-4 text-right font-medium">당기 (${stats.shortLabel})</th><th class="py-2.5 px-4 text-right font-medium">전기말</th>
       </tr></thead>
       <tbody class="divide-y divide-[var(--card-border)]">
-        ${row('I. 유동자산', currAsset, prevCurrAsset, true, false, '1년 이내 현금화 가능한 자산입니다.', '현금및현금성자산 + 매출채권')}
-        ${row('현금및현금성자산 (현금흐름표 일치)', endCash, beginCash, false, true, '현금흐름표 기말현금과 일치합니다.', '기초현금 + 영업CF + 투자CF + 재무CF')}
-        ${row('매출채권 및 기타유동자산', dispReceivables, dispPrevReceivables, false, true, '단기 회수 예정 채권입니다.', '미회수 외상매출금 + 선급금')}
-        ${row('II. 비유동자산 (유형·무형·보증금)', nonCurrAsset, prevNonCurrAsset, true, false, '장기 영업용 설비·보증금입니다.', '유형자산 + 무형자산 + 임차보증금')}
-        ${row('자산총계 (유동 + 비유동)', totalAsset, prevAsset, true, false, '보유 자산 합계입니다.', '유동자산 + 비유동자산')}
-        ${row('I. 유동부채 (매입채무·미지급법인세 등)', currLiab, prevCurrLiab, true, false, '1년 내 상환할 부채입니다.', '외상매입금 + 미지급세금')}
-        ${row('II. 비유동부채 (장기차입·퇴직충당부채)', nonCurrLiab, prevNonCurrLiab, true, false, '1년 이후 상환 부채입니다.', '장기차입금 + 퇴직충당부채')}
-        ${row('부채총계', totalLiab, prevLiab, true, false, '타인자본 총액입니다.', '유동부채 + 비유동부채')}
-        ${row('자본금', capStock, capStock, false, true, '납입 자본금입니다.', '발행주식수 × 액면가')}
-        ${row('자본잉여금 및 기타포괄손익누계', capSurplus + oci, capSurplus, false, true, '자본거래 잉여금과 평가손익입니다.', '자본잉여금 + 기타포괄손익')}
-        ${row('이익잉여금', endRetained, prevRetained, false, true, '사내 유보 누적 이익입니다.', '전기말 이익잉여금 + 당기순이익')}
-        ${row('자본총계', totalEquity, prevEq, true, false, '순자산 총액입니다.', '자본금 + 잉여금 + 이익잉여금')}
-        ${row('부채와 자본 총계', totalLiab + totalEquity, prevAsset, true, false, '대차평균에 의해 자산총계와 일치합니다.', '부채총계 + 자본총계')}
+        ${row('I. 유동자산', currAsset, prevCurrAsset, true, false, '1년 이내 현금화 가능한 자산입니다.', '현금및현금성자산 + 매출채권', 'CURR_ASSET')}
+        ${row('현금및현금성자산 (현금흐름표 일치)', endCash, beginCash, false, true, '현금흐름표 기말현금과 일치합니다.', '기초현금 + 영업CF + 투자CF + 재무CF', 'CASH')}
+        ${row('매출채권 및 기타유동자산', dispReceivables, dispPrevReceivables, false, true, '단기 회수 예정 채권입니다.', '미회수 외상매출금 + 선급금', 'RECEIVABLES')}
+        ${row('II. 비유동자산 (유형·무형·보증금)', nonCurrAsset, prevNonCurrAsset, true, false, '장기 영업용 설비·보증금입니다.', '유형자산 + 무형자산 + 임차보증금', 'NON_CURR_ASSET')}
+        ${row('자산총계 (유동 + 비유동)', totalAsset, prevAsset, true, false, '보유 자산 합계입니다.', '유동자산 + 비유동자산', 'ASSETS')}
+        ${row('I. 유동부채 (매입채무·미지급법인세 등)', currLiab, prevCurrLiab, true, false, '1년 내 상환할 부채입니다.', '외상매입금 + 미지급세금', 'CURR_LIAB')}
+        ${row('II. 비유동부채 (장기차입·퇴직충당부채)', nonCurrLiab, prevNonCurrLiab, true, false, '1년 이후 상환 부채입니다.', '장기차입금 + 퇴직충당부채', 'NON_CURR_LIAB')}
+        ${row('부채총계', totalLiab, prevLiab, true, false, '타인자본 총액입니다.', '유동부채 + 비유동부채', 'LIAB')}
+        ${row('자본금', capStock, capStock, false, true, '납입 자본금입니다.', '발행주식수 × 액면가', 'CAP_STOCK')}
+        ${row('자본잉여금 및 기타포괄손익누계', capSurplus + oci, capSurplus, false, true, '자본거래 잉여금과 평가손익입니다.', '자본잉여금 + 기타포괄손익', 'CAP_SURPLUS')}
+        ${row('이익잉여금', endRetained, prevRetained, false, true, '사내 유보 누적 이익입니다.', '전기말 이익잉여금 + 당기순이익', 'RETAINED')}
+        ${row('자본총계', totalEquity, prevEq, true, false, '순자산 총액입니다.', '자본금 + 잉여금 + 이익잉여금', 'EQUITY')}
+        ${row('부채와 자본 총계', totalLiab + totalEquity, prevAsset, true, false, '대차평균에 의해 자산총계와 일치합니다.', '부채총계 + 자본총계', 'LIAB_EQUITY')}
       </tbody></table>`;
   } else if (dartTab === 'IS') {
     wrap.innerHTML = `<table class="w-full text-left border-collapse text-xs">
@@ -1143,21 +1165,21 @@ function renderDartStatements(stats: any, taxSum: any): void {
         <th class="py-2.5 px-4 font-medium">${scopeName} 포괄손익계산서 계정</th><th class="py-2.5 px-4 text-right font-medium">당기 (${stats.label})</th><th class="py-2.5 px-4 text-right font-medium">전기 동기</th>
       </tr></thead>
       <tbody class="divide-y divide-[var(--card-border)]">
-        ${row('I. 매출액', rev, prevRev, true, false, '영업수익 합계입니다.', '매출 공급가액 합계')}
-        ${row('II. 매출원가 (매입·외주용역)', cogs, prevCogs, false, false, '직접 원가입니다.', '매입 전표 합계')}
-        ${row('III. 매출총이익', gross, prevGross, true, false, '1차 마진입니다.', '매출액 − 매출원가')}
-        ${row('IV. 판매비와관리비 합계', sga, prevSga, true, false, '운영 경비 합계입니다.', '인건비 + 관리비 + 판매비 + 렌트')}
-        ${row('인건비 · 직원복지비', labor, prevLabor, false, true, '급여·복리후생비입니다.', '인건비·복지 계정 합계')}
-        ${row('일반 관리비 · 지급수수료', admin, prevAdmin, false, true, '사무실 관리비·수수료 등입니다.', '관리비·수수료 합계')}
-        ${row('판매비 · 판촉비 · 접대비 · 출장비', sales, prevSales, false, true, '마케팅·접대·출장비입니다.', '판매·판촉·접대·출장비 합계')}
-        ${row('차량·장비 렌트 및 유지비', rent, prevRent, false, true, '차량·장비 임차/유지비입니다.', '차량·장비 계정 합계')}
-        ${row('V. 영업이익', op, prevOp, true, false, '핵심 영업 성과입니다.', '매출총이익 − 판관비')}
-        ${row('VI. 영업외수익·비용 순액', nonOpNet, prevNonOpNet, false, false, '이자·지원금 등 영업외 순손익입니다.', '영업외수익 − 영업외비용')}
-        ${row('VII. 법인세비용차감전순이익', ebt, prevEbt, true, false, '세전이익입니다.', '영업이익 + 영업외순손익')}
-        ${row(`VIII. ${taxInfo.taxLabel}비용 (지방소득세 포함)`, tax, prevTax, false, false, '지방소득세 포함 예상 세금입니다.', '산출세액 − 세액공제 + 지방소득세(10%)')}
-        ${row('IX. 당기순이익', ni, prevNi, true, false, '최종 순이익입니다.', '세전순이익 − 세금')}
-        ${row('X. 기타포괄손익', oci, prevOci, false, false, '자본 직접 반영 평가손익입니다.', '평가손익 합계')}
-        ${row('XI. 총포괄이익', totalComp, prevTotalComp, true, false, '전체 포괄성과입니다.', '당기순이익 + 기타포괄손익')}
+        ${row('I. 매출액', rev, prevRev, true, false, '영업수익 합계입니다.', '매출 공급가액 합계', 'REV')}
+        ${row('II. 매출원가 (매입·외주용역)', cogs, prevCogs, false, false, '직접 원가입니다.', '매입 전표 합계', 'COGS')}
+        ${row('III. 매출총이익', gross, prevGross, true, false, '1차 마진입니다.', '매출액 − 매출원가', 'GROSS')}
+        ${row('IV. 판매비와관리비 합계', sga, prevSga, true, false, '운영 경비 합계입니다.', '인건비 + 관리비 + 판매비 + 렌트', 'SGA')}
+        ${row('인건비 · 직원복지비', labor, prevLabor, false, true, '급여·복리후생비입니다.', '인건비·복지 계정 합계', 'LABOR')}
+        ${row('일반 관리비 · 지급수수료', admin, prevAdmin, false, true, '사무실 관리비·수수료 등입니다.', '관리비·수수료 합계', 'ADMIN')}
+        ${row('판매비 · 판촉비 · 접대비 · 출장비', sales, prevSales, false, true, '마케팅·접대·출장비입니다.', '판매·판촉·접대·출장비 합계', 'SALES')}
+        ${row('차량·장비 렌트 및 유지비', rent, prevRent, false, true, '차량·장비 임차/유지비입니다.', '차량·장비 계정 합계', 'RENT')}
+        ${row('V. 영업이익', op, prevOp, true, false, '핵심 영업 성과입니다.', '매출총이익 − 판관비', 'OP')}
+        ${row('VI. 영업외수익·비용 순액', nonOpNet, prevNonOpNet, false, false, '이자·지원금 등 영업외 순손익입니다.', '영업외수익 − 영업외비용', 'NON_OP')}
+        ${row('VII. 법인세비용차감전순이익', ebt, prevEbt, true, false, '세전이익입니다.', '영업이익 + 영업외순손익', 'EBT')}
+        ${row(`VIII. ${taxInfo.taxLabel}비용 (지방소득세 포함)`, tax, prevTax, false, false, '지방소득세 포함 예상 세금입니다.', '산출세액 − 세액공제 + 지방소득세(10%)', 'TAX')}
+        ${row('IX. 당기순이익', ni, prevNi, true, false, '최종 순이익입니다.', '세전순이익 − 세금', 'NI')}
+        ${row('X. 기타포괄손익', oci, prevOci, false, false, '자본 직접 반영 평가손익입니다.', '평가손익 합계', 'OCI')}
+        ${row('XI. 총포괄이익', totalComp, prevTotalComp, true, false, '전체 포괄성과입니다.', '당기순이익 + 기타포괄손익', 'TOTAL_COMP')}
       </tbody></table>`;
   } else if (dartTab === 'CE') {
     wrap.innerHTML = `<table class="w-full text-left border-collapse text-xs">
@@ -1167,10 +1189,10 @@ function renderDartStatements(stats: any, taxSum: any): void {
         <th class="py-2.5 px-3 text-right font-medium">기타포괄</th><th class="py-2.5 px-3 text-right font-medium">이익잉여금</th><th class="py-2.5 px-4 text-right font-medium">자본총계</th>
       </tr></thead>
       <tbody class="divide-y divide-[var(--card-border)]">
-        <tr><td class="py-2.5 px-4 font-medium">기초자본 (전기말)</td><td class="py-2.5 px-3 text-right tabular-nums">${fmt(capStock)}</td><td class="py-2.5 px-3 text-right tabular-nums">${fmt(capSurplus)}</td><td class="py-2.5 px-3 text-right tabular-nums">0원</td><td class="py-2.5 px-3 text-right tabular-nums">${fmt(prevRetained)}</td><td class="py-2.5 px-4 text-right tabular-nums font-semibold">${fmt(prevEq)}</td></tr>
-        <tr><td class="py-2.5 px-4 pl-8 text-[var(--muted-foreground)]">↳ 당기순이익 반영</td><td class="py-2.5 px-3 text-right tabular-nums">0원</td><td class="py-2.5 px-3 text-right tabular-nums">0원</td><td class="py-2.5 px-3 text-right tabular-nums">0원</td><td class="py-2.5 px-3 text-right tabular-nums text-[var(--success)]">+${fmt(ni)}</td><td class="py-2.5 px-4 text-right tabular-nums text-[var(--success)]">+${fmt(ni)}</td></tr>
-        <tr><td class="py-2.5 px-4 pl-8 text-[var(--muted-foreground)]">↳ 기타포괄손익</td><td class="py-2.5 px-3 text-right tabular-nums">0원</td><td class="py-2.5 px-3 text-right tabular-nums">0원</td><td class="py-2.5 px-3 text-right tabular-nums">+${fmt(oci)}</td><td class="py-2.5 px-3 text-right tabular-nums">0원</td><td class="py-2.5 px-4 text-right tabular-nums">+${fmt(oci)}</td></tr>
-        <tr class="bg-[var(--content)]/70 font-semibold"><td class="py-2.5 px-4">기말자본 (${stats.shortLabel})</td><td class="py-2.5 px-3 text-right tabular-nums">${fmt(capStock)}</td><td class="py-2.5 px-3 text-right tabular-nums">${fmt(capSurplus)}</td><td class="py-2.5 px-3 text-right tabular-nums">${fmt(oci)}</td><td class="py-2.5 px-3 text-right tabular-nums">${fmt(endRetained)}</td><td class="py-2.5 px-4 text-right tabular-nums">${fmt(totalEquity)}</td></tr>
+        <tr onclick="openStatementItemDrawer('CE_BEGIN')" class="hover:bg-[var(--primary)]/10 cursor-pointer transition-colors"><td class="py-2.5 px-4 font-medium">기초자본 (전기말)</td><td class="py-2.5 px-3 text-right tabular-nums">${fmt(capStock)}</td><td class="py-2.5 px-3 text-right tabular-nums">${fmt(capSurplus)}</td><td class="py-2.5 px-3 text-right tabular-nums">0원</td><td class="py-2.5 px-3 text-right tabular-nums">${fmt(prevRetained)}</td><td class="py-2.5 px-4 text-right tabular-nums font-semibold">${fmt(prevEq)}</td></tr>
+        <tr onclick="openStatementItemDrawer('NI')" class="hover:bg-[var(--primary)]/10 cursor-pointer transition-colors"><td class="py-2.5 px-4 pl-8 text-[var(--muted-foreground)]">↳ 당기순이익 반영</td><td class="py-2.5 px-3 text-right tabular-nums">0원</td><td class="py-2.5 px-3 text-right tabular-nums">0원</td><td class="py-2.5 px-3 text-right tabular-nums">0원</td><td class="py-2.5 px-3 text-right tabular-nums text-[var(--success)]">+${fmt(ni)}</td><td class="py-2.5 px-4 text-right tabular-nums text-[var(--success)]">+${fmt(ni)}</td></tr>
+        <tr onclick="openStatementItemDrawer('OCI')" class="hover:bg-[var(--primary)]/10 cursor-pointer transition-colors"><td class="py-2.5 px-4 pl-8 text-[var(--muted-foreground)]">↳ 기타포괄손익</td><td class="py-2.5 px-3 text-right tabular-nums">0원</td><td class="py-2.5 px-3 text-right tabular-nums">0원</td><td class="py-2.5 px-3 text-right tabular-nums">+${fmt(oci)}</td><td class="py-2.5 px-3 text-right tabular-nums">0원</td><td class="py-2.5 px-4 text-right tabular-nums">+${fmt(oci)}</td></tr>
+        <tr onclick="openStatementItemDrawer('EQUITY')" class="bg-[var(--content)]/70 font-semibold hover:bg-[var(--primary)]/10 cursor-pointer transition-colors"><td class="py-2.5 px-4">기말자본 (${stats.shortLabel})</td><td class="py-2.5 px-3 text-right tabular-nums">${fmt(capStock)}</td><td class="py-2.5 px-3 text-right tabular-nums">${fmt(capSurplus)}</td><td class="py-2.5 px-3 text-right tabular-nums">${fmt(oci)}</td><td class="py-2.5 px-3 text-right tabular-nums">${fmt(endRetained)}</td><td class="py-2.5 px-4 text-right tabular-nums">${fmt(totalEquity)}</td></tr>
       </tbody></table>`;
   } else if (dartTab === 'CF') {
     wrap.innerHTML = `<table class="w-full text-left border-collapse text-xs">
@@ -1178,15 +1200,15 @@ function renderDartStatements(stats: any, taxSum: any): void {
         <th class="py-2.5 px-4 font-medium">${scopeName} 현금흐름표 항목</th><th class="py-2.5 px-4 text-right font-medium">당기 (${stats.label})</th><th class="py-2.5 px-4 text-right font-medium">전기 동기</th>
       </tr></thead>
       <tbody class="divide-y divide-[var(--card-border)]">
-        ${row('I. 영업활동 현금흐름', cfOp, prevCfOp, true, false, '영업활동으로 유입·유출된 순현금입니다.', '당기순이익 + 비현금비용 + 운전자본 변동')}
-        ${row('당기순이익', ni, prevNi, false, true, '간접법 출발점입니다.', '손익계산서 당기순이익')}
-        ${row('감가상각비 등 비현금비용 가산', nonCashAdd, prevCfNonCash, false, true, '비현금비용을 가산합니다.', '감가상각 + 무형상각')}
-        ${row('운전자본 변동 (매출채권·미지급금)', wcDelta, prevCfWc, false, true, '운전자본 증감입니다.', '−Δ채권 + Δ채무')}
-        ${row('II. 투자활동 현금흐름 (장비·개발비 취득)', cfInv, prevCfInv, true, false, '자산 취득·처분 현금입니다.', '처분유입 − 취득지출')}
-        ${row('III. 재무활동 현금흐름 (차입금 상환 등)', cfFin, prevCfFin, true, false, '자금 조달·상환입니다.', '차입 − 상환 − 배당')}
-        ${row('IV. 현금및현금성자산의 순증감 (I+II+III)', netCashFlow, prevNetCash, true, false, '당기 현금 순변동입니다.', '영업CF + 투자CF + 재무CF')}
-        ${row('V. 기초 현금및현금성자산', beginCash, prevBeginCash, false, false, '기초 현금입니다.', '전기말 현금')}
-        ${row('VI. 기말 현금및현금성자산 (재무상태표 일치)', endCash, beginCash, true, false, '재무상태표 현금과 일치합니다.', 'IV. 순증감 + V. 기초 현금')}
+        ${row('I. 영업활동 현금흐름', cfOp, prevCfOp, true, false, '영업활동으로 유입·유출된 순현금입니다.', '당기순이익 + 비현금비용 + 운전자본 변동', 'CF_OP')}
+        ${row('당기순이익', ni, prevNi, false, true, '간접법 출발점입니다.', '손익계산서 당기순이익', 'NI')}
+        ${row('감가상각비 등 비현금비용 가산', nonCashAdd, prevCfNonCash, false, true, '비현금비용을 가산합니다.', '감가상각 + 무형상각', 'CF_NONCASH')}
+        ${row('운전자본 변동 (매출채권·미지급금)', wcDelta, prevCfWc, false, true, '운전자본 증감입니다.', '−Δ채권 + Δ채무', 'CF_WC')}
+        ${row('II. 투자활동 현금흐름 (장비·개발비 취득)', cfInv, prevCfInv, true, false, '자산 취득·처분 현금입니다.', '처분유입 − 취득지출', 'CF_INV')}
+        ${row('III. 재무활동 현금흐름 (차입금 상환 등)', cfFin, prevCfFin, true, false, '자금 조달·상환입니다.', '차입 − 상환 − 배당', 'CF_FIN')}
+        ${row('IV. 현금및현금성자산의 순증감 (I+II+III)', netCashFlow, prevNetCash, true, false, '당기 현금 순변동입니다.', '영업CF + 투자CF + 재무CF', 'CF_NET')}
+        ${row('V. 기초 현금및현금성자산', beginCash, prevBeginCash, false, false, '기초 현금입니다.', '전기말 현금', 'CF_BEGIN')}
+        ${row('VI. 기말 현금및현금성자산 (재무상태표 일치)', endCash, beginCash, true, false, '재무상태표 현금과 일치합니다.', 'IV. 순증감 + V. 기초 현금', 'CASH')}
       </tbody></table>`;
   } else {
     const rows = stats.matchedLedger;
@@ -2488,7 +2510,31 @@ async function submitEntryModal(e: Event): Promise<void> {
 }
 
 // ==================== 10. 우측 KPI 상세 슬라이딩 창 & 드래그 리사이즈 ====================
+function setDrawerSubFilter(filterKey: string): void {
+  activeDrawerSubFilter = activeDrawerSubFilter === filterKey ? 'ALL' : filterKey;
+  if (activeKpiDrawer) renderKpiDrawerContent(activeKpiDrawer);
+}
+
+function openStatementItemDrawer(key: string): void {
+  if (key === 'REV') {
+    openKpiDrawer('REVENUE');
+    return;
+  }
+  if (key === 'OP') {
+    openKpiDrawer('OP_PROFIT');
+    return;
+  }
+  if (key === 'TAX' || key === 'NI' || key === 'EBT' || key === 'TOTAL_COMP') {
+    openKpiDrawer('NET_PROFIT');
+    return;
+  }
+  openKpiDrawer(`STMT:${key}`);
+}
+
 function openKpiDrawer(type: string): void {
+  if (activeKpiDrawer !== type) {
+    activeDrawerSubFilter = 'ALL';
+  }
   activeKpiDrawer = type;
   renderKpiDrawerContent(type);
   const overlay = document.getElementById('kpi-drawer-overlay')!;
@@ -2500,6 +2546,7 @@ function openKpiDrawer(type: string): void {
 
 function closeKpiDrawer(): void {
   activeKpiDrawer = null;
+  activeDrawerSubFilter = 'ALL';
   const hdrActions = document.getElementById('drawer-header-actions');
   if (hdrActions) hdrActions.innerHTML = '';
   const overlay = document.getElementById('kpi-drawer-overlay')!;
@@ -2656,6 +2703,448 @@ function renderDrawerLedgerTable(heading: string, rows: any[], showVatCol = fals
     </div>`;
 }
 
+function renderDrawerAcctBars(
+  heading: string,
+  rows: any[],
+  rowCostFn: (r: any) => number,
+  totalBase: number
+): string {
+  const byAcct: Record<string, number> = {};
+  rows.forEach((r) => {
+    const key = String(r.acct || '미분류');
+    byAcct[key] = (byAcct[key] || 0) + rowCostFn(r);
+  });
+  const entries = Object.entries(byAcct).sort((a, b) => Math.abs(b[1]) - Math.abs(a[1]));
+  if (entries.length === 0) return '';
+  return `
+    <div class="space-y-1.5">
+      <div class="flex items-center justify-between text-[11px] text-[var(--muted-foreground)]">
+        <span>${escHtml(heading)} (항목 클릭 시 하단 전표 필터링)</span>
+        ${activeDrawerSubFilter !== 'ALL' ? `<button type="button" onclick="setDrawerSubFilter('ALL')" class="text-[var(--primary)] font-medium hover:underline">전체 보기</button>` : ''}
+      </div>
+      <div class="rounded-xl border border-[var(--card-border)] overflow-hidden divide-y divide-[var(--card-border)]">
+        ${entries
+          .map(([acct, amt]) => {
+            const fKey = `ACCT:${acct}`;
+            const active = activeDrawerSubFilter === fKey;
+            const pct = totalBase > 0 ? Math.min(100, Math.max(0, Math.round((amt / totalBase) * 100))) : 0;
+            const encodedKey = escHtml(fKey).replace(/'/g, '&#39;');
+            return `<button type="button" onclick="setDrawerSubFilter('${encodedKey}')" class="w-full text-left p-3 space-y-1 cursor-pointer transition-colors ${
+              active ? 'bg-[var(--primary)]/12 border-l-2 border-[var(--primary)]' : 'hover:bg-[var(--content)]/60'
+            }">
+              <div class="flex justify-between gap-2"><span>${escHtml(acct)}</span><span class="tabular-nums font-medium">${fmt(amt)} (${pct}%)</span></div>
+              <div class="h-1 rounded-full bg-[var(--content)] overflow-hidden"><div class="h-full bg-[var(--primary)]" style="width:${pct}%"></div></div>
+            </button>`;
+          })
+          .join('')}
+      </div>
+    </div>`;
+}
+
+function renderStatementItemDrawerContent(key: string, stats: any): string {
+  const m = lastStatementMetrics;
+  const titleEl = document.getElementById('drawer-title')!;
+  const subEl = document.getElementById('drawer-subtitle')!;
+  const periodRows = stats.periodRows || [];
+  const rowCost = (r: any) => (r.type !== '매출' && r.deduct === 'N' ? (Number(r.supply) || 0) + (Number(r.vat) || 0) : Number(r.supply) || 0);
+
+  if (key === 'GROSS') {
+    const marginPct = stats.revenue > 0 ? ((m.gross / stats.revenue) * 100).toFixed(1) : '0.0';
+    titleEl.textContent = `${stats.shortLabel} 매출총이익 상세`;
+    subEl.textContent = '매출액 − 매출원가 (매입·외주용역비) 산출 내역';
+    const baseRows = periodRows.filter((r: any) => r.type === '매출' || classifyCostBucket(r) === 'PURCHASE');
+    const filteredRows =
+      activeDrawerSubFilter === 'REV'
+        ? baseRows.filter((r: any) => r.type === '매출')
+        : activeDrawerSubFilter === 'COGS'
+          ? baseRows.filter((r: any) => classifyCostBucket(r) === 'PURCHASE')
+          : baseRows;
+    const revActive = activeDrawerSubFilter === 'REV';
+    const cogsActive = activeDrawerSubFilter === 'COGS';
+    return `
+      <div class="p-4 rounded-xl bg-[var(--content)] border border-[var(--card-border)] flex items-center justify-between">
+        <div><div class="text-[var(--muted-foreground)]">매출총이익</div><div class="text-xl font-semibold tabular-nums mt-0.5">${fmt(m.gross)}</div></div>
+        <span class="px-2.5 py-1 rounded-md bg-[var(--card)] border border-[var(--border)] font-semibold tabular-nums">매출총이익률 ${marginPct}%</span>
+      </div>
+      <div class="space-y-1.5">
+        <div class="flex items-center justify-between text-[11px] text-[var(--muted-foreground)]">
+          <span>구성 항목 (클릭 시 하단 해당 전표만 표시)</span>
+          ${activeDrawerSubFilter !== 'ALL' ? `<button type="button" onclick="setDrawerSubFilter('ALL')" class="text-[var(--primary)] font-medium hover:underline">전체 보기</button>` : ''}
+        </div>
+        <div class="rounded-xl border border-[var(--card-border)] overflow-hidden divide-y divide-[var(--card-border)]">
+          <button type="button" onclick="setDrawerSubFilter('REV')" class="w-full text-left p-3 space-y-1 cursor-pointer transition-colors ${revActive ? 'bg-[var(--primary)]/12 border-l-2 border-[var(--primary)]' : 'hover:bg-[var(--content)]/60'}">
+            <div class="flex justify-between"><span>(+) 매출액</span><span class="tabular-nums font-medium">${fmt(m.rev)}</span></div>
+            <div class="h-1 rounded-full bg-[var(--content)] overflow-hidden"><div class="h-full bg-[var(--primary)]" style="width:100%"></div></div>
+          </button>
+          <button type="button" onclick="setDrawerSubFilter('COGS')" class="w-full text-left p-3 space-y-1 cursor-pointer transition-colors ${cogsActive ? 'bg-[var(--primary)]/12 border-l-2 border-[var(--primary)]' : 'hover:bg-[var(--content)]/60'}">
+            <div class="flex justify-between"><span>(-) 매출원가 (매입·외주용역)</span><span class="tabular-nums font-medium">${fmt(m.cogs)} (${m.rev > 0 ? Math.round((m.cogs / m.rev) * 100) : 0}%)</span></div>
+            <div class="h-1 rounded-full bg-[var(--content)] overflow-hidden"><div class="h-full bg-[var(--primary)]" style="width:${m.rev > 0 ? Math.min(100, Math.round((m.cogs / m.rev) * 100)) : 0}%"></div></div>
+          </button>
+        </div>
+      </div>
+      ${renderDrawerLedgerTable(revActive ? '매출 전표 목록' : cogsActive ? '매출원가(매입·외주) 전표 목록' : '매출·매출원가 전체 전표 목록', filteredRows)}`;
+  }
+
+  const bucketSpecs: Record<string, { title: string; sub: string; rows: any[]; total: number }> = {
+    COGS: {
+      title: `${stats.shortLabel} 매출원가 상세`,
+      sub: '원재료·상품매입 및 외주용역비 계정별 상세 내역',
+      rows: periodRows.filter((r: any) => classifyCostBucket(r) === 'PURCHASE'),
+      total: m.cogs
+    },
+    SGA: {
+      title: `${stats.shortLabel} 판매비와관리비 상세`,
+      sub: '인건비·관리비·판매판촉접대·차량장비 유지비 전체 내역',
+      rows: periodRows.filter((r: any) => r.type !== '매출' && classifyCostBucket(r) !== 'PURCHASE'),
+      total: m.sga
+    },
+    LABOR: {
+      title: `${stats.shortLabel} 인건비 · 직원복지비 상세`,
+      sub: '급여·상여·4대보험 사업주부담·복리후생비 전표 내역',
+      rows: periodRows.filter((r: any) => classifyCostBucket(r) === 'LABOR'),
+      total: m.labor
+    },
+    ADMIN: {
+      title: `${stats.shortLabel} 일반 관리비 · 지급수수료 상세`,
+      sub: '임차료·지급수수료·통신·소모품·일반 관리비 전표 내역',
+      rows: periodRows.filter((r: any) => classifyCostBucket(r) === 'ADMIN'),
+      total: m.admin
+    },
+    SALES: {
+      title: `${stats.shortLabel} 판매·판촉·접대·출장비 상세`,
+      sub: '영업활동 판촉비·광고선전비·접대비·여비교통비 전표 내역',
+      rows: periodRows.filter((r: any) => classifyCostBucket(r) === 'SALES'),
+      total: m.sales
+    },
+    RENT: {
+      title: `${stats.shortLabel} 차량·장비 렌트 및 유지비 상세`,
+      sub: '업무용 승용차 유류·수선·리스·장비 렌트 전표 내역',
+      rows: periodRows.filter((r: any) => classifyCostBucket(r) === 'RENT'),
+      total: m.rent
+    }
+  };
+
+  if (bucketSpecs[key]) {
+    const spec = bucketSpecs[key];
+    titleEl.textContent = spec.title;
+    subEl.textContent = spec.sub;
+    const acctFilter = activeDrawerSubFilter.startsWith('ACCT:') ? activeDrawerSubFilter.slice(5) : '';
+    const filtered = acctFilter ? spec.rows.filter((r: any) => String(r.acct || '미분류') === acctFilter) : spec.rows;
+    const sharePct = stats.totalCost > 0 ? Math.round((spec.total / stats.totalCost) * 100) : 0;
+    return `
+      <div class="p-4 rounded-xl bg-[var(--content)] border border-[var(--card-border)] flex items-center justify-between">
+        <div><div class="text-[var(--muted-foreground)]">${escHtml(spec.title)}</div><div class="text-xl font-semibold tabular-nums mt-0.5">${fmt(spec.total)}</div></div>
+        <span class="px-2.5 py-1 rounded-md bg-[var(--card)] border border-[var(--border)] tabular-nums font-medium">총 비용 대비 ${sharePct}% · ${spec.rows.length}건</span>
+      </div>
+      ${renderDrawerAcctBars('계정과목별 구성', spec.rows, rowCost, spec.total)}
+      ${renderDrawerLedgerTable(acctFilter ? `${acctFilter} 전표 목록` : '해당 계정 전체 전표 목록', filtered)}`;
+  }
+
+  if (key === 'NON_OP') {
+    titleEl.textContent = `${stats.shortLabel} 영업외수익·비용 상세`;
+    subEl.textContent = '시뮬레이션 반영 중인 정부·지자체 지원사업 수혜 내역';
+    const appliedGrants = includeGrantsInDash ? grants.filter((g) => g.apply) : [];
+    const ratio = (stats.monthsCount || 12) / 12;
+    return `
+      <div class="p-4 rounded-xl bg-[var(--content)] border border-[var(--card-border)] flex items-center justify-between">
+        <div><div class="text-[var(--muted-foreground)]">영업외수익·지원사업 수혜 순액</div><div class="text-xl font-semibold tabular-nums text-[var(--primary)] mt-0.5">${fmt(m.nonOpNet)}</div></div>
+        <span class="px-2.5 py-1 rounded-md bg-[var(--card)] border border-[var(--border)] font-medium">반영 중 ${appliedGrants.length}건</span>
+      </div>
+      ${
+        appliedGrants.length === 0
+          ? `<div class="p-4 rounded-xl bg-[var(--content)]/60 border border-[var(--card-border)] text-center text-[var(--muted-foreground)]">현재 결산에 반영된 익금산입·비용절감 지원사업이 없습니다.</div>`
+          : `<div class="rounded-xl border border-[var(--card-border)] divide-y divide-[var(--card-border)]">${appliedGrants
+              .map(
+                (g) => `<button type="button" onclick="openGrantDrawer('${escHtml(g.id)}')" class="w-full text-left px-3.5 py-2.5 hover:bg-[var(--content)]/60 flex items-center justify-between gap-2 cursor-pointer transition-colors">
+                  <div class="min-w-0"><div class="font-medium truncate">${escHtml(g.title)}</div><div class="text-[var(--muted-foreground)]">${escHtml(g.source)} · ${escHtml(g.treatment)}</div></div>
+                  <span class="tabular-nums font-semibold text-[var(--primary)] shrink-0">${fmt(Math.round(g.benefit * ratio))}</span>
+                </button>`
+              )
+              .join('')}</div>`
+      }`;
+  }
+
+  const stmtSpecs: Record<string, { title: string; sub: string; cur: number | string; prev: number | string; formula: string; items: Array<{ label: string; cur: number | string; prev?: number | string; drill?: string }> }> = {
+    ASSETS: {
+      title: '자산총계 상세 구성',
+      sub: '유동자산 + 비유동자산 = 부채총계 + 자본총계',
+      cur: m.totalAsset,
+      prev: m.prevAsset,
+      formula: '유동자산 + 비유동자산',
+      items: [
+        { label: 'I. 유동자산', cur: m.currAsset, prev: m.prevCurrAsset, drill: 'CURR_ASSET' },
+        { label: '↳ 현금및현금성자산', cur: m.endCash, prev: m.beginCash, drill: 'CASH' },
+        { label: '↳ 매출채권 및 기타유동자산', cur: m.dispReceivables, prev: m.dispPrevReceivables, drill: 'RECEIVABLES' },
+        { label: 'II. 비유동자산 (유형·무형·보증금)', cur: m.nonCurrAsset, prev: m.prevNonCurrAsset, drill: 'NON_CURR_ASSET' }
+      ]
+    },
+    CURR_ASSET: {
+      title: '유동자산 상세',
+      sub: '1년 이내 현금화 가능한 자산',
+      cur: m.currAsset,
+      prev: m.prevCurrAsset,
+      formula: '현금및현금성자산 + 매출채권',
+      items: [
+        { label: '현금및현금성자산', cur: m.endCash, prev: m.beginCash, drill: 'CASH' },
+        { label: '매출채권 및 기타유동자산', cur: m.dispReceivables, prev: m.dispPrevReceivables, drill: 'RECEIVABLES' }
+      ]
+    },
+    CASH: {
+      title: '현금및현금성자산 상세 (현금흐름 연동)',
+      sub: '기초 현금 + 당기 영업·투자·재무 현금흐름 순증감',
+      cur: m.endCash,
+      prev: m.beginCash,
+      formula: '기초현금 + 영업CF + 투자CF + 재무CF',
+      items: [
+        { label: '기초 현금및현금성자산', cur: m.beginCash, prev: m.prevBeginCash, drill: 'CF_BEGIN' },
+        { label: 'I. 영업활동 현금흐름', cur: m.cfOp, prev: m.prevCfOp, drill: 'CF_OP' },
+        { label: 'II. 투자활동 현금흐름', cur: m.cfInv, prev: m.prevCfInv, drill: 'CF_INV' },
+        { label: 'III. 재무활동 현금흐름', cur: m.cfFin, prev: m.prevCfFin, drill: 'CF_FIN' }
+      ]
+    },
+    RECEIVABLES: {
+      title: '매출채권 및 기타유동자산 상세',
+      sub: '단기 회수 예정 외상매출금·선급금 계정',
+      cur: m.dispReceivables,
+      prev: m.dispPrevReceivables,
+      formula: '미회수 매출채권 + 선급비용',
+      items: [{ label: '매출액 참고 (당기 영업수익)', cur: m.rev, prev: m.prevRev, drill: 'REV' }]
+    },
+    NON_CURR_ASSET: {
+      title: '비유동자산 상세',
+      sub: '장기 영업용 유형·무형자산 및 임차보증금',
+      cur: m.nonCurrAsset,
+      prev: m.prevNonCurrAsset,
+      formula: '유형자산 + 무형자산 + 임차보증금',
+      items: [{ label: '비유동자산 합계', cur: m.nonCurrAsset, prev: m.prevNonCurrAsset }]
+    },
+    LIAB: {
+      title: '부채총계 상세 구성',
+      sub: '유동부채 + 비유동부채',
+      cur: m.totalLiab,
+      prev: m.prevLiab,
+      formula: '유동부채 + 비유동부채',
+      items: [
+        { label: 'I. 유동부채 (매입채무·미지급세금)', cur: m.currLiab, prev: m.prevCurrLiab, drill: 'CURR_LIAB' },
+        { label: 'II. 비유동부채 (장기차입·충당부채)', cur: m.nonCurrLiab, prev: m.prevNonCurrLiab, drill: 'NON_CURR_LIAB' },
+        { label: '참고: 부채비율 (부채 ÷ 자본)', cur: m.debtRatio, prev: m.prevDebtRatio, drill: 'DEBT_RATIO' }
+      ]
+    },
+    CURR_LIAB: {
+      title: '유동부채 상세',
+      sub: '1년 내 상환 예정 매입채무·미지급법인세·미지급비용',
+      cur: m.currLiab,
+      prev: m.prevCurrLiab,
+      formula: '외상매입금 + 미지급세금 + 단기차입금',
+      items: [{ label: '예상 납부 법인세/소득세 참고', cur: m.tax, prev: m.prevTax, drill: 'TAX' }]
+    },
+    NON_CURR_LIAB: {
+      title: '비유동부채 상세',
+      sub: '1년 이후 상환 예정 장기차입금 및 퇴직급여충당부채',
+      cur: m.nonCurrLiab,
+      prev: m.prevNonCurrLiab,
+      formula: '장기차입금 + 퇴직급여충당부채',
+      items: [{ label: '비유동부채 합계', cur: m.nonCurrLiab, prev: m.prevNonCurrLiab }]
+    },
+    EQUITY: {
+      title: '자본총계 상세 구성',
+      sub: '납입자본 + 잉여금 + 당기순이익 누적 이익잉여금',
+      cur: m.totalEquity,
+      prev: m.prevEq,
+      formula: '자본금 + 자본잉여금 + 이익잉여금 + 기타포괄손익',
+      items: [
+        { label: '자본금', cur: m.capStock, prev: m.capStock, drill: 'CAP_STOCK' },
+        { label: '자본잉여금 및 기타포괄손익', cur: m.capSurplus + m.oci, prev: m.capSurplus, drill: 'CAP_SURPLUS' },
+        { label: '기초 이익잉여금 (전기말)', cur: m.prevRetained, prev: m.prevRetained, drill: 'CE_BEGIN' },
+        { label: '당기순이익 가산', cur: m.ni, prev: m.prevNi, drill: 'NI' }
+      ]
+    },
+    LIAB_EQUITY: {
+      title: '부채와 자본 총계 (대차평균 검증)',
+      sub: '대차평균의 원리에 의해 자산총계와 항상 일치합니다',
+      cur: m.totalLiab + m.totalEquity,
+      prev: m.prevAsset,
+      formula: '부채총계 + 자본총계 = 자산총계',
+      items: [
+        { label: '부채총계', cur: m.totalLiab, prev: m.prevLiab, drill: 'LIAB' },
+        { label: '자본총계', cur: m.totalEquity, prev: m.prevEq, drill: 'EQUITY' },
+        { label: '자산총계 (대조)', cur: m.totalAsset, prev: m.prevAsset, drill: 'ASSETS' }
+      ]
+    },
+    CAP_STOCK: {
+      title: '자본금 상세',
+      sub: '주주가 납입한 기본 자본금',
+      cur: m.capStock,
+      prev: m.capStock,
+      formula: '발행주식수 × 1주당 액면가',
+      items: [{ label: '납입 자본금', cur: m.capStock, prev: m.capStock }]
+    },
+    CAP_SURPLUS: {
+      title: '자본잉여금 및 기타포괄손익누계 상세',
+      sub: '주식발행초과금 등 자본잉여금 및 기타포괄손익 합계',
+      cur: m.capSurplus + m.oci,
+      prev: m.capSurplus,
+      formula: '자본잉여금 + 기타포괄손익누계액',
+      items: [
+        { label: '자본잉여금', cur: m.capSurplus, prev: m.capSurplus },
+        { label: '기타포괄손익', cur: m.oci, prev: m.prevOci, drill: 'OCI' }
+      ]
+    },
+    RETAINED: {
+      title: '이익잉여금 상세',
+      sub: '전기말 이익잉여금에 당기순이익을 합산한 사내 유보 이익',
+      cur: m.endRetained,
+      prev: m.prevRetained,
+      formula: '전기말 이익잉여금 + 당기순이익',
+      items: [
+        { label: '기초 이익잉여금', cur: m.prevRetained, prev: m.prevRetained },
+        { label: '당기순이익 반영', cur: m.ni, prev: m.prevNi, drill: 'NI' }
+      ]
+    },
+    CE_BEGIN: {
+      title: '기초자본 (전기말) 상세',
+      sub: '직전 회계연도 결산 기준 자본총계',
+      cur: m.prevEq,
+      prev: m.prevEq,
+      formula: '자본금 + 자본잉여금 + 전기말 이익잉여금',
+      items: [
+        { label: '자본금', cur: m.capStock },
+        { label: '자본잉여금', cur: m.capSurplus },
+        { label: '전기말 이익잉여금', cur: m.prevRetained }
+      ]
+    },
+    OCI: {
+      title: '기타포괄손익 상세',
+      sub: '당기손익 외 자본 직접 반영 평가손익',
+      cur: m.oci,
+      prev: m.prevOci,
+      formula: '평가손익 합계',
+      items: [{ label: '기타포괄손익', cur: m.oci, prev: m.prevOci }]
+    },
+    DEBT_RATIO: {
+      title: '부채비율 상세 분석',
+      sub: '자기자본 대비 타인자본 비율 (통상 200% 이하 재무 안정)',
+      cur: m.debtRatio,
+      prev: m.prevDebtRatio,
+      formula: '(부채총계 ÷ 자본총계) × 100',
+      items: [
+        { label: '부채총계', cur: m.totalLiab, prev: m.prevLiab, drill: 'LIAB' },
+        { label: '자본총계', cur: m.totalEquity, prev: m.prevEq, drill: 'EQUITY' }
+      ]
+    },
+    OP_PCT: {
+      title: '영업이익률 상세 분석',
+      sub: `매출 대비 영업이익 비율 (목표 ${companyProfile.targetOpMarginPct}%)`,
+      cur: m.opPct,
+      prev: m.prevOpPct,
+      formula: '(영업이익 ÷ 매출액) × 100',
+      items: [
+        { label: '매출액', cur: m.rev, prev: m.prevRev, drill: 'REV' },
+        { label: '영업이익', cur: m.op, prev: m.prevOp, drill: 'OP' }
+      ]
+    },
+    CF_OP: {
+      title: '영업활동 현금흐름 상세',
+      sub: '당기순이익 출발 간접법 영업현금흐름 산출',
+      cur: m.cfOp,
+      prev: m.prevCfOp,
+      formula: '당기순이익 + 비현금비용 가산 + 운전자본 변동',
+      items: [
+        { label: '당기순이익', cur: m.ni, prev: m.prevNi, drill: 'NI' },
+        { label: '감가상각비 등 비현금비용 가산', cur: m.cfNonCash, prev: m.prevCfNonCash, drill: 'CF_NONCASH' },
+        { label: '운전자본 변동', cur: m.cfWc, prev: m.prevCfWc, drill: 'CF_WC' }
+      ]
+    },
+    CF_NONCASH: {
+      title: '비현금비용 조정 상세',
+      sub: '현금 유출이 없는 감가상각비·무형자산상각비 가산 항목',
+      cur: m.cfNonCash,
+      prev: m.prevCfNonCash,
+      formula: '유형자산 감가상각비 + 무형자산 상각비',
+      items: [{ label: '비현금비용 가산액', cur: m.cfNonCash, prev: m.prevCfNonCash }]
+    },
+    CF_WC: {
+      title: '운전자본 변동 상세',
+      sub: '매출채권·매입채무·미지급비용 증감에 따른 현금 조정',
+      cur: m.cfWc,
+      prev: m.prevCfWc,
+      formula: '−Δ매출채권 + Δ매입채무·미지급금',
+      items: [{ label: '운전자본 순변동', cur: m.cfWc, prev: m.prevCfWc }]
+    },
+    CF_INV: {
+      title: '투자활동 현금흐름 상세',
+      sub: '업무용 장비·개발비·보증금 취득 및 처분 현금흐름',
+      cur: m.cfInv,
+      prev: m.prevCfInv,
+      formula: '투자자산 처분유입 − 자산 취득지출',
+      items: [{ label: '유형·무형자산 취득 순액', cur: m.cfInv, prev: m.prevCfInv }]
+    },
+    CF_FIN: {
+      title: '재무활동 현금흐름 상세',
+      sub: '차입금 조달·상환 및 배당금 지급 내역',
+      cur: m.cfFin,
+      prev: m.prevCfFin,
+      formula: '차입금 증가 − 원금 상환 − 배당 지급',
+      items: [{ label: '차입·상환 순액', cur: m.cfFin, prev: m.prevCfFin }]
+    },
+    CF_NET: {
+      title: '현금및현금성자산 순증감 상세',
+      sub: '영업 + 투자 + 재무 활동 현금흐름 합계',
+      cur: m.netCashFlow,
+      prev: m.prevNetCash,
+      formula: '영업CF + 투자CF + 재무CF',
+      items: [
+        { label: 'I. 영업활동 현금흐름', cur: m.cfOp, prev: m.prevCfOp, drill: 'CF_OP' },
+        { label: 'II. 투자활동 현금흐름', cur: m.cfInv, prev: m.prevCfInv, drill: 'CF_INV' },
+        { label: 'III. 재무활동 현금흐름', cur: m.cfFin, prev: m.prevCfFin, drill: 'CF_FIN' }
+      ]
+    },
+    CF_BEGIN: {
+      title: '기초 현금및현금성자산 상세',
+      sub: '회계기간 개시 시점 보유 현금성자산',
+      cur: m.beginCash,
+      prev: m.prevBeginCash,
+      formula: '전기말 기말 현금및현금성자산',
+      items: [{ label: '기초 현금', cur: m.beginCash, prev: m.prevBeginCash }]
+    }
+  };
+
+  const s = stmtSpecs[key] || {
+    title: '재무제표 항목 상세',
+    sub: `${m.scopeName || '별도'} 기준 상세 내역`,
+    cur: '-',
+    prev: '-',
+    formula: '-',
+    items: []
+  };
+  titleEl.textContent = s.title;
+  subEl.textContent = s.sub;
+  const curText = typeof s.cur === 'number' ? fmt(s.cur) : String(s.cur);
+  const prevText = typeof s.prev === 'number' ? fmt(s.prev) : String(s.prev);
+  return `
+    <div class="p-4 rounded-xl bg-[var(--content)] border border-[var(--card-border)] flex items-center justify-between gap-3">
+      <div><div class="text-[var(--muted-foreground)]">당기 (${escHtml(stats.shortLabel)})</div><div class="text-xl font-semibold tabular-nums mt-0.5">${curText}</div></div>
+      <div class="text-right"><div class="text-[var(--muted-foreground)]">전기 비교</div><div class="text-sm font-semibold tabular-nums text-[var(--muted-foreground)] mt-0.5">${prevText}</div></div>
+    </div>
+    <div class="pl-3 border-l-2 border-[var(--card-border)] text-[var(--muted-foreground)]">▸ 계산식: <span class="text-[var(--foreground)] font-medium">${escHtml(s.formula)}</span></div>
+    ${
+      s.items.length > 0
+        ? `<div class="rounded-xl border border-[var(--card-border)] divide-y divide-[var(--card-border)]">${s.items
+            .map((it) => {
+              const vStr = typeof it.cur === 'number' ? fmt(it.cur) : String(it.cur);
+              if (it.drill) {
+                return `<button type="button" onclick="openStatementItemDrawer('${it.drill}')" class="w-full text-left px-3.5 py-2.5 hover:bg-[var(--content)]/60 flex items-center justify-between gap-2 cursor-pointer transition-colors">
+                  <span>${escHtml(it.label)}</span>
+                  <span class="tabular-nums font-medium text-[var(--primary)]">${vStr} ▸</span>
+                </button>`;
+              }
+              return `<div class="px-3.5 py-2.5 flex items-center justify-between gap-2"><span>${escHtml(it.label)}</span><span class="tabular-nums font-medium">${vStr}</span></div>`;
+            })
+            .join('')}</div>`
+        : ''
+    }`;
+}
+
 function renderKpiDrawerContent(type: string): void {
   const hdrActions = document.getElementById('drawer-header-actions');
   if (hdrActions) hdrActions.innerHTML = '';
@@ -2667,47 +3156,77 @@ function renderKpiDrawerContent(type: string): void {
   const periodRows = stats.periodRows;
 
   let html = '';
-  if (type === 'REVENUE') {
+  if (type.startsWith('STMT:')) {
+    html = renderStatementItemDrawerContent(type.slice(5), stats);
+  } else if (type === 'REVENUE') {
     titleEl.textContent = `${stats.shortLabel} 매출액 상세 내역`;
     subEl.textContent = '공급가액 기준 매출 집계 및 세금계산서·카드·현금영수증 전체 목록';
     const revRows = periodRows.filter((r: any) => r.type === '매출');
-    const taxInvRev = revRows.filter((r: any) => r.evidence === '전자세금계산서').reduce((s: number, r: any) => s + r.supply, 0);
+    const isTaxInv = (r: any) => r.evidence === '전자세금계산서' || r.evidence === '수정세금계산서(취소)';
+    const taxInvRev = revRows.filter(isTaxInv).reduce((s: number, r: any) => s + r.supply, 0);
+    const filteredRev =
+      activeDrawerSubFilter === 'TAX_INV'
+        ? revRows.filter(isTaxInv)
+        : activeDrawerSubFilter === 'OTHER'
+          ? revRows.filter((r: any) => !isTaxInv(r))
+          : revRows;
     html = `
       <div class="p-4 rounded-xl bg-[var(--content)] border border-[var(--card-border)] flex items-center justify-between">
         <div><div class="text-[var(--muted-foreground)]">조회 기간 총 매출액</div><div class="text-xl font-semibold tabular-nums mt-0.5">${fmt(stats.revenue)}</div></div>
         <span class="px-2.5 py-1 rounded-md bg-[var(--success)]/15 text-[var(--success)] font-medium">전표 ${revRows.length}건</span>
       </div>
-      <div class="pl-3 border-l-2 border-[var(--card-border)] space-y-1.5 text-[var(--muted-foreground)]">
-        <div class="flex justify-between"><span>▸ 전자세금계산서 매출</span><span class="tabular-nums text-[var(--foreground)] font-medium">${fmt(taxInvRev)}</span></div>
-        <div class="flex justify-between"><span>↳ 카드 · 현금영수증 등 매출</span><span class="tabular-nums text-[var(--foreground)] font-medium">${fmt(stats.revenue - taxInvRev)}</span></div>
+      <div class="space-y-1.5">
+        <div class="flex items-center justify-between text-[11px] text-[var(--muted-foreground)]">
+          <span>증빙 구분 (클릭 시 하단 해당 목록만 표시)</span>
+          ${activeDrawerSubFilter !== 'ALL' ? `<button type="button" onclick="setDrawerSubFilter('ALL')" class="text-[var(--primary)] font-medium hover:underline">전체 보기</button>` : ''}
+        </div>
+        <div class="rounded-xl border border-[var(--card-border)] divide-y divide-[var(--card-border)]">
+          <button type="button" onclick="setDrawerSubFilter('TAX_INV')" class="w-full text-left px-3.5 py-2.5 flex justify-between cursor-pointer transition-colors ${activeDrawerSubFilter === 'TAX_INV' ? 'bg-[var(--primary)]/12 border-l-2 border-[var(--primary)]' : 'hover:bg-[var(--content)]/60'}">
+            <span>▸ 전자세금계산서 매출</span><span class="tabular-nums text-[var(--foreground)] font-medium">${fmt(taxInvRev)}</span>
+          </button>
+          <button type="button" onclick="setDrawerSubFilter('OTHER')" class="w-full text-left px-3.5 py-2.5 flex justify-between cursor-pointer transition-colors ${activeDrawerSubFilter === 'OTHER' ? 'bg-[var(--primary)]/12 border-l-2 border-[var(--primary)]' : 'hover:bg-[var(--content)]/60'}">
+            <span>↳ 카드 · 현금영수증 등 매출</span><span class="tabular-nums text-[var(--foreground)] font-medium">${fmt(stats.revenue - taxInvRev)}</span>
+          </button>
+        </div>
       </div>
-      ${renderDrawerLedgerTable('매출 전표 전체 목록', revRows)}`;
+      ${renderDrawerLedgerTable(activeDrawerSubFilter === 'TAX_INV' ? '전자세금계산서 매출 전표' : activeDrawerSubFilter === 'OTHER' ? '카드·현금영수증 매출 전표' : '매출 전표 전체 목록', filteredRev)}`;
   } else if (type === 'OP_PROFIT') {
     titleEl.textContent = `${stats.shortLabel} 영업이익 · 비용 상세`;
     subEl.textContent = '매출에서 원가·인건비·관리비·판촉비·임차료를 차감한 내역';
     const expRows = periodRows.filter((r: any) => r.type !== '매출');
     const marginPct = stats.revenue > 0 ? ((stats.opProfit / stats.revenue) * 100).toFixed(1) : '0.0';
-    const items = [
-      { name: '매출원가 (매입·외주)', val: stats.cogs },
-      { name: '인건비 · 직원복지비', val: stats.labor },
-      { name: '일반 관리비 · 지급수수료', val: stats.admin },
-      { name: '판매·판촉·접대·출장비', val: stats.sales },
-      { name: '차량·장비 렌트 및 유지', val: stats.rent }
+    const items: Array<{ key: 'PURCHASE' | 'LABOR' | 'ADMIN' | 'SALES' | 'RENT'; name: string; val: number }> = [
+      { key: 'PURCHASE', name: '매출원가 (매입·외주)', val: stats.cogs },
+      { key: 'LABOR', name: '인건비 · 직원복지비', val: stats.labor },
+      { key: 'ADMIN', name: '일반 관리비 · 지급수수료', val: stats.admin },
+      { key: 'SALES', name: '판매·판촉·접대·출장비', val: stats.sales },
+      { key: 'RENT', name: '차량·장비 렌트 및 유지', val: stats.rent }
     ];
+    const activeItem = items.find((it) => it.key === activeDrawerSubFilter);
+    const filteredExpRows = activeItem ? expRows.filter((r: any) => classifyCostBucket(r) === activeItem.key) : expRows;
     html = `
       <div class="p-4 rounded-xl bg-[var(--content)] border border-[var(--card-border)] flex items-center justify-between">
         <div><div class="text-[var(--muted-foreground)]">조회 기간 영업이익</div><div class="text-xl font-semibold tabular-nums mt-0.5">${fmt(stats.opProfit)}</div></div>
         <span class="px-2.5 py-1 rounded-md bg-[var(--card)] border border-[var(--border)] font-semibold tabular-nums">영업이익률 ${marginPct}%</span>
       </div>
-      <div class="rounded-xl border border-[var(--card-border)] overflow-hidden divide-y divide-[var(--card-border)]">
-        ${items
-          .map((it) => {
-            const pct = stats.totalCost > 0 ? Math.round((it.val / stats.totalCost) * 100) : 0;
-            return `<div class="p-3 space-y-1"><div class="flex justify-between"><span>${it.name}</span><span class="tabular-nums font-medium">${fmt(it.val)} (${pct}%)</span></div><div class="h-1 rounded-full bg-[var(--content)] overflow-hidden"><div class="h-full bg-[var(--primary)]" style="width:${pct}%"></div></div></div>`;
-          })
-          .join('')}
+      <div class="space-y-1.5">
+        <div class="flex items-center justify-between text-[11px] text-[var(--muted-foreground)]">
+          <span>비용 항목 (클릭 시 하단에 해당 전표만 표시)</span>
+          ${activeItem ? `<button type="button" onclick="setDrawerSubFilter('ALL')" class="text-[var(--primary)] font-medium hover:underline">전체 보기</button>` : ''}
+        </div>
+        <div class="rounded-xl border border-[var(--card-border)] overflow-hidden divide-y divide-[var(--card-border)]">
+          ${items
+            .map((it) => {
+              const pct = stats.totalCost > 0 ? Math.round((it.val / stats.totalCost) * 100) : 0;
+              const isSelected = activeDrawerSubFilter === it.key;
+              return `<button type="button" onclick="setDrawerSubFilter('${it.key}')" class="w-full text-left p-3 space-y-1 cursor-pointer transition-colors ${
+                isSelected ? 'bg-[var(--primary)]/12 border-l-2 border-[var(--primary)]' : 'hover:bg-[var(--content)]/60'
+              }"><div class="flex justify-between"><span>${it.name}</span><span class="tabular-nums font-medium">${fmt(it.val)} (${pct}%)</span></div><div class="h-1 rounded-full bg-[var(--content)] overflow-hidden"><div class="h-full bg-[var(--primary)]" style="width:${pct}%"></div></div></button>`;
+            })
+            .join('')}
+        </div>
       </div>
-      ${renderDrawerLedgerTable('비용·매입 전표 목록', expRows)}`;
+      ${renderDrawerLedgerTable(activeItem ? `${activeItem.name} 전표 목록` : '비용·매입 전표 전체 목록', filteredExpRows)}`;
   } else if (type === 'VAT') {
     titleEl.textContent = `${stats.shortLabel} 예상 부가가치세 상세`;
     subEl.textContent =
@@ -2716,22 +3235,45 @@ function renderKpiDrawerContent(type: string): void {
         : companyProfile.vatType === 'SIMPLIFIED'
           ? '간이과세자 = (공급대가×부가가치율 30%×10%) − (적격매입×0.5%)'
           : '매출세액 − 공제가능 매입세액 − 개인 신용카드발행공제(해당 시)';
-    const vatRows = periodRows.filter((r: any) => r.type !== '매출');
+    const vatAllRows = periodRows.filter((r: any) => r.type !== '매출');
+    const filteredVatRows =
+      activeDrawerSubFilter === 'OUT'
+        ? periodRows.filter((r: any) => r.type === '매출')
+        : activeDrawerSubFilter === 'DEDUCT_Y'
+          ? vatAllRows.filter((r: any) => r.deduct === 'Y')
+          : activeDrawerSubFilter === 'DEDUCT_N'
+            ? vatAllRows.filter((r: any) => r.deduct === 'N')
+            : vatAllRows;
     html = `
       <div class="p-4 rounded-xl bg-[var(--content)] border border-[var(--card-border)] space-y-2">
         <div class="flex justify-between items-center"><span class="text-[var(--muted-foreground)]">예상 납부 부가세</span><span class="text-xl font-semibold tabular-nums">${fmt(stats.estVat)}</span></div>
-        <div class="pl-3 border-l-2 border-[var(--card-border)] space-y-1 text-[var(--muted-foreground)]">
+        <div class="flex items-center justify-between text-[11px] text-[var(--muted-foreground)] pt-1">
+          <span>항목 클릭 시 하단 전표 필터링</span>
+          ${activeDrawerSubFilter !== 'ALL' ? `<button type="button" onclick="setDrawerSubFilter('ALL')" class="text-[var(--primary)] font-medium hover:underline">전체 보기</button>` : ''}
+        </div>
+        <div class="rounded-lg border border-[var(--card-border)] divide-y divide-[var(--card-border)] text-[var(--muted-foreground)]">
           ${
             companyProfile.vatType === 'SIMPLIFIED'
-              ? `<div class="flex justify-between"><span>▸ 간이과세 산출세액 (공급대가×30%×10%)</span><span class="tabular-nums text-[var(--foreground)]">${fmt(stats.simplifiedOut)}</span></div>
-                 <div class="flex justify-between"><span>↳ 매입세액공제 (적격매입×0.5%)</span><span class="tabular-nums text-[var(--success)]">-${fmt(stats.simplifiedCredit)}</span></div>`
-              : `<div class="flex justify-between"><span>▸ 매출세액 합계</span><span class="tabular-nums text-[var(--foreground)]">${fmt(stats.vatOut)}</span></div>
-                 <div class="flex justify-between"><span>↳ 공제가능 매입세액 차감</span><span class="tabular-nums text-[var(--success)]">-${fmt(stats.vatIn)}</span></div>
-                 ${stats.cardIssuanceCredit > 0 ? `<div class="flex justify-between"><span>↳ 개인사업자 신용카드발행공제 (1.3%)</span><span class="tabular-nums text-[var(--success)]">-${fmt(stats.cardIssuanceCredit)}</span></div>` : ''}`
+              ? `<button type="button" onclick="setDrawerSubFilter('OUT')" class="w-full text-left px-3 py-2 flex justify-between cursor-pointer ${activeDrawerSubFilter === 'OUT' ? 'bg-[var(--primary)]/12 text-[var(--foreground)]' : 'hover:bg-[var(--card)]/50'}"><span>▸ 간이과세 산출세액 (공급대가×30%×10%)</span><span class="tabular-nums text-[var(--foreground)]">${fmt(stats.simplifiedOut)}</span></button>
+                 <button type="button" onclick="setDrawerSubFilter('DEDUCT_Y')" class="w-full text-left px-3 py-2 flex justify-between cursor-pointer ${activeDrawerSubFilter === 'DEDUCT_Y' ? 'bg-[var(--primary)]/12 text-[var(--foreground)]' : 'hover:bg-[var(--card)]/50'}"><span>↳ 매입세액공제 (적격매입×0.5%)</span><span class="tabular-nums text-[var(--success)]">-${fmt(stats.simplifiedCredit)}</span></button>`
+              : `<button type="button" onclick="setDrawerSubFilter('OUT')" class="w-full text-left px-3 py-2 flex justify-between cursor-pointer ${activeDrawerSubFilter === 'OUT' ? 'bg-[var(--primary)]/12 text-[var(--foreground)]' : 'hover:bg-[var(--card)]/50'}"><span>▸ 매출세액 합계</span><span class="tabular-nums text-[var(--foreground)]">${fmt(stats.vatOut)}</span></button>
+                 <button type="button" onclick="setDrawerSubFilter('DEDUCT_Y')" class="w-full text-left px-3 py-2 flex justify-between cursor-pointer ${activeDrawerSubFilter === 'DEDUCT_Y' ? 'bg-[var(--primary)]/12 text-[var(--foreground)]' : 'hover:bg-[var(--card)]/50'}"><span>↳ 공제가능 매입세액 차감</span><span class="tabular-nums text-[var(--success)]">-${fmt(stats.vatIn)}</span></button>
+                 <button type="button" onclick="setDrawerSubFilter('DEDUCT_N')" class="w-full text-left px-3 py-2 flex justify-between cursor-pointer ${activeDrawerSubFilter === 'DEDUCT_N' ? 'bg-[var(--primary)]/12 text-[var(--foreground)]' : 'hover:bg-[var(--card)]/50'}"><span>↳ 불공제 매입·비용 제외</span><span class="tabular-nums text-[var(--error)]">${vatAllRows.filter((r: any) => r.deduct === 'N').length}건</span></button>
+                 ${stats.cardIssuanceCredit > 0 ? `<div class="px-3 py-2 flex justify-between"><span>↳ 개인사업자 신용카드발행공제 (1.3%)</span><span class="tabular-nums text-[var(--success)]">-${fmt(stats.cardIssuanceCredit)}</span></div>` : ''}`
           }
         </div>
       </div>
-      ${renderDrawerLedgerTable('매입·비용 부가세 공제 여부 목록', vatRows, true)}`;
+      ${renderDrawerLedgerTable(
+        activeDrawerSubFilter === 'OUT'
+          ? '매출 부가세 전표 목록'
+          : activeDrawerSubFilter === 'DEDUCT_Y'
+            ? '부가세 공제 매입·비용 목록'
+            : activeDrawerSubFilter === 'DEDUCT_N'
+              ? '부가세 불공제 매입·비용 목록'
+              : '매입·비용 부가세 공제 여부 목록',
+        filteredVatRows,
+        true
+      )}`;
   } else if (type === 'TAX_LIMITS') {
     titleEl.textContent = `${stats.shortLabel} 한도 · 세무조정 전체 점검 (7종)`;
     subEl.textContent = '법인세법·소득세법·부가가치세법 기준 손금불산입 및 가산세 위험 진단';
@@ -3882,6 +4424,8 @@ Object.assign(window, {
   autoSuggestDeduct,
   submitEntryModal,
   openKpiDrawer,
+  openStatementItemDrawer,
+  setDrawerSubFilter,
   closeKpiDrawer,
   toggleAccountPopover,
   closeAccountPopover,

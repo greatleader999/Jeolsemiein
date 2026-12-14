@@ -3200,13 +3200,167 @@ function clearJeolseAiChat(): void {
   renderJeolseAiMessages();
 }
 
-function escapeAndFormatAiText(str: string): string {
-  return String(str || '')
+function formatAiInlineMarkdown(escapedText: string): string {
+  const codeSpans: string[] = [];
+  let s = escapedText.replace(/`([^`\n]+)`/g, (_m, code) => {
+    const idx = codeSpans.length;
+    codeSpans.push(
+      `<code class="px-1.5 py-0.5 rounded bg-[var(--content)] border border-[var(--card-border)] text-[var(--foreground)] font-mono text-[11px]">${code}</code>`
+    );
+    return `\u0000CODE${idx}\u0000`;
+  });
+  s = s
+    .replace(/\*\*(.+?)\*\*/g, '<strong class="font-semibold text-[var(--foreground)]">$1</strong>')
+    .replace(/__(.+?)__/g, '<strong class="font-semibold text-[var(--foreground)]">$1</strong>')
+    .replace(/(^|[\s(>])\*([^*\n]+?)\*(?=[\s.,:;!?()<]|$)/g, '$1<em class="italic text-[var(--foreground)]/90">$2</em>')
+    .replace(/\u0000CODE(\d+)\u0000/g, (_m, idx) => codeSpans[Number(idx)] || '');
+  return s;
+}
+
+function renderAiMarkdown(raw: string): string {
+  const escaped = String(raw || '')
+    .replace(/\r\n?/g, '\n')
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/\*\*(.+?)\*\*/g, '<strong class="font-semibold text-[var(--foreground)]">$1</strong>')
-    .replace(/\n/g, '<br>');
+    .replace(/>/g, '&gt;');
+  const lines = escaped.split('\n');
+  const blocks: string[] = [];
+  let i = 0;
+
+  while (i < lines.length) {
+    const line = lines[i];
+    const trimmed = line.trim();
+
+    if (!trimmed) {
+      i += 1;
+      continue;
+    }
+
+    if (trimmed.startsWith('```')) {
+      const codeLines: string[] = [];
+      i += 1;
+      while (i < lines.length && !lines[i].trim().startsWith('```')) {
+        codeLines.push(lines[i]);
+        i += 1;
+      }
+      if (i < lines.length) i += 1;
+      blocks.push(
+        `<pre class="my-1.5 p-2.5 rounded-lg bg-[var(--content)] border border-[var(--card-border)] overflow-x-auto text-[11px] font-mono text-[var(--foreground)] leading-relaxed"><code>${codeLines.join('\n')}</code></pre>`
+      );
+      continue;
+    }
+
+    if (/^([-*_])\1{2,}$/.test(trimmed)) {
+      blocks.push('<hr class="my-2.5 border-0 border-t border-[var(--card-border)]" />');
+      i += 1;
+      continue;
+    }
+
+    const headingMatch = trimmed.match(/^(#{1,4})\s+(.+)$/);
+    if (headingMatch) {
+      const level = headingMatch[1].length;
+      const body = formatAiInlineMarkdown(headingMatch[2].trim());
+      const cls =
+        level <= 2
+          ? 'mt-2.5 mb-1 pl-2 border-l-2 border-[var(--primary)] text-[13px] font-semibold text-[var(--foreground)]'
+          : 'mt-2 mb-0.5 pl-2 border-l-2 border-[var(--primary)]/70 text-xs font-semibold text-[var(--foreground)]';
+      blocks.push(`<h${Math.min(4, Math.max(3, level))} class="${cls}">${body}</h${Math.min(4, Math.max(3, level))}>`);
+      i += 1;
+      continue;
+    }
+
+    if (trimmed.startsWith('|') && trimmed.endsWith('|') && trimmed.length > 2) {
+      const tableLines: string[] = [];
+      while (i < lines.length) {
+        const t = lines[i].trim();
+        if (!(t.startsWith('|') && t.endsWith('|'))) break;
+        tableLines.push(t);
+        i += 1;
+      }
+      const parseRow = (row: string) =>
+        row
+          .slice(1, -1)
+          .split('|')
+          .map((c) => c.trim());
+      const rows = tableLines.filter((r) => !/^\|[\s:-]+(\|[\s:-]+)*\|$/.test(r));
+      if (rows.length > 0) {
+        const headerCells = parseRow(rows[0])
+          .map((c) => `<th class="px-2 py-1 text-left font-semibold text-[var(--foreground)] bg-[var(--content)] border-b border-[var(--card-border)]">${formatAiInlineMarkdown(c)}</th>`)
+          .join('');
+        const bodyRows = rows
+          .slice(1)
+          .map(
+            (r) =>
+              `<tr class="border-b border-[var(--card-border)]/60 last:border-b-0">${parseRow(r)
+                .map((c) => `<td class="px-2 py-1 text-[var(--muted-foreground)]">${formatAiInlineMarkdown(c)}</td>`)
+                .join('')}</tr>`
+          )
+          .join('');
+        blocks.push(
+          `<div class="my-1.5 overflow-x-auto rounded-lg border border-[var(--card-border)]"><table class="w-full text-[11px] border-collapse"><thead><tr>${headerCells}</tr></thead><tbody>${bodyRows}</tbody></table></div>`
+        );
+        continue;
+      }
+    }
+
+    if (trimmed.startsWith('&gt;')) {
+      const quoteLines: string[] = [];
+      while (i < lines.length && lines[i].trim().startsWith('&gt;')) {
+        quoteLines.push(formatAiInlineMarkdown(lines[i].trim().replace(/^&gt;\s?/, '')));
+        i += 1;
+      }
+      blocks.push(
+        `<blockquote class="my-1.5 pl-2.5 py-1 border-l-2 border-[var(--primary)] bg-[var(--content)]/60 rounded-r-md text-[var(--muted-foreground)] leading-relaxed space-y-0.5">${quoteLines.map((q) => `<div>${q}</div>`).join('')}</blockquote>`
+      );
+      continue;
+    }
+
+    const ulMatch = line.match(/^(\s*)(?:[-*•▸↳])\s+(.+)$/);
+    if (ulMatch) {
+      const listItems: string[] = [];
+      while (i < lines.length) {
+        const m = lines[i].match(/^(\s*)(?:[-*•▸↳])\s+(.+)$/);
+        if (!m) break;
+        const indentLen = m[1].replace(/\t/g, '  ').length;
+        const nested = indentLen >= 2;
+        const content = formatAiInlineMarkdown(m[2].trim());
+        if (nested) {
+          listItems.push(
+            `<div class="flex items-start gap-1.5 pl-5 border-l border-[var(--card-border)] ml-2 leading-relaxed"><span class="text-[var(--primary)]/80 shrink-0 select-none">↳</span><div class="min-w-0 flex-1">${content}</div></div>`
+          );
+        } else {
+          listItems.push(
+            `<div class="flex items-start gap-1.5 pl-2 leading-relaxed"><span class="text-[var(--primary)] shrink-0 select-none">•</span><div class="min-w-0 flex-1">${content}</div></div>`
+          );
+        }
+        i += 1;
+      }
+      blocks.push(`<div class="my-1 space-y-1">${listItems.join('')}</div>`);
+      continue;
+    }
+
+    const olMatch = line.match(/^(\s*)(\d+)\.\s+(.+)$/);
+    if (olMatch) {
+      const listItems: string[] = [];
+      while (i < lines.length) {
+        const m = lines[i].match(/^(\s*)(\d+)\.\s+(.+)$/);
+        if (!m) break;
+        const indentLen = m[1].replace(/\t/g, '  ').length;
+        const pad = indentLen >= 2 ? 'pl-5' : 'pl-2';
+        listItems.push(
+          `<div class="flex items-start gap-1.5 ${pad} leading-relaxed"><span class="font-semibold tabular-nums text-[var(--primary)] shrink-0">${m[2]}.</span><div class="min-w-0 flex-1">${formatAiInlineMarkdown(m[3].trim())}</div></div>`
+        );
+        i += 1;
+      }
+      blocks.push(`<div class="my-1 space-y-1">${listItems.join('')}</div>`);
+      continue;
+    }
+
+    blocks.push(`<p class="leading-relaxed">${formatAiInlineMarkdown(trimmed)}</p>`);
+    i += 1;
+  }
+
+  return blocks.join('');
 }
 
 function renderJeolseAiMessages(): void {
@@ -3215,8 +3369,8 @@ function renderJeolseAiMessages(): void {
   box.innerHTML = aiMessages
     .map((m) =>
       m.role === 'user'
-        ? `<div class="flex justify-end"><div class="max-w-[85%] px-3 py-2 rounded-2xl rounded-tr-sm bg-[var(--primary)] text-[var(--primary-foreground)] leading-relaxed">${escapeAndFormatAiText(m.text)}</div></div>`
-        : `<div class="flex justify-start"><div class="max-w-[92%] px-3.5 py-2.5 rounded-2xl rounded-tl-sm bg-[var(--card)] border border-[var(--border)] shadow-sm leading-relaxed space-y-1"><div class="text-[11px] font-medium text-[var(--primary)]">${escHtml(m.source || '절세AI')}</div><div class="text-[var(--muted-foreground)]">${escapeAndFormatAiText(m.text)}</div></div></div>`
+        ? `<div class="flex justify-end"><div class="max-w-[85%] px-3 py-2 rounded-2xl rounded-tr-sm bg-[var(--primary)] text-[var(--primary-foreground)] leading-relaxed">${escHtml(m.text).replace(/\n/g, '<br>')}</div></div>`
+        : `<div class="flex justify-start"><div class="max-w-[94%] px-3.5 py-2.5 rounded-2xl rounded-tl-sm bg-[var(--card)] border border-[var(--border)] shadow-sm leading-relaxed space-y-1.5"><div class="text-[11px] font-medium text-[var(--primary)]">${escHtml(m.source || '절세AI')}</div><div class="text-[var(--muted-foreground)] space-y-1.5">${renderAiMarkdown(m.text)}</div></div></div>`
     )
     .join('');
   box.scrollTop = box.scrollHeight;

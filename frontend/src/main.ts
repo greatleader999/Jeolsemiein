@@ -3060,71 +3060,39 @@ function applyServerAiSettings(aiSettings: any): void {
 function syncAiUiFromConfig(): void {
   const pSet = document.getElementById('cfg-ai-provider') as HTMLSelectElement | null;
   const fSet = document.getElementById('cfg-ai-fallback') as HTMLSelectElement | null;
-  const pPan = document.getElementById('ai-panel-provider') as HTMLSelectElement | null;
   if (pSet) pSet.value = aiConfig.provider;
   if (fSet) fSet.value = aiConfig.fallback;
-  if (pPan) pPan.value = aiConfig.provider;
   const mSet = document.getElementById('cfg-ai-model') as HTMLInputElement | null;
   const fmSet = document.getElementById('cfg-ai-fallback-model') as HTMLInputElement | null;
-  const mPan = document.getElementById('ai-panel-model') as HTMLInputElement | null;
   if (mSet) mSet.value = aiConfig.model || '';
   if (fmSet) fmSet.value = aiConfig.fallbackModel || '';
-  if (mPan) mPan.value = aiConfig.model || '';
-  const epPan = document.getElementById('ai-panel-endpoint') as HTMLInputElement | null;
-  if (epPan) epPan.value = aiConfig.endpoint || '';
-  const panKey = document.getElementById('ai-panel-apikey') as HTMLInputElement | null;
-  if (panKey) {
-    panKey.value = aiConfig.keys[aiConfig.provider] || '';
-    panKey.placeholder = aiConfig.hasKeys?.[aiConfig.provider]
-      ? `저장됨 (${aiConfig.maskedKeys?.[aiConfig.provider] || '등록됨'}) — 변경 시에만 입력`
-      : 'API 키 입력 (비워두면 내장 실시간 엔진으로 응답)';
-  }
-  const badge = document.getElementById('ai-mode-badge');
-  const hasKey = Boolean(aiConfig.keys[aiConfig.provider]?.trim() || aiConfig.hasKeys?.[aiConfig.provider]);
-  if (badge) {
-    badge.textContent = hasKey
-      ? `${aiConfig.provider.toUpperCase()}${aiConfig.model ? ' · ' + aiConfig.model : ''} API 설정됨`
-      : '실시간 내장 · 백엔드 라우터';
-  }
 }
 
-function collectAiFormPayload(source: string): Record<string, any> {
-  if (source === 'settings') {
-    const provider = (document.getElementById('cfg-ai-provider') as HTMLSelectElement)?.value || 'gemini';
-    const fallback = (document.getElementById('cfg-ai-fallback') as HTMLSelectElement)?.value || 'openai';
-    const model = ((document.getElementById('cfg-ai-model') as HTMLInputElement)?.value || '').trim();
-    const fallbackModel = ((document.getElementById('cfg-ai-fallback-model') as HTMLInputElement)?.value || '').trim();
-    const keys: Record<string, string> = {};
-    const gKey = ((document.getElementById('cfg-ai-key-gemini') as HTMLInputElement)?.value || '').trim();
-    const oKey = ((document.getElementById('cfg-ai-key-openai') as HTMLInputElement)?.value || '').trim();
-    const cKey = ((document.getElementById('cfg-ai-key-claude') as HTMLInputElement)?.value || '').trim();
-    if (gKey) keys.gemini = gKey;
-    if (oKey) keys.openai = oKey;
-    if (cKey) keys.claude = cKey;
-    return { provider, fallback, model, fallbackModel, keys };
-  }
-  const provider = (document.getElementById('ai-panel-provider') as HTMLSelectElement)?.value || 'gemini';
-  const model = ((document.getElementById('ai-panel-model') as HTMLInputElement)?.value || '').trim();
-  const endpoint = ((document.getElementById('ai-panel-endpoint') as HTMLInputElement)?.value || '').trim();
-  const keyVal = ((document.getElementById('ai-panel-apikey') as HTMLInputElement)?.value || '').trim();
+function collectAiFormPayload(_source = 'settings'): Record<string, any> {
+  const provider = (document.getElementById('cfg-ai-provider') as HTMLSelectElement)?.value || 'gemini';
+  const fallback = (document.getElementById('cfg-ai-fallback') as HTMLSelectElement)?.value || 'openai';
+  const model = ((document.getElementById('cfg-ai-model') as HTMLInputElement)?.value || '').trim();
+  const fallbackModel = ((document.getElementById('cfg-ai-fallback-model') as HTMLInputElement)?.value || '').trim();
   const keys: Record<string, string> = {};
-  if (keyVal) keys[provider] = keyVal;
-  return { provider, model, endpoint, keys };
+  const gKey = ((document.getElementById('cfg-ai-key-gemini') as HTMLInputElement)?.value || '').trim();
+  const oKey = ((document.getElementById('cfg-ai-key-openai') as HTMLInputElement)?.value || '').trim();
+  const cKey = ((document.getElementById('cfg-ai-key-claude') as HTMLInputElement)?.value || '').trim();
+  if (gKey) keys.gemini = gKey;
+  if (oKey) keys.openai = oKey;
+  if (cKey) keys.claude = cKey;
+  return { provider, fallback, model, fallbackModel, keys };
 }
 
-async function saveAiApiConfig(source: string): Promise<void> {
+async function saveAiApiConfig(source = 'settings'): Promise<void> {
   const payload = collectAiFormPayload(source);
   try {
     const res = await apiPut<{ aiSettings: any }>('/api/settings/ai', payload);
     aiConfig.keys = { gemini: '', openai: '', claude: '', custom: '' };
-    ['cfg-ai-key-gemini', 'cfg-ai-key-openai', 'cfg-ai-key-claude', 'ai-panel-apikey'].forEach((id) => {
+    ['cfg-ai-key-gemini', 'cfg-ai-key-openai', 'cfg-ai-key-claude'].forEach((id) => {
       const inp = document.getElementById(id) as HTMLInputElement | null;
       if (inp) inp.value = '';
     });
     applyServerAiSettings(res.aiSettings);
-    if (source !== 'settings') {
-      document.getElementById('ai-api-drawer')?.classList.add('hidden');
-    }
     showToast(`절세AI 설정 PostgreSQL 저장 완료 (${aiConfig.provider.toUpperCase()}${aiConfig.model ? ' / ' + aiConfig.model : ''})`);
   } catch (err: any) {
     showToast(err?.message || 'AI 설정 저장에 실패했습니다.');
@@ -3161,9 +3129,53 @@ async function testAiConnection(source = 'settings'): Promise<void> {
   }
 }
 
-function toggleAiApiDrawer(): void {
-  document.getElementById('ai-api-drawer')?.classList.toggle('hidden');
-  syncAiUiFromConfig();
+function initJeolseAiResize(): void {
+  const panel = document.getElementById('jeolse-ai-panel');
+  const hLeft = document.getElementById('ai-resize-left');
+  const hTop = document.getElementById('ai-resize-top');
+  const hTl = document.getElementById('ai-resize-tl');
+  if (!panel) return;
+
+  let mode: 'left' | 'top' | 'tl' | null = null;
+  let startX = 0;
+  let startY = 0;
+  let startW = 0;
+  let startH = 0;
+
+  const startResize = (dir: 'left' | 'top' | 'tl', e: MouseEvent) => {
+    e.preventDefault();
+    const rect = panel.getBoundingClientRect();
+    mode = dir;
+    startX = e.clientX;
+    startY = e.clientY;
+    startW = rect.width;
+    startH = rect.height;
+    document.body.style.userSelect = 'none';
+  };
+
+  hLeft?.addEventListener('mousedown', (e) => startResize('left', e));
+  hTop?.addEventListener('mousedown', (e) => startResize('top', e));
+  hTl?.addEventListener('mousedown', (e) => startResize('tl', e));
+
+  window.addEventListener('mousemove', (e) => {
+    if (!mode) return;
+    if (mode === 'left' || mode === 'tl') {
+      const maxW = Math.min(1000, window.innerWidth - 24);
+      const nextW = Math.max(320, Math.min(maxW, startW + (startX - e.clientX)));
+      panel.style.width = `${Math.round(nextW)}px`;
+    }
+    if (mode === 'top' || mode === 'tl') {
+      const maxH = Math.max(360, window.innerHeight - 24);
+      const nextH = Math.max(360, Math.min(maxH, startH + (startY - e.clientY)));
+      panel.style.height = `${Math.round(nextH)}px`;
+    }
+  });
+
+  window.addEventListener('mouseup', () => {
+    if (!mode) return;
+    mode = null;
+    document.body.style.userSelect = '';
+  });
 }
 
 function toggleJeolseAi(force?: boolean): void {
@@ -3395,7 +3407,6 @@ Object.assign(window, {
   exportFinancialReportCsv,
   saveAiApiConfig,
   testAiConnection,
-  toggleAiApiDrawer,
   toggleJeolseAi,
   clearJeolseAiChat,
   askJeolseAi,
@@ -3405,6 +3416,7 @@ Object.assign(window, {
 
 window.addEventListener('DOMContentLoaded', async () => {
   hydrateIcons();
+  initJeolseAiResize();
   initLampLogin({
     onSuccess: async () => {
       await loadAuthenticatedApp();

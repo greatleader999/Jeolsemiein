@@ -551,17 +551,115 @@ function getSelectedPeriodStats() {
   };
 }
 
+function computeTaxCheckData(stats: any, grantIncomeAdd = 0) {
+  const periodRows = stats.periodRows || [];
+  const rowCost = (r: any) =>
+    r.type !== '매출' && r.deduct === 'N' ? (Number(r.supply) || 0) + (Number(r.vat) || 0) : Number(r.supply) || 0;
+  const isIndivMode = companyProfile.bizType === 'INDIVIDUAL';
+  const annualRev = Math.max(
+    0,
+    ledgerRows.filter((r) => isActiveYearRow(r) && r.type === '매출').reduce((s, r) => s + (Number(r.supply) || 0), 0)
+  );
+
+  // 1. 접대비: 3만원 초과 비적격(간이영수증·현금) 전액 손금불산입 선차감 후 적격분에 매출연동 한도 적용
+  const entRows = periodRows.filter((r: any) => r.acct === '접대비');
+  const entUsed = entRows.reduce((s: number, r: any) => s + rowCost(r), 0);
+  const nonQualEntRows = entRows.filter((r: any) => r.evidence === '간이영수증·현금' && rowCost(r) > 30000);
+  const nonQualEntDisallowed = nonQualEntRows.reduce((s: number, r: any) => s + rowCost(r), 0);
+  const qualifiedEntUsed = Math.max(0, entUsed - nonQualEntDisallowed);
+  const ent = calcEntertainmentLimit(annualRev, companyProfile.isSme, stats.monthsCount);
+  const entLimitDisallowed = Math.max(0, qualifiedEntUsed - ent.periodLimit);
+  const entDisallowed = nonQualEntDisallowed + entLimitDisallowed;
+
+  // 2. 업무용 승용차: 운행기록부 작성 시 감가상각 상당액(렌트 70%) 기준 800만 한도, 미작성 시 총액 1,500만 한도
+  const carRows = periodRows.filter((r: any) => r.acct === '차량유지비' || r.acct === '차량 렌트(임차료)');
+  const carRentRows = carRows.filter((r: any) => r.acct === '차량 렌트(임차료)');
+  const carMaintRows = carRows.filter((r: any) => r.acct === '차량유지비');
+  const carRentCost = carRentRows.reduce((s: number, r: any) => s + rowCost(r), 0);
+  const carMaintCost = carMaintRows.reduce((s: number, r: any) => s + rowCost(r), 0);
+  const carUsed = carRentCost + carMaintCost;
+  const car = calcVehicleLimit(companyProfile.vehicleCount, companyProfile.vehicleLogWritten, stats.monthsCount);
+  const carDepUsed = companyProfile.vehicleLogWritten ? Math.round(carRentCost * 0.7) : carUsed;
+  const carEvalUsed = carDepUsed;
+  const carDisallowed = car.count === 0 ? carUsed : Math.max(0, carEvalUsed - car.periodLimit);
+
+  // 3. 적격증빙 미수취 (3만원 초과): 법적 제외 계정(인건비·4대보험·기부금·세금과공과) 제외, 인식금액 기준
+  const EXEMPT_EVIDENCE_ACCTS = ['인건비', '직원복지(4대보험)', '기부금', '보험료·세금과공과'];
+  const nonQualRows = periodRows.filter(
+    (r: any) =>
+      r.type !== '매출' &&
+      r.evidence === '간이영수증·현금' &&
+      !EXEMPT_EVIDENCE_ACCTS.includes(String(r.acct || '')) &&
+      rowCost(r) > 30000
+  );
+  const nonQualSum = nonQualRows.reduce((s: number, r: any) => s + rowCost(r), 0);
+  const nonQualEntSum = nonQualRows.filter((r: any) => r.acct === '접대비').reduce((s: number, r: any) => s + rowCost(r), 0);
+  const nonQualPenalty = Math.round(Math.max(0, nonQualSum - nonQualEntSum) * 0.02);
+
+  // 4. 부가세 매입세액 불공제 (실제 VAT > 0 항목만 집계, VAT 0원 면세/급여 건수 별도)
+  const nonDeductRows = periodRows.filter((r: any) => r.type !== '매출' && r.deduct === 'N' && (Number(r.vat) || 0) > 0);
+  const nonDeductVat = nonDeductRows.reduce((s: number, r: any) => s + (Number(r.vat) || 0), 0);
+  const zeroVatNonDeductCnt = periodRows.filter((r: any) => r.type !== '매출' && r.deduct === 'N' && (Number(r.vat) || 0) === 0).length;
+
+  // 5. 가지급금 인정이자 (특수관계인·가지급금 전표 실제 스캔)
+  const provisionalRows = periodRows.filter(
+    (r: any) =>
+      r.type !== '매출' &&
+      (String(r.acct || '').includes('가지급금') ||
+        String(r.acct || '').includes('대여금') ||
+        String(r.desc || '').includes('가지급금') ||
+        String(r.desc || '').includes('대표자 인출'))
+  );
+  const provisionalSum = provisionalRows.reduce((s: number, r: any) => s + rowCost(r), 0);
+  const provisionalInterest = Math.round(provisionalSum * 0.046 * (stats.monthsCount / 12));
+
+  // 6. 일반기부금 한도 (기준소득금액 = 차감 전 소득 = 영업이익 + 기부금 지출 + 익금산입 지원금)
+  const donationRows = periodRows.filter((r: any) => r.acct === '기부금');
+  const donationUsed = donationRows.reduce((s: number, r: any) => s + rowCost(r), 0);
+  const donationRate = isIndivMode ? 0.3 : 0.1;
+  const donationBaseIncome = Math.max(0, stats.opProfit + donationUsed + grantIncomeAdd);
+  const donationLimit = Math.round(donationBaseIncome * donationRate);
+  const donationDisallowed = Math.max(0, donationUsed - donationLimit);
+
+  return {
+    rowCost,
+    isIndivMode,
+    annualRev,
+    ent,
+    entRows,
+    entUsed,
+    nonQualEntRows,
+    nonQualEntDisallowed,
+    qualifiedEntUsed,
+    entLimitDisallowed,
+    entDisallowed,
+    car,
+    carRows,
+    carRentCost,
+    carMaintCost,
+    carUsed,
+    carEvalUsed,
+    carDisallowed,
+    nonQualRows,
+    nonQualSum,
+    nonQualEntSum,
+    nonQualPenalty,
+    nonDeductRows,
+    nonDeductVat,
+    zeroVatNonDeductCnt,
+    provisionalRows,
+    provisionalSum,
+    provisionalInterest,
+    donationRows,
+    donationUsed,
+    donationRate,
+    donationBaseIncome,
+    donationLimit,
+    donationDisallowed
+  };
+}
+
 function computeDashboardTaxSummary(stats: any) {
-  const rowCost = (r: any) => (r.type !== '매출' && r.deduct === 'N' ? (Number(r.supply) || 0) + (Number(r.vat) || 0) : Number(r.supply) || 0);
-  const entUsed = stats.periodRows.filter((r: any) => r.acct === '접대비').reduce((s: number, r: any) => s + rowCost(r), 0);
-  const annualRev = Math.max(0, ledgerRows.filter((r) => isActiveYearRow(r) && r.type === '매출').reduce((s, r) => s + r.supply, 0));
-  const entLimit = calcEntertainmentLimit(annualRev, companyProfile.isSme, stats.monthsCount).periodLimit;
-  const entDisallowed = Math.max(0, entUsed - entLimit);
-
-  const carUsed = stats.periodRows.filter((r: any) => r.acct === '차량유지비' || r.acct === '차량 렌트(임차료)').reduce((s: number, r: any) => s + rowCost(r), 0);
-  const carLimit = calcVehicleLimit(companyProfile.vehicleCount, companyProfile.vehicleLogWritten, stats.monthsCount).periodLimit;
-  const carDisallowed = Math.max(0, carUsed - carLimit);
-
   let grantIncomeAdd = 0, generalCredits = 0, exemptCredits = 0, voucherSaving = 0, nonTax = 0, appliedCount = 0;
   if (includeGrantsInDash) {
     grants
@@ -583,7 +681,9 @@ function computeDashboardTaxSummary(stats: any) {
       });
   }
 
-  const taxable = Math.max(0, stats.opProfit + entDisallowed + carDisallowed + grantIncomeAdd);
+  const chk = computeTaxCheckData(stats, grantIncomeAdd);
+  const totalDisallowed = chk.entDisallowed + chk.carDisallowed + chk.donationDisallowed + chk.provisionalInterest;
+  const taxable = Math.max(0, stats.opProfit + totalDisallowed + grantIncomeAdd);
   const taxInfo = calcEntityTaxBreakdown(taxable);
   const isCorpSme = companyProfile.bizType !== 'INDIVIDUAL' && companyProfile.isSme;
   const minTaxFloor = isCorpSme ? floor10(taxable * 0.07) : 0;
@@ -607,12 +707,21 @@ function computeDashboardTaxSummary(stats: any) {
   const net = stats.opProfit + grantIncomeAdd + voucherSaving + nonTax - finalTaxTotal;
 
   return {
-    entUsed,
-    entLimit,
-    entDisallowed,
-    carUsed,
-    carLimit,
-    carDisallowed,
+    entUsed: chk.entUsed,
+    entLimit: chk.ent.periodLimit,
+    entDisallowed: chk.entDisallowed,
+    nonQualEntDisallowed: chk.nonQualEntDisallowed,
+    carUsed: chk.carUsed,
+    carEvalUsed: chk.carEvalUsed,
+    carRentCost: chk.carRentCost,
+    carMaintCost: chk.carMaintCost,
+    carLimit: chk.car.periodLimit,
+    carDisallowed: chk.carDisallowed,
+    donationUsed: chk.donationUsed,
+    donationLimit: chk.donationLimit,
+    donationDisallowed: chk.donationDisallowed,
+    provisionalSum: chk.provisionalSum,
+    provisionalInterest: chk.provisionalInterest,
     grantIncomeAdd,
     generalCreditsApplied,
     exemptCreditsApplied,
@@ -630,28 +739,37 @@ function computeDashboardTaxSummary(stats: any) {
   };
 }
 
-function computeTaxAdjustments(stats: any, taxableBase: number) {
-  const periodRows = stats.periodRows;
-  const rowCost = (r: any) => (r.type !== '매출' && r.deduct === 'N') ? (Number(r.supply) || 0) + (Number(r.vat) || 0) : (Number(r.supply) || 0);
-  const entUsed = periodRows.filter((r: any) => r.acct === '접대비').reduce((s: number, r: any) => s + rowCost(r), 0);
-  const annualRev = Math.max(0, ledgerRows.filter((r) => isActiveYearRow(r) && r.type === '매출').reduce((s, r) => s + r.supply, 0));
-  const ent = calcEntertainmentLimit(annualRev, companyProfile.isSme, stats.monthsCount);
+function computeTaxAdjustments(stats: any, taxableBase: number, grantIncomeAdd = 0) {
+  const chk = computeTaxCheckData(stats, grantIncomeAdd);
+  const {
+    isIndivMode,
+    annualRev,
+    ent,
+    entUsed,
+    nonQualEntDisallowed,
+    qualifiedEntUsed,
+    entDisallowed,
+    car,
+    carUsed,
+    carEvalUsed,
+    carDisallowed,
+    nonQualRows,
+    nonQualSum,
+    nonQualEntSum,
+    nonQualPenalty,
+    nonDeductRows,
+    nonDeductVat,
+    zeroVatNonDeductCnt,
+    provisionalRows,
+    provisionalSum,
+    provisionalInterest,
+    donationUsed,
+    donationRate,
+    donationLimit,
+    donationDisallowed
+  } = chk;
 
-  const carUsed = periodRows.filter((r: any) => r.acct === '차량유지비' || r.acct === '차량 렌트(임차료)').reduce((s: number, r: any) => s + rowCost(r), 0);
-  const car = calcVehicleLimit(companyProfile.vehicleCount, companyProfile.vehicleLogWritten, stats.monthsCount);
-
-  const threshold = companyProfile.bizType === 'INDIVIDUAL' ? 88000000 : 200000000;
-  const nonQualRows = periodRows.filter((r: any) => r.type !== '매출' && r.evidence === '간이영수증·현금' && r.supply > 30000);
-  const nonQualSum = nonQualRows.reduce((s: number, r: any) => s + r.supply, 0);
-  const nonQualEntSum = nonQualRows.filter((r: any) => r.acct === '접대비').reduce((s: number, r: any) => s + r.supply, 0);
-  const nonQualPenalty = Math.round((nonQualSum - nonQualEntSum) * 0.02);
-
-  const nonDeductRows = periodRows.filter((r: any) => r.type !== '매출' && r.deduct === 'N' && r.vat > 0);
-  const nonDeductVat = nonDeductRows.reduce((s: number, r: any) => s + r.vat, 0);
-
-  const donationUsed = periodRows.filter((r: any) => r.acct === '기부금').reduce((s: number, r: any) => s + rowCost(r), 0);
-  const donationLimit = Math.max(0, Math.round(stats.opProfit * 0.1));
-  const isIndivMode = companyProfile.bizType === 'INDIVIDUAL';
+  const threshold = isIndivMode ? 88000000 : 200000000;
   const sincereThreshold = 500000000;
   const sincerePct = Math.max(0, Math.min(100, Math.round((annualRev / sincereThreshold) * 100)));
   const clampPct = (v: number) => Math.max(0, Math.min(100, v));
@@ -661,25 +779,43 @@ function computeTaxAdjustments(stats: any, taxableBase: number) {
       id: 'ENT',
       title: `접대비 한도 (${companyProfile.isSme ? '중소' : '일반'} · 매출 연동)`,
       valueText: `${fmt(entUsed)} / 한도 ${fmt(ent.periodLimit)}`,
-      pct: ent.periodLimit > 0 ? clampPct((entUsed / ent.periodLimit) * 100) : 0,
-      colorVar: entUsed > ent.periodLimit ? 'var(--error)' : entUsed > ent.periodLimit * 0.8 ? 'var(--warning)' : 'var(--success)',
-      status: entUsed > ent.periodLimit ? '한도 초과 (손금불산입)' : '여유 있음',
+      pct: ent.periodLimit > 0 ? clampPct((qualifiedEntUsed / ent.periodLimit) * 100) : entUsed > 0 ? 100 : 0,
+      colorVar: entDisallowed > 0 ? 'var(--error)' : qualifiedEntUsed > ent.periodLimit * 0.8 ? 'var(--warning)' : 'var(--success)',
+      status:
+        nonQualEntDisallowed > 0 && entUsed <= ent.periodLimit
+          ? `증빙미비 불산입 ${fmt(nonQualEntDisallowed)}`
+          : entDisallowed > 0
+            ? `손금불산입 ${fmt(entDisallowed)}`
+            : '여유 있음',
       law: isIndivMode ? '소득세법 제35조' : '법인세법 제25조',
-      desc: `${companyProfile.isSme ? '중소기업 기본 3,600만' : '일반기업 기본 1,200만'} + 매출 구간별 추가한도(${fmt(ent.revAdd)}) 적용`,
+      desc: `${companyProfile.isSme ? '중소기업 기본 3,600만' : '일반기업 기본 1,200만'} + 매출 구간별 추가한도(${fmt(ent.revAdd)}) 적용 · 적격사용 ${fmt(qualifiedEntUsed)}`,
       formula: `연간 한도 = ${companyProfile.isSme ? '3,600만' : '1,200만'} + (100억↓ 0.3% · ~500억 0.2% · 500억↑ 0.03%)`,
-      actionHint: '건당 3만원(경조사 20만원) 초과 시 법인카드·세금계산서 등 적격증빙이 필수입니다.'
+      actionHint: '건당 3만원(경조사 20만원) 초과 시 법인카드·세금계산서 등 적격증빙이 필수이며 미수취분은 전액 손금불산입됩니다.'
     },
     {
       id: 'VEHICLE',
       title: `업무용 승용차 한도 (${car.count}대 기준)`,
-      valueText: `${fmt(carUsed)} / 한도 ${fmt(car.periodLimit)}`,
-      pct: car.periodLimit > 0 ? clampPct((carUsed / car.periodLimit) * 100) : carUsed > 0 ? 100 : 0,
-      colorVar: carUsed > car.periodLimit ? 'var(--error)' : carUsed > car.periodLimit * 0.85 ? 'var(--warning)' : 'var(--primary)',
-      status: car.count === 0 ? '보유 차량 0대' : carUsed > car.periodLimit ? '한도 초과' : companyProfile.vehicleLogWritten ? '운행기록부 적용' : '대당 1,500만 한도',
+      valueText: companyProfile.vehicleLogWritten
+        ? `감가상당 ${fmt(carEvalUsed)} / 한도 ${fmt(car.periodLimit)}`
+        : `${fmt(carUsed)} / 한도 ${fmt(car.periodLimit)}`,
+      pct: car.periodLimit > 0 ? clampPct((carEvalUsed / car.periodLimit) * 100) : carUsed > 0 ? 100 : 0,
+      colorVar: carDisallowed > 0 ? 'var(--error)' : car.periodLimit > 0 && carEvalUsed > car.periodLimit * 0.85 ? 'var(--warning)' : 'var(--primary)',
+      status:
+        car.count === 0
+          ? carUsed > 0
+            ? '보유 차량 0대 (전액 점검)'
+            : '보유 차량 0대'
+          : carDisallowed > 0
+            ? `한도 초과 (+${fmt(carDisallowed)})`
+            : companyProfile.vehicleLogWritten
+              ? '운행기록부 한도 내'
+              : '대당 1,500만 한도 내',
       law: isIndivMode ? '소득세법 제33조의2' : '법인세법 제27조의2',
-      desc: `차량 ${car.count}대 × ${companyProfile.vehicleLogWritten ? '감가상각 800만(+업무비율)' : '대당 연 1,500만(운행기록 미작성)'} 기준입니다.`,
+      desc: companyProfile.vehicleLogWritten
+        ? `운행기록부 작성 적용: 차량 렌트 감가상각 상당액(70%, ${fmt(carEvalUsed)}) 기준 연 800만 × ${car.count}대 한도 적용`
+        : `운행기록부 미작성 적용: 차량유지·렌트 합계(${fmt(carUsed)}) 기준 대당 연 1,500만 × ${car.count}대 한도 적용`,
       formula: `총 한도 = 보유 대수(${car.count}대) × 대당 ${companyProfile.vehicleLogWritten ? '800만(감가상각)' : '1,500만'} × (조회월/12)`,
-      actionHint: '차량별 연간 비용이 1,500만원을 넘으면 운행기록부 작성 및 임직원 전용보험 가입을 확인하세요.'
+      actionHint: '차량별 연간 비용이 1,500만원을 넘으면 운행기록부 작성 및 임직원 전용보험 가입으로 전액 손금 인정을 받으세요.'
     },
     {
       id: 'BRACKET',
@@ -690,7 +826,7 @@ function computeTaxAdjustments(stats: any, taxableBase: number) {
       status: taxableBase > threshold ? '상위 세율 구간' : '저율 구간 유지',
       law: isIndivMode ? '소득세법 제55조' : '법인세법 제55조',
       desc: isIndivMode ? '과세표준 8,800만원 초과 시 세율이 24% → 35%로 상승합니다.' : '과세표준 2억원 이하 9%(지방세 포함 9.9%), 초과분 19%가 적용됩니다.',
-      formula: '과세표준 = 영업이익 + 익금산입 지원금 − 공제 요건',
+      formula: '과세표준 = 영업이익 + 손금불산입(접대비·차량·기부금) + 익금산입 지원금',
       actionHint: '성과급 지급·R&D 공제로 저율 구간 유지 여부를 시뮬레이션하세요.'
     },
     {
@@ -699,11 +835,11 @@ function computeTaxAdjustments(stats: any, taxableBase: number) {
       valueText: `${nonQualRows.length}건 · ${fmt(nonQualSum)}`,
       pct: nonQualRows.length > 0 ? Math.min(100, nonQualRows.length * 25) : 0,
       colorVar: nonQualEntSum > 0 ? 'var(--error)' : nonQualRows.length > 0 ? 'var(--warning)' : 'var(--success)',
-      status: nonQualEntSum > 0 ? '접대비 전액 손금불산입 주의' : nonQualRows.length > 0 ? `가산세 위험 ${fmt(nonQualPenalty)}` : '이상 없음',
-      law: '법인세법 제116조 / 제75조의5',
-      desc: '일반경비 3만원 초과 비적격 시 2% 가산세, 접대비 3만원 초과 비적격 시 전액 손금불산입됩니다.',
-      formula: '일반경비 가산세 = 미수취액 × 2%',
-      actionHint: '계좌이체·청첩장 보관 및 법인카드·현금영수증 전환으로 가산세를 예방하세요.'
+      status: nonQualEntSum > 0 ? '접대비 불산입 + 가산세 주의' : nonQualRows.length > 0 ? `가산세 위험 ${fmt(nonQualPenalty)}` : '이상 없음',
+      law: isIndivMode ? '소득세법 제160조의2 / 제81조의6' : '법인세법 제116조 / 제75조의5',
+      desc: '인건비·4대보험 등 법정 제외 항목 외 3만원 초과 비적격 일반경비는 2% 가산세, 접대비는 전액 손금불산입됩니다.',
+      formula: '일반경비 가산세 = (미수취 총액 − 접대비 미수취액) × 2%',
+      actionHint: '계좌이체 내역·청첩장 보관 및 법인카드·현금영수증 전환으로 가산세를 예방하세요.'
     },
     {
       id: 'VAT_ND',
@@ -711,11 +847,11 @@ function computeTaxAdjustments(stats: any, taxableBase: number) {
       valueText: `${nonDeductRows.length}건 · 세액 ${fmt(nonDeductVat)}`,
       pct: stats.vatOut > 0 ? Math.min(100, (nonDeductVat / Math.max(1, stats.vatOut)) * 100) : 0,
       colorVar: nonDeductRows.length > 0 ? 'var(--primary)' : 'var(--success)',
-      status: '비용 산입 · 부가세 제외 완료',
+      status: zeroVatNonDeductCnt > 0 ? `비용 산입 (면세·급여 ${zeroVatNonDeductCnt}건 별도)` : '비용 산입 · 부가세 제외 완료',
       law: '부가가치세법 제39조',
-      desc: '불공제 매입세액은 부가세 공제에서 제외하고 해당 원가·경비에 자동 산입했습니다.',
+      desc: '불공제 매입세액(세액 0원 초과분)은 부가세 공제에서 제외하고 해당 원가·경비에 자동 산입했습니다.',
       formula: `인식 비용 = 공급가액 + 불공제 매입세액 (${fmt(nonDeductVat)})`,
-      actionHint: '경차·9인승 이상·화물차는 매입세액 공제 가능 여부를 확인하세요.'
+      actionHint: '경차·9인승 이상·화물차 및 접대성 경비 분류의 매입세액 공제 가능 여부를 확인하세요.'
     },
     isIndivMode
       ? {
@@ -733,25 +869,25 @@ function computeTaxAdjustments(stats: any, taxableBase: number) {
       : {
           id: 'PROVISIONAL',
           title: '가지급금 인정이자 · 지급이자 점검',
-          valueText: '0원 (무위험)',
-          pct: 0,
-          colorVar: 'var(--success)',
-          status: '적정 (특수관계 대여 없음)',
+          valueText: provisionalSum > 0 ? `${fmt(provisionalSum)} (이자 ${fmt(provisionalInterest)})` : '0원 (무위험)',
+          pct: provisionalSum > 0 ? 100 : 0,
+          colorVar: provisionalSum > 0 ? 'var(--warning)' : 'var(--success)',
+          status: provisionalSum > 0 ? `특수관계 대여 ${provisionalRows.length}건` : '적정 (특수관계 대여 없음)',
           law: '법인세법 제28조 / 제52조',
-          desc: '대표이사·특수관계인 가지급금 발생 시 연 4.6% 인정이자 익금산입 불이익이 적용됩니다.',
-          formula: '가지급금 인정이자 = 가지급금 적수 × 4.6% ÷ 365',
-          actionHint: '대표자 자금 인출 시 급여·상여·배당 또는 임차료 계약으로 정산하세요.'
+          desc: '대표이사·특수관계인 가지급금 발생 시 연 4.6% 인정이자 익금산입 및 차입금 지급이자 손금불산입 불이익이 적용됩니다.',
+          formula: '가지급금 인정이자 = 가지급금 적수 × 4.6% ÷ 365 (기간 환산)',
+          actionHint: '대표자 자금 인출 시 급여·상여·배당 또는 정식 금전소비대차·임차료 계약으로 정산하세요.'
         },
     {
       id: 'DONATION',
       title: '일반기부금 · 임원상여 한도',
       valueText: `${fmt(donationUsed)} / 한도 ${fmt(donationLimit)}`,
-      pct: donationLimit > 0 ? Math.min(100, (donationUsed / donationLimit) * 100) : 0,
-      colorVar: donationUsed > donationLimit ? 'var(--error)' : 'var(--success)',
-      status: '한도 내 (정관 규정 점검)',
-      law: '법인세법 제24조 / 제26조',
-      desc: '일반기부금은 기준소득금액의 10% 한도(10년 이월공제), 임원 상여금은 지급규정 초과분 손금불산입됩니다.',
-      formula: '일반기부금 한도 = (기준소득금액 − 이월결손금) × 10%',
+      pct: donationLimit > 0 ? clampPct((donationUsed / donationLimit) * 100) : donationUsed > 0 ? 100 : 0,
+      colorVar: donationDisallowed > 0 ? 'var(--error)' : 'var(--success)',
+      status: donationDisallowed > 0 ? `한도 초과 (${fmt(donationDisallowed)})` : '한도 내 (정관 규정 점검)',
+      law: isIndivMode ? '소득세법 제34조' : '법인세법 제24조 / 제26조',
+      desc: `일반기부금은 차감 전 기준소득금액의 ${Math.round(donationRate * 100)}% 한도(10년 이월공제), 임원 상여금은 지급규정 초과분 손금불산입됩니다.`,
+      formula: `일반기부금 한도 = (기준소득금액 − 이월결손금) × ${Math.round(donationRate * 100)}%`,
       actionHint: '임원 성과급 지급 전 주주총회·이사회 보수한도 지급규정 구비 여부를 확인하세요.'
     }
   ];
@@ -976,7 +1112,7 @@ function renderDashboardDials(stats: any, taxSum: any, opMarginPct = 15.9): void
   }
   wrap.classList.remove('hidden');
 
-  const { taxable, entUsed, entLimit, carUsed, carLimit, finalTaxTotal } = taxSum;
+  const { taxable, entUsed, entLimit, carUsed, carEvalUsed, carLimit, carDisallowed, finalTaxTotal } = taxSum;
   const isIndiv = companyProfile.bizType === 'INDIVIDUAL';
   const bracketLimit = isIndiv ? 88000000 : 200000000;
   const isLowTax = taxable <= bracketLimit;
@@ -986,7 +1122,7 @@ function renderDashboardDials(stats: any, taxSum: any, opMarginPct = 15.9): void
   const targetMargin = Math.max(1, Number(companyProfile.targetOpMarginPct) || 15);
   const marginRatio = opMarginPct / (targetMargin * 1.6);
   const entRatio = entLimit > 0 ? entUsed / entLimit : 0;
-  const carRatio = carLimit > 0 ? carUsed / carLimit : carUsed > 0 ? 1 : 0;
+  const carRatio = carLimit > 0 ? carEvalUsed / carLimit : carUsed > 0 ? 1 : 0;
 
   const grossProfit = rev - (Number(stats?.cogs) || 0);
   const grossMarginPct = rev > 0 ? (grossProfit / rev) * 100 : 0;
@@ -1054,13 +1190,15 @@ function renderDashboardDials(stats: any, taxSum: any, opMarginPct = 15.9): void
         title: '업무용 승용차 한도',
         meta: `${companyProfile.vehicleCount}대 · 한도 ${Math.round(carLimit / 10000).toLocaleString('ko-KR')}만`,
         valueText: `${(carRatio * 100).toFixed(1)}%`,
-        subText: `사용 ${Math.round(carUsed / 10000).toLocaleString('ko-KR')}만 · ${carUsed > carLimit ? '한도 초과' : '한도 이내'}`,
+        subText: `${companyProfile.vehicleLogWritten ? '감가상당 ' : '사용 '}${Math.round(carEvalUsed / 10000).toLocaleString('ko-KR')}만 · ${carDisallowed > 0 ? '한도 초과' : '한도 이내'}`,
         ratio: Math.min(1.2, carRatio) / 1.2,
         zones: [{ from: 0, to: 0.7, color: 'var(--success)' }, { from: 0.7, to: 0.83, color: 'var(--warning)' }, { from: 0.83, to: 1, color: 'var(--error)' }],
-        accentColor: carUsed > carLimit ? 'var(--error)' : 'var(--primary)',
+        accentColor: carDisallowed > 0 ? 'var(--error)' : 'var(--primary)',
         tipTitle: '업무용 승용차 손금한도 소진율',
-        tipBody: '운행기록부 미작성 시 대당 연 1,500만 원 한도 대비 차량유지·렌트비 집행 비율입니다.',
-        onClickExpr: "openKpiDrawer('TAX_LIMITS')"
+        tipBody: companyProfile.vehicleLogWritten
+          ? '운행기록부 작성 기준 렌트 감가상각 상당액(70%)과 대당 연 800만 원 한도 대비 집행 비율입니다.'
+          : '운행기록부 미작성 시 대당 연 1,500만 원 한도 대비 차량유지·렌트비 집행 비율입니다.',
+        onClickExpr: "openTaxCheckDrawer('VEHICLE')"
       }),
     gross_margin: () =>
       buildDialCard({
@@ -1452,7 +1590,7 @@ function renderDashboard(): void {
   document.getElementById('kpi-op-profit')!.textContent = fmt(stats.opProfit);
   document.getElementById('kpi-item-match')!.textContent = stats.catSummary;
   document.getElementById('kpi-vat')!.textContent = fmt(stats.estVat);
-  const nonDeductCnt = stats.periodRows.filter((r: any) => r.type !== '매출' && r.deduct === 'N').length;
+  const nonDeductCnt = stats.periodRows.filter((r: any) => r.type !== '매출' && r.deduct === 'N' && (Number(r.vat) || 0) > 0).length;
   const vatBadgeEl = document.getElementById('kpi-vat-badge')!;
   vatBadgeEl.textContent =
     companyProfile.vatType === 'EXEMPT' ? '면세사업자' : companyProfile.vatType === 'SIMPLIFIED' ? (stats.simplifiedExempt ? '납부면제(4,800만↓)' : '간이과세 적용') : stats.cardIssuanceCredit > 0 ? '카드발행공제 반영' : `불공제 ${nonDeductCnt}건 제외`;
@@ -1468,16 +1606,16 @@ function renderDashboard(): void {
   document.getElementById('kpi-grant-badge')!.textContent = `지원사업 ${appliedCount}건 포함`;
   document.getElementById('kpi-corp-tax')!.textContent = `예상 ${taxInfo.taxLabel}+지방세 ${fmt(finalTaxTotal)} 차감 후`;
 
-  const allChecks = computeTaxAdjustments(stats, taxable);
+  const allChecks = computeTaxAdjustments(stats, taxable, taxSum.grantIncomeAdd);
   const visibleChecks = taxChecksExpanded ? allChecks : allChecks.slice(0, 3);
   const checksWrap = document.getElementById('tax-checks-list');
   if (checksWrap) {
     checksWrap.innerHTML = visibleChecks
       .map(
         (c) => `
-      <div class="space-y-1.5" data-tip-title="${c.title}" data-tip="${c.desc}" data-tip-formula="${c.formula}">
+      <div onclick="openTaxCheckDrawer('${c.id}')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openTaxCheckDrawer('${c.id}');}" role="button" tabindex="0" class="space-y-1.5 rounded-lg p-2 -mx-2 hover:bg-[var(--content)]/60 cursor-pointer transition-colors focus-ring" data-tip-title="${c.title}" data-tip="${c.desc}" data-tip-formula="${c.formula}">
         <div class="flex justify-between gap-2">
-          <span class="truncate">${c.title}</span>
+          <span class="truncate font-medium inline-flex items-center gap-1"><span>${c.title}</span><span class="text-[var(--muted-foreground)]">›</span></span>
           <span class="tabular-nums font-medium shrink-0">${c.valueText}</span>
         </div>
         <div class="h-1.5 rounded-full bg-[var(--content)] overflow-hidden">
@@ -2732,6 +2870,10 @@ function openStatementItemDrawer(key: string): void {
   openKpiDrawer(`STMT:${key}`);
 }
 
+function openTaxCheckDrawer(checkId: string): void {
+  openKpiDrawer(`TAX_CHECK:${checkId}`);
+}
+
 function openKpiDrawer(type: string): void {
   if (activeKpiDrawer !== type) {
     activeDrawerSubFilter = 'ALL';
@@ -3346,6 +3488,161 @@ function renderStatementItemDrawerContent(key: string, stats: any): string {
     }`;
 }
 
+function renderTaxCheckDrawerContent(checkId: string, stats: any): string {
+  const titleEl = document.getElementById('drawer-title')!;
+  const subEl = document.getElementById('drawer-subtitle')!;
+  const taxSum = computeDashboardTaxSummary(stats);
+  const chk = computeTaxCheckData(stats, taxSum.grantIncomeAdd);
+  const checks = computeTaxAdjustments(stats, taxSum.taxable, taxSum.grantIncomeAdd);
+  const card = checks.find((c) => c.id === checkId) || checks[0];
+  if (!card) return '';
+
+  titleEl.textContent = card.title;
+  subEl.textContent = `${card.law} · ${card.status}`;
+
+  const renderStepRows = (rows: Array<{ label: string; value: string; tone?: string }>) => `
+    <div class="rounded-xl border border-[var(--card-border)] overflow-hidden">
+      <div class="px-3.5 py-2 bg-[var(--content)] border-b border-[var(--border)] text-[11px] font-semibold text-[var(--muted-foreground)]">항목별 계산 상세 (실시간 원장 기준)</div>
+      <div class="divide-y divide-[var(--card-border)] text-xs">
+        ${rows
+          .map(
+            (r) => `<div class="px-3.5 py-2 flex items-center justify-between gap-3">
+              <span class="text-[var(--muted-foreground)]">${escHtml(r.label)}</span>
+              <span class="tabular-nums font-medium ${r.tone || 'text-[var(--foreground)]'}">${escHtml(r.value)}</span>
+            </div>`
+          )
+          .join('')}
+      </div>
+    </div>`;
+
+  let steps: Array<{ label: string; value: string; tone?: string }> = [];
+  let tableHeading = '관련 원장 전표 내역';
+  let tableRows: any[] = [];
+  let showVatCol = false;
+  let emptyNote = '선택한 기간에 해당하는 전표 내역이 없습니다.';
+  let jumpTab: 'ledger' | 'settings' = 'ledger';
+  let jumpLabel = '매입·매출·비용에서 전표 수정';
+
+  if (checkId === 'ENT') {
+    steps = [
+      { label: `기본 한도 (${companyProfile.isSme ? '중소기업' : '일반기업'})`, value: fmt(chk.ent.base) },
+      { label: `수입금액(연 매출 ${fmt(chk.annualRev)}) 추가 한도`, value: `+${fmt(chk.ent.revAdd)}` },
+      { label: `조회기간(${stats.monthsCount}개월) 적용 한도`, value: fmt(chk.ent.periodLimit), tone: 'text-[var(--primary)] font-semibold' },
+      { label: '적격증빙 접대비 지출 합계', value: fmt(chk.qualifiedEntUsed) },
+      { label: '3만원 초과 비적격 접대비 (전액 손금불산입)', value: fmt(chk.nonQualEntDisallowed), tone: chk.nonQualEntDisallowed > 0 ? 'text-[var(--error)]' : '' },
+      { label: '총 세무조정 손금불산입액', value: fmt(chk.entDisallowed), tone: chk.entDisallowed > 0 ? 'text-[var(--error)] font-semibold' : 'text-[var(--success)]' }
+    ];
+    tableHeading = '접대비 지출 전표 목록';
+    tableRows = chk.entRows;
+  } else if (checkId === 'VEHICLE') {
+    steps = [
+      { label: '보유 업무용 승용차 / 운행기록부 작성', value: `${chk.car.count}대 · ${companyProfile.vehicleLogWritten ? '작성 적용 (연 800만 한도)' : '미작성 (연 1,500만 한도)'}` },
+      { label: `조회기간(${stats.monthsCount}개월) 세법상 손금 한도`, value: fmt(chk.car.periodLimit), tone: 'text-[var(--primary)] font-semibold' },
+      { label: '차량 렌트(임차료) 합계', value: fmt(chk.carRentCost) },
+      { label: '차량유지비(유류·수선·보험) 합계', value: fmt(chk.carMaintCost) },
+      {
+        label: companyProfile.vehicleLogWritten ? '감가상각비 상당액 (렌트 70% 적용)' : '차량관련비용 총액',
+        value: fmt(chk.carEvalUsed)
+      },
+      { label: '한도 초과 손금불산입 예상액', value: fmt(chk.carDisallowed), tone: chk.carDisallowed > 0 ? 'text-[var(--error)] font-semibold' : 'text-[var(--success)]' }
+    ];
+    tableHeading = '차량유지비 · 차량 렌트 전표 목록';
+    tableRows = chk.carRows;
+    jumpTab = 'settings';
+    jumpLabel = '설정에서 차량 대수·운행기록부 여부 조정';
+  } else if (checkId === 'BRACKET') {
+    const threshold = chk.isIndivMode ? 88000000 : 200000000;
+    steps = [
+      { label: '조회기간 영업이익 (원장 기준)', value: fmt(stats.opProfit) },
+      { label: '+ 손금불산입 (접대비·업무용승용차·기부금·가지급금)', value: `+${fmt(chk.entDisallowed + chk.carDisallowed + chk.donationDisallowed + chk.provisionalInterest)}` },
+      { label: '+ 익금산입 지원사업 수혜금', value: `+${fmt(taxSum.grantIncomeAdd)}` },
+      { label: '= 추정 과세표준', value: fmt(taxSum.taxable), tone: 'text-[var(--primary)] font-semibold' },
+      { label: `저율 구간 기준선 (${chk.isIndivMode ? '24% 이하 8,800만' : '9% 구간 2억'})`, value: fmt(threshold) },
+      { label: `산출 ${taxSum.taxInfo.taxLabel} → 공제 후 총 세금 (지방세 포함)`, value: `${fmt(taxSum.taxInfo.national)} → ${fmt(taxSum.finalTaxTotal)}`, tone: 'text-[var(--foreground)] font-semibold' }
+    ];
+    tableHeading = '세무조정(손금불산입) 영향 전표 목록';
+    tableRows = [...chk.entRows, ...chk.carRows, ...chk.donationRows, ...chk.provisionalRows];
+    emptyNote = '세무조정 대상(접대비·차량·기부금·가지급금) 전표가 없습니다.';
+  } else if (checkId === 'EVIDENCE') {
+    steps = [
+      { label: '3만원 초과 비적격(간이영수증·현금) 건수', value: `${chk.nonQualRows.length}건` },
+      { label: '비적격 지출 총액 (인건비·4대보험·기부금 제외)', value: fmt(chk.nonQualSum) },
+      { label: '이 중 접대비 (3만원 초과 전액 손금불산입)', value: fmt(chk.nonQualEntSum), tone: chk.nonQualEntSum > 0 ? 'text-[var(--error)]' : '' },
+      { label: '일반경비 가산세 대상액 (총액 − 접대비)', value: fmt(Math.max(0, chk.nonQualSum - chk.nonQualEntSum)) },
+      { label: '예상 증빙불비 가산세 (2%)', value: fmt(chk.nonQualPenalty), tone: chk.nonQualPenalty > 0 ? 'text-[var(--warning)] font-semibold' : 'text-[var(--success)]' }
+    ];
+    tableHeading = '3만원 초과 비적격증빙 전표 목록';
+    tableRows = chk.nonQualRows;
+  } else if (checkId === 'VAT_ND') {
+    const deductVat = Number(stats.vatIn) || 0;
+    steps = [
+      { label: '매입세액 불공제 전표 건수 (세액 > 0원)', value: `${chk.nonDeductRows.length}건` },
+      { label: '면세·인건비 등 세액 0원 불공제 전표 (참고)', value: `${chk.zeroVatNonDeductCnt}건` },
+      { label: '불공제 매입세액 합계 (원가·경비 자동 산입)', value: fmt(chk.nonDeductVat), tone: 'text-[var(--primary)] font-semibold' },
+      { label: '부가세 공제 가능 매입세액', value: fmt(deductVat), tone: 'text-[var(--success)]' },
+      { label: '예상 부가가치세 납부세액', value: fmt(stats.estVat) }
+    ];
+    tableHeading = '부가세 매입세액 불공제 전표 목록 (세액 > 0)';
+    tableRows = chk.nonDeductRows;
+    showVatCol = true;
+    emptyNote = '세액이 발생한 불공제 매입 전표가 없습니다.';
+  } else if (checkId === 'SINCERE') {
+    steps = [
+      { label: '당해 연도 누적 매출액', value: fmt(chk.annualRev), tone: 'text-[var(--primary)] font-semibold' },
+      { label: '성실신고확인 대상 기준 (서비스·IT업)', value: fmt(500000000) },
+      { label: '기준 도달률', value: `${Math.min(999, Math.round((chk.annualRev / 500000000) * 100))}%` },
+      { label: '성실신고확인비용 세액공제 한도', value: '확인수수료의 60% (연 120만원)' }
+    ];
+    tableHeading = '매출 전표 목록';
+    tableRows = (stats.periodRows || []).filter((r: any) => r.type === '매출');
+  } else if (checkId === 'PROVISIONAL') {
+    steps = [
+      { label: '가지급금·특수관계인 대여 의심 전표', value: `${chk.provisionalRows.length}건` },
+      { label: '가지급금 합계액', value: fmt(chk.provisionalSum), tone: chk.provisionalSum > 0 ? 'text-[var(--warning)] font-semibold' : 'text-[var(--success)]' },
+      { label: '적용 법정 이자율 (당좌대출이자율)', value: '연 4.6%' },
+      { label: `조회기간(${stats.monthsCount}개월) 추정 인정이자 익금산입`, value: fmt(chk.provisionalInterest), tone: chk.provisionalInterest > 0 ? 'text-[var(--error)] font-semibold' : 'text-[var(--success)]' }
+    ];
+    tableHeading = '가지급금 · 특수관계인 대여 전표 목록';
+    tableRows = chk.provisionalRows;
+    emptyNote = '현재 조회기간에 가지급금 또는 대표자 인출 전표가 없어 인정이자 위험이 0원입니다.';
+  } else {
+    steps = [
+      { label: '차감 전 기준소득금액 (영업이익 + 기부금 + 익금산입)', value: fmt(chk.donationBaseIncome) },
+      { label: `법정 일반기부금 한도율 (${chk.isIndivMode ? '개인 30%' : '법인 10%'})`, value: `${Math.round(chk.donationRate * 100)}%` },
+      { label: '일반기부금 손금 한도액', value: fmt(chk.donationLimit), tone: 'text-[var(--primary)] font-semibold' },
+      { label: '지출한 기부금 합계', value: fmt(chk.donationUsed) },
+      { label: '한도 초과액 (10년 이월공제 대상)', value: fmt(chk.donationDisallowed), tone: chk.donationDisallowed > 0 ? 'text-[var(--error)] font-semibold' : 'text-[var(--success)]' }
+    ];
+    tableHeading = '기부금 지출 전표 목록';
+    tableRows = chk.donationRows;
+    emptyNote = '기부금 계정 전표가 없습니다. 임원 상여금 지급 시 정관·주주총회 지급규정을 함께 점검하세요.';
+  }
+
+  return `
+    <div class="p-4 rounded-xl bg-[var(--content)] border border-[var(--card-border)] flex items-center justify-between gap-3">
+      <div class="min-w-0">
+        <div class="text-[var(--muted-foreground)]">${escHtml(card.law)}</div>
+        <div class="text-lg font-semibold tabular-nums mt-0.5 truncate">${escHtml(card.valueText)}</div>
+      </div>
+      <span class="px-2.5 py-1 rounded-md text-xs font-medium shrink-0 border border-[var(--border)] bg-[var(--card)]" style="color:${card.colorVar}">${escHtml(card.status)}</span>
+    </div>
+    ${renderStepRows(steps)}
+    <div class="p-3.5 rounded-xl bg-[var(--content)]/60 border border-[var(--card-border)] space-y-1.5 text-xs leading-relaxed">
+      <div class="font-semibold text-[var(--foreground)]">산출 산식 · 실무 점검 가이드</div>
+      <div class="text-[var(--muted-foreground)]">▸ ${escHtml(card.desc)}</div>
+      <div class="text-[var(--primary)] font-medium">↳ 산식: ${escHtml(card.formula)}</div>
+      <div class="text-[var(--muted-foreground)]">↳ 실무 가이드: ${escHtml(card.actionHint)}</div>
+    </div>
+    ${
+      tableRows.length > 0
+        ? renderDrawerLedgerTable(tableHeading, tableRows, showVatCol)
+        : `<div class="space-y-2"><div class="font-semibold">${escHtml(tableHeading)}</div><div class="p-4 rounded-lg bg-[var(--content)] text-center text-[var(--muted-foreground)]">${escHtml(emptyNote)}</div></div>`
+    }
+    <div class="flex justify-end pt-1">
+      <button type="button" onclick="closeKpiDrawer(); switchTab('${jumpTab}');" class="btn-secondary px-3.5 py-2 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer">${escHtml(jumpLabel)} ↗</button>
+    </div>`;
+}
+
 function renderKpiDrawerContent(type: string): void {
   const hdrActions = document.getElementById('drawer-header-actions');
   if (hdrActions) hdrActions.innerHTML = '';
@@ -3357,7 +3654,9 @@ function renderKpiDrawerContent(type: string): void {
   const periodRows = stats.periodRows;
 
   let html = '';
-  if (type.startsWith('STMT:')) {
+  if (type.startsWith('TAX_CHECK:')) {
+    html = renderTaxCheckDrawerContent(type.slice(10), stats);
+  } else if (type.startsWith('STMT:')) {
     html = renderStatementItemDrawerContent(type.slice(5), stats);
   } else if (type === 'REVENUE') {
     titleEl.textContent = `${stats.shortLabel} 매출액 상세 내역`;
@@ -3476,22 +3775,24 @@ function renderKpiDrawerContent(type: string): void {
         true
       )}`;
   } else if (type === 'TAX_LIMITS') {
+    const taxSum = computeDashboardTaxSummary(stats);
     titleEl.textContent = `${stats.shortLabel} 한도 · 세무조정 전체 점검 (7종)`;
-    subEl.textContent = '법인세법·소득세법·부가가치세법 기준 손금불산입 및 가산세 위험 진단';
-    const checks = computeTaxAdjustments(stats, computeDashboardTaxSummary(stats).taxable);
+    subEl.textContent = '법인세법·소득세법·부가가치세법 기준 손금불산입 및 가산세 위험 진단 (항목 클릭 시 상세 이동)';
+    const checks = computeTaxAdjustments(stats, taxSum.taxable, taxSum.grantIncomeAdd);
     html = `<div class="space-y-3">${checks
       .map(
-        (c, idx) => `<div class="p-3.5 rounded-xl bg-[var(--content)]/60 border border-[var(--card-border)] space-y-2">
-        <div class="flex items-center justify-between gap-2"><div class="flex items-center gap-2 font-semibold"><span class="w-2 h-2 rounded-full shrink-0" style="background:${c.colorVar}"></span><span>${idx + 1}. ${c.title}</span></div><span class="px-2 py-0.5 rounded bg-[var(--card)] border border-[var(--border)] font-medium">${c.status}</span></div>
+        (c, idx) => `<button type="button" onclick="openTaxCheckDrawer('${c.id}')" class="w-full text-left p-3.5 rounded-xl bg-[var(--content)]/60 border border-[var(--card-border)] hover:border-[var(--primary)]/50 space-y-2 cursor-pointer transition-colors">
+        <div class="flex items-center justify-between gap-2"><div class="flex items-center gap-2 font-semibold"><span class="w-2 h-2 rounded-full shrink-0" style="background:${c.colorVar}"></span><span>${idx + 1}. ${c.title} ›</span></div><span class="px-2 py-0.5 rounded bg-[var(--card)] border border-[var(--border)] font-medium" style="color:${c.colorVar}">${c.status}</span></div>
         <div class="flex items-center justify-between text-[var(--muted-foreground)]"><span>${c.law}</span><span class="tabular-nums font-semibold text-[var(--foreground)]">${c.valueText}</span></div>
         <div class="h-1.5 rounded-full bg-[var(--card)] overflow-hidden"><div class="h-full rounded-full" style="width:${c.pct.toFixed(1)}%; background:${c.colorVar}"></div></div>
         <div class="pl-2.5 border-l-2 border-[var(--card-border)] space-y-1 text-[var(--muted-foreground)]"><div>▸ ${c.desc}</div><div class="text-[var(--primary)] font-medium">↳ 산식: ${c.formula}</div><div>↳ 절세 가이드: ${c.actionHint}</div></div>
-      </div>`
+      </button>`
       )
       .join('')}</div>`;
   } else {
     const taxSum = computeDashboardTaxSummary(stats);
-    const { entDisallowed, carDisallowed, grantIncomeAdd, totalCreditsApplied, voucherSaving, nonTax, taxable, taxInfo, minTaxFloor, finalNational, finalLocal, finalTaxTotal, net } = taxSum;
+    const { entDisallowed, carDisallowed, donationDisallowed, provisionalInterest, grantIncomeAdd, totalCreditsApplied, voucherSaving, nonTax, taxable, taxInfo, minTaxFloor, finalNational, finalLocal, finalTaxTotal, net } = taxSum;
+    const totalDisallowedSum = entDisallowed + carDisallowed + donationDisallowed + provisionalInterest;
     titleEl.textContent = `${stats.shortLabel} 세후 순이익 · ${taxInfo.taxLabel} 상세`;
     subEl.textContent = `세무조정(한도초과) · 지원사업 · ${taxInfo.taxLabel} · 지방소득세(10%) 반영`;
     html = `
@@ -3505,7 +3806,7 @@ function renderKpiDrawerContent(type: string): void {
           <tbody class="divide-y divide-[var(--card-border)]">
             <tr><td class="py-2 px-3">영업이익 (보너스 전)</td><td class="py-2 px-3 text-right tabular-nums">${fmt(stats.opProfit)}</td></tr>
             <tr><td class="py-2 px-3 pl-6 text-[var(--muted-foreground)]">↳ 익금산입 지원금 가산</td><td class="py-2 px-3 text-right tabular-nums">+${fmt(grantIncomeAdd)}</td></tr>
-            ${entDisallowed + carDisallowed > 0 ? `<tr><td class="py-2 px-3 pl-6 text-[var(--warning)]">↳ 접대비·승용차 한도초과 손금불산입</td><td class="py-2 px-3 text-right tabular-nums text-[var(--warning)]">+${fmt(entDisallowed + carDisallowed)}</td></tr>` : ''}
+            ${totalDisallowedSum > 0 ? `<tr><td class="py-2 px-3 pl-6 text-[var(--warning)]">↳ 한도초과 손금불산입 (접대비·차량·기부금·인정이자)</td><td class="py-2 px-3 text-right tabular-nums text-[var(--warning)]">+${fmt(totalDisallowedSum)}</td></tr>` : ''}
             <tr class="font-medium bg-[var(--content)]/50"><td class="py-2 px-3">${taxInfo.taxLabel} 과세표준</td><td class="py-2 px-3 text-right tabular-nums">${fmt(taxable)}</td></tr>
             <tr><td class="py-2 px-3">산출 ${taxInfo.taxLabel}</td><td class="py-2 px-3 text-right tabular-nums">${fmt(taxInfo.national)}</td></tr>
             <tr><td class="py-2 px-3 pl-6 text-[var(--success)]">↳ R&amp;D 등 세액공제 차감</td><td class="py-2 px-3 text-right tabular-nums text-[var(--success)]">-${fmt(totalCreditsApplied)}</td></tr>
@@ -4582,6 +4883,7 @@ Object.assign(window, {
   submitEntryModal,
   openKpiDrawer,
   openStatementItemDrawer,
+  openTaxCheckDrawer,
   setDrawerSubFilter,
   closeKpiDrawer,
   toggleAccountPopover,

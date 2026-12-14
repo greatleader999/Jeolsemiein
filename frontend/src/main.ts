@@ -146,7 +146,7 @@ let sidebarCollapsed = false;
 let mobileNavCollapsed = false;
 let dashYear = '2026';
 let dashPeriodType: 'MONTH' | 'QUARTER' | 'HALF' | 'YEAR' = 'YEAR';
-let dartScope: 'CONSOLIDATED' | 'SEPARATE' = 'CONSOLIDATED';
+let dartScope: 'CONSOLIDATED' | 'SEPARATE' = 'SEPARATE';
 let dartTab = 'SUMMARY';
 let ledgerFilter = 'ALL';
 let payrollMonth = 12;
@@ -992,33 +992,30 @@ function hideChartTip(): void {
 function renderDartStatements(stats: any, taxSum: any): void {
   const wrap = document.getElementById('dart-table-wrap');
   if (!wrap) return;
-  const mult = dartScope === 'CONSOLIDATED' ? 1.12 : 1.0;
   const scopeName = dartScope === 'CONSOLIDATED' ? '연결' : '별도';
-  document.getElementById('dart-period-label')!.textContent = `${stats.label} · ${scopeName} 기준`;
+  document.getElementById('dart-period-label')!.textContent =
+    dartScope === 'CONSOLIDATED'
+      ? `${stats.label} · 연결 기준 (종속기업 미등록 시 별도 원장 동일)`
+      : `${stats.label} · 별도 기준`;
 
-  const rev = Math.round(stats.revenue * mult);
-  const cogs = Math.round(stats.cogs * mult);
+  const rev = stats.revenue;
+  const cogs = stats.cogs;
   const gross = rev - cogs;
-  const labor = Math.round(stats.labor * mult);
-  const admin = Math.round(stats.admin * mult);
-  const sales = Math.round(stats.sales * mult);
-  const sga = Math.round(stats.sga * mult);
-  const rent = sga - labor - admin - sales;
-  const op = gross - sga;
-  const baseNonOp = Math.round(3200000 * (stats.monthsCount / 12) * mult);
-  const grantNonOp = Math.round(((Number(taxSum?.grantIncomeAdd) || 0) + (Number(taxSum?.voucherSaving) || 0) + (Number(taxSum?.nonTax) || 0)) * mult);
-  const nonOpNet = baseNonOp + grantNonOp;
+  const labor = stats.labor;
+  const admin = stats.admin;
+  const sales = stats.sales;
+  const sga = stats.sga;
+  const rent = stats.rent;
+  const op = stats.opProfit;
+  const nonOpNet =
+    (Number(taxSum?.grantIncomeAdd) || 0) +
+    (Number(taxSum?.voucherSaving) || 0) +
+    (Number(taxSum?.nonTax) || 0);
   const ebt = op + nonOpNet;
-  const taxInfo = calcEntityTaxBreakdown(Math.max(0, ebt));
-  const isCorpSme = companyProfile.bizType !== 'INDIVIDUAL' && companyProfile.isSme;
-  const ebtMinFloor = isCorpSme ? floor10(Math.max(0, ebt) * 0.07) : 0;
-  const genCredit = Math.round((Number(taxSum?.generalCreditsApplied) || 0) * mult);
-  const exCredit = Math.round((Number(taxSum?.exemptCreditsApplied) || 0) * mult);
-  const afterGen = isCorpSme ? Math.max(Math.min(taxInfo.national, ebtMinFloor), taxInfo.national - genCredit) : Math.max(0, taxInfo.national - genCredit);
-  const natTax = Math.max(0, afterGen - exCredit);
-  const tax = natTax + floor10(natTax * 0.1);
+  const taxInfo = taxSum?.taxInfo || calcEntityTaxBreakdown(Math.max(0, ebt));
+  const tax = Number(taxSum?.finalTaxTotal) || 0;
   const ni = ebt - tax;
-  const oci = Math.round(1500000 * (stats.monthsCount / 12) * mult);
+  const oci = 0;
   const totalComp = ni + oci;
 
   const prevRev = Math.round(rev * 0.87);
@@ -1034,24 +1031,24 @@ function renderDartStatements(stats: any, taxSum: any): void {
   const prevEbt = prevOp + prevNonOpNet;
   const prevTax = calcEntityTaxBreakdown(Math.max(0, prevEbt)).total;
   const prevNi = prevEbt - prevTax;
-  const prevOci = Math.round(oci * 0.7);
+  const prevOci = 0;
   const prevTotalComp = prevNi + prevOci;
 
-  const beginCash = Math.round(185000000 * mult);
-  const nonCashAdd = Math.round(24000000 * (stats.monthsCount / 12) * mult);
-  const wcDelta = Math.round(-12000000 * (stats.monthsCount / 12) * mult);
+  const beginCash = 185000000;
+  const nonCashAdd = Math.round(24000000 * (stats.monthsCount / 12));
+  const wcDelta = Math.round(-12000000 * (stats.monthsCount / 12));
   const cfOp = ni + nonCashAdd + wcDelta;
-  const cfInv = Math.round(-38000000 * (stats.monthsCount / 12) * mult);
-  const cfFin = Math.round(-15000000 * (stats.monthsCount / 12) * mult);
+  const cfInv = Math.round(-38000000 * (stats.monthsCount / 12));
+  const cfFin = Math.round(-15000000 * (stats.monthsCount / 12));
   const netCashFlow = cfOp + cfInv + cfFin;
   const endCash = beginCash + netCashFlow;
 
-  const receivables = Math.round(162000000 * mult);
+  const receivables = 162000000;
   const rawCurrAsset = endCash + receivables;
-  const nonCurrAsset = Math.round(290000000 * mult);
+  const nonCurrAsset = 290000000;
   const capStock = 100000000;
   const capSurplus = 45000000;
-  const prevRetained = Math.round(248000000 * mult);
+  const prevRetained = 248000000;
   const endRetained = prevRetained + ni;
   const totalEquity = capStock + capSurplus + endRetained + oci;
   const assetGuard = Math.max(0, totalEquity - (rawCurrAsset + nonCurrAsset));
@@ -1199,18 +1196,19 @@ function renderDartStatements(stats: any, taxSum: any): void {
         : `<table class="w-full text-left border-collapse text-xs">
           <thead><tr class="border-b border-[var(--border)] bg-[var(--content)] text-[var(--muted-foreground)]">
             <th class="py-2.5 px-4 font-medium">일자 / 증빙</th><th class="py-2.5 px-3 font-medium">구분</th>
-            <th class="py-2.5 px-3 font-medium">거래처 · 적요</th><th class="py-2.5 px-3 font-medium">세무·회계 계정</th><th class="py-2.5 px-4 text-right font-medium">공급가액</th>
+            <th class="py-2.5 px-3 font-medium">거래처 · 적요</th><th class="py-2.5 px-3 font-medium">세무·회계 계정</th><th class="py-2.5 px-4 text-right font-medium">인식금액</th>
           </tr></thead>
           <tbody class="divide-y divide-[var(--card-border)]">${rows
-            .map(
-              (r: any) => `<tr class="hover:bg-[var(--content)]/50">
+            .map((r: any) => {
+              const recAmt = r.type !== '매출' && r.deduct === 'N' ? (Number(r.supply) || 0) + (Number(r.vat) || 0) : Number(r.supply) || 0;
+              return `<tr class="hover:bg-[var(--content)]/50">
               <td class="py-2.5 px-4 whitespace-nowrap"><div class="tabular-nums font-medium leading-tight">${escHtml(r.date)}</div><div class="text-[var(--muted-foreground)] leading-tight">↳ ${escHtml(r.evidence)}</div></td>
               <td class="py-2.5 px-3 whitespace-nowrap">${escHtml(r.type)}</td>
               <td class="py-2.5 px-3 max-w-[220px]"><div class="font-medium truncate leading-tight">${escHtml(r.vendor)}</div><div class="text-[var(--muted-foreground)] truncate leading-tight">↳ ${escHtml(r.desc)}</div></td>
               <td class="py-2.5 px-3 whitespace-nowrap">${escHtml(r.acct)}</td>
-              <td class="py-2.5 px-4 text-right tabular-nums font-medium whitespace-nowrap">${fmt(r.supply)}</td>
-            </tr>`
-            )
+              <td class="py-2.5 px-4 text-right tabular-nums font-medium whitespace-nowrap">${fmt(recAmt)}</td>
+            </tr>`;
+            })
             .join('')}</tbody></table>`;
   }
 }
@@ -3823,7 +3821,7 @@ async function loadAuthenticatedApp(): Promise<void> {
   }
   syncYearOptions('2026');
   setDashPeriodType('YEAR');
-  setDartScope('CONSOLIDATED');
+  setDartScope('SEPARATE');
   setDartTab('SUMMARY');
   switchTab('dashboard');
   setLedgerFilter('ALL');

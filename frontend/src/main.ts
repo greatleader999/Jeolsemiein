@@ -1816,6 +1816,7 @@ const GRANT_CATEGORY_FILTERS = [
   '세제혜택',
   '근로자혜택',
   '복지혜택',
+  '정부 지원',
   '지자체 지원'
 ] as const;
 
@@ -2547,7 +2548,7 @@ function renderGrantDrawerContent(grantId: string): void {
   document.getElementById('drawer-body')!.innerHTML = `
     <div class="p-4 rounded-xl bg-[var(--content)] border border-[var(--card-border)] flex items-center justify-between gap-3">
       <div>
-        <div class="text-[var(--muted-foreground)]">${det.aiVerified ? `절세AI 2차 검증 적합도 (${escHtml(det.aiModel || 'AI')})` : '기업 조건 적합도 점수'}</div>
+        <div class="text-[var(--muted-foreground)]">${det.aiVerified ? '절세AI 2차 검증 적합도' : '기업 조건 적합도 점수'}</div>
         <div class="text-xl font-semibold tabular-nums text-[var(--primary)] mt-0.5">${g.score}점 <span class="text-xs font-normal text-[var(--muted-foreground)]">/ 100점</span></div>
       </div>
       <div class="text-right">

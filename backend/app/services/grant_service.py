@@ -34,6 +34,7 @@ GRANT_CATEGORIES = [
     "세제혜택",
     "근로자혜택",
     "복지혜택",
+    "정부 지원",
     "지자체 지원",
 ]
 
@@ -294,7 +295,7 @@ def _infer_category_from_text(text: str, region: str = "전국", treatment: str 
         return "근로자혜택"
     if region != "전국":
         return "지자체 지원"
-    return "지자체 지원" if any(k in low for k in ["바우처", "육성자금", "소상공인"]) else "국가R&D"
+    return "정부 지원" if any(k in low for k in ["바우처", "육성자금", "소상공인", "수출", "중소기업"]) else "국가R&D"
 
 
 async def fetch_live_bizinfo_grants(api_key: str = "") -> tuple[list[dict[str, Any]], bool]:
@@ -848,7 +849,7 @@ def _build_standard_catalog(profile: dict[str, Any], today: date) -> list[dict[s
         {
             "id": "MSS-2026-210",
             "source": "중기부",
-            "category": "지자체 지원",
+            "category": "정부 지원",
             "title": "중소기업 혁신바우처 (컨설팅·기술·마케팅)",
             "agency": "중소벤처기업진흥공단",
             "deadline": _rolling_deadline(10, 31, today),
@@ -867,7 +868,7 @@ def _build_standard_catalog(profile: dict[str, Any], today: date) -> list[dict[s
         {
             "id": "KOTRA-2026-119",
             "source": "산업부",
-            "category": "지자체 지원",
+            "category": "정부 지원",
             "title": "수출바우처 해외진출·현지화 지원사업",
             "agency": "대한무역투자진흥공사(KOTRA)",
             "deadline": _rolling_deadline(9, 30, today),
@@ -886,7 +887,7 @@ def _build_standard_catalog(profile: dict[str, Any], today: date) -> list[dict[s
         {
             "id": "SEMAS-2026-308",
             "source": "소진공",
-            "category": "지자체 지원",
+            "category": "정부 지원",
             "title": "소상공인 스마트상점 기술보급·경영안정 지원",
             "agency": "소상공인시장진흥공단",
             "deadline": _rolling_deadline(11, 15, today),

@@ -1899,13 +1899,20 @@ def test_company_products_field_stage_and_10_category_grant_matching(monkeypatch
                 "세제혜택",
                 "근로자혜택",
                 "복지혜택",
+                "정부 지원",
                 "지자체 지원",
             }
             assert expected_10.issubset(cats)
             for g in early_grants:
                 assert g["detail"]["category"] == g["category"]
+                if g["category"] == "지자체 지원":
+                    assert g["detail"]["region"] != "전국"
+            for central_id in ("MSS-2026-210", "KOTRA-2026-119", "SEMAS-2026-308"):
+                matched = next((g for g in early_grants if g["id"] == central_id), None)
+                if matched:
+                    assert matched["category"] == "정부 지원"
 
-            # 2. 일반 중소기업(GENERAL_SME) + 일반 사업분야 변경 시 재창업 제외 및 R&D/세제/근로자/복지/지자체 유지 검증
+            # 2. 일반 중소기업(GENERAL_SME) + 일반 사업분야 변경 시 재창업 제외 및 R&D/세제/근로자/복지/정부/지자체 유지 검증
             client.put(
                 "/api/company",
                 json={
@@ -1920,7 +1927,7 @@ def test_company_products_field_stage_and_10_category_grant_matching(monkeypatch
             gen_grants = sync_gen.json()["grants"]
             gen_cats = {g["category"] for g in gen_grants}
             assert "재창업" not in gen_cats
-            assert {"국가R&D", "지자체R&D", "세제혜택", "근로자혜택", "복지혜택", "지자체 지원"}.issubset(gen_cats)
+            assert {"국가R&D", "지자체R&D", "세제혜택", "근로자혜택", "복지혜택", "정부 지원", "지자체 지원"}.issubset(gen_cats)
     finally:
         get_engine().dispose()
         get_settings.cache_clear()

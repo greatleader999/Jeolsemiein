@@ -860,35 +860,30 @@
                   <input id="cfg-biz-code" type="text" value="722000 (소프트웨어 개발)" class="w-full px-3 py-2 rounded-lg bg-[var(--content)] border border-[var(--border)]" />
                 </label>
                 <label class="space-y-1.5 block">
-                  <span class="text-[var(--muted-foreground)]">소재 지역 (지자체 공고 매칭)</span>
-                  <select id="cfg-company-region" onchange="updateBizTaxConfig()" class="w-full px-3 py-2 rounded-lg bg-[var(--content)] border border-[var(--border)]">
-                    <option value="서울">서울특별시</option>
-                    <option value="경기">경기도</option>
-                    <option value="인천">인천광역시</option>
-                    <option value="부산">부산광역시</option>
-                    <option value="대구">대구광역시</option>
-                    <option value="대전">대전광역시</option>
-                    <option value="광주">광주광역시</option>
-                    <option value="울산">울산광역시</option>
-                    <option value="세종">세종특별자치시</option>
-                    <option value="강원">강원특별자치도</option>
-                    <option value="충북">충청북도</option>
-                    <option value="충남">충청남도</option>
-                    <option value="전북">전북특별자치도</option>
-                    <option value="전남">전라남도</option>
-                    <option value="경북">경상북도</option>
-                    <option value="경남">경상남도</option>
-                    <option value="제주">제주특별자치도</option>
-                    <option value="전국">전국 공통</option>
+                  <span class="text-[var(--muted-foreground)]">본사 소재지 (지자체 공고 매칭)</span>
+                  <select id="cfg-hq-region" onchange="updateBizTaxConfig()" data-region-empty="미지정" class="w-full px-3 py-2 rounded-lg bg-[var(--content)] border border-[var(--border)]">
+                    <option value="">미지정 (전국 공고만 매칭)</option>
+                  </select>
+                </label>
+                <label class="space-y-1.5 block">
+                  <span class="text-[var(--muted-foreground)]">연구소 소재지 (선택)</span>
+                  <select id="cfg-lab-region" onchange="updateBizTaxConfig()" data-region-empty="없음" class="w-full px-3 py-2 rounded-lg bg-[var(--content)] border border-[var(--border)]">
+                    <option value="">없음 (미보유)</option>
+                  </select>
+                </label>
+                <label class="space-y-1.5 block">
+                  <span class="text-[var(--muted-foreground)]">공장 소재지 (선택)</span>
+                  <select id="cfg-factory-region" onchange="updateBizTaxConfig()" data-region-empty="없음" class="w-full px-3 py-2 rounded-lg bg-[var(--content)] border border-[var(--border)]">
+                    <option value="">없음 (미보유)</option>
                   </select>
                 </label>
                 <label class="space-y-1.5 block">
                   <span class="text-[var(--muted-foreground)]">임직원 / 청년 비율</span>
                   <input id="cfg-emp-summary" type="text" value="20명 / 45%" readonly class="w-full px-3 py-2 rounded-lg bg-[var(--content)] border border-[var(--border)] text-[var(--muted-foreground)]" />
                 </label>
-                <label class="space-y-1.5 block">
+                <label class="space-y-1.5 block sm:col-span-2">
                   <span class="text-[var(--muted-foreground)]">기업마당 API 키 (선택 · 실시간 공고 수집)</span>
-                  <input id="cfg-bizinfo-key" type="password" placeholder="미입력 시 기업마당 RSS 및 표준 공고 풀 자동 매칭" class="w-full px-3 py-2 rounded-lg bg-[var(--content)] border border-[var(--border)]" />
+                  <input id="cfg-bizinfo-key" type="password" placeholder="미입력 시 기업마당 공개 피드 및 표준 공고 풀 자동 매칭" class="w-full px-3 py-2 rounded-lg bg-[var(--content)] border border-[var(--border)]" />
                 </label>
                 <label class="space-y-1.5 block sm:col-span-2">
                   <span class="text-[var(--muted-foreground)]">보유 기업 인증</span>
@@ -1197,6 +1192,7 @@
         <p id="drawer-subtitle" class="text-xs text-[var(--muted-foreground)] mt-0.5 truncate">선택된 기간 기준 상세 산출 및 전표 목록</p>
       </div>
       <div class="flex items-center gap-2 shrink-0">
+        <div id="drawer-header-actions" class="flex items-center gap-1.5"></div>
         <button type="button" onclick="closeKpiDrawer()" aria-label="슬라이딩 창 닫기" data-tip-title="닫기" data-tip="상세 슬라이딩 창을 닫습니다 (ESC)."
           class="btn-icon w-8 h-8 focus-ring">✕</button>
       </div>

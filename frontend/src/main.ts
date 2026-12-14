@@ -177,6 +177,9 @@ let companyProfile = {
   businessCode: '722000 (소프트웨어 개발)',
   certifications: '중소기업, 벤처기업, 기업부설연구소',
   region: '서울',
+  hqRegion: '서울',
+  labRegion: '',
+  factoryRegion: '',
   adminEmail: 'admin@jeolsemiein.local'
 };
 
@@ -562,12 +565,16 @@ function computeDashboardTaxSummary(stats: any) {
         appliedCount++;
         const ratio = stats.monthsCount / 12;
         const val = Math.round(g.benefit * ratio);
-        if (g.treatment === '익금산입_지원금') grantIncomeAdd += val;
-        else if (g.treatment === '세액공제') {
+        const treat = String(g.treatment || '');
+        if (treat.includes('익금산입')) grantIncomeAdd += val;
+        else if (treat.includes('세액공제')) {
           if (g.minTaxExempt || String(g.id).startsWith('KST')) exemptCredits += val;
           else generalCredits += val;
-        } else if (g.treatment === '비용절감_바우처') voucherSaving += val;
-        else nonTax += val;
+        } else if (treat.includes('비용절감') || treat.includes('바우처') || treat.includes('이자보전')) {
+          voucherSaving += val;
+        } else {
+          nonTax += val;
+        }
       });
   }
 
@@ -979,7 +986,7 @@ function hideChartTip(): void {
   chartTip.classList.add('hidden');
 }
 
-function renderDartStatements(stats: any, taxCredit = 0): void {
+function renderDartStatements(stats: any, taxSum: any): void {
   const wrap = document.getElementById('dart-table-wrap');
   if (!wrap) return;
   const mult = dartScope === 'CONSOLIDATED' ? 1.12 : 1.0;
@@ -995,12 +1002,17 @@ function renderDartStatements(stats: any, taxCredit = 0): void {
   const sga = Math.round(stats.sga * mult);
   const rent = sga - labor - admin - sales;
   const op = gross - sga;
-  const nonOpNet = Math.round(3200000 * (stats.monthsCount / 12) * mult);
+  const baseNonOp = Math.round(3200000 * (stats.monthsCount / 12) * mult);
+  const grantNonOp = Math.round(((Number(taxSum?.grantIncomeAdd) || 0) + (Number(taxSum?.voucherSaving) || 0) + (Number(taxSum?.nonTax) || 0)) * mult);
+  const nonOpNet = baseNonOp + grantNonOp;
   const ebt = op + nonOpNet;
   const taxInfo = calcEntityTaxBreakdown(Math.max(0, ebt));
   const isCorpSme = companyProfile.bizType !== 'INDIVIDUAL' && companyProfile.isSme;
   const ebtMinFloor = isCorpSme ? floor10(Math.max(0, ebt) * 0.07) : 0;
-  const natTax = Math.max(ebtMinFloor, taxInfo.national - Math.round(taxCredit * mult));
+  const genCredit = Math.round((Number(taxSum?.generalCreditsApplied) || 0) * mult);
+  const exCredit = Math.round((Number(taxSum?.exemptCreditsApplied) || 0) * mult);
+  const afterGen = isCorpSme ? Math.max(Math.min(taxInfo.national, ebtMinFloor), taxInfo.national - genCredit) : Math.max(0, taxInfo.national - genCredit);
+  const natTax = Math.max(0, afterGen - exCredit);
   const tax = natTax + floor10(natTax * 0.1);
   const ni = ebt - tax;
   const oci = Math.round(1500000 * (stats.monthsCount / 12) * mult);
@@ -1203,7 +1215,7 @@ function renderDartStatements(stats: any, taxCredit = 0): void {
 function renderDashboard(): void {
   const stats = getSelectedPeriodStats();
   const taxSum = computeDashboardTaxSummary(stats);
-  const { taxable, taxInfo, totalCreditsApplied, finalTaxTotal, net, appliedCount, entUsed, entLimit } = taxSum;
+  const { taxable, taxInfo, finalTaxTotal, net, appliedCount, entUsed, entLimit } = taxSum;
   const marginPct = stats.revenue > 0 ? (stats.opProfit / stats.revenue) * 100 : 0;
 
   document.getElementById('dash-query-badge')!.textContent = stats.label;
@@ -1262,8 +1274,14 @@ function renderDashboard(): void {
   renderDashboardDials(taxable, marginPct, stats, entUsed, entLimit);
 
   drawMonthlyChart();
-  renderDartStatements(stats, totalCreditsApplied);
-  if (activeKpiDrawer) renderKpiDrawerContent(activeKpiDrawer);
+  renderDartStatements(stats, taxSum);
+  if (activeKpiDrawer) {
+    if (activeKpiDrawer.startsWith('GRANT:')) {
+      renderGrantDrawerContent(activeKpiDrawer.slice(6));
+    } else {
+      renderKpiDrawerContent(activeKpiDrawer);
+    }
+  }
 }
 
 // ==================== 7. 매입·매출·비용 원장 ====================
@@ -1802,14 +1820,18 @@ async function syncGrantsNow(silent = false): Promise<void> {
   const btn = document.getElementById('btn-sync-grants') as HTMLButtonElement | null;
   if (btn) btn.disabled = true;
   try {
-    const res = await apiPost<{ grants: any[]; grantSyncMeta: any; syncedCount: number; liveCount: number }>('/api/grants/sync', {});
+    const res = await apiPost<{ grants: any[]; grantSyncMeta: any; syncedCount: number; liveCount: number; aiVerified?: boolean }>('/api/grants/sync', {});
     grants = res.grants || [];
     grantSyncMeta = res.grantSyncMeta || null;
     renderGrants();
     renderDashboard();
     renderHeaderActions(currentTab);
     if (!silent) {
-      showToast(res.grantSyncMeta?.lastSyncStatus || `맞춤 지원사업 ${grants.length}건 동기화 완료`);
+      showToast(
+        res.aiVerified
+          ? `절세AI 2차 검증 완료 · 맞춤 지원사업 ${grants.length}건`
+          : `맞춤 지원사업 ${grants.length}건 동기화 완료`
+      );
     }
   } catch (err: any) {
     if (!silent) showToast(err?.message || '지원사업 공고 동기화에 실패했습니다.');
@@ -1818,15 +1840,24 @@ async function syncGrantsNow(silent = false): Promise<void> {
   }
 }
 
+function getConfiguredSitesSummary(): string {
+  const sites: string[] = [];
+  if (companyProfile.hqRegion) sites.push(`본사 ${companyProfile.hqRegion}`);
+  if (companyProfile.labRegion) sites.push(`연구소 ${companyProfile.labRegion}`);
+  if (companyProfile.factoryRegion) sites.push(`공장 ${companyProfile.factoryRegion}`);
+  return sites.length > 0 ? sites.join(' · ') : '소재지 미지정 (전국 공고만 매칭)';
+}
+
 function renderGrants(): void {
   const syncEl = document.getElementById('grants-sync-meta');
   if (syncEl) {
     if (grantSyncMeta?.lastSyncAt) {
       const lastDate = grantSyncMeta.lastSyncAt.slice(0, 10);
       const nextDate = grantSyncMeta.nextSyncAt ? grantSyncMeta.nextSyncAt.slice(0, 10) : '-';
-      syncEl.textContent = `최근 점검 ${lastDate} · 다음 주간 자동 점검 ${nextDate} · ${grantSyncMeta.lastSyncStatus || ''}`;
+      const aiNote = grantSyncMeta.aiVerified ? ' · 절세AI 2차 검증 적용' : '';
+      syncEl.textContent = `최근 점검 ${lastDate} · 다음 주간 점검 ${nextDate} · ${grants.length}건${aiNote}`;
     } else {
-      syncEl.textContent = `초기 매칭 ${grants.length}건 (서버 기동·매주 자동 점검 및 상단 '공고 동기화'로 즉시 갱신)`;
+      syncEl.textContent = `매칭 ${grants.length}건 (주간 자동 점검 및 '공고 동기화'로 즉시 갱신)`;
     }
   }
 
@@ -1836,7 +1867,8 @@ function renderGrants(): void {
     const youthCnt = activeEmps.filter((e) => String(e.youth || '').toUpperCase() === 'Y').length;
     const bizLabel = companyProfile.bizType === 'CORP' ? '법인사업자' : '개인사업자';
     const smeLabel = companyProfile.isSme ? '중소기업' : '일반기업';
-    critEl.innerHTML = `▸ 매칭 기준: <span class="text-[var(--foreground)] font-medium">${escHtml(companyProfile.region || '서울')}</span> · ${bizLabel}(${smeLabel}) · 업종 <span class="text-[var(--foreground)]">${escHtml(companyProfile.businessCode)}</span> · 인증 <span class="text-[var(--foreground)]">${escHtml(companyProfile.certifications)}</span> · 재직 ${activeEmps.length}명(청년 ${youthCnt}명)`;
+    const sitesText = getConfiguredSitesSummary();
+    critEl.innerHTML = `▸ 매칭 기준: <span class="text-[var(--foreground)] font-medium">${escHtml(sitesText)}</span> · ${bizLabel}(${smeLabel}) · 업종 <span class="text-[var(--foreground)]">${escHtml(companyProfile.businessCode)}</span> · 인증 <span class="text-[var(--foreground)]">${escHtml(companyProfile.certifications)}</span> · 재직 ${activeEmps.length}명(청년 ${youthCnt}명)`;
   }
 
   const filterBar = document.getElementById('grants-filter-bar');
@@ -1867,7 +1899,7 @@ function renderGrants(): void {
   const listEl = document.getElementById('grants-list');
   if (!listEl) return;
   if (visible.length === 0) {
-    listEl.innerHTML = `<div class="col-span-full p-8 rounded-xl bg-[var(--card)] border border-[var(--border)] text-center text-xs text-[var(--muted-foreground)]">선택한 조건에 해당하는 공고가 없습니다. 우측 상단 '공고 동기화' 또는 필터 변경을 확인하세요.</div>`;
+    listEl.innerHTML = `<div class="col-span-full p-8 rounded-xl bg-[var(--card)] border border-[var(--border)] text-center text-xs text-[var(--muted-foreground)]">선택한 조건에 해당하는 공고가 없습니다. 우측 상단 '공고 동기화' 또는 설정의 본사·연구소·공장 소재지를 확인하세요.</div>`;
     return;
   }
 
@@ -1883,15 +1915,17 @@ function renderGrants(): void {
             ? `<span class="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-400 border border-amber-500/30 text-[11px] font-medium tabular-nums">D-${Math.max(0, dDays)}</span>`
             : `<span class="px-1.5 py-0.5 rounded bg-[var(--content)] text-[var(--muted-foreground)] border border-[var(--card-border)] text-[11px] tabular-nums">D-${dDays}</span>`;
       const safeUrl = /^https?:\/\//i.test(String(g.url || '')) ? escHtml(g.url) : '';
+      const aiLabel = g.detail?.aiVerified ? '절세AI 검토' : '적합도';
       return `
-    <div class="p-5 rounded-xl bg-[var(--card)] border border-[var(--border)] flex flex-col justify-between gap-4">
+    <div onclick="openGrantDrawer('${escHtml(g.id)}')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openGrantDrawer('${escHtml(g.id)}');}" role="button" tabindex="0"
+      class="p-5 rounded-xl bg-[var(--card)] border border-[var(--border)] hover:border-[var(--primary)] transition-colors cursor-pointer flex flex-col justify-between gap-4 focus-ring">
       <div class="space-y-3">
         <div class="flex items-center justify-between gap-2 text-xs">
           <div class="flex items-center gap-1.5 min-w-0">
             <span class="px-1.5 py-0.5 rounded bg-[var(--content)] border border-[var(--card-border)] text-[var(--foreground)] font-medium shrink-0">${escHtml(g.source)}</span>
             <span class="text-[var(--muted-foreground)] truncate">${escHtml(g.agency)}</span>
           </div>
-          <span class="tabular-nums font-semibold text-[var(--primary)] shrink-0">적합도 ${g.score}점</span>
+          <span class="tabular-nums font-semibold text-[var(--primary)] shrink-0">${aiLabel} ${g.score}점</span>
         </div>
         <div class="h-1 rounded-full bg-[var(--content)] overflow-hidden"><div class="h-full rounded-full bg-[var(--primary)]" style="width:${g.score}%"></div></div>
         <div class="flex items-start justify-between gap-2">
@@ -1900,7 +1934,7 @@ function renderGrants(): void {
         </div>
         <div class="pl-3 border-l-2 border-[var(--card-border)] space-y-1 text-xs text-[var(--muted-foreground)] leading-relaxed">
           <div>▸ ${escHtml(g.summary)}</div>
-          <div>↳ 세무 처리: <span class="text-[var(--foreground)] font-medium">${escHtml(g.treatment)}</span></div>
+          <div>↳ 세무 처리: <span class="text-[var(--foreground)] font-medium">${escHtml(g.treatment)}</span> · <span class="text-[var(--primary)]">클릭하여 상세 보기</span></div>
         </div>
       </div>
       <div class="pt-3 border-t border-[var(--card-border)] flex items-center justify-between gap-2 text-xs">
@@ -1908,10 +1942,10 @@ function renderGrants(): void {
           <div class="font-medium tabular-nums">${fmt(g.benefit)} <span class="text-[var(--muted-foreground)]">(${escHtml(g.treatment)})</span></div>
           <div class="text-[var(--muted-foreground)] tabular-nums mt-0.5 flex items-center gap-2">
             <span>마감 ${escHtml(g.deadline)}</span>
-            ${safeUrl ? `<a href="${safeUrl}" target="_blank" rel="noopener noreferrer" class="text-[var(--primary)] hover:underline">공고원문 ↗</a>` : ''}
+            ${safeUrl ? `<a href="${safeUrl}" target="_blank" rel="noopener noreferrer" onclick="event.stopPropagation()" class="text-[var(--primary)] hover:underline">공고원문 ↗</a>` : ''}
           </div>
         </div>
-        <button onclick="toggleGrantApply(${idx})" class="h-8 px-3 rounded-lg inline-flex items-center gap-1.5 font-medium focus-ring shrink-0 ${g.apply ? 'btn-primary' : 'btn-secondary'}">
+        <button type="button" onclick="event.stopPropagation(); toggleGrantApply(${idx})" class="h-8 px-3 rounded-lg inline-flex items-center gap-1.5 font-medium focus-ring shrink-0 ${g.apply ? 'btn-primary' : 'btn-secondary'}">
           ${svgIcon(g.apply ? 'check' : 'sliders', 16)}<span>${g.apply ? '반영 중' : '반영'}</span>
         </button>
       </div>
@@ -1920,20 +1954,27 @@ function renderGrants(): void {
     .join('');
 }
 
-async function toggleGrantApply(idx: number): Promise<void> {
-  const g = grants[idx];
+async function toggleGrantApplyById(grantId: string, desired?: boolean): Promise<void> {
+  const g = grants.find((item) => item.id === grantId);
   if (!g) return;
-  const next = !g.apply;
+  const next = typeof desired === 'boolean' ? desired : !g.apply;
+  if (g.apply === next) return;
   try {
     await apiPatch(`/api/grants/${encodeURIComponent(g.id)}`, { apply: next });
     g.apply = next;
     renderGrants();
     renderDashboard();
     renderHeaderActions(currentTab);
-    showToast('지원사업 반영 상태가 PostgreSQL에 저장되었습니다');
+    showToast(next ? `'${g.title}' 지원사업이 결산·세무 시뮬레이션에 반영되었습니다` : `'${g.title}' 반영이 해제되었습니다`);
   } catch (err: any) {
     showToast(err?.message || '지원사업 변경 실패');
   }
+}
+
+async function toggleGrantApply(idx: number): Promise<void> {
+  const g = grants[idx];
+  if (!g) return;
+  await toggleGrantApplyById(g.id);
 }
 
 function setRateFilter(cat: string): void {
@@ -2445,6 +2486,8 @@ function openKpiDrawer(type: string): void {
 
 function closeKpiDrawer(): void {
   activeKpiDrawer = null;
+  const hdrActions = document.getElementById('drawer-header-actions');
+  if (hdrActions) hdrActions.innerHTML = '';
   const overlay = document.getElementById('kpi-drawer-overlay')!;
   const drawer = document.getElementById('kpi-drawer');
   if (!drawer) return;
@@ -2453,6 +2496,109 @@ function closeKpiDrawer(): void {
   setTimeout(() => {
     if (!activeKpiDrawer) overlay.classList.add('hidden');
   }, 200);
+}
+
+function renderGrantDrawerContent(grantId: string): void {
+  const g = grants.find((item) => item.id === grantId);
+  if (!g) {
+    closeKpiDrawer();
+    return;
+  }
+  const hdrActions = document.getElementById('drawer-header-actions');
+  if (hdrActions) {
+    hdrActions.innerHTML = `
+      <button type="button" onclick="toggleGrantApplyById('${escHtml(g.id)}', true)" class="h-8 px-3 rounded-lg text-xs font-medium inline-flex items-center gap-1 focus-ring ${
+        g.apply ? 'btn-primary' : 'btn-secondary hover:border-[var(--primary)]'
+      }">${svgIcon('check', 14)}<span>${g.apply ? '반영 중' : '반영'}</span></button>
+      <button type="button" onclick="toggleGrantApplyById('${escHtml(g.id)}', false)" class="h-8 px-3 rounded-lg text-xs font-medium inline-flex items-center gap-1 focus-ring ${
+        !g.apply ? 'btn-secondary border-[var(--primary)]/50 text-[var(--foreground)]' : 'btn-secondary'
+      }"><span>미반영</span></button>`;
+  }
+
+  const det = g.detail || {};
+  document.getElementById('drawer-period-badge')!.textContent = `${g.source} · 적합도 ${g.score}점`;
+  document.getElementById('drawer-title')!.textContent = g.title;
+  document.getElementById('drawer-subtitle')!.textContent = `${g.agency} · 마감 ${g.deadline} · ${g.treatment}`;
+
+  const checks: Array<{ label: string; ok: boolean; note: string }> = Array.isArray(det.eligibilityChecks)
+    ? det.eligibilityChecks
+    : [{ label: '기업 조건', ok: true, note: g.summary }];
+  const docs: string[] = Array.isArray(det.requiredDocs) ? det.requiredDocs : ['사업자등록증 사본', '중소기업 확인서', '최근 재무제표'];
+  const safeUrl = /^https?:\/\//i.test(String(g.url || '')) ? escHtml(g.url) : '';
+  const stats = getSelectedPeriodStats();
+  const curTaxSum = computeDashboardTaxSummary(stats);
+
+  document.getElementById('drawer-body')!.innerHTML = `
+    <div class="p-4 rounded-xl bg-[var(--content)] border border-[var(--card-border)] flex items-center justify-between gap-3">
+      <div>
+        <div class="text-[var(--muted-foreground)]">${det.aiVerified ? `절세AI 2차 검증 적합도 (${escHtml(det.aiModel || 'AI')})` : '기업 조건 적합도 점수'}</div>
+        <div class="text-xl font-semibold tabular-nums text-[var(--primary)] mt-0.5">${g.score}점 <span class="text-xs font-normal text-[var(--muted-foreground)]">/ 100점</span></div>
+      </div>
+      <div class="text-right">
+        <div class="text-[var(--muted-foreground)]">연간 예상 수혜</div>
+        <div class="text-base font-semibold tabular-nums text-[var(--foreground)] mt-0.5">${fmt(g.benefit)}</div>
+      </div>
+    </div>
+
+    <div class="space-y-1.5">
+      <div class="font-semibold text-[var(--foreground)]">${det.aiVerified ? '절세AI 검토 의견' : '기업 조건 상세 검토'}</div>
+      <div class="p-3.5 rounded-xl bg-[var(--content)]/60 border border-[var(--card-border)] space-y-2 leading-relaxed">
+        <div class="text-[var(--foreground)]">${escHtml(det.opinion || g.summary)}</div>
+        <div class="text-[11px] text-[var(--muted-foreground)] pt-1.5 border-t border-[var(--card-border)]">▸ 점수 산정 근거: ${escHtml(det.scoreBasis || '업종·소재지·보유 인증·인력 요건 종합 산출')}</div>
+      </div>
+    </div>
+
+    <div class="space-y-1.5">
+      <div class="font-semibold text-[var(--foreground)]">자격 요건 검증 (${escHtml(getConfiguredSitesSummary())})</div>
+      <div class="rounded-xl border border-[var(--card-border)] divide-y divide-[var(--card-border)]">
+        ${checks
+          .map(
+            (c) => `<div class="px-3.5 py-2.5 flex items-start justify-between gap-3">
+              <div class="min-w-0">
+                <div class="font-medium text-[var(--foreground)]">${escHtml(c.label)}</div>
+                <div class="text-[var(--muted-foreground)] mt-0.5">${escHtml(c.note)}</div>
+              </div>
+              <span class="px-2 py-0.5 rounded text-[11px] font-medium shrink-0 ${
+                c.ok ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30' : 'bg-amber-500/15 text-amber-400 border border-amber-500/30'
+              }">${c.ok ? '충족' : '확인필요'}</span>
+            </div>`
+          )
+          .join('')}
+      </div>
+    </div>
+
+    <div class="space-y-1.5">
+      <div class="font-semibold text-[var(--foreground)]">결산 · 세무 반영 내역</div>
+      <div class="p-3.5 rounded-xl bg-[var(--content)]/60 border border-[var(--card-border)] space-y-1.5 leading-relaxed">
+        <div>▸ 세무 구분: <span class="font-medium text-[var(--foreground)]">${escHtml(g.treatment)}</span> (${g.apply ? '<span class="text-emerald-400 font-medium">현재 결산 반영 중</span>' : '미반영 상태'})</div>
+        <div class="text-[var(--muted-foreground)]">↳ ${escHtml(det.taxImpactDetail || '')}</div>
+        <div class="text-[var(--muted-foreground)] pt-1 border-t border-[var(--card-border)] tabular-nums">↳ 반영 적용 시 현재 조회기간(${escHtml(stats.shortLabel)}) 예상 세후 순이익: <strong class="text-[var(--foreground)]">${fmt(curTaxSum.net)}</strong></div>
+      </div>
+    </div>
+
+    <div class="space-y-1.5">
+      <div class="font-semibold text-[var(--foreground)]">신청 시 주요 준비 서류</div>
+      <div class="p-3.5 rounded-xl bg-[var(--content)]/60 border border-[var(--card-border)] space-y-1 text-[var(--muted-foreground)]">
+        ${docs.map((d) => `<div>• ${escHtml(d)}</div>`).join('')}
+      </div>
+    </div>
+
+    ${
+      safeUrl
+        ? `<div class="pt-1 flex justify-end"><a href="${safeUrl}" target="_blank" rel="noopener noreferrer" class="btn-secondary px-3.5 py-2 rounded-lg inline-flex items-center gap-1.5 font-medium">공고 원문 페이지 열기 ↗</a></div>`
+        : ''
+    }
+  `;
+}
+
+function openGrantDrawer(grantId: string): void {
+  activeKpiDrawer = `GRANT:${grantId}`;
+  renderGrantDrawerContent(grantId);
+  const overlay = document.getElementById('kpi-drawer-overlay')!;
+  const drawer = document.getElementById('kpi-drawer')!;
+  overlay.classList.remove('hidden');
+  drawer.setAttribute('aria-hidden', 'false');
+  requestAnimationFrame(() => drawer.classList.remove('translate-x-full'));
 }
 
 function renderDrawerLedgerTable(heading: string, rows: any[], showVatCol = false): string {
@@ -2496,6 +2642,8 @@ function renderDrawerLedgerTable(heading: string, rows: any[], showVatCol = fals
 }
 
 function renderKpiDrawerContent(type: string): void {
+  const hdrActions = document.getElementById('drawer-header-actions');
+  if (hdrActions) hdrActions.innerHTML = '';
   const stats = getSelectedPeriodStats();
   document.getElementById('drawer-period-badge')!.textContent = stats.label;
   const titleEl = document.getElementById('drawer-title')!;
@@ -2825,6 +2973,40 @@ function resetCompanyLogo(): void {
   showToast('회사 로고가 기본 뱃지로 초기화되었습니다');
 }
 
+const REGION_CHOICES: Array<[string, string]> = [
+  ['서울', '서울특별시'],
+  ['경기', '경기도'],
+  ['인천', '인천광역시'],
+  ['부산', '부산광역시'],
+  ['대구', '대구광역시'],
+  ['대전', '대전광역시'],
+  ['광주', '광주광역시'],
+  ['울산', '울산광역시'],
+  ['세종', '세종특별자치시'],
+  ['강원', '강원특별자치도'],
+  ['충북', '충청북도'],
+  ['충남', '충청남도'],
+  ['전북', '전북특별자치도'],
+  ['전남', '전라남도'],
+  ['경북', '경상북도'],
+  ['경남', '경상남도'],
+  ['제주', '제주특별자치도'],
+  ['전국', '전국 공통']
+];
+
+function hydrateRegionSelects(): void {
+  ['cfg-hq-region', 'cfg-lab-region', 'cfg-factory-region'].forEach((id) => {
+    const sel = document.getElementById(id) as HTMLSelectElement | null;
+    if (!sel || sel.options.length > 2) return;
+    REGION_CHOICES.forEach(([val, label]) => {
+      const opt = document.createElement('option');
+      opt.value = val;
+      opt.textContent = label;
+      sel.appendChild(opt);
+    });
+  });
+}
+
 async function updateBizTaxConfig(): Promise<void> {
   companyProfile.bizType = (document.getElementById('cfg-biz-type') as HTMLSelectElement)?.value || 'CORP';
   companyProfile.vatType = (document.getElementById('cfg-vat-type') as HTMLSelectElement)?.value || 'GENERAL';
@@ -2834,19 +3016,25 @@ async function updateBizTaxConfig(): Promise<void> {
   const c = parseInt((document.getElementById('cfg-vehicle-count') as HTMLInputElement)?.value || '2', 10);
   if (!isNaN(c) && c >= 0 && c <= 50) companyProfile.vehicleCount = c;
   companyProfile.vehicleLogWritten = ((document.getElementById('cfg-vehicle-log') as HTMLSelectElement)?.value || 'false') === 'true';
-  companyProfile.region = (document.getElementById('cfg-company-region') as HTMLSelectElement)?.value || companyProfile.region || '서울';
+  companyProfile.hqRegion = (document.getElementById('cfg-hq-region') as HTMLSelectElement)?.value ?? '';
+  companyProfile.labRegion = (document.getElementById('cfg-lab-region') as HTMLSelectElement)?.value ?? '';
+  companyProfile.factoryRegion = (document.getElementById('cfg-factory-region') as HTMLSelectElement)?.value ?? '';
+  companyProfile.region = companyProfile.hqRegion;
 
   renderDashboard();
   renderPayrollSim();
   await apiPut('/api/company', companyProfile).catch(() => {});
   await syncGrantsNow(true);
-  showToast(`세무·지역 설정 저장 및 맞춤 지원사업(${grants.length}건) 갱신 완료`);
+  showToast(`세무·소재지 설정 저장 및 맞춤 지원사업(${grants.length}건) 갱신 완료`);
 }
 
 async function saveCompanyProfile(): Promise<void> {
   companyProfile.name = (document.getElementById('cfg-company-name') as HTMLInputElement)?.value.trim() || companyProfile.name;
   companyProfile.businessCode = (document.getElementById('cfg-biz-code') as HTMLInputElement)?.value.trim() || companyProfile.businessCode;
-  companyProfile.region = (document.getElementById('cfg-company-region') as HTMLSelectElement)?.value || companyProfile.region || '서울';
+  companyProfile.hqRegion = (document.getElementById('cfg-hq-region') as HTMLSelectElement)?.value ?? '';
+  companyProfile.labRegion = (document.getElementById('cfg-lab-region') as HTMLSelectElement)?.value ?? '';
+  companyProfile.factoryRegion = (document.getElementById('cfg-factory-region') as HTMLSelectElement)?.value ?? '';
+  companyProfile.region = companyProfile.hqRegion;
   companyProfile.certifications = (document.getElementById('cfg-certs') as HTMLInputElement)?.value.trim() || companyProfile.certifications;
   companyProfile.adminEmail = (document.getElementById('cfg-admin-email') as HTMLInputElement)?.value.trim() || companyProfile.adminEmail;
   const bizKeyEl = document.getElementById('cfg-bizinfo-key') as HTMLInputElement | null;
@@ -2864,6 +3052,7 @@ async function saveCompanyProfile(): Promise<void> {
 }
 
 function syncCompanyInputs(): void {
+  hydrateRegionSelects();
   const setV = (id: string, v: any) => {
     const el = document.getElementById(id) as HTMLInputElement | HTMLSelectElement | null;
     if (el && v !== undefined && v !== null) el.value = String(v);
@@ -2876,7 +3065,9 @@ function syncCompanyInputs(): void {
   setV('cfg-vehicle-count', companyProfile.vehicleCount);
   setV('cfg-vehicle-log', companyProfile.vehicleLogWritten ? 'true' : 'false');
   setV('cfg-biz-code', companyProfile.businessCode);
-  setV('cfg-company-region', companyProfile.region || '서울');
+  setV('cfg-hq-region', companyProfile.hqRegion ?? companyProfile.region ?? '');
+  setV('cfg-lab-region', companyProfile.labRegion ?? '');
+  setV('cfg-factory-region', companyProfile.factoryRegion ?? '');
   setV('cfg-certs', companyProfile.certifications);
   setV('cfg-admin-email', companyProfile.adminEmail);
   const activeEmps = employeesSample.filter((e) => e.status !== 'RESIGNED' && !e.resignDate);
@@ -3654,6 +3845,8 @@ Object.assign(window, {
   generateBonusAdvisory,
   syncGrantsNow,
   setGrantFilter,
+  openGrantDrawer,
+  toggleGrantApplyById,
   toggleGrantApply,
   setRateFilter,
   approveDraft,

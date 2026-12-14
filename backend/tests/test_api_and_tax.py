@@ -1730,3 +1730,116 @@ def test_weekly_grant_sync_company_matching_region_filter_and_secret_redaction(m
     finally:
         get_engine().dispose()
         get_settings.cache_clear()
+
+
+def test_multisite_grant_matching_and_jeolse_ai_verification(monkeypatch):
+    """Verify HQ/lab/factory multi-site matching, deterministic detail, and JeolseAI 2nd-stage review & scoring."""
+    import json
+
+    monkeypatch.setenv("JEOLSEMIEIN_TEST_DB_URL", "sqlite:///:memory:")
+    from app.config import get_settings
+    from app.database import get_engine
+    from app.services import grant_service
+
+    get_settings.cache_clear()
+
+    async def _no_live_feed(*args, **kwargs):
+        return [], False
+
+    monkeypatch.setattr(grant_service, "fetch_live_bizinfo_grants", _no_live_feed)
+
+    try:
+        with TestClient(app) as client:
+            login = client.post(
+                "/api/auth/login",
+                json={"email": "admin@jeolsemiein.local", "password": "jeolsemiein2026!"},
+            )
+            assert login.status_code == 200
+
+            # 1. 본사=경기, 연구소=서울, 공장=부산 다중 소재지 설정 및 비-AI 상세 검증 확인
+            upd = client.put(
+                "/api/company",
+                json={"hqRegion": "경기", "labRegion": "서울", "factoryRegion": "부산"},
+            )
+            assert upd.status_code == 200
+
+            non_ai_sync = client.post("/api/grants/sync")
+            assert non_ai_sync.status_code == 200
+            non_ai_data = non_ai_sync.json()
+            assert non_ai_data["aiVerified"] is False
+            non_ai_ids = {g["id"] for g in non_ai_data["grants"]}
+            assert "GBSA-2026-415" in non_ai_ids  # 본사(경기)
+            assert "SBA-2026-312" in non_ai_ids   # 연구소(서울)
+            assert "BSN-2026-224" in non_ai_ids   # 공장(부산)
+
+            gbsa = next(g for g in non_ai_data["grants"] if g["id"] == "GBSA-2026-415")
+            assert gbsa["detail"]["aiVerified"] is False
+            assert len(gbsa["detail"]["eligibilityChecks"]) >= 3
+            assert len(gbsa["detail"]["requiredDocs"]) >= 2
+            assert gbsa["detail"]["taxImpactDetail"]
+            assert any("본사(경기)" in s for s in gbsa["detail"]["matchedSites"])
+
+            # 2. AI 키 등록 후 절세AI 2차 검증 + 점수 산정 반영 확인 (부적격 1건 제외, 점수 반영)
+            save_ai = client.put(
+                "/api/settings/ai",
+                json={"provider": "gemini", "model": "gemini-2.5-flash", "keys": {"gemini": "AIza-fake-key-for-grant-check"}},
+            )
+            assert save_ai.status_code == 200
+
+            async def _fake_answer_jeolse_ai(question, context=None, runtime_ai=None):
+                return {
+                    "source": "Gemini (gemini-2.5-flash)",
+                    "answer": "```json\n" + json.dumps(
+                        [
+                            {
+                                "id": "GBSA-2026-415",
+                                "eligible": True,
+                                "score": 97,
+                                "scoreBasis": "절세AI 검증: 본사 경기 소재 + 기업부설연구소 R&D 업종 정합",
+                                "opinion": "본사 경기도 소재 및 연구소 인증으로 최대 3천만 원 R&D 사업화 지원 대상에 완벽 부합합니다.",
+                                "checks": ["본사 경기도 소재 확인", "기업부설연구소 인증 충족", "SW 개발 업종 적합"],
+                                "requiredDocs": ["경기도 법인등기부등본", "기업부설연구소 인정서", "R&D 과제계획서"],
+                            },
+                            {
+                                "id": "SEMAS-2026-308",
+                                "eligible": False,
+                                "score": 30,
+                                "scoreBasis": "절세AI 제외: 상시근로자 및 법인 조건 상이",
+                                "opinion": "소상공인 5인 미만 요건 검토 필요로 1차 필터에서 제외합니다.",
+                                "checks": ["소상공인 요건 미충족"],
+                                "requiredDocs": [],
+                            },
+                        ],
+                        ensure_ascii=False,
+                    ) + "\n```",
+                }
+
+            monkeypatch.setattr(grant_service, "answer_jeolse_ai", _fake_answer_jeolse_ai)
+
+            ai_sync = client.post("/api/grants/sync")
+            assert ai_sync.status_code == 200
+            ai_data = ai_sync.json()
+            assert ai_data["aiVerified"] is True
+            assert ai_data["grantSyncMeta"]["aiVerified"] is True
+            assert "외부 피드 미응답" not in ai_data["grantSyncMeta"]["lastSyncStatus"]
+
+            ai_ids = {g["id"] for g in ai_data["grants"]}
+            assert "SEMAS-2026-308" not in ai_ids  # eligible=False 제외 확인
+
+            gbsa_ai = next(g for g in ai_data["grants"] if g["id"] == "GBSA-2026-415")
+            assert gbsa_ai["score"] == 97
+            assert gbsa_ai["detail"]["aiVerified"] is True
+            assert "절세AI 검증" in gbsa_ai["detail"]["scoreBasis"]
+            assert "3천만 원" in gbsa_ai["detail"]["opinion"]
+
+            # 3. bootstrap에서도 다중 소재지 및 AI 상세가 그대로 복원되는지 검증
+            boot = client.get("/api/bootstrap").json()
+            assert boot["companyProfile"]["hqRegion"] == "경기"
+            assert boot["companyProfile"]["labRegion"] == "서울"
+            assert boot["companyProfile"]["factoryRegion"] == "부산"
+            gbsa_boot = next(g for g in boot["grants"] if g["id"] == "GBSA-2026-415")
+            assert gbsa_boot["score"] == 97
+            assert gbsa_boot["detail"]["aiVerified"] is True
+    finally:
+        get_engine().dispose()
+        get_settings.cache_clear()

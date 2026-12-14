@@ -49,7 +49,13 @@ from app.services.ledger_service import (
     serialize_ledger_row,
     update_ledger_entry,
 )
-from app.services.grant_service import get_grant_sync_meta, normalize_region, serialize_grant, sync_grants_for_company
+from app.services.grant_service import (
+    get_grant_sync_meta,
+    load_grant_detail_map,
+    normalize_optional_region,
+    serialize_grant,
+    sync_grants_for_company,
+)
 from app.services.llm_router import answer_jeolse_ai, test_jeolse_ai_connection
 from app.services.payroll_service import calculate_monthly_payroll_settlement, simulate_year_end_bonus
 from app.services.rate_service import add_active_rate, approve_draft_rate, serialize_rate
@@ -102,6 +108,9 @@ class CompanyPatchRequest(BaseModel):
     businessCode: str | None = None
     certifications: str | None = None
     region: str | None = None
+    hqRegion: str | None = None
+    labRegion: str | None = None
+    factoryRegion: str | None = None
     bizinfoApiKey: str | None = None
     adminEmail: str | None = None
 
@@ -725,6 +734,10 @@ def update_profile(
 def bootstrap(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     cfg_rows = db.query(CompanyConfig).all()
     cfg = {c.key: c.value for c in cfg_rows}
+    hq_raw = cfg["company_region_hq"] if "company_region_hq" in cfg else cfg.get("company_region", "서울")
+    hq_region = normalize_optional_region(hq_raw)
+    lab_region = normalize_optional_region(cfg.get("company_region_lab", ""))
+    factory_region = normalize_optional_region(cfg.get("company_region_factory", ""))
     company = {
         "name": cfg.get("company_name", "(주)퍼펙트텍"),
         "logoImg": cfg.get("company_logo", ""),
@@ -736,7 +749,10 @@ def bootstrap(user: User = Depends(get_current_user), db: Session = Depends(get_
         "vehicleLogWritten": cfg.get("vehicle_log_written", "false").lower() == "true",
         "businessCode": cfg.get("business_code", "722000 (소프트웨어 개발)"),
         "certifications": cfg.get("certifications", "중소기업, 벤처기업, 기업부설연구소"),
-        "region": normalize_region(cfg.get("company_region", "서울")),
+        "region": hq_region,
+        "hqRegion": hq_region,
+        "labRegion": lab_region,
+        "factoryRegion": factory_region,
         "adminEmail": cfg.get("admin_email", user.email),
     }
 
@@ -749,8 +765,9 @@ def bootstrap(user: User = Depends(get_current_user), db: Session = Depends(get_
         for e in db.query(MasterEmployee).order_by(MasterEmployee.emp_id.asc()).all()
     ]
     bonus_schedule = _load_bonus_schedule(cfg)
+    detail_map = load_grant_detail_map(db)
     grants = [
-        serialize_grant(g)
+        serialize_grant(g, detail_map)
         for g in db.query(GrantMatched).order_by(GrantMatched.fit_score.desc()).all()
     ]
     grant_sync_meta = get_grant_sync_meta(db)
@@ -803,6 +820,11 @@ def update_company(
 ):
     if req.logoImg is not None and len(req.logoImg) > 2_500_000:
         raise HTTPException(status_code=413, detail="회사 로고 이미지 크기가 너무 큽니다 (2MB 이하 권장).")
+    eff_hq = (
+        normalize_optional_region(req.hqRegion)
+        if req.hqRegion is not None
+        else (normalize_optional_region(req.region) if req.region is not None else None)
+    )
     mapping = {
         "company_name": req.name.strip() if req.name is not None else None,
         "company_logo": req.logoImg,
@@ -814,7 +836,10 @@ def update_company(
         "vehicle_log_written": ("true" if req.vehicleLogWritten else "false") if req.vehicleLogWritten is not None else None,
         "business_code": req.businessCode,
         "certifications": req.certifications,
-        "company_region": normalize_region(req.region) if req.region is not None else None,
+        "company_region": eff_hq,
+        "company_region_hq": eff_hq,
+        "company_region_lab": normalize_optional_region(req.labRegion) if req.labRegion is not None else None,
+        "company_region_factory": normalize_optional_region(req.factoryRegion) if req.factoryRegion is not None else None,
         "bizinfo_api_key": req.bizinfoApiKey.strip() if (req.bizinfoApiKey is not None and req.bizinfoApiKey.strip()) else None,
         "admin_email": req.adminEmail,
     }
@@ -1293,7 +1318,8 @@ async def sync_grants(
     _user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    return await sync_grants_for_company(db, fetch_external=True)
+    persisted_ai = _load_persisted_ai_config(db)
+    return await sync_grants_for_company(db, fetch_external=True, runtime_ai=persisted_ai)
 
 
 @router.patch("/grants/{grant_id}")

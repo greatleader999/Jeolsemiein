@@ -4,6 +4,7 @@ import { initLampLogin } from './components/lampLogin';
 import { renderNavIconSlot } from './components/navIcons3d';
 import { renderWorkflowDagSvg, WorkflowCaseDetail, WorkflowNodeItem } from './components/workflowGraph';
 import { DirectoryUser, WorkflowStudioController } from './components/workflowStudio';
+import { CommandPaletteController, ErpDeepLinkAction } from './components/commandPalette';
 
 // ==================== 1. 통일된 18px Lucide 라인 아이콘 (stroke 1.5) ====================
 const ICONS: Record<string, string> = {
@@ -5133,13 +5134,98 @@ function renderJeolseAiMessages(): void {
   const box = document.getElementById('ai-chat-messages');
   if (!box) return;
   box.innerHTML = aiMessages
-    .map((m) =>
-      m.role === 'user'
-        ? `<div class="flex justify-end"><div class="max-w-[85%] px-3 py-2 rounded-2xl rounded-tr-sm bg-[var(--primary)] text-[var(--primary-foreground)] leading-relaxed">${escHtml(m.text).replace(/\n/g, '<br>')}</div></div>`
-        : `<div class="flex justify-start"><div class="max-w-[94%] px-3.5 py-2.5 rounded-2xl rounded-tl-sm bg-[var(--card)] border border-[var(--border)] shadow-sm leading-relaxed"><div class="text-[var(--muted-foreground)] space-y-1.5">${renderAiMarkdown(m.text)}</div></div></div>`
-    )
+    .map((m, idx) => {
+      if (m.role === 'user') {
+        return `<div class="flex justify-end"><div class="max-w-[85%] px-3 py-2 rounded-2xl rounded-tr-sm bg-[var(--primary)] text-[var(--primary-foreground)] leading-relaxed">${escHtml(m.text).replace(/\n/g, '<br>')}</div></div>`;
+      }
+      const acts: ErpDeepLinkAction[] = Array.isArray(m.actions) ? m.actions : [];
+      const actionsHtml =
+        acts.length > 0
+          ? `<div class="mt-2.5 pt-2 border-t border-[var(--card-border)] flex flex-wrap gap-1.5">${acts
+              .map(
+                (a, aIdx) =>
+                  `<button type="button" onclick="executeAiDeepLink(${idx}, ${aIdx})" class="px-2.5 py-1 rounded-lg bg-[var(--content)] border border-[var(--border)] hover:border-[var(--primary)] text-[11px] font-medium text-[var(--primary)] inline-flex items-center gap-1 transition-colors">
+                    <span>${escHtml(a.label)}</span>${a.badge ? `<span class="text-[10px] opacity-80">(${escHtml(a.badge)})</span>` : ''} <span>›</span>
+                  </button>`
+              )
+              .join('')}</div>`
+          : '';
+      return `<div class="flex justify-start"><div class="max-w-[94%] px-3.5 py-2.5 rounded-2xl rounded-tl-sm bg-[var(--card)] border border-[var(--border)] shadow-sm leading-relaxed"><div class="text-[var(--muted-foreground)] space-y-1.5">${renderAiMarkdown(m.text)}</div>${actionsHtml}</div></div>`;
+    })
     .join('');
   box.scrollTop = box.scrollHeight;
+}
+
+let cmdPaletteCtrl: CommandPaletteController | null = null;
+
+function navigateToErpDeepLink(action: ErpDeepLinkAction): void {
+  if (!action?.tab) return;
+  switchTab(action.tab);
+  const sub = String(action.subTab || '').toUpperCase();
+  if (action.tab === 'workflow') {
+    if (sub === 'STUDIO') {
+      openWorkflowBlueprintInStudio(action.entityId || '');
+    } else if (sub === 'GRAPH' && action.entityId) {
+      openWorkflowCaseGraph(action.entityId);
+    } else if (sub === 'RADAR' || sub === 'MY') {
+      setWorkflowSubTab(sub as any);
+    }
+  } else if (action.tab === 'mdm' && (sub === 'ITEMS' || sub === 'PARTNERS' || sub === 'PERIOD')) {
+    setMdmSubTab(sub);
+  } else if (action.tab === 'engineering' && (sub === 'BOM' || sub === 'IMPACT' || sub === 'ECO')) {
+    setEngSubTab(sub);
+  } else if (action.tab === 'purchasing' && (sub === 'PO' || sub === 'PR')) {
+    setPurchSubTab(sub);
+  } else if (action.tab === 'inventory' && (sub === 'SUMMARY' || sub === 'LOTS' || sub === 'TXNS')) {
+    setInvSubTab(sub);
+    if (sub === 'LOTS' && action.entityId) {
+      const traceInput = document.getElementById('inv-trace-lot-input') as HTMLInputElement | null;
+      if (traceInput) {
+        traceInput.value = action.entityId;
+        void searchInventoryLotTrace();
+      }
+    }
+  } else if (action.tab === 'sales' && (sub === 'SO' || sub === 'QUOTE' || sub === 'AR')) {
+    setSalesSubTab(sub);
+  } else if (action.tab === 'production' && (sub === 'WO' || sub === 'MRP' || sub === 'ROUTING')) {
+    setProdSubTab(sub);
+  } else if (action.tab === 'quality' && (sub === 'NCR' || sub === 'INSP' || sub === 'GAUGE')) {
+    setQcSubTab(sub);
+  } else if (action.tab === 'as' && (sub === 'RMA' || sub === 'ASSETS' || sub === 'SBOM')) {
+    setAsSubTab(sub);
+  }
+  showToast(`${action.label || action.tab} 화면으로 이동했습니다`);
+}
+
+function executeAiDeepLink(msgIdx: number, actIdx: number): void {
+  const act = aiMessages[msgIdx]?.actions?.[actIdx];
+  if (act) navigateToErpDeepLink(act);
+}
+
+function getCommandPalette(): CommandPaletteController {
+  if (!cmdPaletteCtrl) {
+    cmdPaletteCtrl = new CommandPaletteController({
+      apiGet,
+      escHtml,
+      isAppReady: () => Boolean(currentUser),
+      getQuickTabs: () => TABS.filter((t) => canAccessTab(t.id)).map((t) => ({ id: t.id, label: t.label, meta: t.meta })),
+      onNavigate: (action) => navigateToErpDeepLink(action),
+      onAskAi: (question) => {
+        toggleJeolseAi(true);
+        void askJeolseAi(question);
+      }
+    });
+  }
+  return cmdPaletteCtrl;
+}
+
+function openCommandPalette(initialQuery = ''): void {
+  if (!currentUser) return;
+  getCommandPalette().open(initialQuery);
+}
+
+function closeCommandPalette(): void {
+  getCommandPalette().close();
 }
 
 async function askJeolseAi(text: string): Promise<void> {
@@ -5171,7 +5257,7 @@ async function askJeolseAi(text: string): Promise<void> {
     keys: nonEmptyKeys
   };
   try {
-    const res = await apiPost<{ source: string; answer: string }>('/api/ai/chat', {
+    const res = await apiPost<{ source: string; answer: string; actions?: ErpDeepLinkAction[] }>('/api/ai/chat', {
       question: q,
       history: recentHistory,
       context: {
@@ -5194,7 +5280,12 @@ async function askJeolseAi(text: string): Promise<void> {
       },
       aiConfig: runtimeAiPayload
     });
-    aiMessages[aiMessages.length - 1] = { role: 'assistant', source: res.source, text: res.answer };
+    aiMessages[aiMessages.length - 1] = {
+      role: 'assistant',
+      source: res.source,
+      text: res.answer,
+      actions: res.actions || []
+    };
   } catch (err: any) {
     aiMessages[aiMessages.length - 1] = { role: 'assistant', source: '오류', text: err?.message || 'AI 응답에 실패했습니다.' };
   }
@@ -8058,6 +8149,10 @@ Object.assign(window, {
   clearJeolseAiChat,
   askJeolseAi,
   submitJeolseAi,
+  openCommandPalette,
+  closeCommandPalette,
+  navigateToErpDeepLink,
+  executeAiDeepLink,
   showToast
 });
 
@@ -8075,6 +8170,7 @@ window.addEventListener('DOMContentLoaded', async () => {
   window.visualViewport?.addEventListener('resize', syncViewportHeight);
   hydrateIcons();
   initJeolseAiResize();
+  getCommandPalette();
   initLampLogin({
     onSuccess: async () => {
       await loadAuthenticatedApp();

@@ -423,6 +423,9 @@ def _builtin_jeolse_answer(question: str, context: dict[str, Any] | None = None)
             "• **급여·보너스**: 임직원 클릭으로 비과세·개인별 보너스·입/퇴사월 관리 및 월별 전표·연간 결산 반영\n"
             "• **환경설정**: 회사 프로필, AI API 키/모델 연결 테스트, 계정 관리 및 DB 백업"
         )
+    erp_intel = ctx.get("erpIntelligence") or {}
+    if erp_intel.get("deterministicAnswer"):
+        return str(erp_intel["deterministicAnswer"])
     wf_bn = ctx.get("workflowBottlenecks") or {}
     if wf_bn and any(k in q for k in ["워크플로우", "병목", "결재", "지연", "eco", "ecr"]):
         kpis = wf_bn.get("kpis") or {}
@@ -676,10 +679,11 @@ async def answer_jeolse_ai(
     context: dict[str, Any] | None = None,
     runtime_ai: dict[str, Any] | None = None,
     history: list[dict[str, str]] | None = None,
-) -> dict[str, str]:
+) -> dict[str, Any]:
     settings = get_settings()
     rt = runtime_ai or {}
     keys = rt.get("keys") or {}
+    actions = list(((context or {}).get("erpIntelligence") or {}).get("actions") or [])
     primary_provider = str(rt.get("provider") or settings.ai_default_provider or "gemini").lower()
     fallback_provider = str(rt.get("fallback") or settings.ai_fallback_provider or "").lower()
 
@@ -698,16 +702,17 @@ async def answer_jeolse_ai(
     active_candidates = [c for c in active_candidates if c[3]]
 
     if not active_candidates:
-        return {"source": "절세AI 내장 엔진", "answer": _builtin_jeolse_answer(question, context)}
+        return {"source": "절세AI 내장 엔진", "answer": _builtin_jeolse_answer(question, context), "actions": actions}
 
     sys_prompt = (
-        "당신은 한국 중소기업·자영업자 관리회계 솔루션 '절세미인'의 세무·회계 AI 어시스턴트 '절세AI'입니다. "
+        "당신은 한국 중소기업·자영업자 통합 ERP & 관리회계 솔루션 '절세미인'의 AI 코파일럿 '절세AI'입니다. "
         "제공된 [현재 시스템 컨텍스트]의 `liveLedger`(PostgreSQL 원장 실시간 집계: `quarterlyBreakdown`, `annualSummary`, "
         "`focusedPeriod.byCostGroup`, `focusedPeriod.byAccount`, `focusedPeriod.adminExpenseSummary`, `focusedPeriod.matchedTransactions`, `focusedPeriod.topVendors`)와 "
+        "`erpIntelligence`(전사 ERP 통합 조회·교차분석: `matchedRecords`, `productProfitability`, `serialTimelines`, `cashFlowForecast`, `bottleneckImpact`) 및 "
         "재무·세율·지원사업 데이터를 최우선 근거로 삼아 한국어로 정확하고 구조화해 답변하세요. "
-        "`liveLedger`에 분기별 비용 분류·계정과목·거래처·세부 전표 목록이 제공된 경우 절대로 '자료가 없다'고 답하지 말고, "
-        "실제 계정과목명, 금액(원), 비중(%), 거래처·전표 내역을 구체적으로 제시하세요. "
-        "'관리비' 질문 시에는 `focusedPeriod.adminExpenseSummary`를 활용해 순수 `관리비` 계정 내역과 `일반관리비·지급수수료` 그룹(지급수수료·임차료·소모품비 등) 내역을 구분해 설명하세요."
+        "`liveLedger` 또는 `erpIntelligence`에 실제 레코드·수치가 제공된 경우 절대로 '자료가 없다'고 답하지 말고, "
+        "문서번호, 품목코드, 계정과목명, 금액(원), 비중(%), 상태/병목 수치를 구체적으로 제시하세요. "
+        "'관리비' 질문 시에는 `focusedPeriod.adminExpenseSummary`를 활용해 순수 `관리비` 계정 내역과 `일반관리비·지급수수료` 그룹 내역을 구분해 설명하세요."
     )
     compact_ctx = json.dumps(context or {}, ensure_ascii=False)[:24000]
     history_lines: list[str] = []
@@ -733,11 +738,11 @@ async def answer_jeolse_ai(
                 if is_fb:
                     source = f"{source} [폴백]"
                 logger.info("JeolseAI answered via %s", source)
-                return {"source": source, "answer": text}
+                return {"source": source, "answer": text, "actions": actions}
             except Exception as exc:
                 last_exc = exc
                 logger.warning("JeolseAI candidate %s (%s) failed: %s", prov, mod or "default", _extract_http_error_detail(exc))
 
     fallback = _builtin_jeolse_answer(question, context)
     detail = _extract_http_error_detail(last_exc) if last_exc else "Unknown error"
-    return {"source": "절세AI 내장 엔진 (API 폴백)", "answer": f"[외부 API 연결 실패: {detail}]\n\n{fallback}"}
+    return {"source": "절세AI 내장 엔진 (API 폴백)", "answer": f"[외부 API 연결 실패: {detail}]\n\n{fallback}", "actions": actions}

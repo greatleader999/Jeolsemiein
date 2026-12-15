@@ -365,7 +365,14 @@
           <h1 id="page-title" class="text-base font-semibold tracking-tight truncate">경영 대시보드</h1>
           <span id="page-meta" class="hidden sm:inline-block text-xs text-[var(--muted-foreground)] truncate">2026년 12월 누적 가결산</span>
         </div>
-        <div id="header-actions" class="flex flex-wrap items-center gap-1.5 sm:gap-2"></div>
+        <div class="flex items-center gap-2 flex-wrap">
+          <button type="button" onclick="openCommandPalette()" data-tip-title="전사 ERP 통합 검색 (Ctrl+K)" data-tip="수주·발주·작업지시·ECO·NCR·RMA·Lot·시리얼·거래처·품목·전표를 즉시 검색합니다."
+            class="h-8 sm:h-9 px-2.5 sm:px-3 rounded-lg bg-[var(--content)] border border-[var(--border)] hover:border-[var(--primary)] inline-flex items-center gap-2 text-xs text-[var(--muted-foreground)] hover:text-[var(--foreground)] transition-colors focus-ring">
+            <span class="font-medium">통합 검색</span>
+            <kbd class="hidden sm:inline-block px-1.5 py-0.5 rounded bg-[var(--card)] border border-[var(--card-border)] text-[10px] font-mono">Ctrl+K</kbd>
+          </button>
+          <div id="header-actions" class="flex flex-wrap items-center gap-1.5 sm:gap-2"></div>
+        </div>
       </div>
 
       <div class="flex-1 min-h-0 overflow-y-auto">
@@ -2260,6 +2267,9 @@
       <button type="button" onclick="askJeolseAi('손금불산입과 익금산입 전문용어 설명해줘')" class="px-2.5 py-1 rounded-full bg-[var(--content)] border border-[var(--card-border)] hover:border-[var(--primary)] font-medium transition-colors">전문용어</button>
       <button type="button" onclick="askJeolseAi('신청 가능한 최신 지원사업 알려줘')" class="px-2.5 py-1 rounded-full bg-[var(--content)] border border-[var(--card-border)] hover:border-[var(--primary)] font-medium transition-colors">지원사업</button>
       <button type="button" onclick="askJeolseAi('적용 중인 세율과 4대보험 개정 초안 보여줘')" class="px-2.5 py-1 rounded-full bg-[var(--content)] border border-[var(--card-border)] hover:border-[var(--primary)] font-medium transition-colors">최신 세율</button>
+      <button type="button" onclick="askJeolseAi('제품별 실제 공헌이익(진마진)과 무상 AS 비용 분석해줘')" class="px-2.5 py-1 rounded-full bg-[var(--content)] border border-[var(--card-border)] hover:border-[var(--primary)] font-medium transition-colors">제품 진마진</button>
+      <button type="button" onclick="askJeolseAi('향후 30일 자금수지와 유동성 부족 위험 분석해줘')" class="px-2.5 py-1 rounded-full bg-[var(--content)] border border-[var(--card-border)] hover:border-[var(--primary)] font-medium transition-colors">자금수지 예측</button>
+      <button type="button" onclick="askJeolseAi('현재 워크플로우 병목 발생 위치와 지연 현황 알려줘')" class="px-2.5 py-1 rounded-full bg-[var(--content)] border border-[var(--card-border)] hover:border-[var(--primary)] font-medium transition-colors">워크플로우 병목</button>
       <button type="button" onclick="askJeolseAi('비용 영수증 입력 메뉴와 사용방법 알려줘')" class="px-2.5 py-1 rounded-full bg-[var(--content)] border border-[var(--card-border)] hover:border-[var(--primary)] font-medium transition-colors">메뉴·사용법</button>
     </div>
 
@@ -2280,6 +2290,22 @@
 
   <!-- 차트 막대 호버 툴팁 -->
   <div id="chart-tooltip" class="fixed z-50 pointer-events-none hidden px-3 py-2 rounded-lg bg-[var(--card)] border border-[var(--border)] text-xs shadow-md tabular-nums"></div>
+
+  <!-- 전역 통합 검색 Command Palette (Ctrl+K) -->
+  <div id="cmd-palette-modal" class="fixed inset-0 z-[75] hidden items-start justify-center pt-[10vh] px-3 sm:px-4 bg-black/55 backdrop-blur-[1px]" onclick="if(event.target===this) closeCommandPalette()">
+    <div class="w-full max-w-2xl rounded-2xl bg-[var(--card)] border border-[var(--border)] shadow-2xl overflow-hidden flex flex-col max-h-[76vh]">
+      <div class="px-4 py-3 border-b border-[var(--card-border)] bg-[var(--sidebar)] flex items-center gap-2.5">
+        <span class="px-2 py-0.5 rounded bg-[var(--primary)]/15 text-[var(--primary)] text-[11px] font-bold font-mono shrink-0">ERP SEARCH</span>
+        <input id="cmd-palette-input" type="text" placeholder="문서번호(SO/PO/WO/ECO/NCR/RMA/WF), 시리얼(SN-), Lot, 품목, 거래처, 메뉴 검색..."
+          class="flex-1 min-w-0 bg-transparent text-sm focus:outline-none placeholder-[var(--muted-foreground)]" autocomplete="off" />
+        <button type="button" onclick="closeCommandPalette()" class="px-2 py-1 rounded bg-[var(--content)] border border-[var(--border)] text-[11px] text-[var(--muted-foreground)]">ESC</button>
+      </div>
+      <div id="cmd-palette-results" class="flex-1 overflow-y-auto p-2 space-y-1"></div>
+      <div id="cmd-palette-status" class="px-4 py-2 border-t border-[var(--card-border)] bg-[var(--content)]/60 text-[11px] text-[var(--muted-foreground)] flex items-center justify-between">
+        전사 ERP 검색 준비 완료
+      </div>
+    </div>
+  </div>
 
   <!-- 토스트 알림 -->
   <div id="toast" class="fixed bottom-4 right-4 z-[80] hidden max-w-sm px-4 py-2.5 rounded-lg bg-[var(--foreground)] text-[var(--background)] text-xs font-medium shadow-lg"></div>

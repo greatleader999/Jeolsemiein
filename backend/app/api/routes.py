@@ -133,6 +133,10 @@ from app.services.as_service import (
     get_as_overview,
     register_as_asset,
 )
+from app.services.erp_ai_search_service import (
+    build_erp_ai_intelligence,
+    global_erp_search,
+)
 from app.services.auth_service import (
     ADMIN_ROLES,
     ASSIGNABLE_PERMISSIONS,
@@ -1745,6 +1749,58 @@ async def ai_test_connection(
     return await test_jeolse_ai_connection(merged)
 
 
+def _user_allowed_search_domains(db: Session, user: User) -> set[str]:
+    if _is_admin_user(db, user):
+        return {
+            "workflow",
+            "mdm",
+            "engineering",
+            "inventory",
+            "purchasing",
+            "sales",
+            "production",
+            "quality",
+            "as",
+            "ledger",
+            "payroll",
+        }
+    domains: set[str] = set()
+    if user_has_permission(db, user, "workflow_use"):
+        domains.add("workflow")
+    if user_has_permission(db, user, "mdm_view"):
+        domains.add("mdm")
+    if user_has_permission(db, user, "eng_view"):
+        domains.add("engineering")
+    if user_has_permission(db, user, "inv_view"):
+        domains.add("inventory")
+    if user_has_permission(db, user, "purch_view"):
+        domains.add("purchasing")
+    if user_has_permission(db, user, "sales_view"):
+        domains.add("sales")
+    if user_has_permission(db, user, "prod_view"):
+        domains.add("production")
+    if user_has_permission(db, user, "qc_view"):
+        domains.add("quality")
+    if user_has_permission(db, user, "as_view"):
+        domains.add("as")
+    if user_has_permission(db, user, "dashboard") or user_has_permission(db, user, "ledger_view") or user_has_permission(db, user, "ledger_edit"):
+        domains.add("ledger")
+    if user_has_permission(db, user, "payroll"):
+        domains.add("payroll")
+    return domains
+
+
+@router.get("/search")
+def erp_global_search(
+    q: str = Query(default=""),
+    limit: int = Query(default=25, ge=1, le=60),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    allowed = _user_allowed_search_domains(db, current_user)
+    return global_erp_search(db, current_user, q, allowed, limit=limit)
+
+
 @router.post("/ai/chat")
 async def ai_chat(
     req: AiChatRequest,
@@ -1868,6 +1924,9 @@ async def ai_chat(
         erp_p4["as"] = as_ov["kpis"]
     if erp_p4:
         enriched_context["erpPhase4"] = erp_p4
+
+    allowed_domains = _user_allowed_search_domains(db, _user)
+    enriched_context["erpIntelligence"] = build_erp_ai_intelligence(db, _user, req.question, allowed_domains)
 
     merged = _merge_runtime_ai_config(db, req.aiConfig)
     return await answer_jeolse_ai(req.question, enriched_context, merged, history=req.history)

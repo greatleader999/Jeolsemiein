@@ -16,6 +16,8 @@ const ICONS: Record<string, string> = {
   engineering: '<polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/>',
   purchasing: '<circle cx="8" cy="21" r="1"/><circle cx="19" cy="21" r="1"/><path d="M2.05 2.05h2l2.66 12.42a2 2 0 0 0 2 1.58h9.78a2 2 0 0 0 1.95-1.57l1.65-7.43H5.12"/>',
   inventory: '<path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/>',
+  quality: '<path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>',
+  asService: '<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>',
   mdm: '<ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5"/><path d="M3 12a9 3 0 0 0 18 0"/>',
   settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>',
   upload: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/>',
@@ -150,6 +152,8 @@ const TABS = [
   { id: 'production', group: 'ERP', label: '생산 · MES', meta: 'MRP 소요전개 · 작업지시(WO) · 공정실적 · 원가차이', icon: 'production', tip: '확정 수주 기반 MRP 전개, 자재 불출, 공정별 MES 실적 보고 및 표준/실제 원가 차이를 관리합니다.' },
   { id: 'purchasing', group: 'ERP', label: '구매', meta: '구매요청(PR) · 발주(PO) · 입고(GR) · 3-Way 매칭 원장 자동반영', icon: 'purchasing', tip: '자재 발주와 입고를 처리하고 3-Way Matching 검증 후 매입 전표를 원장에 자동 반영합니다.' },
   { id: 'inventory', group: 'ERP', label: '자재 · 재고', meta: '다중 창고 · Lot 추적 · 이동평균 원가 · DDMRP 안전재고 경보', icon: 'inventory', tip: '창고별 Lot 재고, 이동평균 원가, DDMRP 안전재고 경보 및 부족자재 PR 생성을 처리합니다.' },
+  { id: 'quality', group: 'ERP', label: '품질 · QM', meta: '수입·공정·출하 검사 · NCR · CAPA 8D · 계측기 교정', icon: 'quality', tip: 'IQC/IPQC/OQC 검사, 부적합 MRB 처분, CAPA 8D, 계측기 교정 및 설계 ECR 승격을 관리합니다.' },
+  { id: 'as', group: 'ERP', label: 'AS · 서비스', meta: '시리얼 · 보증 · RMA · S-BOM 부품 출고 · 유상 정산', icon: 'asService', tip: '출하 시리얼 보증 관리, S-BOM 부품 출고 수리, 유상 AS 매출 확정 및 품질 NCR 연계를 처리합니다.' },
   { id: 'mdm', group: 'ERP', label: '기준정보 · MDM', meta: '품목·거래처·다중통화·회계월마감', icon: 'mdm', tip: 'ERP 공용 품목·거래처 마스터, 환율 및 회계 기간 잠금을 관리합니다.' },
   { id: 'settings', group: 'SYS', label: '설정', meta: '기업 프로필·DB서버·AI·PLM 연계', icon: 'settings', tip: '사업자 정보, AI 공급자, 계정 권한 및 TechMentor PLM 연계를 관리합니다.' }
 ];
@@ -214,7 +218,11 @@ let PERMISSION_CATALOG: PermissionDef[] = [
   { key: 'sales_view', label: '영업·견적·수주·채권 조회', group: 'ERP', desc: '견적·수주 잔고, 가용재고(ATP) 및 매출채권 현황 열람' },
   { key: 'sales_edit', label: '견적·수주·출하·매출확정·수금', group: 'ERP', desc: '견적·수주 등록, 출하, 매출확정 원장 반영 및 수금 처리' },
   { key: 'prod_view', label: '생산·MRP·작업지시 조회', group: 'ERP', desc: 'MRP 자재소요 전개, 작업지시 및 공정실적(MES) 현황 열람' },
-  { key: 'prod_edit', label: 'MRP 전개·작업지시·공정실적·완료입고', group: 'ERP', desc: '작업지시 생성, 자재불출, MES 보고 및 완제품 입고' }
+  { key: 'prod_edit', label: 'MRP 전개·작업지시·공정실적·완료입고', group: 'ERP', desc: '작업지시 생성, 자재불출, MES 보고 및 완제품 입고' },
+  { key: 'qc_view', label: '품질·검사·NCR·CAPA 조회', group: 'ERP', desc: '수입/공정/출하 검사, NCR, CAPA 8D 및 계측기 교정 현황 열람' },
+  { key: 'qc_edit', label: '품질검사·NCR·CAPA·교정 처리', group: 'ERP', desc: '품질검사 등록, NCR 처분, CAPA 조치 및 설계 ECR 승격' },
+  { key: 'as_view', label: 'AS·시리얼·보증·RMA 조회', group: 'ERP', desc: '고객 시리얼 자산, 보증 기간, RMA 접수 및 S-BOM 부품 현황 열람' },
+  { key: 'as_edit', label: 'AS 접수·S-BOM 부품출고·유상정산', group: 'ERP', desc: '시리얼 등록, RMA 수리 부품 출고, 유상 매출확정 및 NCR 연계' }
 ];
 let DEFAULT_USER_PERMISSIONS: string[] = [
   'dashboard',
@@ -229,7 +237,9 @@ let DEFAULT_USER_PERMISSIONS: string[] = [
   'inv_view',
   'purch_view',
   'sales_view',
-  'prod_view'
+  'prod_view',
+  'qc_view',
+  'as_view'
 ];
 
 function syncCurrentUserAccess(user: any): void {
@@ -258,6 +268,8 @@ function hasPerm(perm: string): boolean {
   if (perm === 'purch_view' && currentUserPermissions.has('purch_edit')) return true;
   if (perm === 'sales_view' && currentUserPermissions.has('sales_edit')) return true;
   if (perm === 'prod_view' && currentUserPermissions.has('prod_edit')) return true;
+  if (perm === 'qc_view' && currentUserPermissions.has('qc_edit')) return true;
+  if (perm === 'as_view' && currentUserPermissions.has('as_edit')) return true;
   return currentUserPermissions.has(perm);
 }
 
@@ -275,6 +287,8 @@ function canAccessTab(tabId: string): boolean {
   if (tabId === 'production') return hasPerm('prod_view') || hasPerm('prod_edit');
   if (tabId === 'purchasing') return hasPerm('purch_view') || hasPerm('purch_edit');
   if (tabId === 'inventory') return hasPerm('inv_view') || hasPerm('inv_edit');
+  if (tabId === 'quality') return hasPerm('qc_view') || hasPerm('qc_edit');
+  if (tabId === 'as') return hasPerm('as_view') || hasPerm('as_edit');
   if (tabId === 'mdm') return hasPerm('mdm_view') || hasPerm('mdm_edit');
   return false;
 }
@@ -325,6 +339,13 @@ function applyAccessControlUi(): void {
   const canEditProd = hasPerm('prod_edit');
   document.getElementById('prd-wo-form-card')?.classList.toggle('hidden', !canEditProd);
   document.getElementById('btn-prd-mrp-pr')?.classList.toggle('hidden', !(canEditProd || canEditPurch));
+
+  const canEditQc = hasPerm('qc_edit');
+  document.getElementById('qc-insp-form-card')?.classList.toggle('hidden', !canEditQc);
+
+  const canEditAs = hasPerm('as_edit');
+  document.getElementById('as-ticket-form-card')?.classList.toggle('hidden', !canEditAs);
+  document.getElementById('as-asset-form-card')?.classList.toggle('hidden', !canEditAs);
 
   const canEditCompany = hasPerm('company_edit');
   document.getElementById('btn-save-company')?.classList.toggle('hidden', !canEditCompany);
@@ -540,6 +561,8 @@ function switchTab(tabId: string): void {
   if (tabId === 'production') loadProductionOverview();
   if (tabId === 'purchasing') loadPurchasingOverview();
   if (tabId === 'inventory') loadInventoryOverview();
+  if (tabId === 'quality') loadQualityOverview();
+  if (tabId === 'as') loadAsOverview();
   if (tabId === 'mdm') loadMdmSummary();
   if (tabId === 'settings' && isCurrentUserAdmin) loadPlmBridgeStatus();
 }
@@ -5917,6 +5940,8 @@ async function loadAuthenticatedApp(): Promise<void> {
   setInvSubTab('SUMMARY');
   setSalesSubTab('SO');
   setProdSubTab('WO');
+  setQcSubTab('NCR');
+  setAsSubTab('RMA');
   loadManagedUsers();
   if (hasPerm('workflow_use')) loadWorkflowRadar();
   if (hasPerm('mdm_view')) loadMdmSummary();
@@ -5925,6 +5950,8 @@ async function loadAuthenticatedApp(): Promise<void> {
   if (hasPerm('prod_view')) loadProductionOverview();
   if (hasPerm('purch_view')) loadPurchasingOverview();
   if (hasPerm('inv_view')) loadInventoryOverview();
+  if (hasPerm('qc_view')) loadQualityOverview();
+  if (hasPerm('as_view')) loadAsOverview();
   if (isCurrentUserAdmin) loadPlmBridgeStatus();
 }
 
@@ -7152,6 +7179,380 @@ async function submitWoComplete(woId: string): Promise<void> {
   }
 }
 
+// ==================== 19. Phase 4: 품질(QM) · AS 서비스(CS) ====================
+let qcOverviewData: any = null;
+let asOverviewData: any = null;
+
+function setQcSubTab(sub: 'NCR' | 'INSP' | 'GAUGE'): void {
+  document.querySelectorAll<HTMLElement>('.qc-sub-btn').forEach((btn) => {
+    const active = btn.id === `qc-sub-${sub}`;
+    btn.style.background = active ? 'var(--primary)' : 'var(--content)';
+    btn.style.color = active ? 'var(--primary-foreground)' : 'var(--muted-foreground)';
+  });
+  (['NCR', 'INSP', 'GAUGE'] as const).forEach((k) => {
+    document.getElementById(`qc-view-${k}`)?.classList.toggle('hidden', k !== sub);
+  });
+}
+
+async function loadQualityOverview(): Promise<void> {
+  if (!hasPerm('qc_view')) return;
+  try {
+    qcOverviewData = await apiGet<any>('/api/quality/overview');
+    renderQualityOverview();
+  } catch (err: any) {
+    showToast(err?.message || '품질 데이터를 불러오지 못했습니다');
+  }
+}
+
+function renderQualityOverview(): void {
+  if (!qcOverviewData) return;
+  const k = qcOverviewData.kpis || {};
+  document.getElementById('qc-kpi-pass')!.textContent = `${k.inspectionPassRatePct ?? 100}%`;
+  document.getElementById('qc-kpi-ncr')!.textContent = `${k.openNcrCount || 0}건`;
+  document.getElementById('qc-kpi-capa')!.textContent = `${k.openCapaCount || 0}건`;
+  document.getElementById('qc-kpi-gauge')!.textContent = `${k.overdueGaugeCount || 0}대`;
+
+  const canEdit = hasPerm('qc_edit');
+  const ncrTbody = document.getElementById('qc-ncr-tbody');
+  if (ncrTbody) {
+    ncrTbody.innerHTML = (qcOverviewData.ncrs || [])
+      .map(
+        (n: any) => `<tr class="hover:bg-[var(--content)]/50">
+          <td class="py-2.5 px-3 whitespace-nowrap"><div class="font-mono font-semibold">${escHtml(n.ncrNo)}</div><div class="text-[11px] text-[var(--muted-foreground)]">${escHtml(n.sourceType)} ${escHtml(n.sourceRef)}</div></td>
+          <td class="py-2.5 px-3"><span class="font-mono font-medium">${escHtml(n.itemCode)}</span> ${escHtml(n.itemName)}<div class="text-[11px] text-[var(--muted-foreground)]">${escHtml(n.lotNo || '-')} · ${n.defectQty}개</div></td>
+          <td class="py-2.5 px-3"><span class="px-1.5 py-0.5 rounded bg-[var(--error)]/15 text-[var(--error)] text-[10px] font-semibold mr-1">${escHtml(n.severity)}</span>${escHtml(n.defectDesc)}</td>
+          <td class="py-2.5 px-3 whitespace-nowrap"><span class="px-2 py-0.5 rounded bg-[var(--content)] border border-[var(--border)]">${escHtml(n.disposition)} · ${escHtml(n.state)}</span></td>
+          <td class="py-2.5 px-3 text-right whitespace-nowrap space-x-1">
+            ${canEdit && n.state === 'OPEN' ? `<button type="button" onclick="disposeNcrOrder('${escHtml(n.id)}', 'REWORK')" class="btn-secondary h-7 px-2 rounded font-medium">재작업</button>` : ''}
+            ${canEdit && !n.capaId ? `<button type="button" onclick="createCapaFromNcr('${escHtml(n.id)}')" class="btn-secondary h-7 px-2 rounded font-medium">CAPA</button>` : ''}
+            ${(canEdit || hasPerm('eng_edit')) && !n.ecrId ? `<button type="button" onclick="escalateNcrToEcr('${escHtml(n.id)}')" class="btn-primary h-7 px-2 rounded font-medium">ECR승격</button>` : ''}
+            ${n.workflowCaseId ? `<button type="button" onclick="openEcoWorkflowGraph('${escHtml(n.workflowCaseId)}')" class="btn-secondary h-7 px-2 rounded font-medium">결재</button>` : ''}
+          </td>
+        </tr>`
+      )
+      .join('');
+  }
+
+  const capaTbody = document.getElementById('qc-capa-tbody');
+  if (capaTbody) {
+    capaTbody.innerHTML = (qcOverviewData.capas || [])
+      .map(
+        (c: any) => `<tr class="hover:bg-[var(--content)]/50">
+          <td class="py-2.5 px-3 font-mono font-semibold whitespace-nowrap">${escHtml(c.capaNo)}</td>
+          <td class="py-2.5 px-3"><div class="font-medium">${escHtml(c.title)}</div><div class="text-[11px] text-[var(--muted-foreground)]">${escHtml(c.rootCauseD4 || c.correctiveD5 || '')}</div></td>
+          <td class="py-2.5 px-3 whitespace-nowrap">${escHtml(c.ownerName)} · ${escHtml(c.dueDate)}</td>
+          <td class="py-2.5 px-3 whitespace-nowrap"><span class="px-2 py-0.5 rounded bg-[var(--content)] border border-[var(--border)]">${escHtml(c.state)}</span></td>
+          <td class="py-2.5 px-3 text-right whitespace-nowrap space-x-1">
+            ${canEdit && c.state !== 'CLOSED' ? `<button type="button" onclick="closeCapaOrder('${escHtml(c.id)}')" class="btn-primary h-7 px-2 rounded font-medium">유효성종결</button>` : ''}
+            ${c.workflowCaseId ? `<button type="button" onclick="openEcoWorkflowGraph('${escHtml(c.workflowCaseId)}')" class="btn-secondary h-7 px-2 rounded font-medium">결재</button>` : ''}
+          </td>
+        </tr>`
+      )
+      .join('');
+  }
+
+  const inspTbody = document.getElementById('qc-insp-tbody');
+  if (inspTbody) {
+    inspTbody.innerHTML = (qcOverviewData.inspections || [])
+      .map(
+        (i: any) => `<tr class="hover:bg-[var(--content)]/50">
+          <td class="py-2.5 px-3 whitespace-nowrap"><span class="font-mono font-semibold">${escHtml(i.inspNo)}</span> <span class="text-[11px] text-[var(--muted-foreground)]">${escHtml(i.inspDate)}</span></td>
+          <td class="py-2.5 px-3 whitespace-nowrap">${escHtml(i.inspType)} ${escHtml(i.refDocId)}</td>
+          <td class="py-2.5 px-3"><span class="font-mono">${escHtml(i.itemCode)}</span> · ${escHtml(i.lotNo)}</td>
+          <td class="py-2.5 px-3 text-right tabular-nums">${i.sampleQty} / <span class="${i.defectQty > 0 ? 'text-[var(--error)] font-semibold' : ''}">${i.defectQty}</span></td>
+          <td class="py-2.5 px-3 whitespace-nowrap"><span class="px-2 py-0.5 rounded font-medium ${i.result === 'PASS' ? 'bg-[var(--success)]/15 text-[var(--success)]' : 'bg-[var(--error)]/15 text-[var(--error)]'}">${escHtml(i.result)}</span></td>
+          <td class="py-2.5 px-3">${escHtml(i.inspectorName)} · <span class="text-[var(--muted-foreground)]">${escHtml(i.notes)}</span></td>
+        </tr>`
+      )
+      .join('');
+  }
+
+  const gaugeTbody = document.getElementById('qc-gauge-tbody');
+  if (gaugeTbody) {
+    gaugeTbody.innerHTML = (qcOverviewData.gauges || [])
+      .map((g: any) => {
+        const badge =
+          g.status === 'OVERDUE'
+            ? `<span class="px-2 py-0.5 rounded bg-[var(--error)]/15 text-[var(--error)] font-semibold">교정만료</span>`
+            : g.status === 'DUE_SOON'
+              ? `<span class="px-2 py-0.5 rounded bg-[var(--warning)]/15 text-[var(--warning)] font-semibold">교정임박</span>`
+              : `<span class="px-2 py-0.5 rounded bg-[var(--success)]/15 text-[var(--success)] font-medium">유효</span>`;
+        return `<tr class="hover:bg-[var(--content)]/50">
+          <td class="py-2.5 px-3 font-mono font-semibold whitespace-nowrap">${escHtml(g.gaugeCode)}</td>
+          <td class="py-2.5 px-3">${escHtml(g.name)} <span class="text-[var(--muted-foreground)]">(${escHtml(g.location)})</span></td>
+          <td class="py-2.5 px-3 tabular-nums whitespace-nowrap">${escHtml(g.lastCalibratedDate)} → <strong>${escHtml(g.nextDueDate)}</strong></td>
+          <td class="py-2.5 px-3 font-mono">${escHtml(g.certNo)}</td>
+          <td class="py-2.5 px-3 whitespace-nowrap">${badge}</td>
+          <td class="py-2.5 px-3 text-right whitespace-nowrap">${canEdit ? `<button type="button" onclick="calibrateGaugeNow('${escHtml(g.id)}')" class="btn-secondary h-7 px-2.5 rounded font-medium">교정 완료</button>` : '-'}</td>
+        </tr>`;
+      })
+      .join('');
+  }
+}
+
+async function createNewQcInspection(): Promise<void> {
+  const inspType = (document.getElementById('qc-insp-type') as HTMLSelectElement).value;
+  const itemCode = (document.getElementById('qc-insp-item') as HTMLInputElement).value.trim().toUpperCase();
+  const lotNo = (document.getElementById('qc-insp-lot') as HTMLInputElement).value.trim();
+  const sampleQty = Number((document.getElementById('qc-insp-sample') as HTMLInputElement).value || 1);
+  const defectQty = Number((document.getElementById('qc-insp-defect') as HTMLInputElement).value || 0);
+  const notes = (document.getElementById('qc-insp-notes') as HTMLInputElement).value.trim();
+  try {
+    const res = await apiPost<any>('/api/quality/inspections', { inspType, itemCode, lotNo, sampleQty, defectQty, notes });
+    await loadQualityOverview();
+    if (res.inspection?.ncrNo && hasPerm('workflow_use')) await loadWorkflowRadar();
+    showToast(
+      res.inspection.ncrNo
+        ? `${res.inspection.inspNo} 불합격 — ${res.inspection.ncrNo} 자동 발행됨`
+        : `${res.inspection.inspNo} 검사 등록 (${res.inspection.result})`
+    );
+  } catch (err: any) {
+    showToast(err?.message || '품질검사 등록 실패');
+  }
+}
+
+async function disposeNcrOrder(ncrId: string, disposition: string): Promise<void> {
+  try {
+    const res = await apiPost<any>(`/api/quality/ncrs/${encodeURIComponent(ncrId)}/dispose`, { disposition });
+    await loadQualityOverview();
+    showToast(`${res.ncr.ncrNo} 처분 완료 (${res.ncr.disposition})`);
+  } catch (err: any) {
+    showToast(err?.message || 'NCR 처분 실패');
+  }
+}
+
+async function createCapaFromNcr(ncrId: string): Promise<void> {
+  try {
+    const res = await apiPost<any>(`/api/quality/ncrs/${encodeURIComponent(ncrId)}/capa`, {});
+    await loadQualityOverview();
+    if (hasPerm('workflow_use')) await loadWorkflowRadar();
+    showToast(`${res.capa.capaNo} 및 QUA-03 워크플로우 생성 완료`);
+  } catch (err: any) {
+    showToast(err?.message || 'CAPA 생성 실패');
+  }
+}
+
+async function closeCapaOrder(capaId: string): Promise<void> {
+  try {
+    const res = await apiPatch<any>(`/api/quality/capas/${encodeURIComponent(capaId)}`, {
+      verificationD8: '유효성 검증 및 표준 반영 완료',
+      state: 'CLOSED'
+    });
+    await loadQualityOverview();
+    showToast(`${res.capa.capaNo} 종결 완료`);
+  } catch (err: any) {
+    showToast(err?.message || 'CAPA 종결 실패');
+  }
+}
+
+async function escalateNcrToEcr(ncrId: string): Promise<void> {
+  try {
+    const res = await apiPost<any>(`/api/quality/ncrs/${encodeURIComponent(ncrId)}/escalate-ecr`, {});
+    await loadQualityOverview();
+    if (hasPerm('eng_view')) await loadEngineeringOverview();
+    if (hasPerm('workflow_use')) await loadWorkflowRadar();
+    showToast(res.ecoNo ? `설계개선 ${res.ecoNo} 생성 완료` : '이미 ECR로 승격된 NCR입니다');
+  } catch (err: any) {
+    showToast(err?.message || 'ECR 승격 실패');
+  }
+}
+
+async function calibrateGaugeNow(gaugeId: string): Promise<void> {
+  try {
+    const res = await apiPost<any>(`/api/quality/gauges/${encodeURIComponent(gaugeId)}/calibrate`, {
+      calibratedDate: '2026-12-15',
+      nextDueDate: '2027-12-15',
+      certNo: 'KOLAS-2026-RENEW'
+    });
+    await loadQualityOverview();
+    showToast(`${res.gauge.gaugeCode} 교정 갱신 완료 (~2027-12-15)`);
+  } catch (err: any) {
+    showToast(err?.message || '교정 갱신 실패');
+  }
+}
+
+// ==================== AS 서비스 관리 (CS) ====================
+function setAsSubTab(sub: 'RMA' | 'ASSETS' | 'SBOM'): void {
+  document.querySelectorAll<HTMLElement>('.as-sub-btn').forEach((btn) => {
+    const active = btn.id === `as-sub-${sub}`;
+    btn.style.background = active ? 'var(--primary)' : 'var(--content)';
+    btn.style.color = active ? 'var(--primary-foreground)' : 'var(--muted-foreground)';
+  });
+  (['RMA', 'ASSETS', 'SBOM'] as const).forEach((k) => {
+    document.getElementById(`as-view-${k}`)?.classList.toggle('hidden', k !== sub);
+  });
+}
+
+async function loadAsOverview(): Promise<void> {
+  if (!hasPerm('as_view')) return;
+  try {
+    asOverviewData = await apiGet<any>('/api/as/overview');
+    renderAsOverview();
+  } catch (err: any) {
+    showToast(err?.message || 'AS 데이터를 불러오지 못했습니다');
+  }
+}
+
+function renderAsOverview(): void {
+  if (!asOverviewData) return;
+  const k = asOverviewData.kpis || {};
+  document.getElementById('as-kpi-assets')!.textContent = `${k.installedAssetCount || 0}대`;
+  document.getElementById('as-kpi-open')!.textContent = `${k.openTicketCount || 0}건`;
+  document.getElementById('as-kpi-warranty')!.textContent = `${k.warrantyTicketCount || 0}건`;
+  document.getElementById('as-kpi-rev')!.textContent = fmt(k.paidRevenueKrw || 0);
+
+  const canEdit = hasPerm('as_edit');
+  const tktTbody = document.getElementById('as-ticket-tbody');
+  if (tktTbody) {
+    tktTbody.innerHTML = (asOverviewData.tickets || [])
+      .map(
+        (t: any) => `<tr class="hover:bg-[var(--content)]/50">
+          <td class="py-2.5 px-3 whitespace-nowrap"><div class="font-mono font-semibold">${escHtml(t.ticketNo)}</div><div class="text-[11px] text-[var(--muted-foreground)]">${escHtml(t.receivedDate)}</div></td>
+          <td class="py-2.5 px-3"><span class="font-mono font-medium">${escHtml(t.serialNo)}</span> · ${escHtml(t.partnerName)}</td>
+          <td class="py-2.5 px-3"><div>${escHtml(t.symptom)}</div><div class="text-[11px] text-[var(--muted-foreground)]">${escHtml(t.diagnosis || '')}</div></td>
+          <td class="py-2.5 px-3 whitespace-nowrap"><span class="px-2 py-0.5 rounded bg-[var(--content)] border border-[var(--border)]">${escHtml(t.warrantyType)}</span></td>
+          <td class="py-2.5 px-3 text-right tabular-nums whitespace-nowrap font-medium">${fmt(t.totalChargeKrw)}</td>
+          <td class="py-2.5 px-3 whitespace-nowrap"><span class="px-2 py-0.5 rounded bg-[var(--content)] border border-[var(--border)]">${escHtml(t.state)}${t.linkedTxId ? ` (${escHtml(t.linkedTxId)})` : ''}</span></td>
+          <td class="py-2.5 px-3 text-right whitespace-nowrap space-x-1">
+            ${(canEdit || hasPerm('inv_edit')) && t.state !== 'BILLED' && t.state !== 'CLOSED' ? `<button type="button" onclick="openAsRepairPanel('${escHtml(t.id)}')" class="btn-secondary h-7 px-2 rounded font-medium">S-BOM수리</button>` : ''}
+            ${canEdit && t.warrantyType === 'PAID' && t.totalChargeKrw > 0 && !t.linkedTxId ? `<button type="button" onclick="billAsTicketNow('${escHtml(t.id)}')" class="btn-primary h-7 px-2 rounded font-medium">유상매출확정</button>` : ''}
+            ${(canEdit || hasPerm('qc_edit')) && !t.ncrId ? `<button type="button" onclick="escalateAsToNcr('${escHtml(t.id)}')" class="btn-secondary h-7 px-2 rounded font-medium">NCR연계</button>` : ''}
+            ${t.workflowCaseId ? `<button type="button" onclick="openEcoWorkflowGraph('${escHtml(t.workflowCaseId)}')" class="btn-secondary h-7 px-2 rounded font-medium">결재</button>` : ''}
+          </td>
+        </tr>`
+      )
+      .join('');
+  }
+
+  const astTbody = document.getElementById('as-asset-tbody');
+  if (astTbody) {
+    astTbody.innerHTML = (asOverviewData.assets || [])
+      .map(
+        (a: any) => `<tr class="hover:bg-[var(--content)]/50">
+          <td class="py-2.5 px-3 font-mono font-semibold whitespace-nowrap">${escHtml(a.serialNo)}</td>
+          <td class="py-2.5 px-3"><span class="font-mono">${escHtml(a.productItemCode)}</span> ${escHtml(a.productName)} <span class="text-[11px] text-[var(--muted-foreground)]">(${escHtml(a.sbomLabel)})</span></td>
+          <td class="py-2.5 px-3">${escHtml(a.partnerName)} · <span class="text-[var(--muted-foreground)]">${escHtml(a.installSite)}</span></td>
+          <td class="py-2.5 px-3 tabular-nums whitespace-nowrap">${escHtml(a.shippedDate)} ~ ${escHtml(a.warrantyUntil)}</td>
+          <td class="py-2.5 px-3 whitespace-nowrap"><span class="px-2 py-0.5 rounded font-medium ${a.warrantyStatus === 'IN_WARRANTY' ? 'bg-[var(--success)]/15 text-[var(--success)]' : 'bg-[var(--warning)]/15 text-[var(--warning)]'}">${escHtml(a.warrantyStatus)}</span></td>
+        </tr>`
+      )
+      .join('');
+  }
+
+  const sbomTbody = document.getElementById('as-sbom-tbody');
+  if (sbomTbody) {
+    sbomTbody.innerHTML = (asOverviewData.sbomParts || [])
+      .map(
+        (s: any) => `<tr class="hover:bg-[var(--content)]/50">
+          <td class="py-2.5 px-3 font-mono">${escHtml(s.productItemCode)} · ${escHtml(s.sbomLabel)}</td>
+          <td class="py-2.5 px-3"><span class="font-mono font-semibold">${escHtml(s.itemCode)}</span> ${escHtml(s.itemName)}</td>
+          <td class="py-2.5 px-3">${s.isServiceOnly ? `<span class="px-1.5 py-0.5 rounded bg-[var(--warning)]/15 text-[var(--warning)] text-[10px]">AS전용키트</span>` : '공통부품'}</td>
+          <td class="py-2.5 px-3 text-right tabular-nums">${fmt(s.unitCost)}</td>
+          <td class="py-2.5 px-3 text-right tabular-nums font-semibold">${s.whAsStock}</td>
+        </tr>`
+      )
+      .join('');
+  }
+}
+
+async function createNewAsTicket(): Promise<void> {
+  const serialNo = (document.getElementById('as-tkt-serial') as HTMLInputElement).value.trim().toUpperCase();
+  const warrantyType = (document.getElementById('as-tkt-wtype') as HTMLSelectElement).value;
+  const symptom = (document.getElementById('as-tkt-symptom') as HTMLInputElement).value.trim();
+  try {
+    const res = await apiPost<any>('/api/as/tickets', { serialNo, warrantyType, symptom });
+    (document.getElementById('as-tkt-symptom') as HTMLInputElement).value = '';
+    await loadAsOverview();
+    if (res.ticket?.workflowCaseId && hasPerm('workflow_use')) await loadWorkflowRadar();
+    showToast(`${res.ticket.ticketNo} 접수 완료 (${res.ticket.warrantyType})`);
+  } catch (err: any) {
+    showToast(err?.message || 'AS 접수 실패');
+  }
+}
+
+async function registerNewAsAsset(): Promise<void> {
+  const serialNo = (document.getElementById('as-ast-serial') as HTMLInputElement).value.trim().toUpperCase();
+  const productItemCode = (document.getElementById('as-ast-item') as HTMLInputElement).value.trim().toUpperCase();
+  const partnerCode = (document.getElementById('as-ast-partner') as HTMLSelectElement).value;
+  const warrantyUntil = (document.getElementById('as-ast-warranty') as HTMLInputElement).value;
+  const installSite = (document.getElementById('as-ast-site') as HTMLInputElement).value.trim();
+  try {
+    const res = await apiPost<any>('/api/as/assets', { serialNo, productItemCode, partnerCode, warrantyUntil, installSite });
+    await loadAsOverview();
+    showToast(`${res.asset.serialNo} 시리얼 자산 등록 완료`);
+  } catch (err: any) {
+    showToast(err?.message || '시리얼 등록 실패');
+  }
+}
+
+function closeAsActionPanel(): void {
+  document.getElementById('as-action-panel')?.classList.add('hidden');
+}
+
+function openAsRepairPanel(ticketId: string): void {
+  const t = (asOverviewData?.tickets || []).find((x: any) => x.id === ticketId);
+  const panel = document.getElementById('as-action-panel');
+  if (!t || !panel) return;
+  panel.classList.remove('hidden');
+  panel.innerHTML = `
+    <div class="flex items-center justify-between"><div class="font-semibold text-sm">[${escHtml(t.ticketNo)}] S-BOM 서비스 부품 출고 · 수리 완료 (${escHtml(t.warrantyType)})</div><button type="button" onclick="closeAsActionPanel()" class="btn-icon w-7 h-7">✕</button></div>
+    <div class="grid grid-cols-2 sm:grid-cols-6 gap-2.5 items-end">
+      <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">수리일자</span><input id="as-rep-date" type="date" value="2026-12-15" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" /></label>
+      <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">교체 부품코드</span><input id="as-rep-item" type="text" value="SVC-KIT-06" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] uppercase" /></label>
+      <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">수량</span><input id="as-rep-qty" type="number" min="0" value="1" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] tabular-nums text-right" /></label>
+      <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">공임비(원)</span><input id="as-rep-labor" type="number" min="0" value="${t.warrantyType === 'PAID' ? 120000 : 0}" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] tabular-nums text-right" /></label>
+      <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">진단·조치</span><input id="as-rep-diag" type="text" value="부품 교체 및 동작 테스트 통과" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" /></label>
+      <button type="button" onclick="submitAsRepair('${escHtml(t.id)}')" class="btn-primary h-8 px-3 rounded-lg font-medium">수리·출고 완료</button>
+    </div>`;
+}
+
+async function submitAsRepair(ticketId: string): Promise<void> {
+  const issueDate = (document.getElementById('as-rep-date') as HTMLInputElement).value;
+  const itemCode = (document.getElementById('as-rep-item') as HTMLInputElement).value.trim().toUpperCase();
+  const qty = Number((document.getElementById('as-rep-qty') as HTMLInputElement).value || 0);
+  const laborFeeKrw = Number((document.getElementById('as-rep-labor') as HTMLInputElement).value || 0);
+  const diagnosis = (document.getElementById('as-rep-diag') as HTMLInputElement).value.trim();
+  try {
+    const res = await apiPost<any>(`/api/as/tickets/${encodeURIComponent(ticketId)}/repair`, {
+      issueDate,
+      itemCode,
+      qty,
+      warehouseCode: 'WH-AS',
+      laborFeeKrw,
+      diagnosis
+    });
+    closeAsActionPanel();
+    await loadAsOverview();
+    if (hasPerm('inv_view')) await loadInventoryOverview();
+    showToast(`${res.ticket.ticketNo} 수리 완료 (청구액 ${fmt(res.ticket.totalChargeKrw)})`);
+  } catch (err: any) {
+    showToast(err?.message || '수리 처리 실패');
+  }
+}
+
+async function billAsTicketNow(ticketId: string): Promise<void> {
+  try {
+    const res = await apiPost<any>(`/api/as/tickets/${encodeURIComponent(ticketId)}/bill`, { billDate: '2026-12-15' });
+    await loadAsOverview();
+    await loadAuthenticatedAppDataRefreshLedger();
+    showToast(res.deduplicated ? `기존 원장 전표(${res.ledgerTxId})와 중복 제거 연결` : `유상 AS 매출 확정 (${res.ledgerTxId})`);
+  } catch (err: any) {
+    showToast(err?.message || '유상 AS 매출 확정 실패');
+  }
+}
+
+async function escalateAsToNcr(ticketId: string): Promise<void> {
+  try {
+    const res = await apiPost<any>(`/api/as/tickets/${encodeURIComponent(ticketId)}/escalate-ncr`, { severity: 'MAJOR' });
+    await loadAsOverview();
+    if (hasPerm('qc_view')) await loadQualityOverview();
+    if (hasPerm('workflow_use')) await loadWorkflowRadar();
+    showToast(res.ncrNo ? `품질 ${res.ncrNo} 자동 연계 완료` : '이미 NCR에 연계된 티켓입니다');
+  } catch (err: any) {
+    showToast(err?.message || 'NCR 연계 실패');
+  }
+}
+
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
     closeEntryModal();
@@ -7238,6 +7639,23 @@ Object.assign(window, {
   submitWoMesReport,
   openWoCompletePanel,
   submitWoComplete,
+  setQcSubTab,
+  loadQualityOverview,
+  createNewQcInspection,
+  disposeNcrOrder,
+  createCapaFromNcr,
+  closeCapaOrder,
+  escalateNcrToEcr,
+  calibrateGaugeNow,
+  setAsSubTab,
+  loadAsOverview,
+  createNewAsTicket,
+  registerNewAsAsset,
+  closeAsActionPanel,
+  openAsRepairPanel,
+  submitAsRepair,
+  billAsTicketNow,
+  escalateAsToNcr,
   toggleDashGrants,
   setDashYear,
   setDashPeriodType,

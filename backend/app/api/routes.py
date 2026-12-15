@@ -95,6 +95,24 @@ from app.services.production_service import (
     record_mes_progress,
     run_mrp_explosion,
 )
+from app.services.quality_service import (
+    calibrate_gauge,
+    create_capa_from_ncr,
+    create_ncr_report,
+    dispose_ncr,
+    escalate_ncr_to_ecr,
+    get_quality_overview,
+    record_qc_inspection,
+    update_capa_progress,
+)
+from app.services.as_service import (
+    bill_as_ticket,
+    consume_as_parts,
+    create_as_ticket,
+    escalate_ticket_to_ncr,
+    get_as_overview,
+    register_as_asset,
+)
 from app.services.auth_service import (
     ADMIN_ROLES,
     ASSIGNABLE_PERMISSIONS,
@@ -1821,6 +1839,16 @@ async def ai_chat(
     if erp_p3:
         enriched_context["erpPhase3"] = erp_p3
 
+    erp_p4: dict[str, Any] = {}
+    if is_adm or user_has_permission(db, _user, "qc_view"):
+        qc_ov = get_quality_overview(db)
+        erp_p4["quality"] = qc_ov["kpis"]
+    if is_adm or user_has_permission(db, _user, "as_view"):
+        as_ov = get_as_overview(db)
+        erp_p4["as"] = as_ov["kpis"]
+    if erp_p4:
+        enriched_context["erpPhase4"] = erp_p4
+
     merged = _merge_runtime_ai_config(db, req.aiConfig)
     return await answer_jeolse_ai(req.question, enriched_context, merged, history=req.history)
 
@@ -3097,6 +3125,316 @@ def post_prod_complete(
             warehouse_code=req.warehouseCode,
             actor_name=current_user.email,
         )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+# ==================== Phase 4: Quality (QM) & AS Service (CS) ====================
+
+
+class QcInspectionCreateRequest(BaseModel):
+    inspType: Literal["IQC", "IPQC", "OQC"] = "IQC"
+    inspDate: str = ""
+    itemCode: str
+    lotNo: str = ""
+    refDocType: str = ""
+    refDocId: str = ""
+    sampleQty: float = Field(gt=0, default=1.0)
+    defectQty: float = Field(ge=0, default=0.0)
+    result: str = ""
+    severity: Literal["MINOR", "MAJOR", "CRITICAL"] = "MAJOR"
+    notes: str = ""
+    autoCreateNcr: bool = True
+
+
+class NcrCreateRequest(BaseModel):
+    sourceType: Literal["IQC", "IPQC", "OQC", "AS"] = "IQC"
+    sourceRef: str = ""
+    itemCode: str
+    lotNo: str = ""
+    defectQty: float = Field(gt=0, default=1.0)
+    severity: Literal["MINOR", "MAJOR", "CRITICAL"] = "MAJOR"
+    defectDesc: str
+
+
+class NcrDisposeRequest(BaseModel):
+    disposition: Literal["USE_AS_IS", "REWORK", "RETURN_VENDOR", "SCRAP"] = "REWORK"
+    scrapDate: str = ""
+    warehouseCode: str = "WH-QUAR"
+    lotNo: str = ""
+    postScrapToLedger: bool = False
+
+
+class CapaCreateRequest(BaseModel):
+    title: str = ""
+    containmentD3: str = ""
+    rootCauseD4: str = ""
+    correctiveD5: str = ""
+    preventiveD7: str = ""
+    verificationD8: str = ""
+    dueDate: str = ""
+
+
+class CapaUpdateRequest(BaseModel):
+    containmentD3: str | None = None
+    rootCauseD4: str | None = None
+    correctiveD5: str | None = None
+    preventiveD7: str | None = None
+    verificationD8: str | None = None
+    state: Literal["OPEN", "IN_PROGRESS", "VERIFIED", "CLOSED"] | None = None
+
+
+class GaugeCalibrateRequest(BaseModel):
+    calibratedDate: str
+    nextDueDate: str
+    certNo: str = ""
+
+
+class AsAssetRegisterRequest(BaseModel):
+    serialNo: str
+    productItemCode: str
+    partnerCode: str = ""
+    partnerName: str = ""
+    soNo: str = ""
+    shippedDate: str = ""
+    warrantyUntil: str = "2027-12-31"
+    installSite: str = ""
+
+
+class AsTicketCreateRequest(BaseModel):
+    serialNo: str
+    productItemCode: str = ""
+    partnerCode: str = ""
+    receivedDate: str = ""
+    symptom: str
+    warrantyType: str = ""
+    triggerWorkflow: bool = False
+
+
+class AsRepairRequest(BaseModel):
+    issueDate: str = ""
+    itemCode: str = ""
+    qty: float = Field(ge=0, default=1.0)
+    warehouseCode: str = "WH-AS"
+    laborFeeKrw: float = Field(ge=0, default=0.0)
+    diagnosis: str = ""
+
+
+class AsBillRequest(BaseModel):
+    billDate: str = ""
+    invoiceNo: str = ""
+
+
+class AsEscalateNcrRequest(BaseModel):
+    severity: Literal["MINOR", "MAJOR", "CRITICAL"] = "MAJOR"
+
+
+@router.get("/quality/overview")
+def get_qc_overview(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "qc_view", "품질·검사·NCR·CAPA 조회")
+    return get_quality_overview(db)
+
+
+@router.post("/quality/inspections")
+def post_qc_inspection(
+    req: QcInspectionCreateRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "qc_edit", "품질검사 등록")
+    try:
+        return record_qc_inspection(db, req.model_dump(), actor=current_user)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/quality/ncrs")
+def post_qc_ncr(
+    req: NcrCreateRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "qc_edit", "부적합 보고(NCR) 등록")
+    try:
+        ncr = create_ncr_report(db, req.model_dump(), actor=current_user)
+        return {"ncr": {"id": ncr.id, "ncrNo": ncr.ncr_no, "workflowCaseId": ncr.workflow_case_id, "state": ncr.state}}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/quality/ncrs/{ncr_id}/dispose")
+def post_qc_ncr_dispose(
+    ncr_id: str,
+    req: NcrDisposeRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "qc_edit", "NCR MRB 처분")
+    try:
+        return dispose_ncr(
+            db,
+            ncr_id=ncr_id,
+            disposition=req.disposition,
+            scrap_date=req.scrapDate,
+            warehouse_code=req.warehouseCode,
+            lot_no=req.lotNo,
+            post_scrap_to_ledger=req.postScrapToLedger,
+            actor_name=current_user.email,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/quality/ncrs/{ncr_id}/capa")
+def post_qc_ncr_capa(
+    ncr_id: str,
+    req: CapaCreateRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "qc_edit", "CAPA 8D 생성")
+    try:
+        return create_capa_from_ncr(db, ncr_id=ncr_id, payload=req.model_dump(), actor=current_user)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.patch("/quality/capas/{capa_id}")
+def patch_qc_capa(
+    capa_id: str,
+    req: CapaUpdateRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "qc_edit", "CAPA 8D 진행 수정")
+    try:
+        return update_capa_progress(db, capa_id=capa_id, payload=req.model_dump(exclude_none=True))
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.post("/quality/ncrs/{ncr_id}/escalate-ecr")
+def post_qc_ncr_ecr(
+    ncr_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    if not (user_has_permission(db, current_user, "qc_edit") or user_has_permission(db, current_user, "eng_edit")):
+        _require_permission(db, current_user, "qc_edit", "NCR 설계개선(ECR) 승격")
+    try:
+        return escalate_ncr_to_ecr(db, ncr_id=ncr_id, actor=current_user)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/quality/gauges/{gauge_id}/calibrate")
+def post_qc_gauge_cal(
+    gauge_id: str,
+    req: GaugeCalibrateRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "qc_edit", "계측기 교정 이력 갱신")
+    try:
+        return calibrate_gauge(
+            db,
+            gauge_id=gauge_id,
+            calibrated_date=req.calibratedDate,
+            next_due_date=req.nextDueDate,
+            cert_no=req.certNo,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.get("/as/overview")
+def get_cs_overview(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "as_view", "AS·시리얼·보증·RMA 조회")
+    return get_as_overview(db)
+
+
+@router.post("/as/assets")
+def post_cs_asset(
+    req: AsAssetRegisterRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "as_edit", "AS 시리얼 자산 등록")
+    try:
+        return register_as_asset(db, req.model_dump())
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/as/tickets")
+def post_cs_ticket(
+    req: AsTicketCreateRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "as_edit", "AS RMA 티켓 접수")
+    try:
+        return create_as_ticket(db, req.model_dump(), actor=current_user)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/as/tickets/{ticket_id}/repair")
+def post_cs_repair(
+    ticket_id: str,
+    req: AsRepairRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    if not (user_has_permission(db, current_user, "as_edit") or user_has_permission(db, current_user, "inv_edit")):
+        _require_permission(db, current_user, "as_edit", "AS S-BOM 부품 출고 및 수리")
+    try:
+        return consume_as_parts(
+            db,
+            ticket_id=ticket_id,
+            issue_date=req.issueDate,
+            item_code=req.itemCode,
+            qty=req.qty,
+            warehouse_code=req.warehouseCode,
+            labor_fee_krw=req.laborFeeKrw,
+            diagnosis=req.diagnosis,
+            actor_name=current_user.email,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/as/tickets/{ticket_id}/bill")
+def post_cs_bill(
+    ticket_id: str,
+    req: AsBillRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "as_edit", "유상 AS 매출 확정")
+    try:
+        return bill_as_ticket(db, ticket_id=ticket_id, bill_date=req.billDate, invoice_no=req.invoiceNo)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/as/tickets/{ticket_id}/escalate-ncr")
+def post_cs_escalate_ncr(
+    ticket_id: str,
+    req: AsEscalateNcrRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    if not (user_has_permission(db, current_user, "as_edit") or user_has_permission(db, current_user, "qc_edit")):
+        _require_permission(db, current_user, "as_edit", "AS 클레임 품질 NCR 연계")
+    try:
+        return escalate_ticket_to_ncr(db, ticket_id=ticket_id, severity=req.severity, actor=current_user)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 

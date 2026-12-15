@@ -9,16 +9,22 @@ from sqlalchemy.orm import Session
 from app.models import (
     CompanyConfig,
     ConfigTaxRate,
+    ErpAsAsset,
+    ErpAsTicket,
     ErpBomBaseline,
     ErpBomOccurrence,
+    ErpCalibrationGauge,
+    ErpCapaAction,
     ErpCurrencyRate,
     ErpEcoChangeOrder,
     ErpInvTxn,
     ErpItem,
+    ErpNcrReport,
     ErpPartner,
     ErpPurchaseOrder,
     ErpPurchaseOrderLine,
     ErpPurchaseRequest,
+    ErpQcInspection,
     ErpRoutingStep,
     ErpSalesOrder,
     ErpSalesOrderLine,
@@ -246,6 +252,7 @@ def seed_initial_data(db: Session) -> None:
     seed_workflow_blueprints_and_samples(db)
     seed_phase2_erp_data(db)
     seed_phase3_erp_data(db)
+    seed_phase4_erp_data(db)
 
     db.commit()
 
@@ -664,5 +671,124 @@ def seed_phase3_erp_data(db: Session) -> None:
                 run_hours=2.5,
                 operator_name="김생산",
             )
+        )
+        db.flush()
+
+
+def seed_phase4_erp_data(db: Session) -> None:
+    """Seed QM Calibration/Inspections/NCR/CAPA and AS Serial Assets/RMA Tickets (no TxLedger changes)."""
+    if db.query(ErpCalibrationGauge).count() == 0:
+        db.add_all(
+            [
+                ErpCalibrationGauge(id=str(uuid4()), gauge_code="CAL-OSC-01", name="디지털 오실로스코프 (500MHz)", location="QC 1검사실", cycle_months=12, last_calibrated_date="2026-06-30", next_due_date="2027-06-30", cert_no="KOLAS-2026-8812"),
+                ErpCalibrationGauge(id=str(uuid4()), gauge_code="CAL-DMM-02", name="6.5-Digit 고정밀 멀티미터", location="SMT 검사대", cycle_months=12, last_calibrated_date="2025-12-25", next_due_date="2026-12-25", cert_no="KOLAS-2025-4410"),
+                ErpCalibrationGauge(id=str(uuid4()), gauge_code="CAL-THM-03", name="항온항습 신뢰성 챔버", location="신뢰성 시험실", cycle_months=12, last_calibrated_date="2025-11-30", next_due_date="2026-11-30", cert_no="KOLAS-2025-3901"),
+            ]
+        )
+        db.flush()
+
+    ncr_id = ""
+    if db.query(ErpNcrReport).count() == 0:
+        ncr_id = str(uuid4())
+        db.add(
+            ErpNcrReport(
+                id=ncr_id,
+                ncr_no="NCR-2026-001",
+                source_type="OQC",
+                source_ref="OQC-2026-001",
+                item_code="PRD-CTRL-01",
+                item_name="차세대 스마트 제어기 본체",
+                lot_no="LOT-202612-FG01",
+                defect_qty=1.0,
+                severity="MAJOR",
+                defect_desc="출하 에이징 검사 중 SMPS 24V 리플 전압 허용치(120mV) 미세 초과",
+                disposition="PENDING",
+                state="OPEN",
+                created_by="admin@jeolsemiein.local",
+            )
+        )
+        db.flush()
+
+    if db.query(ErpQcInspection).count() == 0:
+        db.add_all(
+            [
+                ErpQcInspection(id=str(uuid4()), insp_no="IQC-2026-001", insp_type="IQC", insp_date="2026-12-10", item_code="RAW-MCU-03", item_name="산업용 ARM Cortex-M7 MCU", lot_no="LOT-202611-MCU1", ref_doc_type="PO", ref_doc_id="PO-2026-001", sample_qty=15, defect_qty=0, result="PASS", inspector_name="박품질", notes="외관·전기적 특성 적합"),
+                ErpQcInspection(id=str(uuid4()), insp_no="IPQC-2026-001", insp_type="IPQC", insp_date="2026-12-13", item_code="PRD-CTRL-01", item_name="차세대 스마트 제어기 본체", lot_no="LOT-WO-2026-001", ref_doc_type="WO", ref_doc_id="WO-2026-001", sample_qty=5, defect_qty=0, result="PASS", inspector_name="박품질", notes="SMT 실장 솔더링 상태 양호"),
+                ErpQcInspection(id=str(uuid4()), insp_no="OQC-2026-001", insp_type="OQC", insp_date="2026-12-14", item_code="PRD-CTRL-01", item_name="차세대 스마트 제어기 본체", lot_no="LOT-202612-FG01", ref_doc_type="SO", ref_doc_id="SO-2026-001", sample_qty=10, defect_qty=1, result="FAIL", inspector_name="박품질", notes="리플 노이즈 1대 검출 -> NCR-2026-001 발행", ncr_id=ncr_id),
+            ]
+        )
+        db.flush()
+
+    if db.query(ErpCapaAction).count() == 0:
+        capa_id = str(uuid4())
+        db.add(
+            ErpCapaAction(
+                id=capa_id,
+                capa_no="CAPA-2026-001",
+                ncr_id=ncr_id,
+                ncr_no="NCR-2026-001",
+                title="[NCR-2026-001] SMPS 출력 리플 저감 커패시터 스펙 개선",
+                containment_d3="동일 로트 출하 대기품 10대 전수 리플 재측정 완료",
+                root_cause_d4="저온 구간 ESR 상승으로 출력 커패시터 감쇠 특성 저하",
+                corrective_d5="Low-ESR 폴리머 커패시터로 대체 및 ECO-2026-041 연계 검토",
+                owner_name="박품질",
+                due_date="2026-12-28",
+                state="IN_PROGRESS",
+            )
+        )
+        if ncr_id:
+            ncr_row = db.query(ErpNcrReport).filter(ErpNcrReport.id == ncr_id).first()
+            if ncr_row:
+                ncr_row.capa_id = capa_id
+        db.flush()
+
+    if db.query(ErpAsAsset).count() == 0:
+        db.add_all(
+            [
+                ErpAsAsset(id=str(uuid4()), serial_no="SN-1001", product_item_code="PRD-CTRL-01", product_name="차세대 스마트 제어기 본체", partner_code="CUS-001", partner_name="(주)한빛솔루션", so_no="SO-2026-001", sbom_label="Rev.B-SBOM", shipped_date="2026-12-06", warranty_until="2027-12-06", install_site="수원 스마트팩토리 A라인"),
+                ErpAsAsset(id=str(uuid4()), serial_no="SN-1002", product_item_code="PRD-CTRL-01", product_name="차세대 스마트 제어기 본체", partner_code="CUS-002", partner_name="K-Robotics GmbH", so_no="SO-2026-002", sbom_label="Rev.B-SBOM", shipped_date="2026-12-10", warranty_until="2027-12-10", install_site="Munich Test Cell #2"),
+                ErpAsAsset(id=str(uuid4()), serial_no="SN-0850", product_item_code="PRD-CTRL-01", product_name="차세대 스마트 제어기 본체", partner_code="CUS-001", partner_name="(주)한빛솔루션", so_no="SO-2025-019", sbom_label="Rev.B-SBOM", shipped_date="2025-05-10", warranty_until="2026-05-10", install_site="안산 물류센터"),
+            ]
+        )
+        db.flush()
+
+    if db.query(ErpAsTicket).count() == 0:
+        db.add_all(
+            [
+                ErpAsTicket(
+                    id=str(uuid4()),
+                    ticket_no="RMA-2026-001",
+                    serial_no="SN-1001",
+                    product_item_code="PRD-CTRL-01",
+                    product_name="차세대 스마트 제어기 본체",
+                    partner_code="CUS-001",
+                    partner_name="(주)한빛솔루션",
+                    received_date="2026-12-13",
+                    symptom="고부하 운전 중 전원부 간헐 재부팅 발생",
+                    diagnosis="S-BOM 현장 교체 키트(SVC-KIT-06) 교체 예정",
+                    warranty_type="WARRANTY",
+                    state="DIAGNOSING",
+                    technician="이서비스",
+                ),
+                ErpAsTicket(
+                    id=str(uuid4()),
+                    ticket_no="RMA-2026-002",
+                    serial_no="SN-0850",
+                    product_item_code="PRD-CTRL-01",
+                    product_name="차세대 스마트 제어기 본체",
+                    partner_code="CUS-001",
+                    partner_name="(주)한빛솔루션",
+                    received_date="2026-12-11",
+                    symptom="보증기간 만료 장비 커넥터 파손 및 전원부 수리",
+                    diagnosis="현장 교체 키트(SVC-KIT-06) 1세트 교체 및 절연 검사 완료",
+                    warranty_type="PAID",
+                    parts_used_json=[{"itemCode": "SVC-KIT-06", "qty": 1, "costKrw": 105_000, "issueDate": "2026-12-12"}],
+                    parts_cost_krw=105_000,
+                    labor_fee_krw=150_000,
+                    total_charge_krw=255_000,
+                    state="REPAIRED",
+                    technician="이서비스",
+                ),
+            ]
         )
         db.flush()

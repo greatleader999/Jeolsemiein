@@ -1551,6 +1551,173 @@
           </div>
         </section>
 
+        <!-- ==================== ERP Phase 4-A. 품질 관리 · 검사 · NCR · CAPA (QM) ==================== -->
+        <section id="tab-quality" class="tab-panel hidden space-y-5 text-xs">
+          <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            <div class="p-4 rounded-xl bg-[var(--card)] border border-[var(--border)]"><div class="text-[var(--muted-foreground)]">품질검사 합격률</div><div id="qc-kpi-pass" class="text-2xl font-semibold tabular-nums mt-1 text-[var(--success)]">100%</div></div>
+            <div class="p-4 rounded-xl bg-[var(--card)] border border-[var(--border)]"><div class="text-[var(--muted-foreground)]">미결 부적합 (NCR)</div><div id="qc-kpi-ncr" class="text-2xl font-semibold tabular-nums mt-1 text-[var(--error)]">0건</div></div>
+            <div class="p-4 rounded-xl bg-[var(--card)] border border-[var(--border)]"><div class="text-[var(--muted-foreground)]">진행 CAPA 8D</div><div id="qc-kpi-capa" class="text-2xl font-semibold tabular-nums mt-1 text-[var(--primary)]">0건</div></div>
+            <div class="p-4 rounded-xl bg-[var(--card)] border border-[var(--border)]"><div class="text-[var(--muted-foreground)]">교정기한 만료 계측기</div><div id="qc-kpi-gauge" class="text-2xl font-semibold tabular-nums mt-1 text-[var(--warning)]">0대</div></div>
+          </div>
+
+          <div class="p-3.5 rounded-xl bg-[var(--card)] border border-[var(--border)] flex flex-wrap items-center justify-between gap-2">
+            <div class="flex flex-wrap items-center gap-1.5">
+              <button type="button" id="qc-sub-NCR" onclick="setQcSubTab('NCR')" class="qc-sub-btn px-3 py-1.5 rounded-lg font-medium transition-colors">부적합 (NCR) · CAPA 8D · ECR 연계</button>
+              <button type="button" id="qc-sub-INSP" onclick="setQcSubTab('INSP')" class="qc-sub-btn px-3 py-1.5 rounded-lg font-medium transition-colors">수입·공정·출하 검사 (IQC·IPQC·OQC)</button>
+              <button type="button" id="qc-sub-GAUGE" onclick="setQcSubTab('GAUGE')" class="qc-sub-btn px-3 py-1.5 rounded-lg font-medium transition-colors">계측기 교정 관리</button>
+            </div>
+            <button type="button" onclick="loadQualityOverview()" class="btn-secondary h-8 px-3 rounded-lg inline-flex items-center gap-1.5 font-medium"><span data-icon="refresh"></span><span>새로고침</span></button>
+          </div>
+
+          <div id="qc-view-NCR" class="space-y-4">
+            <div class="rounded-xl bg-[var(--card)] border border-[var(--border)] overflow-x-auto">
+              <div class="px-4 py-3 border-b border-[var(--card-border)] font-semibold">부적합 보고 (NCR · QUA-02 MRB 처분 · CAPA 8D · 설계 ECR 승격)</div>
+              <table class="w-full text-left border-collapse">
+                <thead class="bg-[var(--content)] text-[var(--muted-foreground)]">
+                  <tr>
+                    <th class="py-2 px-3 font-medium">NCR 번호 · 출처</th><th class="py-2 px-3 font-medium">품목 · Lot · 수량</th><th class="py-2 px-3 font-medium">심각도 · 불량 내용</th>
+                    <th class="py-2 px-3 font-medium">MRB 처분 · 상태</th><th class="py-2 px-3 text-right font-medium">처분 · CAPA · ECR</th>
+                  </tr>
+                </thead>
+                <tbody id="qc-ncr-tbody" class="divide-y divide-[var(--card-border)]"></tbody>
+              </table>
+            </div>
+
+            <div class="rounded-xl bg-[var(--card)] border border-[var(--border)] overflow-x-auto">
+              <div class="px-4 py-3 border-b border-[var(--card-border)] font-semibold">시정 · 예방 조치 (CAPA 8D · QUA-03)</div>
+              <table class="w-full text-left border-collapse">
+                <thead class="bg-[var(--content)] text-[var(--muted-foreground)]">
+                  <tr>
+                    <th class="py-2 px-3 font-medium">CAPA 번호</th><th class="py-2 px-3 font-medium">제목 · D4 근본원인 / D5 시정조치</th><th class="py-2 px-3 font-medium">담당 · 완료목표</th><th class="py-2 px-3 font-medium">상태</th><th class="py-2 px-3 text-right font-medium">검증 · 결재</th>
+                  </tr>
+                </thead>
+                <tbody id="qc-capa-tbody" class="divide-y divide-[var(--card-border)]"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div id="qc-view-INSP" class="hidden space-y-4">
+            <div id="qc-insp-form-card" class="p-4 rounded-xl bg-[var(--card)] border border-[var(--border)] space-y-3">
+              <div class="font-semibold">품질검사 결과 등록 (FAIL 판정 시 NCR + QUA-02 워크플로우 자동 발행)</div>
+              <div class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2.5 items-end">
+                <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">구분</span>
+                  <select id="qc-insp-type" class="w-full px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]"><option value="IQC">IQC(수입)</option><option value="IPQC">IPQC(공정)</option><option value="OQC">OQC(출하)</option></select>
+                </label>
+                <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">품목코드</span><input id="qc-insp-item" type="text" value="RAW-MCU-03" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] uppercase" /></label>
+                <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">Lot 번호</span><input id="qc-insp-lot" type="text" value="LOT-202611-MCU1" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" /></label>
+                <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">시료수</span><input id="qc-insp-sample" type="number" min="1" value="10" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] tabular-nums text-right" /></label>
+                <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">불량수</span><input id="qc-insp-defect" type="number" min="0" value="0" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] tabular-nums text-right" /></label>
+                <label class="sm:col-span-2 space-y-1 block"><span class="text-[var(--muted-foreground)]">검사 소견</span><input id="qc-insp-notes" type="text" placeholder="치수/전기 특성 판정 메모" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" /></label>
+                <button type="button" onclick="createNewQcInspection()" class="btn-primary h-8 px-3 rounded-lg font-medium">검사 등록</button>
+              </div>
+            </div>
+            <div class="rounded-xl bg-[var(--card)] border border-[var(--border)] overflow-x-auto">
+              <table class="w-full text-left border-collapse">
+                <thead class="bg-[var(--content)] text-[var(--muted-foreground)]">
+                  <tr>
+                    <th class="py-2 px-3 font-medium">검사번호 · 일자</th><th class="py-2 px-3 font-medium">유형 · 근거</th><th class="py-2 px-3 font-medium">품목 · Lot</th>
+                    <th class="py-2 px-3 text-right font-medium">시료 / 불량</th><th class="py-2 px-3 font-medium">판정</th><th class="py-2 px-3 font-medium">검사자 · 소견</th>
+                  </tr>
+                </thead>
+                <tbody id="qc-insp-tbody" class="divide-y divide-[var(--card-border)]"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div id="qc-view-GAUGE" class="hidden rounded-xl bg-[var(--card)] border border-[var(--border)] overflow-x-auto">
+            <table class="w-full text-left border-collapse">
+              <thead class="bg-[var(--content)] text-[var(--muted-foreground)]">
+                <tr>
+                  <th class="py-2 px-3 font-medium">계측기 코드</th><th class="py-2 px-3 font-medium">장비명 · 위치</th><th class="py-2 px-3 font-medium">최종 교정일 / 차기 만료일</th>
+                  <th class="py-2 px-3 font-medium">성적서 번호</th><th class="py-2 px-3 font-medium">상태</th><th class="py-2 px-3 text-right font-medium">교정 갱신</th>
+                </tr>
+              </thead>
+              <tbody id="qc-gauge-tbody" class="divide-y divide-[var(--card-border)]"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- ==================== ERP Phase 4-B. AS 서비스 관리 · 시리얼 · S-BOM (CS) ==================== -->
+        <section id="tab-as" class="tab-panel hidden space-y-5 text-xs">
+          <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            <div class="p-4 rounded-xl bg-[var(--card)] border border-[var(--border)]"><div class="text-[var(--muted-foreground)]">등록 시리얼 자산</div><div id="as-kpi-assets" class="text-2xl font-semibold tabular-nums mt-1">0대</div></div>
+            <div class="p-4 rounded-xl bg-[var(--card)] border border-[var(--border)]"><div class="text-[var(--muted-foreground)]">처리 중 RMA 티켓</div><div id="as-kpi-open" class="text-2xl font-semibold tabular-nums mt-1 text-[var(--primary)]">0건</div></div>
+            <div class="p-4 rounded-xl bg-[var(--card)] border border-[var(--border)]"><div class="text-[var(--muted-foreground)]">무상 보증·정책 수리</div><div id="as-kpi-warranty" class="text-2xl font-semibold tabular-nums mt-1 text-[var(--warning)]">0건</div></div>
+            <div class="p-4 rounded-xl bg-[var(--card)] border border-[var(--border)]"><div class="text-[var(--muted-foreground)]">유상 AS 매출 확정</div><div id="as-kpi-rev" class="text-2xl font-semibold tabular-nums mt-1 text-[var(--success)]">0원</div></div>
+          </div>
+
+          <div class="p-3.5 rounded-xl bg-[var(--card)] border border-[var(--border)] flex flex-wrap items-center justify-between gap-2">
+            <div class="flex flex-wrap items-center gap-1.5">
+              <button type="button" id="as-sub-RMA" onclick="setAsSubTab('RMA')" class="as-sub-btn px-3 py-1.5 rounded-lg font-medium transition-colors">RMA 접수 · S-BOM 수리 · 유상정산</button>
+              <button type="button" id="as-sub-ASSETS" onclick="setAsSubTab('ASSETS')" class="as-sub-btn px-3 py-1.5 rounded-lg font-medium transition-colors">시리얼 · 보증 이력 (Installed Base)</button>
+              <button type="button" id="as-sub-SBOM" onclick="setAsSubTab('SBOM')" class="as-sub-btn px-3 py-1.5 rounded-lg font-medium transition-colors">S-BOM 서비스 부품 · WH-AS 재고</button>
+            </div>
+            <button type="button" onclick="loadAsOverview()" class="btn-secondary h-8 px-3 rounded-lg inline-flex items-center gap-1.5 font-medium"><span data-icon="refresh"></span><span>새로고침</span></button>
+          </div>
+
+          <div id="as-view-RMA" class="space-y-4">
+            <div id="as-ticket-form-card" class="p-4 rounded-xl bg-[var(--card)] border border-[var(--border)] space-y-3">
+              <div class="font-semibold">신규 AS / RMA 접수 (시리얼 보증기간 자동 판별 · GOODWILL 시 AS-01 결재 기안)</div>
+              <div class="grid grid-cols-2 sm:grid-cols-5 gap-2.5 items-end">
+                <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">시리얼 번호</span><input id="as-tkt-serial" type="text" value="SN-1001" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] uppercase" /></label>
+                <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">보증 구분</span>
+                  <select id="as-tkt-wtype" class="w-full px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]"><option value="">시리얼 자동판정</option><option value="WARRANTY">무상보증</option><option value="PAID">유상수리</option><option value="GOODWILL">보증외 특별무상(결재)</option></select>
+                </label>
+                <label class="sm:col-span-2 space-y-1 block"><span class="text-[var(--muted-foreground)]">고장 증상</span><input id="as-tkt-symptom" type="text" placeholder="예: 출력 전압 간헐 저하" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" /></label>
+                <button type="button" onclick="createNewAsTicket()" class="btn-primary h-8 px-3 rounded-lg font-medium">RMA 접수</button>
+              </div>
+            </div>
+
+            <div id="as-action-panel" class="hidden p-4 rounded-xl bg-[var(--card)] border border-[var(--primary)]/50 space-y-3"></div>
+
+            <div class="rounded-xl bg-[var(--card)] border border-[var(--border)] overflow-x-auto">
+              <table class="w-full text-left border-collapse">
+                <thead class="bg-[var(--content)] text-[var(--muted-foreground)]">
+                  <tr>
+                    <th class="py-2 px-3 font-medium">접수번호 · 일자</th><th class="py-2 px-3 font-medium">시리얼 · 고객사</th><th class="py-2 px-3 font-medium">증상 · 진단</th>
+                    <th class="py-2 px-3 font-medium">보증구분</th><th class="py-2 px-3 text-right font-medium">청구액 (부품+공임)</th><th class="py-2 px-3 font-medium">상태 · 원장</th><th class="py-2 px-3 text-right font-medium">수리 · 정산 · NCR</th>
+                  </tr>
+                </thead>
+                <tbody id="as-ticket-tbody" class="divide-y divide-[var(--card-border)]"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div id="as-view-ASSETS" class="hidden space-y-4">
+            <div id="as-asset-form-card" class="p-4 rounded-xl bg-[var(--card)] border border-[var(--border)] space-y-3">
+              <div class="font-semibold">신규 고객 시리얼 자산 등록</div>
+              <div class="grid grid-cols-2 sm:grid-cols-6 gap-2.5 items-end">
+                <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">시리얼 번호</span><input id="as-ast-serial" type="text" placeholder="SN-2001" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] uppercase" /></label>
+                <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">제품코드</span><input id="as-ast-item" type="text" value="PRD-CTRL-01" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] uppercase" /></label>
+                <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">고객사</span>
+                  <select id="as-ast-partner" class="w-full px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]"><option value="CUS-001">(주)한빛솔루션</option><option value="CUS-002">K-Robotics GmbH</option></select>
+                </label>
+                <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">보증만료일</span><input id="as-ast-warranty" type="date" value="2027-12-31" class="w-full px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" /></label>
+                <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">설치 현장</span><input id="as-ast-site" type="text" placeholder="고객 현장명" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" /></label>
+                <button type="button" onclick="registerNewAsAsset()" class="btn-primary h-8 px-3 rounded-lg font-medium">시리얼 등록</button>
+              </div>
+            </div>
+            <div class="rounded-xl bg-[var(--card)] border border-[var(--border)] overflow-x-auto">
+              <table class="w-full text-left border-collapse">
+                <thead class="bg-[var(--content)] text-[var(--muted-foreground)]">
+                  <tr><th class="py-2 px-3 font-medium">시리얼</th><th class="py-2 px-3 font-medium">제품 · S-BOM</th><th class="py-2 px-3 font-medium">고객사 · 현장</th><th class="py-2 px-3 font-medium">출하일 / 보증만료</th><th class="py-2 px-3 font-medium">보증 상태</th></tr>
+                </thead>
+                <tbody id="as-asset-tbody" class="divide-y divide-[var(--card-border)]"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div id="as-view-SBOM" class="hidden rounded-xl bg-[var(--card)] border border-[var(--border)] overflow-x-auto">
+            <div class="px-4 py-3 border-b border-[var(--card-border)] font-semibold">S-BOM 서비스 부품 및 WH-AS 창고 가용 재고</div>
+            <table class="w-full text-left border-collapse">
+              <thead class="bg-[var(--content)] text-[var(--muted-foreground)]">
+                <tr><th class="py-2 px-3 font-medium">대상제품 · S-BOM</th><th class="py-2 px-3 font-medium">서비스 부품코드 · 품명</th><th class="py-2 px-3 font-medium">구분</th><th class="py-2 px-3 text-right font-medium">표준단가</th><th class="py-2 px-3 text-right font-medium">WH-AS 재고</th></tr>
+              </thead>
+              <tbody id="as-sbom-tbody" class="divide-y divide-[var(--card-border)]"></tbody>
+            </table>
+          </div>
+        </section>
+
         <!-- ==================== 6. 시스템 설정 ==================== -->
         <section id="tab-settings" class="tab-panel hidden space-y-5">
           <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">

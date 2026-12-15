@@ -663,3 +663,124 @@ class ErpMesReport(Base):
     defect_reason: Mapped[str] = mapped_column(String(160), nullable=False, default="")
     operator_name: Mapped[str] = mapped_column(String(80), nullable=False, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class ErpQcInspection(Base):
+    __tablename__ = "erp_qc_inspections"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    insp_no: Mapped[str] = mapped_column(String(40), unique=True, nullable=False, index=True)
+    insp_type: Mapped[str] = mapped_column(String(12), nullable=False, default="IQC")
+    insp_date: Mapped[str] = mapped_column(String(10), nullable=False, default="")
+    item_code: Mapped[str] = mapped_column(String(40), nullable=False, index=True)
+    item_name: Mapped[str] = mapped_column(String(160), nullable=False, default="")
+    lot_no: Mapped[str] = mapped_column(String(48), nullable=False, default="")
+    ref_doc_type: Mapped[str] = mapped_column(String(16), nullable=False, default="")
+    ref_doc_id: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    sample_qty: Mapped[float] = mapped_column(Float, nullable=False, default=1.0)
+    defect_qty: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    result: Mapped[str] = mapped_column(String(16), nullable=False, default="PASS")
+    inspector_name: Mapped[str] = mapped_column(String(80), nullable=False, default="")
+    notes: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    ncr_id: Mapped[str] = mapped_column(String(36), nullable=False, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class ErpNcrReport(Base):
+    __tablename__ = "erp_ncr_reports"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    ncr_no: Mapped[str] = mapped_column(String(40), unique=True, nullable=False, index=True)
+    source_type: Mapped[str] = mapped_column(String(16), nullable=False, default="IQC")
+    source_ref: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    item_code: Mapped[str] = mapped_column(String(40), nullable=False, index=True)
+    item_name: Mapped[str] = mapped_column(String(160), nullable=False, default="")
+    lot_no: Mapped[str] = mapped_column(String(48), nullable=False, default="")
+    defect_qty: Mapped[float] = mapped_column(Float, nullable=False, default=1.0)
+    severity: Mapped[str] = mapped_column(String(16), nullable=False, default="MAJOR")
+    defect_desc: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    disposition: Mapped[str] = mapped_column(String(24), nullable=False, default="PENDING")
+    state: Mapped[str] = mapped_column(String(20), nullable=False, default="OPEN")
+    workflow_case_id: Mapped[str] = mapped_column(String(36), nullable=False, default="")
+    capa_id: Mapped[str] = mapped_column(String(36), nullable=False, default="")
+    ecr_id: Mapped[str] = mapped_column(String(36), nullable=False, default="")
+    linked_tx_id: Mapped[str] = mapped_column(String(40), nullable=False, default="")
+    created_by: Mapped[str] = mapped_column(String(100), nullable=False, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class ErpCapaAction(Base):
+    __tablename__ = "erp_capa_actions"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    capa_no: Mapped[str] = mapped_column(String(40), unique=True, nullable=False, index=True)
+    ncr_id: Mapped[str] = mapped_column(String(36), nullable=False, default="")
+    ncr_no: Mapped[str] = mapped_column(String(40), nullable=False, default="")
+    title: Mapped[str] = mapped_column(String(200), nullable=False)
+    containment_d3: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    root_cause_d4: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    corrective_d5: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    preventive_d7: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    verification_d8: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    owner_name: Mapped[str] = mapped_column(String(80), nullable=False, default="")
+    due_date: Mapped[str] = mapped_column(String(10), nullable=False, default="")
+    state: Mapped[str] = mapped_column(String(20), nullable=False, default="OPEN")
+    workflow_case_id: Mapped[str] = mapped_column(String(36), nullable=False, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class ErpCalibrationGauge(Base):
+    __tablename__ = "erp_calibration_gauges"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    gauge_code: Mapped[str] = mapped_column(String(32), unique=True, nullable=False, index=True)
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    location: Mapped[str] = mapped_column(String(80), nullable=False, default="")
+    cycle_months: Mapped[int] = mapped_column(Integer, nullable=False, default=12)
+    last_calibrated_date: Mapped[str] = mapped_column(String(10), nullable=False, default="")
+    next_due_date: Mapped[str] = mapped_column(String(10), nullable=False, default="")
+    cert_no: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+
+
+class ErpAsAsset(Base):
+    __tablename__ = "erp_as_assets"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    serial_no: Mapped[str] = mapped_column(String(48), unique=True, nullable=False, index=True)
+    product_item_code: Mapped[str] = mapped_column(String(40), nullable=False, index=True)
+    product_name: Mapped[str] = mapped_column(String(160), nullable=False, default="")
+    partner_code: Mapped[str] = mapped_column(String(40), nullable=False, default="")
+    partner_name: Mapped[str] = mapped_column(String(160), nullable=False, default="")
+    so_no: Mapped[str] = mapped_column(String(40), nullable=False, default="")
+    sbom_label: Mapped[str] = mapped_column(String(64), nullable=False, default="Rev.B-SBOM")
+    shipped_date: Mapped[str] = mapped_column(String(10), nullable=False, default="")
+    warranty_until: Mapped[str] = mapped_column(String(10), nullable=False, default="")
+    install_site: Mapped[str] = mapped_column(String(120), nullable=False, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class ErpAsTicket(Base):
+    __tablename__ = "erp_as_tickets"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    ticket_no: Mapped[str] = mapped_column(String(40), unique=True, nullable=False, index=True)
+    serial_no: Mapped[str] = mapped_column(String(48), nullable=False, index=True)
+    product_item_code: Mapped[str] = mapped_column(String(40), nullable=False, default="")
+    product_name: Mapped[str] = mapped_column(String(160), nullable=False, default="")
+    partner_code: Mapped[str] = mapped_column(String(40), nullable=False, default="")
+    partner_name: Mapped[str] = mapped_column(String(160), nullable=False, default="")
+    received_date: Mapped[str] = mapped_column(String(10), nullable=False, default="")
+    symptom: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    diagnosis: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    warranty_type: Mapped[str] = mapped_column(String(16), nullable=False, default="WARRANTY")
+    parts_used_json: Mapped[list] = mapped_column(PortableJSON, nullable=False, default=list)
+    parts_cost_krw: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    labor_fee_krw: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    total_charge_krw: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    state: Mapped[str] = mapped_column(String(24), nullable=False, default="RECEIVED")
+    linked_tx_id: Mapped[str] = mapped_column(String(40), nullable=False, default="")
+    workflow_case_id: Mapped[str] = mapped_column(String(36), nullable=False, default="")
+    ncr_id: Mapped[str] = mapped_column(String(36), nullable=False, default="")
+    technician: Mapped[str] = mapped_column(String(80), nullable=False, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

@@ -50,6 +50,10 @@ ASSIGNABLE_PERMISSIONS: list[dict[str, str]] = [
     {"key": "sales_edit", "label": "견적·수주·출하·매출확정·수금", "group": "ERP", "desc": "견적·수주 등록, 출하, 매출확정 원장 반영 및 수금 처리"},
     {"key": "prod_view", "label": "생산·MRP·작업지시 조회", "group": "ERP", "desc": "MRP 자재소요 전개, 작업지시 및 공정실적(MES) 현황 열람"},
     {"key": "prod_edit", "label": "MRP 전개·작업지시·공정실적·완료입고", "group": "ERP", "desc": "작업지시 생성, 자재불출, MES 보고 및 완제품 입고"},
+    {"key": "qc_view", "label": "품질·검사·NCR·CAPA 조회", "group": "ERP", "desc": "수입/공정/출하 검사, NCR, CAPA 8D 및 계측기 교정 현황 열람"},
+    {"key": "qc_edit", "label": "품질검사·NCR·CAPA·교정 처리", "group": "ERP", "desc": "품질검사 등록, NCR 처분, CAPA 조치 및 설계 ECR 승격"},
+    {"key": "as_view", "label": "AS·시리얼·보증·RMA 조회", "group": "ERP", "desc": "고객 시리얼 자산, 보증 기간, RMA 접수 및 S-BOM 부품 현황 열람"},
+    {"key": "as_edit", "label": "AS 접수·S-BOM 부품출고·유상정산", "group": "ERP", "desc": "시리얼 등록, RMA 수리 부품 출고, 유상 매출확정 및 NCR 연계"},
 ]
 ALL_ASSIGNABLE_PERM_KEYS: list[str] = [p["key"] for p in ASSIGNABLE_PERMISSIONS]
 DEFAULT_USER_PERMISSIONS: list[str] = [
@@ -66,6 +70,8 @@ DEFAULT_USER_PERMISSIONS: list[str] = [
     "purch_view",
     "sales_view",
     "prod_view",
+    "qc_view",
+    "as_view",
 ]
 
 
@@ -89,6 +95,10 @@ def normalize_permissions(perms: list[str] | None) -> list[str]:
         selected.add("sales_view")
     if "prod_edit" in selected:
         selected.add("prod_view")
+    if "qc_edit" in selected:
+        selected.add("qc_view")
+    if "as_edit" in selected:
+        selected.add("as_view")
     return [k for k in ALL_ASSIGNABLE_PERM_KEYS if k in selected]
 
 

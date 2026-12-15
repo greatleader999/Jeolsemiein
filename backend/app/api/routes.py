@@ -54,6 +54,29 @@ from app.services.workflow_service import (
     list_blueprints,
     resubmit_workflow_case,
 )
+from app.services.bom_service import (
+    compare_baselines,
+    create_bom_baseline,
+    create_eco_order,
+    derive_view_baseline,
+    get_engineering_overview,
+    release_eco_order,
+    run_change_impact,
+    sync_bom_with_techmentor,
+)
+from app.services.inventory_service import (
+    generate_auto_prs_for_shortages,
+    get_inventory_overview,
+    record_inventory_txn,
+    trace_lot,
+)
+from app.services.purchasing_service import (
+    create_purchase_order,
+    create_purchase_request,
+    get_purchasing_overview,
+    match_po_invoice_3way,
+    receive_purchase_order,
+)
 from app.services.auth_service import (
     ADMIN_ROLES,
     ASSIGNABLE_PERMISSIONS,
@@ -1742,6 +1765,34 @@ async def ai_chat(
             "bottleneckCases": bottleneck_list,
         }
 
+    is_adm = _is_admin_user(db, _user)
+    erp_p2: dict[str, Any] = {}
+    if is_adm or user_has_permission(db, _user, "inv_view"):
+        inv_ov = get_inventory_overview(db)
+        erp_p2["inventory"] = {
+            "totalValuationKrw": inv_ov["kpis"]["totalValuationKrw"],
+            "redAlerts": [
+                {"itemCode": i["itemCode"], "itemName": i["itemName"], "availableQty": i["availableQty"], "safetyStock": i["safetyStock"]}
+                for i in inv_ov["itemSummary"]
+                if i["ddmrpStatus"] == "RED"
+            ],
+        }
+    if is_adm or user_has_permission(db, _user, "purch_view"):
+        purch_ov = get_purchasing_overview(db)
+        erp_p2["purchasing"] = purch_ov["kpis"]
+    if is_adm or user_has_permission(db, _user, "eng_view"):
+        eng_ov = get_engineering_overview(db)
+        erp_p2["engineering"] = {
+            "baselineCount": len(eng_ov["baselines"]),
+            "activeEcos": [
+                {"ecoNo": e["ecoNo"], "title": e["title"], "state": e["state"], "estCostDeltaKrw": e["estCostDeltaKrw"]}
+                for e in eng_ov["ecos"]
+                if e["state"] != "RELEASED"
+            ],
+        }
+    if erp_p2:
+        enriched_context["erpPhase2"] = erp_p2
+
     merged = _merge_runtime_ai_config(db, req.aiConfig)
     return await answer_jeolse_ai(req.question, enriched_context, merged, history=req.history)
 
@@ -2381,6 +2432,373 @@ async def plm_outbox_retry(
         return {"event": ev}
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+# ==================== Phase 2: Flexible BOM · TechMentor Sync · Inventory (WM) · Purchasing (MM) ====================
+
+
+class BomBaselineCreateRequest(BaseModel):
+    productItemCode: str
+    productName: str = ""
+    viewKind: Literal["EBOM", "MBOM", "SBOM"] = "EBOM"
+    variantKey: str = "STANDARD"
+    baselineLabel: str = "Rev.A"
+    sourceBaselineId: str = ""
+    state: Literal["DRAFT", "RELEASED", "SUPERSEDED"] = "DRAFT"
+    effectivityType: Literal["DATE", "LOT", "SERIAL"] = "DATE"
+    effectiveFrom: str = ""
+    serialFromNo: int | None = None
+    serialToNo: int | None = None
+    effectivityLots: list[str] = []
+    overlapPolicy: Literal["WARN", "REJECT"] = "WARN"
+    techmentorBaselineId: str = ""
+    occurrences: list[dict[str, Any]]
+
+
+class BomDeriveRequest(BaseModel):
+    viewKind: Literal["MBOM", "SBOM"] = "MBOM"
+    variantKey: str = "LINE-A"
+    baselineLabel: str = ""
+    viewOnlyItems: list[dict[str, Any]] = []
+
+
+class BomImpactRequest(BaseModel):
+    targetItemCode: str
+    fromBaselineId: str = ""
+    toBaselineId: str = ""
+
+
+class EcoCreateRequest(BaseModel):
+    changeKind: Literal["ECR", "ECO", "ECN"] = "ECO"
+    title: str
+    reason: str = ""
+    targetItemCode: str
+    fromBaselineId: str = ""
+    toBaselineId: str = ""
+    disposition: Literal["USE_UP", "REWORK", "SCRAP", "IMMEDIATE"] = "USE_UP"
+    effectivityMode: Literal["DATE", "LOT", "SERIAL"] = "DATE"
+    effectivityValue: str = ""
+    techmentorPackageId: str = ""
+
+
+class InventoryTxnRequest(BaseModel):
+    txnType: Literal["RECEIPT", "ISSUE", "TRANSFER", "ADJUST", "SCRAP"] = "RECEIPT"
+    txnDate: str = ""
+    itemCode: str
+    warehouseCode: str = "WH-RAW"
+    toWarehouseCode: str = ""
+    lotNo: str = ""
+    qty: float
+    unitCost: float | None = None
+    postScrapToLedger: bool = False
+    refDocType: str = "MANUAL"
+    refDocId: str = ""
+    note: str = ""
+
+
+class PurchaseRequestCreateRequest(BaseModel):
+    itemCode: str
+    qty: float = Field(gt=0)
+    requiredDate: str = ""
+    reason: str = ""
+    sourceRef: Literal["MANUAL", "SAFETY_STOCK", "ECO"] = "MANUAL"
+
+
+class PurchaseOrderCreateRequest(BaseModel):
+    partnerCode: str
+    orderDate: str = ""
+    expectedDate: str = ""
+    currency: str = "KRW"
+    exchangeRate: float | None = None
+    note: str = ""
+    lines: list[dict[str, Any]]
+
+
+class PurchaseReceiveRequest(BaseModel):
+    receiptDate: str = ""
+    warehouseCode: str = "WH-RAW"
+    lotPrefix: str = ""
+    lines: list[dict[str, Any]] = []
+
+
+class PurchaseMatchInvoiceRequest(BaseModel):
+    invoiceDate: str = ""
+    invoiceSupplyAmt: float = Field(gt=0)
+    invoiceVatAmt: float = Field(ge=0, default=0)
+    invoiceNo: str = ""
+    tolerancePct: float = Field(ge=0, default=2.0)
+    forceApprove: bool = False
+
+
+@router.get("/bom/overview")
+def get_bom_overview(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "eng_view", "설계·BOM·ECO 조회")
+    return get_engineering_overview(db)
+
+
+@router.post("/bom/baselines")
+def post_bom_baseline(
+    req: BomBaselineCreateRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "eng_edit", "설계·BOM·ECO 편집")
+    try:
+        bundle, warnings = create_bom_baseline(db, req.model_dump())
+        return {"bundle": bundle, "warnings": warnings}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/bom/baselines/{baseline_id}/derive")
+def post_bom_derive(
+    baseline_id: str,
+    req: BomDeriveRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "eng_edit", "설계·BOM·ECO 편집")
+    try:
+        bundle = derive_view_baseline(
+            db,
+            source_baseline_id=baseline_id,
+            view_kind=req.viewKind,
+            variant_key=req.variantKey,
+            baseline_label=req.baselineLabel,
+            view_only_items=req.viewOnlyItems,
+        )
+        return {"bundle": bundle}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/bom/diff")
+def get_bom_diff(
+    leftId: str = Query(...),
+    rightId: str = Query(...),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "eng_view", "설계·BOM·ECO 조회")
+    try:
+        return compare_baselines(db, leftId, rightId)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.post("/bom/impact")
+def post_bom_impact(
+    req: BomImpactRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "eng_view", "설계·BOM·ECO 조회")
+    try:
+        return run_change_impact(
+            db,
+            target_item_code=req.targetItemCode,
+            from_baseline_id=req.fromBaselineId,
+            to_baseline_id=req.toBaselineId,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/bom/ecos")
+def post_bom_eco(
+    req: EcoCreateRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "eng_edit", "설계·BOM·ECO 편집")
+    try:
+        return {"eco": create_eco_order(db, req.model_dump(), current_user)}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/bom/ecos/{eco_id}/release")
+def post_bom_eco_release(
+    eco_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "eng_edit", "설계·BOM·ECO 릴리즈")
+    try:
+        return {"eco": release_eco_order(db, eco_id, current_user)}
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.post("/plm/bom-sync")
+async def post_plm_bom_sync(
+    request: Request,
+    jeolsemiein_session: str | None = Cookie(default=None),
+    x_techmentor_signature: str = Header(default="", alias="X-TechMentor-Signature"),
+    db: Session = Depends(get_db),
+):
+    raw_body = await request.body()
+    try:
+        payload = json.loads(raw_body.decode("utf-8")) if raw_body else {}
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail="유효하지 않은 JSON 페이로드입니다.") from exc
+
+    binding = get_or_create_binding(db)
+    actor_email = "techmentor-s2s"
+    if x_techmentor_signature:
+        if not verify_plm_signature(binding.shared_secret, raw_body, x_techmentor_signature):
+            raise HTTPException(status_code=403, detail="TechMentor HMAC 서명 검증에 실패했습니다.")
+    else:
+        sess = verify_session_token(jeolsemiein_session)
+        if not sess:
+            raise HTTPException(status_code=401, detail="로그인이 필요합니다.")
+        actor = db.query(User).filter(User.id == sess.get("uid"), User.is_active.is_(True)).first()
+        if not actor:
+            raise HTTPException(status_code=401, detail="유효하지 않은 계정입니다.")
+        _require_permission(db, actor, "eng_edit", "TechMentor BOM 양방향 동기화")
+        actor_email = actor.email
+
+    try:
+        return sync_bom_with_techmentor(
+            db,
+            direction=str(payload.get("direction") or "OUTBOUND"),
+            baseline_id=str(payload.get("baselineId") or ""),
+            incoming_payload=payload.get("payload") if isinstance(payload.get("payload"), dict) else payload,
+            actor_email=actor_email,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/inventory/overview")
+def get_inv_overview(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "inv_view", "자재·재고 조회")
+    return get_inventory_overview(db)
+
+
+@router.post("/inventory/txns")
+def post_inv_txn(
+    req: InventoryTxnRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "inv_edit", "자재 입출고·조정·폐기")
+    try:
+        return record_inventory_txn(db, req.model_dump(), actor_name=current_user.email)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/inventory/trace/{lot_no}")
+def get_inv_lot_trace(
+    lot_no: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "inv_view", "자재·재고 Lot 추적")
+    try:
+        return trace_lot(db, lot_no)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/inventory/auto-pr")
+def post_inv_auto_pr(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    if not (user_has_permission(db, current_user, "inv_edit") or user_has_permission(db, current_user, "purch_edit")):
+        _require_permission(db, current_user, "inv_edit", "부족자재 구매요청(PR) 생성")
+    return generate_auto_prs_for_shortages(db, actor_name=current_user.email)
+
+
+@router.get("/purchasing/overview")
+def get_purch_overview(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "purch_view", "구매·발주 조회")
+    return get_purchasing_overview(db)
+
+
+@router.post("/purchasing/prs")
+def post_purch_pr(
+    req: PurchaseRequestCreateRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "purch_edit", "구매요청(PR) 등록")
+    try:
+        return create_purchase_request(db, req.model_dump(), actor_name=current_user.email)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/purchasing/pos")
+def post_purch_po(
+    req: PurchaseOrderCreateRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "purch_edit", "발주서(PO) 발행")
+    try:
+        return create_purchase_order(db, req.model_dump(), actor=current_user)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/purchasing/pos/{po_id}/receive")
+def post_purch_receive(
+    po_id: str,
+    req: PurchaseReceiveRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    if not (user_has_permission(db, current_user, "purch_edit") or user_has_permission(db, current_user, "inv_edit")):
+        _require_permission(db, current_user, "purch_edit", "발주 입고(GR) 처리")
+    try:
+        return receive_purchase_order(
+            db,
+            po_id=po_id,
+            receipt_date=req.receiptDate,
+            warehouse_code=req.warehouseCode,
+            line_receipts=req.lines,
+            lot_prefix=req.lotPrefix,
+            actor_name=current_user.email,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/purchasing/pos/{po_id}/match-invoice")
+def post_purch_match_invoice(
+    po_id: str,
+    req: PurchaseMatchInvoiceRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "purch_edit", "3-Way 매칭 매입확정")
+    if req.forceApprove:
+        _require_admin_user(db, current_user, "허용오차 초과 매칭 강제 승인은 관리자만 실행할 수 있습니다.")
+    try:
+        return match_po_invoice_3way(
+            db,
+            po_id=po_id,
+            invoice_date=req.invoiceDate,
+            invoice_supply_amt=req.invoiceSupplyAmt,
+            invoice_vat_amt=req.invoiceVatAmt,
+            invoice_no=req.invoiceNo,
+            tolerance_pct=req.tolerancePct,
+            force_approve=req.forceApprove,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 def _build_backup_snapshot(db: Session) -> dict[str, Any]:

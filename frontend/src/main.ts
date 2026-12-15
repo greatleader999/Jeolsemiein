@@ -11,6 +11,9 @@ const ICONS: Record<string, string> = {
   grants: '<path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"/>',
   rates: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/>',
   workflow: '<circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M6 21V9a9 9 0 0 0 9 9"/><path d="M18 15V3"/>',
+  engineering: '<polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/>',
+  purchasing: '<circle cx="8" cy="21" r="1"/><circle cx="19" cy="21" r="1"/><path d="M2.05 2.05h2l2.66 12.42a2 2 0 0 0 2 1.58h9.78a2 2 0 0 0 1.95-1.57l1.65-7.43H5.12"/>',
+  inventory: '<path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/>',
   mdm: '<ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5"/><path d="M3 12a9 3 0 0 0 18 0"/>',
   settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>',
   upload: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/>',
@@ -140,6 +143,9 @@ const TABS = [
   { id: 'taxrates', group: 'CORE', label: '세율·4대보험', meta: '유효기간별 법령 기준표', icon: 'rates', tip: '개정 세율 초안을 검토·승인하고 기준표를 관리합니다.' },
   { id: 'grants', group: 'CORE', label: '지원사업', meta: '정부·지자체 매칭 공고', icon: 'grants', tip: '기업 조건에 맞는 지원사업을 탐색하고 예상 손익에 반영합니다.' },
   { id: 'workflow', group: 'ERP', label: '워크플로우', meta: '진행현황 · 병목 레이더 · TechMentor 연계', icon: 'workflow', tip: '전체 업무 결재·ECR·ECO 진행 위치와 SLA 초과·단독지체 병목을 그래픽으로 점검합니다.' },
+  { id: 'engineering', group: 'ERP', label: '설계 · BOM', meta: 'Flexible BOM (EBOM·MBOM·SBOM) · ECR/ECO/ECN · TechMentor 연계', icon: 'engineering', tip: 'TechMentor Flexible BOM 양방향 연계, 다단계 표준원가 롤업 및 설계변경 영향도를 관리합니다.' },
+  { id: 'purchasing', group: 'ERP', label: '구매', meta: '구매요청(PR) · 발주(PO) · 입고(GR) · 3-Way 매칭 원장 자동반영', icon: 'purchasing', tip: '자재 발주와 입고를 처리하고 3-Way Matching 검증 후 매입 전표를 원장에 자동 반영합니다.' },
+  { id: 'inventory', group: 'ERP', label: '자재 · 재고', meta: '다중 창고 · Lot 추적 · 이동평균 원가 · DDMRP 안전재고 경보', icon: 'inventory', tip: '창고별 Lot 재고, 이동평균 원가, DDMRP 안전재고 경보 및 부족자재 PR 생성을 처리합니다.' },
   { id: 'mdm', group: 'ERP', label: '기준정보 · MDM', meta: '품목·거래처·다중통화·회계월마감', icon: 'mdm', tip: 'ERP 공용 품목·거래처 마스터, 환율 및 회계 기간 잠금을 관리합니다.' },
   { id: 'settings', group: 'SYS', label: '설정', meta: '기업 프로필·DB서버·AI·PLM 연계', icon: 'settings', tip: '사업자 정보, AI 공급자, 계정 권한 및 TechMentor PLM 연계를 관리합니다.' }
 ];
@@ -194,9 +200,27 @@ let PERMISSION_CATALOG: PermissionDef[] = [
   { key: 'ai_chat', label: '절세AI 챗봇 사용', group: 'AI', desc: '절세AI 어시스턴트 질의 및 실적·세무 분석 요청' },
   { key: 'workflow_use', label: '워크플로우 조회·결재', group: 'ERP', desc: '워크플로우 진행현황·병목 레이더 열람 및 배정 태스크 승인·반려' },
   { key: 'mdm_view', label: '기준정보(품목·거래처) 조회', group: 'ERP', desc: '품목·거래처 마스터, 환율 및 기간마감 현황 열람' },
-  { key: 'mdm_edit', label: '기준정보(품목·거래처) 수정', group: 'ERP', desc: '품목·거래처 등록·수정 및 환율 변경' }
+  { key: 'mdm_edit', label: '기준정보(품목·거래처) 수정', group: 'ERP', desc: '품목·거래처 등록·수정 및 환율 변경' },
+  { key: 'eng_view', label: '설계·BOM·ECO 조회', group: 'ERP', desc: 'Flexible BOM(EBOM·MBOM·SBOM), 영향도 분석 및 설계변경 이력 열람' },
+  { key: 'eng_edit', label: '설계·BOM·ECO 편집·동기화', group: 'ERP', desc: 'BOM 베이스라인 파생, ECR/ECO 기안·릴리즈 및 TechMentor 동기화' },
+  { key: 'inv_view', label: '자재·재고 조회', group: 'ERP', desc: '창고별 재고·Lot 추적 및 DDMRP 안전재고 경보 열람' },
+  { key: 'inv_edit', label: '자재 입출고·조정·폐기', group: 'ERP', desc: '재고 입출고·이동·조정·폐기 전표 처리 및 부족자재 PR 생성' },
+  { key: 'purch_view', label: '구매·발주 조회', group: 'ERP', desc: '구매요청(PR), 발주서(PO) 및 3-Way 매칭 현황 열람' },
+  { key: 'purch_edit', label: '구매요청·발주·3-Way 매칭', group: 'ERP', desc: 'PR/PO 발행, 입고 확인 및 세금계산서 3-Way 매칭 원장 반영' }
 ];
-let DEFAULT_USER_PERMISSIONS: string[] = ['dashboard', 'ledger_view', 'ledger_edit', 'taxrates_view', 'grants', 'ai_chat', 'workflow_use', 'mdm_view'];
+let DEFAULT_USER_PERMISSIONS: string[] = [
+  'dashboard',
+  'ledger_view',
+  'ledger_edit',
+  'taxrates_view',
+  'grants',
+  'ai_chat',
+  'workflow_use',
+  'mdm_view',
+  'eng_view',
+  'inv_view',
+  'purch_view'
+];
 
 function syncCurrentUserAccess(user: any): void {
   if (!user) {
@@ -219,6 +243,9 @@ function hasPerm(perm: string): boolean {
   if (perm === 'ledger_view' && currentUserPermissions.has('ledger_edit')) return true;
   if (perm === 'taxrates_view' && currentUserPermissions.has('taxrates_edit')) return true;
   if (perm === 'mdm_view' && currentUserPermissions.has('mdm_edit')) return true;
+  if (perm === 'eng_view' && currentUserPermissions.has('eng_edit')) return true;
+  if (perm === 'inv_view' && currentUserPermissions.has('inv_edit')) return true;
+  if (perm === 'purch_view' && currentUserPermissions.has('purch_edit')) return true;
   return currentUserPermissions.has(perm);
 }
 
@@ -231,6 +258,9 @@ function canAccessTab(tabId: string): boolean {
   if (tabId === 'taxrates') return hasPerm('taxrates_view') || hasPerm('taxrates_edit');
   if (tabId === 'grants') return hasPerm('grants');
   if (tabId === 'workflow') return hasPerm('workflow_use');
+  if (tabId === 'engineering') return hasPerm('eng_view') || hasPerm('eng_edit');
+  if (tabId === 'purchasing') return hasPerm('purch_view') || hasPerm('purch_edit');
+  if (tabId === 'inventory') return hasPerm('inv_view') || hasPerm('inv_edit');
   if (tabId === 'mdm') return hasPerm('mdm_view') || hasPerm('mdm_edit');
   return false;
 }
@@ -260,6 +290,19 @@ function applyAccessControlUi(): void {
   document.getElementById('mdm-partner-form-card')?.classList.toggle('hidden', !canEditMdm);
   document.getElementById('mdm-currency-form')?.classList.toggle('hidden', !canEditMdm);
   document.getElementById('mdm-period-form')?.classList.toggle('hidden', !isCurrentUserAdmin);
+
+  const canEditEng = hasPerm('eng_edit');
+  document.getElementById('eng-derive-card')?.classList.toggle('hidden', !canEditEng);
+  document.getElementById('eng-eco-form-card')?.classList.toggle('hidden', !canEditEng);
+  document.getElementById('btn-eng-tm-sync')?.classList.toggle('hidden', !canEditEng);
+
+  const canEditPurch = hasPerm('purch_edit');
+  document.getElementById('purch-po-form-card')?.classList.toggle('hidden', !canEditPurch);
+  document.getElementById('purch-pr-form-card')?.classList.toggle('hidden', !canEditPurch);
+
+  const canEditInv = hasPerm('inv_edit');
+  document.getElementById('inv-txn-form-card')?.classList.toggle('hidden', !canEditInv);
+  document.getElementById('btn-inv-auto-pr')?.classList.toggle('hidden', !(canEditInv || canEditPurch));
 
   const canEditCompany = hasPerm('company_edit');
   document.getElementById('btn-save-company')?.classList.toggle('hidden', !canEditCompany);
@@ -470,6 +513,9 @@ function switchTab(tabId: string): void {
   renderHeaderActions(tabId);
   if (tabId === 'dashboard') drawMonthlyChart();
   if (tabId === 'workflow') loadWorkflowRadar();
+  if (tabId === 'engineering') loadEngineeringOverview();
+  if (tabId === 'purchasing') loadPurchasingOverview();
+  if (tabId === 'inventory') loadInventoryOverview();
   if (tabId === 'mdm') loadMdmSummary();
   if (tabId === 'settings' && isCurrentUserAdmin) loadPlmBridgeStatus();
 }
@@ -5842,10 +5888,733 @@ async function loadAuthenticatedApp(): Promise<void> {
   renderTaxRates();
   setWorkflowSubTab('RADAR');
   setMdmSubTab('ITEMS');
+  setEngSubTab('BOM');
+  setPurchSubTab('PO');
+  setInvSubTab('SUMMARY');
   loadManagedUsers();
   if (hasPerm('workflow_use')) loadWorkflowRadar();
   if (hasPerm('mdm_view')) loadMdmSummary();
+  if (hasPerm('eng_view')) loadEngineeringOverview();
+  if (hasPerm('purch_view')) loadPurchasingOverview();
+  if (hasPerm('inv_view')) loadInventoryOverview();
   if (isCurrentUserAdmin) loadPlmBridgeStatus();
+}
+
+// ==================== 17. Phase 2: Flexible BOM · TechMentor Sync · Purchasing (MM) · Inventory (WM) ====================
+let engOverviewData: any = null;
+let selectedBomBaselineId = '';
+let purchOverviewData: any = null;
+let invOverviewData: any = null;
+
+function setEngSubTab(sub: 'BOM' | 'IMPACT' | 'ECO'): void {
+  document.querySelectorAll<HTMLElement>('.eng-sub-btn').forEach((btn) => {
+    const active = btn.id === `eng-sub-${sub}`;
+    btn.style.background = active ? 'var(--primary)' : 'var(--content)';
+    btn.style.color = active ? 'var(--primary-foreground)' : 'var(--muted-foreground)';
+  });
+  (['BOM', 'IMPACT', 'ECO'] as const).forEach((k) => {
+    document.getElementById(`eng-view-${k}`)?.classList.toggle('hidden', k !== sub);
+  });
+}
+
+async function loadEngineeringOverview(): Promise<void> {
+  if (!hasPerm('eng_view')) return;
+  try {
+    engOverviewData = await apiGet<any>('/api/bom/overview');
+    renderEngineeringOverview();
+  } catch (err: any) {
+    showToast(err?.message || '설계·BOM 데이터를 불러오지 못했습니다');
+  }
+}
+
+function selectBomBaseline(id: string): void {
+  selectedBomBaselineId = id;
+  renderSelectedBomTree();
+}
+
+function renderSelectedBomTree(): void {
+  if (!engOverviewData) return;
+  const bundles: any[] = engOverviewData.baselines || [];
+  const bundle = bundles.find((b) => b.baseline.id === selectedBomBaselineId) || bundles[0];
+  if (!bundle) return;
+  selectedBomBaselineId = bundle.baseline.id;
+
+  const bl = bundle.baseline;
+  const badgesEl = document.getElementById('eng-baseline-badges');
+  if (badgesEl) {
+    const vkColor =
+      bl.viewKind === 'EBOM' ? 'var(--primary)' : bl.viewKind === 'MBOM' ? 'var(--success)' : 'var(--warning)';
+    badgesEl.innerHTML = [
+      `<span class="px-2 py-0.5 rounded font-semibold bg-[var(--content)] border border-[var(--border)]" style="color:${vkColor}">${escHtml(bl.viewKind)}</span>`,
+      `<span class="px-2 py-0.5 rounded bg-[var(--content)] border border-[var(--border)]">${escHtml(bl.state)}</span>`,
+      `<span class="px-2 py-0.5 rounded bg-[var(--content)] border border-[var(--border)]">${escHtml(bl.effectivityType)} ${
+        bl.serialFromNo != null ? `SN-${bl.serialFromNo}~${bl.serialToNo ?? ''}` : escHtml(bl.effectiveFrom)
+      }</span>`,
+      bl.techmentorBaselineId
+        ? `<span class="px-2 py-0.5 rounded bg-[var(--warning)]/15 text-[var(--warning)] font-medium">TechMentor ${escHtml(bl.techmentorBaselineId)}</span>`
+        : ''
+    ]
+      .filter(Boolean)
+      .join('');
+  }
+  const totalEl = document.getElementById('eng-bom-total-cost');
+  if (totalEl) totalEl.textContent = fmt(bundle.totalStandardCost || 0);
+  const hashEl = document.getElementById('eng-bom-hash-badge');
+  if (hashEl) hashEl.textContent = bl.sourceHash ? `SHA-256 ${String(bl.sourceHash).slice(0, 12)}` : '';
+
+  const tbody = document.getElementById('eng-bom-tree-tbody');
+  if (tbody) {
+    const rows: any[] = bundle.tree || [];
+    tbody.innerHTML =
+      rows.length === 0
+        ? `<tr><td colspan="5" class="py-6 text-center text-[var(--muted-foreground)]">등록된 BOM 구성 품목이 없습니다.</td></tr>`
+        : rows
+            .map((r) => {
+              const indent = Number(r.depth || 0) * 18;
+              const prefix = r.depth > 0 ? '└─ ' : '';
+              const shareTag =
+                r.shareDenominator > 1 || r.shareNumerator !== 1
+                  ? `<span class="text-[11px] text-[var(--muted-foreground)]">(${r.shareNumerator}/${r.shareDenominator})</span>`
+                  : '';
+              const voBadge = r.isViewOnly
+                ? `<span class="px-1.5 py-0.5 rounded bg-[var(--warning)]/15 text-[var(--warning)] text-[10px] font-medium" title="${escHtml(r.viewOnlyReason)}">뷰 전용</span>`
+                : `<span class="px-1.5 py-0.5 rounded bg-[var(--content)] text-[var(--muted-foreground)] text-[10px]">설계연계</span>`;
+              return `<tr class="hover:bg-[var(--content)]/50">
+                <td class="py-2 px-3">
+                  <div style="padding-left:${indent}px" class="flex items-center gap-1.5">
+                    <span class="text-[var(--muted-foreground)]">${prefix}</span>
+                    <span class="font-mono font-semibold">${escHtml(r.childItemCode)}</span>
+                    <span>${escHtml(r.childItemName)}</span>
+                  </div>
+                </td>
+                <td class="py-2 px-3 whitespace-nowrap">${voBadge} <span class="text-[11px] text-[var(--muted-foreground)] ml-1">${escHtml(r.itemType)}</span></td>
+                <td class="py-2 px-3 text-right tabular-nums whitespace-nowrap">${r.cumulativeQty} ${escHtml(r.unit)} ${shareTag}</td>
+                <td class="py-2 px-3 text-right tabular-nums whitespace-nowrap">${fmt(r.unitCost)}</td>
+                <td class="py-2 px-3 text-right tabular-nums font-medium whitespace-nowrap">${r.hasChildren ? '<span class="text-[var(--muted-foreground)]">(하위합산)</span>' : fmt(r.rollupCost)}</td>
+              </tr>`;
+            })
+            .join('');
+  }
+}
+
+function renderEngineeringOverview(): void {
+  if (!engOverviewData) return;
+  const bundles: any[] = engOverviewData.baselines || [];
+  const sel = document.getElementById('eng-baseline-select') as HTMLSelectElement | null;
+  const leftSel = document.getElementById('eng-diff-left') as HTMLSelectElement | null;
+  const rightSel = document.getElementById('eng-diff-right') as HTMLSelectElement | null;
+
+  const optsHtml = bundles
+    .map(
+      (b) =>
+        `<option value="${escHtml(b.baseline.id)}">[${escHtml(b.baseline.viewKind)}] ${escHtml(b.baseline.productItemCode)} · ${escHtml(b.baseline.baselineLabel)} (${escHtml(b.baseline.state)})</option>`
+    )
+    .join('');
+
+  if (sel) {
+    if (!selectedBomBaselineId && bundles.length > 0) {
+      selectedBomBaselineId = (bundles.find((b) => b.baseline.viewKind === 'EBOM' && b.baseline.state === 'RELEASED') || bundles[0]).baseline.id;
+    }
+    sel.innerHTML = optsHtml;
+    sel.value = selectedBomBaselineId;
+  }
+  if (leftSel && rightSel) {
+    leftSel.innerHTML = optsHtml;
+    rightSel.innerHTML = optsHtml;
+    if (bundles.length >= 2) {
+      leftSel.selectedIndex = 0;
+      rightSel.selectedIndex = 1;
+    }
+  }
+  renderSelectedBomTree();
+
+  const syncWrap = document.getElementById('eng-sync-events-list');
+  if (syncWrap) {
+    const evs: any[] = engOverviewData.syncEvents || [];
+    syncWrap.innerHTML =
+      evs.length === 0
+        ? `<div class="py-4 text-center text-[var(--muted-foreground)]">동기화 이력이 없습니다.</div>`
+        : evs
+            .map(
+              (ev) => `<div class="py-2 flex items-center justify-between gap-2">
+                <div><span class="font-medium">${escHtml(ev.eventType)}</span> <span class="text-[var(--muted-foreground)]">(${escHtml(ev.direction)})</span></div>
+                <span class="px-1.5 py-0.5 rounded bg-[var(--content)] border border-[var(--border)] text-[10px]">${escHtml(ev.state)} · ${escHtml(ev.manifestHash)}</span>
+              </div>`
+            )
+            .join('');
+  }
+
+  const ecoTbody = document.getElementById('eng-eco-tbody');
+  if (ecoTbody) {
+    const ecos: any[] = engOverviewData.ecos || [];
+    const canEdit = hasPerm('eng_edit');
+    ecoTbody.innerHTML =
+      ecos.length === 0
+        ? `<tr><td colspan="7" class="py-6 text-center text-[var(--muted-foreground)]">등록된 설계변경(ECR/ECO/ECN)이 없습니다.</td></tr>`
+        : ecos
+            .map((e) => {
+              const stColor =
+                e.state === 'RELEASED' ? 'var(--success)' : e.state === 'IN_REVIEW' ? 'var(--primary)' : 'var(--warning)';
+              return `<tr class="hover:bg-[var(--content)]/50">
+                <td class="py-2.5 px-3 font-mono font-semibold whitespace-nowrap">${escHtml(e.ecoNo)}</td>
+                <td class="py-2.5 px-3"><div class="font-medium">${escHtml(e.title)}</div><div class="text-[11px] text-[var(--muted-foreground)]">${escHtml(e.reason)}</div></td>
+                <td class="py-2.5 px-3 font-mono whitespace-nowrap">${escHtml(e.targetItemCode)}</td>
+                <td class="py-2.5 px-3 whitespace-nowrap">${escHtml(e.disposition)} · ${escHtml(e.effectivityMode)} (${escHtml(e.effectivityValue)})</td>
+                <td class="py-2.5 px-3 text-right tabular-nums whitespace-nowrap font-medium ${e.estCostDeltaKrw > 0 ? 'text-[var(--warning)]' : 'text-[var(--success)]'}">${e.estCostDeltaKrw >= 0 ? '+' : ''}${fmt(e.estCostDeltaKrw)}</td>
+                <td class="py-2.5 px-3 whitespace-nowrap"><span class="px-2 py-0.5 rounded bg-[var(--content)] border border-[var(--border)] font-medium" style="color:${stColor}">${escHtml(e.state)}</span></td>
+                <td class="py-2.5 px-3 text-right whitespace-nowrap space-x-1">
+                  ${e.workflowCaseId ? `<button type="button" onclick="openEcoWorkflowGraph('${escHtml(e.workflowCaseId)}')" class="btn-secondary h-7 px-2 rounded font-medium">워크플로우 그래프</button>` : ''}
+                  ${canEdit && e.state !== 'RELEASED' ? `<button type="button" onclick="releaseEcoOrder('${escHtml(e.id)}')" class="btn-primary h-7 px-2 rounded font-medium">릴리즈</button>` : ''}
+                </td>
+              </tr>`;
+            })
+            .join('');
+  }
+}
+
+async function deriveSelectedBomView(): Promise<void> {
+  if (!selectedBomBaselineId) return;
+  const viewKind = (document.getElementById('eng-derive-kind') as HTMLSelectElement).value;
+  const variantKey = (document.getElementById('eng-derive-variant') as HTMLInputElement).value.trim() || `${viewKind}-STD`;
+  const baselineLabel = (document.getElementById('eng-derive-label') as HTMLInputElement).value.trim();
+  const voCode = (document.getElementById('eng-derive-vo-item') as HTMLInputElement).value.trim().toUpperCase();
+  const viewOnlyItems = voCode ? [{ childItemCode: voCode, quantity: 1 }] : [];
+  try {
+    const res = await apiPost<any>(`/api/bom/baselines/${encodeURIComponent(selectedBomBaselineId)}/derive`, {
+      viewKind,
+      variantKey,
+      baselineLabel,
+      viewOnlyItems
+    });
+    selectedBomBaselineId = res.bundle.baseline.id;
+    await loadEngineeringOverview();
+    showToast(`${viewKind} 뷰가 파생되었습니다`);
+  } catch (err: any) {
+    showToast(err?.message || 'BOM 뷰 파생에 실패했습니다');
+  }
+}
+
+async function pushSelectedBomToTechMentor(): Promise<void> {
+  if (!selectedBomBaselineId) return;
+  try {
+    const res = await apiPost<any>('/api/plm/bom-sync', {
+      direction: 'OUTBOUND',
+      baselineId: selectedBomBaselineId
+    });
+    await loadEngineeringOverview();
+    showToast(`TechMentor Flexible BOM Outbox 적재 완료 (Hash ${String(res.sourceHash || '').slice(0, 8)})`);
+  } catch (err: any) {
+    showToast(err?.message || 'TechMentor 동기화에 실패했습니다');
+  }
+}
+
+async function runBomDiffView(): Promise<void> {
+  const leftId = (document.getElementById('eng-diff-left') as HTMLSelectElement).value;
+  const rightId = (document.getElementById('eng-diff-right') as HTMLSelectElement).value;
+  const box = document.getElementById('eng-diff-result')!;
+  if (!leftId || !rightId) return;
+  try {
+    const res = await apiGet<any>(`/api/bom/diff?leftId=${encodeURIComponent(leftId)}&rightId=${encodeURIComponent(rightId)}`);
+    const diffs: any[] = res.diffs || [];
+    box.innerHTML = `
+      <div class="p-2.5 rounded-lg bg-[var(--content)] border border-[var(--card-border)] flex justify-between items-center mb-2">
+        <span>표준원가 변동 (${escHtml(res.left.baselineLabel)} → ${escHtml(res.right.baselineLabel)})</span>
+        <span class="font-semibold tabular-nums ${res.costDeltaKrw > 0 ? 'text-[var(--warning)]' : 'text-[var(--success)]'}">${res.costDeltaKrw >= 0 ? '+' : ''}${fmt(res.costDeltaKrw)}</span>
+      </div>
+      ${
+        diffs.length === 0
+          ? `<div class="py-3 text-center">두 베이스라인의 구성 및 원가가 동일합니다.</div>`
+          : `<div class="divide-y divide-[var(--card-border)] border border-[var(--card-border)] rounded-lg">${diffs
+              .map(
+                (d) => `<div class="px-3 py-2 flex items-center justify-between gap-2">
+                  <div><span class="font-mono font-semibold">${escHtml(d.itemCode)}</span> ${escHtml(d.itemName)} <span class="px-1.5 py-0.5 rounded bg-[var(--content)] text-[10px]">${escHtml(d.changeType)}</span></div>
+                  <div class="tabular-nums">${d.leftQty} → ${d.rightQty} (<span class="font-medium">${d.costDelta >= 0 ? '+' : ''}${fmt(d.costDelta)}</span>)</div>
+                </div>`
+              )
+              .join('')}</div>`
+      }`;
+  } catch (err: any) {
+    box.innerHTML = `<div class="text-[var(--error)]">${escHtml(err?.message || '비교 실패')}</div>`;
+  }
+}
+
+async function runBomImpactAnalysis(): Promise<void> {
+  const targetItemCode = (document.getElementById('eng-impact-item') as HTMLInputElement).value.trim().toUpperCase();
+  const box = document.getElementById('eng-impact-result')!;
+  if (!targetItemCode) return;
+  try {
+    const res = await apiPost<any>('/api/bom/impact', { targetItemCode });
+    const rows: any[] = res.rows || [];
+    box.innerHTML = `
+      <div class="grid grid-cols-3 gap-2 mb-2">
+        <div class="p-2 rounded bg-[var(--content)]"><div class="text-[11px] text-[var(--muted-foreground)]">영향 항목</div><div class="font-semibold tabular-nums">${res.impactCount}건</div></div>
+        <div class="p-2 rounded bg-[var(--content)]"><div class="text-[11px] text-[var(--muted-foreground)]">재고 노출액</div><div class="font-semibold tabular-nums">${fmt(res.stockExposureKrw)}</div></div>
+        <div class="p-2 rounded bg-[var(--content)]"><div class="text-[11px] text-[var(--muted-foreground)]">미입고 PO</div><div class="font-semibold tabular-nums">${fmt(res.openPoExposureKrw)}</div></div>
+      </div>
+      <div class="divide-y divide-[var(--card-border)] border border-[var(--card-border)] rounded-lg max-h-60 overflow-y-auto">
+        ${
+          rows.length === 0
+            ? `<div class="p-3 text-center">연관된 BOM·재고·발주가 없습니다.</div>`
+            : rows
+                .map(
+                  (r) => `<div class="px-3 py-2 flex items-center justify-between gap-2">
+                    <div><span class="px-1.5 py-0.5 rounded bg-[var(--content)] font-mono text-[10px]">${escHtml(r.itemKind)}</span> <span class="font-medium">${escHtml(r.refCode)}</span> · ${escHtml(r.title)}<div class="text-[11px] text-[var(--muted-foreground)]">${escHtml(r.note)}</div></div>
+                    <span class="px-1.5 py-0.5 rounded bg-[var(--primary)]/12 text-[var(--primary)] font-medium shrink-0">${escHtml(r.action)}</span>
+                  </div>`
+                )
+                .join('')
+        }
+      </div>`;
+  } catch (err: any) {
+    box.innerHTML = `<div class="text-[var(--error)]">${escHtml(err?.message || '영향도 분석 실패')}</div>`;
+  }
+}
+
+async function createEcoOrder(): Promise<void> {
+  const changeKind = (document.getElementById('eng-eco-kind') as HTMLSelectElement).value;
+  const title = (document.getElementById('eng-eco-title') as HTMLInputElement).value.trim();
+  const targetItemCode = (document.getElementById('eng-eco-item') as HTMLInputElement).value.trim().toUpperCase();
+  const disposition = (document.getElementById('eng-eco-disp') as HTMLSelectElement).value;
+  const effectivityMode = (document.getElementById('eng-eco-eff-mode') as HTMLSelectElement).value;
+  const effectivityValue = (document.getElementById('eng-eco-eff-val') as HTMLInputElement).value.trim();
+  if (!title || !targetItemCode) {
+    showToast('설계변경 제목과 대상 품목코드를 입력하세요');
+    return;
+  }
+  try {
+    const res = await apiPost<any>('/api/bom/ecos', {
+      changeKind,
+      title,
+      targetItemCode,
+      disposition,
+      effectivityMode,
+      effectivityValue
+    });
+    (document.getElementById('eng-eco-title') as HTMLInputElement).value = '';
+    await loadEngineeringOverview();
+    if (hasPerm('workflow_use')) await loadWorkflowRadar();
+    showToast(`${res.eco.ecoNo} 기안 완료 (결재 워크플로우 자동 생성)`);
+  } catch (err: any) {
+    showToast(err?.message || 'ECO 기안에 실패했습니다');
+  }
+}
+
+async function releaseEcoOrder(ecoId: string): Promise<void> {
+  try {
+    const res = await apiPost<any>(`/api/bom/ecos/${encodeURIComponent(ecoId)}/release`, {});
+    await loadEngineeringOverview();
+    showToast(`${res.eco.ecoNo} 릴리즈 및 TechMentor Outbox 큐 등록 완료`);
+  } catch (err: any) {
+    showToast(err?.message || 'ECO 릴리즈 실패');
+  }
+}
+
+function openEcoWorkflowGraph(caseId: string): void {
+  switchTab('workflow');
+  setWorkflowSubTab('GRAPH');
+  selectedWorkflowCaseId = caseId;
+  openWorkflowCaseGraph(caseId);
+}
+
+// ==================== 구매 · 발주 · 3-Way Matching ====================
+function setPurchSubTab(sub: 'PO' | 'PR'): void {
+  document.querySelectorAll<HTMLElement>('.purch-sub-btn').forEach((btn) => {
+    const active = btn.id === `purch-sub-${sub}`;
+    btn.style.background = active ? 'var(--primary)' : 'var(--content)';
+    btn.style.color = active ? 'var(--primary-foreground)' : 'var(--muted-foreground)';
+  });
+  document.getElementById('purch-view-PO')?.classList.toggle('hidden', sub !== 'PO');
+  document.getElementById('purch-view-PR')?.classList.toggle('hidden', sub !== 'PR');
+}
+
+async function loadPurchasingOverview(): Promise<void> {
+  if (!hasPerm('purch_view')) return;
+  try {
+    purchOverviewData = await apiGet<any>('/api/purchasing/overview');
+    renderPurchasingOverview();
+  } catch (err: any) {
+    showToast(err?.message || '구매 데이터를 불러오지 못했습니다');
+  }
+}
+
+function renderPurchasingOverview(): void {
+  if (!purchOverviewData) return;
+  const k = purchOverviewData.kpis || {};
+  document.getElementById('purch-kpi-pr')!.textContent = `${k.openPrCount || 0}건`;
+  document.getElementById('purch-kpi-openpo')!.textContent = fmt(k.openPoAmountKrw || 0);
+  document.getElementById('purch-kpi-pending')!.textContent = `${k.pendingMatchCount || 0}건`;
+  document.getElementById('purch-kpi-matched')!.textContent = fmt(k.matchedAmountKrw || 0);
+
+  const canEdit = hasPerm('purch_edit');
+  const poTbody = document.getElementById('purch-po-tbody');
+  if (poTbody) {
+    const pos: any[] = purchOverviewData.pos || [];
+    poTbody.innerHTML =
+      pos.length === 0
+        ? `<tr><td colspan="6" class="py-6 text-center text-[var(--muted-foreground)]">등록된 발주서(PO)가 없습니다.</td></tr>`
+        : pos
+            .map((po) => {
+              const lineSummary = (po.lines || [])
+                .map((ln: any) => `${escHtml(ln.itemCode)} (${ln.qtyReceived}/${ln.qtyOrdered} ${escHtml(ln.uom)})`)
+                .join(', ');
+              const hasHold = (po.lines || []).some((ln: any) => ln.matchState === 'VARIANCE_HOLD');
+              const stateBadge =
+                po.state === 'MATCHED'
+                  ? `<span class="px-2 py-0.5 rounded bg-[var(--success)]/15 text-[var(--success)] font-medium">매입확정(${escHtml(po.linkedTxId)})</span>`
+                  : hasHold
+                    ? `<span class="px-2 py-0.5 rounded bg-[var(--error)]/15 text-[var(--error)] font-semibold">차이 보류 (HOLD)</span>`
+                    : `<span class="px-2 py-0.5 rounded bg-[var(--primary)]/15 text-[var(--primary)] font-medium">${escHtml(po.state)}</span>`;
+              const canReceive = (canEdit || hasPerm('inv_edit')) && (po.state === 'ISSUED' || po.state === 'PARTIAL_RECEIVED');
+              const canMatch = canEdit && (po.state === 'PARTIAL_RECEIVED' || po.state === 'RECEIVED');
+              return `<tr class="hover:bg-[var(--content)]/50">
+                <td class="py-2.5 px-3 whitespace-nowrap"><div class="font-mono font-semibold">${escHtml(po.poNo)}</div><div class="text-[11px] text-[var(--muted-foreground)]">${escHtml(po.orderDate)} (납기 ${escHtml(po.expectedDate)})</div></td>
+                <td class="py-2.5 px-3 whitespace-nowrap"><div class="font-medium">${escHtml(po.partnerName)}</div><div class="text-[11px] text-[var(--muted-foreground)]">${escHtml(po.partnerCode)} · ${escHtml(po.currency)}</div></td>
+                <td class="py-2.5 px-3">${lineSummary}</td>
+                <td class="py-2.5 px-3 text-right tabular-nums font-medium whitespace-nowrap">${fmt(po.totalKrw)}</td>
+                <td class="py-2.5 px-3 whitespace-nowrap">${stateBadge}</td>
+                <td class="py-2.5 px-3 text-right whitespace-nowrap space-x-1">
+                  ${canReceive ? `<button type="button" onclick="openPoReceivePanel('${escHtml(po.id)}')" class="btn-secondary h-7 px-2 rounded font-medium">입고(GR)</button>` : ''}
+                  ${canMatch ? `<button type="button" onclick="openPoMatchPanel('${escHtml(po.id)}')" class="btn-primary h-7 px-2 rounded font-medium">3-Way 매칭</button>` : ''}
+                  ${po.workflowCaseId ? `<button type="button" onclick="openEcoWorkflowGraph('${escHtml(po.workflowCaseId)}')" class="btn-secondary h-7 px-2 rounded font-medium">결재그래프</button>` : ''}
+                </td>
+              </tr>`;
+            })
+            .join('');
+  }
+
+  const prTbody = document.getElementById('purch-pr-tbody');
+  if (prTbody) {
+    const prs: any[] = purchOverviewData.prs || [];
+    prTbody.innerHTML =
+      prs.length === 0
+        ? `<tr><td colspan="6" class="py-6 text-center text-[var(--muted-foreground)]">등록된 구매요청(PR)이 없습니다.</td></tr>`
+        : prs
+            .map(
+              (pr) => `<tr class="hover:bg-[var(--content)]/50">
+                <td class="py-2.5 px-3 font-mono font-semibold whitespace-nowrap">${escHtml(pr.prNo)}</td>
+                <td class="py-2.5 px-3"><span class="font-mono font-medium">${escHtml(pr.itemCode)}</span> ${escHtml(pr.itemName)}</td>
+                <td class="py-2.5 px-3 text-right tabular-nums whitespace-nowrap">${pr.qty}</td>
+                <td class="py-2.5 px-3"><div>${escHtml(pr.requiredDate)}</div><div class="text-[11px] text-[var(--muted-foreground)]">${escHtml(pr.sourceRef)} · ${escHtml(pr.reason)}</div></td>
+                <td class="py-2.5 px-3 whitespace-nowrap"><span class="px-2 py-0.5 rounded bg-[var(--content)] border border-[var(--border)]">${escHtml(pr.state)}</span></td>
+                <td class="py-2.5 px-3 text-right whitespace-nowrap">
+                  ${canEdit && pr.state === 'OPEN' ? `<button type="button" onclick="convertPrToPo('${escHtml(pr.id)}', '${escHtml(pr.itemCode)}', ${pr.qty})" class="btn-primary h-7 px-2.5 rounded font-medium">PO 전환</button>` : '-'}
+                </td>
+              </tr>`
+            )
+            .join('');
+  }
+}
+
+async function createNewPurchaseRequest(): Promise<void> {
+  const itemCode = (document.getElementById('purch-pr-item') as HTMLInputElement).value.trim().toUpperCase();
+  const qty = Number((document.getElementById('purch-pr-qty') as HTMLInputElement).value || 0);
+  const requiredDate = (document.getElementById('purch-pr-date') as HTMLInputElement).value;
+  const reason = (document.getElementById('purch-pr-reason') as HTMLInputElement).value.trim();
+  try {
+    const res = await apiPost<any>('/api/purchasing/prs', { itemCode, qty, requiredDate, reason });
+    await loadPurchasingOverview();
+    showToast(`${res.pr.prNo} 구매요청이 등록되었습니다`);
+  } catch (err: any) {
+    showToast(err?.message || 'PR 등록 실패');
+  }
+}
+
+async function createNewPurchaseOrder(): Promise<void> {
+  const partnerCode = (document.getElementById('purch-po-partner') as HTMLSelectElement).value;
+  const itemCode = (document.getElementById('purch-po-item') as HTMLInputElement).value.trim().toUpperCase();
+  const qtyOrdered = Number((document.getElementById('purch-po-qty') as HTMLInputElement).value || 0);
+  const unitPrice = Number((document.getElementById('purch-po-price') as HTMLInputElement).value || 0);
+  const currency = (document.getElementById('purch-po-currency') as HTMLSelectElement).value;
+  const expectedDate = (document.getElementById('purch-po-expected') as HTMLInputElement).value;
+  try {
+    const res = await apiPost<any>('/api/purchasing/pos', {
+      partnerCode,
+      currency,
+      expectedDate,
+      lines: [{ itemCode, qtyOrdered, unitPrice }]
+    });
+    await loadPurchasingOverview();
+    if (hasPerm('workflow_use')) await loadWorkflowRadar();
+    showToast(`${res.po.poNo} 발주서가 발행되었습니다`);
+  } catch (err: any) {
+    showToast(err?.message || '발주서 발행 실패');
+  }
+}
+
+async function convertPrToPo(prId: string, itemCode: string, qty: number): Promise<void> {
+  try {
+    const res = await apiPost<any>('/api/purchasing/pos', {
+      partnerCode: 'SUP-001',
+      currency: 'KRW',
+      lines: [{ prId, itemCode, qtyOrdered: qty }]
+    });
+    await loadPurchasingOverview();
+    setPurchSubTab('PO');
+    showToast(`${res.po.poNo} 로 발주 전환되었습니다`);
+  } catch (err: any) {
+    showToast(err?.message || 'PO 전환 실패');
+  }
+}
+
+function closePurchActionPanel(): void {
+  document.getElementById('purch-action-panel')?.classList.add('hidden');
+}
+
+function openPoReceivePanel(poId: string): void {
+  const po = (purchOverviewData?.pos || []).find((p: any) => p.id === poId);
+  const panel = document.getElementById('purch-action-panel');
+  if (!po || !panel) return;
+  panel.classList.remove('hidden');
+  panel.innerHTML = `
+    <div class="flex items-center justify-between">
+      <div class="font-semibold text-sm">[${escHtml(po.poNo)}] 자재 입고(Goods Receipt) 처리</div>
+      <button type="button" onclick="closePurchActionPanel()" class="btn-icon w-7 h-7">✕</button>
+    </div>
+    <div class="grid grid-cols-1 sm:grid-cols-4 gap-2.5 items-end">
+      <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">입고일자</span><input id="gr-date" type="date" value="2026-12-15" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" /></label>
+      <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">입고 창고</span>
+        <select id="gr-wh" class="w-full px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]">
+          <option value="WH-RAW">WH-RAW (원자재)</option><option value="WH-SEMI">WH-SEMI (반제품)</option><option value="WH-FG">WH-FG (완제품)</option>
+        </select>
+      </label>
+      <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">Lot 접두어</span><input id="gr-lot" type="text" value="${escHtml(po.poNo)}" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" /></label>
+      <button type="button" onclick="submitPoReceive('${escHtml(po.id)}')" class="btn-primary h-8 px-3 rounded-lg font-medium">전량 입고 확정</button>
+    </div>`;
+}
+
+async function submitPoReceive(poId: string): Promise<void> {
+  const receiptDate = (document.getElementById('gr-date') as HTMLInputElement).value;
+  const warehouseCode = (document.getElementById('gr-wh') as HTMLSelectElement).value;
+  const lotPrefix = (document.getElementById('gr-lot') as HTMLInputElement).value.trim();
+  try {
+    const res = await apiPost<any>(`/api/purchasing/pos/${encodeURIComponent(poId)}/receive`, {
+      receiptDate,
+      warehouseCode,
+      lotPrefix
+    });
+    closePurchActionPanel();
+    await loadPurchasingOverview();
+    if (hasPerm('inv_view')) await loadInventoryOverview();
+    showToast(`${res.po.poNo} 입고 및 재고 Lot 반영 완료`);
+  } catch (err: any) {
+    showToast(err?.message || '입고 처리 실패');
+  }
+}
+
+function openPoMatchPanel(poId: string): void {
+  const po = (purchOverviewData?.pos || []).find((p: any) => p.id === poId);
+  const panel = document.getElementById('purch-action-panel');
+  if (!po || !panel) return;
+  const expectedSupply = Math.round(
+    (po.lines || []).reduce((acc: number, ln: any) => acc + Number(ln.qtyReceived || 0) * Number(ln.unitPrice || 0) * Number(po.exchangeRate || 1), 0)
+  );
+  const expectedVat = Math.round(expectedSupply * 0.1);
+  panel.classList.remove('hidden');
+  panel.innerHTML = `
+    <div class="flex items-center justify-between">
+      <div class="font-semibold text-sm">[${escHtml(po.poNo)}] 3-Way Matching (발주 ↔ 입고 ↔ 세금계산서) · 원장 1회 반영</div>
+      <button type="button" onclick="closePurchActionPanel()" class="btn-icon w-7 h-7">✕</button>
+    </div>
+    <div class="grid grid-cols-2 sm:grid-cols-5 gap-2.5 items-end">
+      <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">계산서 일자</span><input id="m3-date" type="date" value="2026-12-15" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" /></label>
+      <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">공급가액 (KRW)</span><input id="m3-supply" type="number" value="${expectedSupply}" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] tabular-nums text-right" /></label>
+      <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">세액 (KRW)</span><input id="m3-vat" type="number" value="${expectedVat}" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] tabular-nums text-right" /></label>
+      <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">계산서 승인번호</span><input id="m3-invno" type="text" placeholder="선택 입력" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" /></label>
+      <button type="button" onclick="submitPoMatch('${escHtml(po.id)}')" class="btn-primary h-8 px-3 rounded-lg font-medium">3-Way 매칭 실행</button>
+    </div>`;
+}
+
+async function submitPoMatch(poId: string): Promise<void> {
+  const invoiceDate = (document.getElementById('m3-date') as HTMLInputElement).value;
+  const invoiceSupplyAmt = Number((document.getElementById('m3-supply') as HTMLInputElement).value || 0);
+  const invoiceVatAmt = Number((document.getElementById('m3-vat') as HTMLInputElement).value || 0);
+  const invoiceNo = (document.getElementById('m3-invno') as HTMLInputElement).value.trim();
+  try {
+    const res = await apiPost<any>(`/api/purchasing/pos/${encodeURIComponent(poId)}/match-invoice`, {
+      invoiceDate,
+      invoiceSupplyAmt,
+      invoiceVatAmt,
+      invoiceNo,
+      tolerancePct: 2.0
+    });
+    closePurchActionPanel();
+    await loadPurchasingOverview();
+    if (res.varianceHold) {
+      showToast(`허용 오차 초과로 지급 보류(VARIANCE_HOLD): 차이 ${fmt(res.varianceAmt || 0)}`);
+    } else {
+      await loadAuthenticatedAppDataRefreshLedger();
+      showToast(
+        res.deduplicated
+          ? `기존 원장 전표(${res.ledgerTxId})와 중복 제거 연결 완료`
+          : `매입 확정 완료 — 전표 ${res.ledgerTxId} 원장 반영`
+      );
+    }
+  } catch (err: any) {
+    showToast(err?.message || '3-Way 매칭 실패');
+  }
+}
+
+async function loadAuthenticatedAppDataRefreshLedger(): Promise<void> {
+  try {
+    const boot = await apiGet<any>('/api/bootstrap');
+    if (Array.isArray(boot.ledgerRows)) {
+      ledgerRows = boot.ledgerRows;
+      renderLedger();
+      renderDashboard();
+    }
+  } catch {
+    // Non-critical refresh
+  }
+}
+
+// ==================== 자재 · 재고 · DDMRP ====================
+function setInvSubTab(sub: 'SUMMARY' | 'LOTS' | 'TXNS'): void {
+  document.querySelectorAll<HTMLElement>('.inv-sub-btn').forEach((btn) => {
+    const active = btn.id === `inv-sub-${sub}`;
+    btn.style.background = active ? 'var(--primary)' : 'var(--content)';
+    btn.style.color = active ? 'var(--primary-foreground)' : 'var(--muted-foreground)';
+  });
+  (['SUMMARY', 'LOTS', 'TXNS'] as const).forEach((k) => {
+    document.getElementById(`inv-view-${k}`)?.classList.toggle('hidden', k !== sub);
+  });
+}
+
+async function loadInventoryOverview(): Promise<void> {
+  if (!hasPerm('inv_view')) return;
+  try {
+    invOverviewData = await apiGet<any>('/api/inventory/overview');
+    renderInventoryOverview();
+  } catch (err: any) {
+    showToast(err?.message || '재고 데이터를 불러오지 못했습니다');
+  }
+}
+
+function renderInventoryOverview(): void {
+  if (!invOverviewData) return;
+  const k = invOverviewData.kpis || {};
+  document.getElementById('inv-kpi-val')!.textContent = fmt(k.totalValuationKrw || 0);
+  document.getElementById('inv-kpi-red')!.textContent = `${k.redAlertCount || 0}품목`;
+  document.getElementById('inv-kpi-lots')!.textContent = `${k.lotCount || 0}개`;
+  document.getElementById('inv-kpi-txns')!.textContent = `${k.txnCount || 0}건`;
+
+  const sumTbody = document.getElementById('inv-summary-tbody');
+  if (sumTbody) {
+    const rows: any[] = invOverviewData.itemSummary || [];
+    sumTbody.innerHTML = rows
+      .map((r) => {
+        const badge =
+          r.ddmrpStatus === 'RED'
+            ? `<span class="px-2 py-0.5 rounded bg-[var(--error)]/15 text-[var(--error)] font-semibold">RED 부족</span>`
+            : r.ddmrpStatus === 'YELLOW'
+              ? `<span class="px-2 py-0.5 rounded bg-[var(--warning)]/15 text-[var(--warning)] font-semibold">YELLOW 주의</span>`
+              : `<span class="px-2 py-0.5 rounded bg-[var(--success)]/15 text-[var(--success)] font-medium">GREEN 정상</span>`;
+        return `<tr class="hover:bg-[var(--content)]/50">
+          <td class="py-2.5 px-3"><span class="font-mono font-semibold">${escHtml(r.itemCode)}</span> <span class="ml-1">${escHtml(r.itemName)}</span></td>
+          <td class="py-2.5 px-3 text-right tabular-nums">${r.qtyOnHand} / <span class="text-[var(--muted-foreground)]">${r.qtyReserved}</span></td>
+          <td class="py-2.5 px-3 text-right tabular-nums font-semibold">${r.availableQty} ${escHtml(r.uom)}</td>
+          <td class="py-2.5 px-3 text-right tabular-nums text-[var(--muted-foreground)]">${r.safetyStock} / ${r.leadTimeDays}일</td>
+          <td class="py-2.5 px-3 text-right tabular-nums">${fmt(r.avgUnitCost)}</td>
+          <td class="py-2.5 px-3 text-right tabular-nums font-medium">${fmt(r.valuationKrw)}</td>
+          <td class="py-2.5 px-3 whitespace-nowrap">${badge} ${r.hasOpenPr ? '<span class="text-[10px] text-[var(--muted-foreground)] ml-1">(PR진행)</span>' : ''}</td>
+        </tr>`;
+      })
+      .join('');
+  }
+
+  const lotsTbody = document.getElementById('inv-lots-tbody');
+  if (lotsTbody) {
+    const lots: any[] = invOverviewData.lots || [];
+    lotsTbody.innerHTML = lots
+      .map(
+        (l) => `<tr class="hover:bg-[var(--content)]/50">
+          <td class="py-2.5 px-3 font-mono font-semibold whitespace-nowrap">${escHtml(l.lotNo)}</td>
+          <td class="py-2.5 px-3 whitespace-nowrap">${escHtml(l.warehouseCode)} <span class="text-[var(--muted-foreground)]">(${escHtml(l.locationBin)})</span></td>
+          <td class="py-2.5 px-3"><span class="font-mono">${escHtml(l.itemCode)}</span> ${escHtml(l.itemName)}</td>
+          <td class="py-2.5 px-3 text-right tabular-nums font-semibold">${l.qtyOnHand}</td>
+          <td class="py-2.5 px-3 text-right tabular-nums">${fmt(l.unitCost)}</td>
+          <td class="py-2.5 px-3 text-right tabular-nums font-medium">${fmt(l.valuationKrw)}</td>
+          <td class="py-2.5 px-3 text-[var(--muted-foreground)] whitespace-nowrap">${escHtml(l.receivedDate)}</td>
+        </tr>`
+      )
+      .join('');
+  }
+
+  const txnTbody = document.getElementById('inv-txns-tbody');
+  if (txnTbody) {
+    const txns: any[] = invOverviewData.recentTxns || [];
+    txnTbody.innerHTML = txns
+      .map(
+        (t) => `<tr class="hover:bg-[var(--content)]/50">
+          <td class="py-2.5 px-3 whitespace-nowrap"><span class="font-mono font-medium">${escHtml(t.txnNo)}</span><div class="text-[11px] text-[var(--muted-foreground)]">${escHtml(t.txnDate)}</div></td>
+          <td class="py-2.5 px-3 whitespace-nowrap"><span class="px-2 py-0.5 rounded bg-[var(--content)] border border-[var(--border)] font-medium">${escHtml(t.txnType)}</span></td>
+          <td class="py-2.5 px-3 whitespace-nowrap"><span class="font-mono">${escHtml(t.itemCode)}</span> · ${escHtml(t.lotNo)}</td>
+          <td class="py-2.5 px-3 whitespace-nowrap">${escHtml(t.warehouseCode)}${t.toWarehouseCode ? ` → ${escHtml(t.toWarehouseCode)}` : ''}</td>
+          <td class="py-2.5 px-3 text-right tabular-nums font-semibold">${t.qty}</td>
+          <td class="py-2.5 px-3 text-right tabular-nums">${fmt(t.totalCost)}</td>
+          <td class="py-2.5 px-3">${escHtml(t.refDocType)} ${escHtml(t.refDocId)} ${t.linkedTxId ? `<span class="text-[var(--success)]">(${escHtml(t.linkedTxId)})</span>` : ''} <span class="text-[var(--muted-foreground)]">${escHtml(t.note)}</span></td>
+        </tr>`
+      )
+      .join('');
+  }
+}
+
+async function generateAutoPrsFromInventory(): Promise<void> {
+  try {
+    const res = await apiPost<any>('/api/inventory/auto-pr', {});
+    await loadInventoryOverview();
+    if (hasPerm('purch_view')) await loadPurchasingOverview();
+    showToast(res.createdCount > 0 ? `안전재고 미달 ${res.createdCount}품목 구매요청(PR) 자동 생성 완료` : '추가 PR 생성이 필요한 적색 경보 품목이 없습니다');
+  } catch (err: any) {
+    showToast(err?.message || '자동 PR 생성 실패');
+  }
+}
+
+async function searchInventoryLotTrace(): Promise<void> {
+  const lotNo = (document.getElementById('inv-trace-input') as HTMLInputElement).value.trim();
+  const box = document.getElementById('inv-trace-result')!;
+  if (!lotNo) return;
+  try {
+    const res = await apiGet<any>(`/api/inventory/trace/${encodeURIComponent(lotNo)}`);
+    const hist: any[] = res.history || [];
+    box.innerHTML =
+      hist.length === 0
+        ? `해당 Lot(${escHtml(lotNo)})의 수불 이력이 없습니다.`
+        : `<div class="mt-2 divide-y divide-[var(--card-border)] border border-[var(--card-border)] rounded-lg">${hist
+            .map(
+              (h) => `<div class="px-3 py-1.5 flex justify-between gap-2"><span>${escHtml(h.txnDate)} · <strong>${escHtml(h.txnType)}</strong> · ${escHtml(h.warehouseCode)}${h.toWarehouseCode ? `→${escHtml(h.toWarehouseCode)}` : ''} (${h.qty})</span><span class="text-[var(--muted-foreground)]">${escHtml(h.refDocType)} ${escHtml(h.refDocId)} · ${escHtml(h.note)}</span></div>`
+            )
+            .join('')}</div>`;
+  } catch (err: any) {
+    box.innerHTML = `<span class="text-[var(--error)]">${escHtml(err?.message || '추적 실패')}</span>`;
+  }
+}
+
+async function submitInventoryTxn(): Promise<void> {
+  const txnType = (document.getElementById('inv-txn-type') as HTMLSelectElement).value;
+  const txnDate = (document.getElementById('inv-txn-date') as HTMLInputElement).value;
+  const itemCode = (document.getElementById('inv-txn-item') as HTMLInputElement).value.trim().toUpperCase();
+  const warehouseCode = (document.getElementById('inv-txn-wh') as HTMLSelectElement).value;
+  const toWarehouseCode = (document.getElementById('inv-txn-towh') as HTMLSelectElement).value;
+  const lotNo = (document.getElementById('inv-txn-lot') as HTMLInputElement).value.trim();
+  const qty = Number((document.getElementById('inv-txn-qty') as HTMLInputElement).value || 0);
+  const postScrapToLedger = (document.getElementById('inv-txn-scrap-ledger') as HTMLInputElement).checked;
+  try {
+    const res = await apiPost<any>('/api/inventory/txns', {
+      txnType,
+      txnDate,
+      itemCode,
+      warehouseCode,
+      toWarehouseCode,
+      lotNo,
+      qty,
+      postScrapToLedger
+    });
+    await loadInventoryOverview();
+    if (res.txn?.linkedTxId) await loadAuthenticatedAppDataRefreshLedger();
+    showToast(`${res.txn.txnNo} 수불 처리 완료${res.txn.linkedTxId ? ` (원장 ${res.txn.linkedTxId})` : ''}`);
+  } catch (err: any) {
+    showToast(err?.message || '재고 수불 처리 실패');
+  }
 }
 
 document.addEventListener('keydown', (e) => {
@@ -5885,6 +6654,31 @@ Object.assign(window, {
   simulatePlmEcoHandoff,
   saveUserIdentityMap,
   retryPlmOutbox,
+  setEngSubTab,
+  loadEngineeringOverview,
+  selectBomBaseline,
+  deriveSelectedBomView,
+  pushSelectedBomToTechMentor,
+  runBomDiffView,
+  runBomImpactAnalysis,
+  createEcoOrder,
+  releaseEcoOrder,
+  openEcoWorkflowGraph,
+  setPurchSubTab,
+  loadPurchasingOverview,
+  createNewPurchaseRequest,
+  createNewPurchaseOrder,
+  convertPrToPo,
+  closePurchActionPanel,
+  openPoReceivePanel,
+  submitPoReceive,
+  openPoMatchPanel,
+  submitPoMatch,
+  setInvSubTab,
+  loadInventoryOverview,
+  generateAutoPrsFromInventory,
+  searchInventoryLotTrace,
+  submitInventoryTxn,
   toggleDashGrants,
   setDashYear,
   setDashPeriodType,

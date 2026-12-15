@@ -40,6 +40,12 @@ ASSIGNABLE_PERMISSIONS: list[dict[str, str]] = [
     {"key": "workflow_use", "label": "워크플로우 조회·결재", "group": "ERP", "desc": "워크플로우 진행현황·병목 레이더 열람 및 배정 태스크 승인·반려"},
     {"key": "mdm_view", "label": "기준정보(품목·거래처) 조회", "group": "ERP", "desc": "품목·거래처 마스터, 환율 및 기간마감 현황 열람"},
     {"key": "mdm_edit", "label": "기준정보(품목·거래처) 수정", "group": "ERP", "desc": "품목·거래처 등록·수정 및 환율 변경"},
+    {"key": "eng_view", "label": "설계·BOM·ECO 조회", "group": "ERP", "desc": "Flexible BOM(EBOM·MBOM·SBOM), 영향도 분석 및 설계변경 이력 열람"},
+    {"key": "eng_edit", "label": "설계·BOM·ECO 편집·동기화", "group": "ERP", "desc": "BOM 베이스라인 파생, ECR/ECO 기안·릴리즈 및 TechMentor 동기화"},
+    {"key": "inv_view", "label": "자재·재고 조회", "group": "ERP", "desc": "창고별 재고·Lot 추적 및 DDMRP 안전재고 경보 열람"},
+    {"key": "inv_edit", "label": "자재 입출고·조정·폐기", "group": "ERP", "desc": "재고 입출고·이동·조정·폐기 전표 처리 및 부족자재 PR 생성"},
+    {"key": "purch_view", "label": "구매·발주 조회", "group": "ERP", "desc": "구매요청(PR), 발주서(PO) 및 3-Way 매칭 현황 열람"},
+    {"key": "purch_edit", "label": "구매요청·발주·3-Way 매칭", "group": "ERP", "desc": "PR/PO 발행, 입고 확인 및 세금계산서 3-Way 매칭 원장 반영"},
 ]
 ALL_ASSIGNABLE_PERM_KEYS: list[str] = [p["key"] for p in ASSIGNABLE_PERMISSIONS]
 DEFAULT_USER_PERMISSIONS: list[str] = [
@@ -51,6 +57,9 @@ DEFAULT_USER_PERMISSIONS: list[str] = [
     "ai_chat",
     "workflow_use",
     "mdm_view",
+    "eng_view",
+    "inv_view",
+    "purch_view",
 ]
 
 
@@ -64,6 +73,12 @@ def normalize_permissions(perms: list[str] | None) -> list[str]:
         selected.add("taxrates_view")
     if "mdm_edit" in selected:
         selected.add("mdm_view")
+    if "eng_edit" in selected:
+        selected.add("eng_view")
+    if "inv_edit" in selected:
+        selected.add("inv_view")
+    if "purch_edit" in selected:
+        selected.add("purch_view")
     return [k for k in ALL_ASSIGNABLE_PERM_KEYS if k in selected]
 
 

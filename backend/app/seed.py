@@ -2,20 +2,33 @@
 
 from __future__ import annotations
 
+from uuid import uuid4
+
 from sqlalchemy.orm import Session
 
 from app.models import (
     CompanyConfig,
     ConfigTaxRate,
+    ErpBomBaseline,
+    ErpBomOccurrence,
     ErpCurrencyRate,
+    ErpEcoChangeOrder,
+    ErpInvTxn,
     ErpItem,
     ErpPartner,
+    ErpPurchaseOrder,
+    ErpPurchaseOrderLine,
+    ErpPurchaseRequest,
+    ErpStockLot,
+    ErpWarehouse,
+    ErpWorkflowCase,
     GrantMatched,
     MasterEmployee,
     TxLedger,
     User,
 )
 from app.services.auth_service import hash_password
+from app.services.bom_service import compute_baseline_hash, derive_view_baseline, run_change_impact
 from app.services.plm_bridge_service import get_or_create_binding
 from app.services.workflow_service import seed_workflow_blueprints_and_samples
 
@@ -224,5 +237,240 @@ def seed_initial_data(db: Session) -> None:
     get_or_create_binding(db)
     db.flush()
     seed_workflow_blueprints_and_samples(db)
+    seed_phase2_erp_data(db)
 
     db.commit()
+
+
+def seed_phase2_erp_data(db: Session) -> None:
+    """Seed warehouses, lots (with DDMRP alerts), Flexible BOM (EBOM/MBOM/SBOM), ECO, and PR/PO."""
+    if db.query(ErpWarehouse).count() == 0:
+        db.add_all(
+            [
+                ErpWarehouse(code="WH-RAW", name="원자재 창고", wh_type="RAW", location_code="1공장 A동"),
+                ErpWarehouse(code="WH-SEMI", name="반제품 · 공정 창고", wh_type="SEMI", location_code="1공장 B동"),
+                ErpWarehouse(code="WH-FG", name="완제품 창고", wh_type="FG", location_code="물류센터 1층"),
+                ErpWarehouse(code="WH-QUAR", name="품질 격리 · 부적합 창고", wh_type="QUARANTINE", location_code="QC 검수실"),
+                ErpWarehouse(code="WH-AS", name="AS 서비스 부품 창고", wh_type="AS", location_code="고객지원센터"),
+            ]
+        )
+        db.flush()
+
+    if db.query(ErpStockLot).count() == 0:
+        lots = [
+            ErpStockLot(id=str(uuid4()), item_code="PRD-CTRL-01", warehouse_code="WH-FG", location_bin="FG-01", lot_no="LOT-202612-FG01", qty_on_hand=32, qty_reserved=4, unit_cost=285_000, received_date="2026-12-05"),
+            ErpStockLot(id=str(uuid4()), item_code="ASM-PWR-02", warehouse_code="WH-SEMI", location_bin="SM-02", lot_no="LOT-202612-SM02", qty_on_hand=48, qty_reserved=5, unit_cost=94_000, received_date="2026-12-04"),
+            # Intentionally low (65 vs safety_stock 200) -> triggers DDMRP RED Alert
+            ErpStockLot(id=str(uuid4()), item_code="RAW-MCU-03", warehouse_code="WH-RAW", location_bin="R-03", lot_no="LOT-202611-MCU1", qty_on_hand=65, qty_reserved=10, unit_cost=18_500, received_date="2026-11-28"),
+            # Intentionally moderate (55 vs safety_stock 80) -> triggers DDMRP YELLOW Alert
+            ErpStockLot(id=str(uuid4()), item_code="RAW-HSG-04", warehouse_code="WH-RAW", location_bin="R-04", lot_no="LOT-202612-HSG1", qty_on_hand=55, qty_reserved=0, unit_cost=34_000, received_date="2026-12-02"),
+            ErpStockLot(id=str(uuid4()), item_code="PKG-BOX-05", warehouse_code="WH-FG", location_bin="PK-01", lot_no="LOT-202612-PKG1", qty_on_hand=420, qty_reserved=0, unit_cost=3_200, received_date="2026-12-01"),
+            ErpStockLot(id=str(uuid4()), item_code="SVC-KIT-06", warehouse_code="WH-AS", location_bin="AS-01", lot_no="LOT-202612-SVC1", qty_on_hand=22, qty_reserved=0, unit_cost=105_000, received_date="2026-12-03"),
+        ]
+        db.add_all(lots)
+        for idx, l in enumerate(lots, start=1):
+            db.add(
+                ErpInvTxn(
+                    id=str(uuid4()),
+                    txn_no=f"INV-SEED-{idx:03d}",
+                    txn_date=l.received_date,
+                    txn_type="RECEIPT",
+                    item_code=l.item_code,
+                    warehouse_code=l.warehouse_code,
+                    lot_no=l.lot_no,
+                    qty=l.qty_on_hand,
+                    unit_cost=l.unit_cost,
+                    total_cost=round(l.qty_on_hand * l.unit_cost, 2),
+                    ref_doc_type="INITIAL",
+                    ref_doc_id="SEED-2026",
+                    note="초기 재고 이관",
+                    created_by="system",
+                )
+            )
+        db.flush()
+
+    if db.query(ErpBomBaseline).count() == 0:
+        b_a_id = str(uuid4())
+        occ_a = [
+            {"occurrenceKey": "A-PWR", "parentKey": None, "childItemCode": "ASM-PWR-02", "childItemName": "고신뢰성 SMPS 전원모듈", "positionNo": 10, "quantity": 1.0, "unit": "EA", "shareNumerator": 1, "shareDenominator": 1, "isViewOnly": False, "unitCostSnapshot": 94_000.0},
+            {"occurrenceKey": "A-MCU", "parentKey": "A-PWR", "childItemCode": "RAW-MCU-03", "childItemName": "산업용 ARM Cortex-M7 MCU", "positionNo": 15, "quantity": 1.0, "unit": "EA", "shareNumerator": 1, "shareDenominator": 1, "isViewOnly": False, "unitCostSnapshot": 18_500.0},
+            {"occurrenceKey": "A-HSG", "parentKey": None, "childItemCode": "RAW-HSG-04", "childItemName": "아노다이징 알루미늄 하우징", "positionNo": 20, "quantity": 1.0, "unit": "EA", "shareNumerator": 1, "shareDenominator": 1, "isViewOnly": False, "unitCostSnapshot": 34_000.0},
+        ]
+        b_a = ErpBomBaseline(
+            id=b_a_id,
+            product_item_code="PRD-CTRL-01",
+            product_name="차세대 스마트 제어기 본체",
+            view_kind="EBOM",
+            variant_key="STANDARD",
+            baseline_label="Rev.A",
+            source_hash=compute_baseline_hash(occ_a),
+            state="SUPERSEDED",
+            effectivity_type="SERIAL",
+            effective_from="2026-01-01",
+            serial_from_no=1,
+            serial_to_no=1000,
+            effectivity_lots_json=["LOT-202601"],
+            techmentor_baseline_id="TM-BL-PRD-CTRL-01-A",
+            version=1,
+        )
+        db.add(b_a)
+        for o in occ_a:
+            db.add(ErpBomOccurrence(id=str(uuid4()), baseline_id=b_a_id, **{("child_item_code" if k == "childItemCode" else "child_item_name" if k == "childItemName" else "occurrence_key" if k == "occurrenceKey" else "parent_key" if k == "parentKey" else "position_no" if k == "positionNo" else "share_numerator" if k == "shareNumerator" else "share_denominator" if k == "shareDenominator" else "is_view_only" if k == "isViewOnly" else "unit_cost_snapshot" if k == "unitCostSnapshot" else k): v for k, v in o.items()}))
+
+        b_b_id = str(uuid4())
+        occ_b = [
+            {"occurrenceKey": "B-PWR", "parentKey": None, "childItemCode": "ASM-PWR-02", "childItemName": "고신뢰성 SMPS 전원모듈", "positionNo": 10, "quantity": 1.0, "unit": "EA", "shareNumerator": 1, "shareDenominator": 1, "isViewOnly": False, "unitCostSnapshot": 94_000.0},
+            {"occurrenceKey": "B-MCU", "parentKey": "B-PWR", "childItemCode": "RAW-MCU-03", "childItemName": "산업용 ARM Cortex-M7 MCU", "positionNo": 15, "quantity": 2.0, "unit": "EA", "shareNumerator": 1, "shareDenominator": 1, "isViewOnly": False, "unitCostSnapshot": 18_500.0},
+            {"occurrenceKey": "B-HSG", "parentKey": None, "childItemCode": "RAW-HSG-04", "childItemName": "아노다이징 알루미늄 하우징", "positionNo": 20, "quantity": 1.0, "unit": "EA", "shareNumerator": 1, "shareDenominator": 1, "isViewOnly": False, "unitCostSnapshot": 34_000.0},
+        ]
+        b_b = ErpBomBaseline(
+            id=b_b_id,
+            product_item_code="PRD-CTRL-01",
+            product_name="차세대 스마트 제어기 본체",
+            view_kind="EBOM",
+            variant_key="STANDARD",
+            baseline_label="Rev.B",
+            source_hash=compute_baseline_hash(occ_b),
+            state="RELEASED",
+            effectivity_type="SERIAL",
+            effective_from="2026-12-01",
+            serial_from_no=1001,
+            serial_to_no=9999,
+            effectivity_lots_json=["LOT-202612"],
+            techmentor_baseline_id="TM-BL-PRD-CTRL-01-B",
+            version=2,
+        )
+        db.add(b_b)
+        for o in occ_b:
+            db.add(ErpBomOccurrence(id=str(uuid4()), baseline_id=b_b_id, **{("child_item_code" if k == "childItemCode" else "child_item_name" if k == "childItemName" else "occurrence_key" if k == "occurrenceKey" else "parent_key" if k == "parentKey" else "position_no" if k == "positionNo" else "share_numerator" if k == "shareNumerator" else "share_denominator" if k == "shareDenominator" else "is_view_only" if k == "isViewOnly" else "unit_cost_snapshot" if k == "unitCostSnapshot" else k): v for k, v in o.items()}))
+        db.flush()
+
+        # Derive MBOM and SBOM views preserving E-BOM immutability
+        derive_view_baseline(
+            db,
+            source_baseline_id=b_b_id,
+            view_kind="MBOM",
+            variant_key="LINE-A",
+            baseline_label="Rev.B-MBOM",
+            view_only_items=[{"childItemCode": "PKG-BOX-05", "quantity": 1.0, "viewOnlyReason": "수출용 완충 포장 박스(제조 전용)"}],
+        )
+        derive_view_baseline(
+            db,
+            source_baseline_id=b_b_id,
+            view_kind="SBOM",
+            variant_key="FIELD-SVC",
+            baseline_label="Rev.B-SBOM",
+            view_only_items=[{"childItemCode": "SVC-KIT-06", "quantity": 1.0, "viewOnlyReason": "현장 AS 전원부 교체 키트"}],
+        )
+
+        # Link ECO-2026-041 to Phase 1 TechMentor sample workflow case if present
+        wf_case = db.query(ErpWorkflowCase).filter(ErpWorkflowCase.external_case_id == "TM-ECO-2026-041").first()
+        impact = run_change_impact(db, target_item_code="RAW-MCU-03", from_baseline_id=b_a_id, to_baseline_id=b_b_id)
+        db.add(
+            ErpEcoChangeOrder(
+                id=str(uuid4()),
+                eco_no="ECO-2026-041",
+                change_kind="ECO",
+                title="차세대 제어기 듀얼 MCU 보드 변경 (Rev.A -> Rev.B)",
+                reason="이중화 연산 안정성 확보를 위한 SMPS 보드 내 MCU 1->2EA 증설 및 TechMentor BOM 연계",
+                target_item_code="RAW-MCU-03",
+                from_baseline_id=b_a_id,
+                to_baseline_id=b_b_id,
+                disposition="USE_UP",
+                effectivity_mode="SERIAL",
+                effectivity_value="SN-1001~9999",
+                est_cost_delta_krw=float(impact["estCostDeltaKrw"]),
+                impact_rows_json=impact["rows"],
+                workflow_case_id=wf_case.id if wf_case else "",
+                techmentor_package_id="TM-ECO-2026-041",
+                state="IN_REVIEW",
+                created_by="admin@jeolsemiein.local",
+            )
+        )
+        db.flush()
+
+    if db.query(ErpPurchaseRequest).count() == 0:
+        db.add(
+            ErpPurchaseRequest(
+                id=str(uuid4()),
+                pr_no="PR-2026-001",
+                item_code="RAW-MCU-03",
+                item_name="산업용 ARM Cortex-M7 MCU",
+                qty=250.0,
+                required_date="2026-12-22",
+                reason="DDMRP 안전재고(200EA) 미달 긴급 보충",
+                source_ref="SAFETY_STOCK",
+                state="OPEN",
+                created_by="system",
+            )
+        )
+        db.flush()
+
+    if db.query(ErpPurchaseOrder).count() == 0:
+        po1_id = str(uuid4())
+        db.add(
+            ErpPurchaseOrder(
+                id=po1_id,
+                po_no="PO-2026-001",
+                partner_code="SUP-001",
+                partner_name="(주)정밀반도체",
+                order_date="2026-12-08",
+                expected_date="2026-12-14",
+                currency="KRW",
+                exchange_rate=1.0,
+                total_supply=2_775_000,
+                total_vat=277_500,
+                state="RECEIVED",
+                note="12월 2차 MCU 발주 (입고 완료, 3-Way 매칭 대기)",
+                created_by="admin@jeolsemiein.local",
+            )
+        )
+        db.add(
+            ErpPurchaseOrderLine(
+                id=str(uuid4()),
+                po_id=po1_id,
+                item_code="RAW-MCU-03",
+                item_name="산업용 ARM Cortex-M7 MCU",
+                qty_ordered=150.0,
+                qty_received=150.0,
+                uom="EA",
+                unit_price=18_500,
+                supply_amt=2_775_000,
+                vat_amt=277_500,
+                match_state="PENDING",
+            )
+        )
+        po2_id = str(uuid4())
+        db.add(
+            ErpPurchaseOrder(
+                id=po2_id,
+                po_no="PO-2026-002",
+                partner_code="SUP-002",
+                partner_name="서울정공 CNC",
+                order_date="2026-12-10",
+                expected_date="2026-12-20",
+                currency="KRW",
+                exchange_rate=1.0,
+                total_supply=3_400_000,
+                total_vat=340_000,
+                state="ISSUED",
+                note="알루미늄 하우징 외주 가공 발주 (입고 예정)",
+                created_by="admin@jeolsemiein.local",
+            )
+        )
+        db.add(
+            ErpPurchaseOrderLine(
+                id=str(uuid4()),
+                po_id=po2_id,
+                item_code="RAW-HSG-04",
+                item_name="아노다이징 알루미늄 하우징",
+                qty_ordered=100.0,
+                qty_received=0.0,
+                uom="EA",
+                unit_price=34_000,
+                supply_amt=3_400_000,
+                vat_amt=340_000,
+                match_state="PENDING",
+            )
+        )
+        db.flush()

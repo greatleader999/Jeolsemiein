@@ -2,7 +2,7 @@
 <html lang="ko">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>절세미인 (節稅美人) — 관리회계·절세 데스크</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <link rel="shortcut icon" type="image/svg+xml" href="/favicon.svg" />
@@ -10,7 +10,7 @@
 <body class="bg-[var(--background)] text-[var(--foreground)] antialiased m-0 p-0">
 
   <!-- ==================== 램프 인터랙티브 로그인 화면 ==================== -->
-  <div id="logged-out-view" data-lit="true" class="lamp-stage hidden relative min-h-screen w-full overflow-x-hidden flex flex-col items-center justify-center px-4 py-10">
+  <div id="logged-out-view" data-lit="true" class="lamp-stage hidden relative min-h-[100dvh] w-full overflow-x-hidden flex flex-col items-center justify-center px-4 py-10">
     <!-- 상단 펜던트 전등 + 당김 줄 (클릭/당기기로 전등 ON/OFF) -->
     <div class="relative z-20 flex flex-col items-center select-none -mb-3">
       <button type="button" id="lamp-cord-trigger" aria-label="전등 스위치 줄 당기기"
@@ -238,12 +238,12 @@
   </div>
 
   <!-- ==================== 메인 ERP 워크스페이스 (반응형 100% 유지) ==================== -->
-  <div id="app-shell" class="hidden h-screen overflow-hidden flex flex-col lg:flex-row">
+  <div id="app-shell" class="hidden app-shell-viewport overflow-hidden flex flex-col lg:flex-row">
     <!-- 좌측 고정 사이드바 (데스크톱 1024px+ 전용) -->
-    <aside id="desktop-sidebar" class="hidden lg:flex lg:h-full lg:overflow-y-auto lg:w-64 lg:shrink-0 lg:flex-col lg:justify-between bg-[var(--sidebar)] border-r border-[var(--border)] p-4 transition-[width] duration-200">
-      <div class="space-y-6">
+    <aside id="desktop-sidebar" class="hidden lg:flex lg:h-full lg:min-h-0 lg:overflow-hidden lg:w-64 lg:shrink-0 lg:flex-col lg:justify-between bg-[var(--sidebar)] border-r border-[var(--border)] p-3 xl:p-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] transition-[width] duration-200">
+      <div class="flex-1 min-h-0 flex flex-col gap-4 xl:gap-6 overflow-hidden">
         <!-- 브랜드 + 절세AI 챗봇 트리거 -->
-        <div id="desktop-brand-row" class="flex items-center justify-between gap-1.5">
+        <div id="desktop-brand-row" class="shrink-0 flex items-center justify-between gap-1.5">
           <button type="button" onclick="toggleSidebarCollapse('desktop')" data-tip-title="메뉴 접기 / 펼치기" data-tip="절세미인 아이콘을 클릭하면 좌측 네비게이션 메뉴를 접거나 펼칩니다."
             class="min-w-0 flex items-center gap-2 px-1 py-1 rounded-xl hover:bg-[var(--card)] transition-colors text-left focus-ring">
             <svg width="30" height="30" viewBox="0 0 72 72" fill="none" class="shrink-0" aria-hidden="true">
@@ -280,14 +280,14 @@
         </div>
 
         <!-- 네비게이션 -->
-        <div class="space-y-1">
+        <div class="min-h-0 flex-1 overflow-y-auto no-scrollbar space-y-1">
           <div id="sidebar-menu-heading" class="sidebar-label px-2 pb-1.5 text-xs text-[var(--muted-foreground)] font-medium">업무 메뉴</div>
           <nav id="desktop-nav" class="space-y-0.5"></nav>
         </div>
       </div>
 
       <!-- 하단 상태 요약 & 프로필 -->
-      <div class="space-y-3 pt-4 border-t border-[var(--card-border)]">
+      <div class="shrink-0 space-y-2.5 pt-3 border-t border-[var(--card-border)]">
         <button onclick="switchTab('taxrates')" data-tip-title="법령 개정 확인" data-tip="법제처에서 감지된 세율·4대보험 개정 초안을 검토하고 승인합니다." class="w-full flex items-center justify-between px-2.5 py-2 rounded-lg bg-[var(--card)] border border-[var(--card-border)] text-xs hover:border-[var(--muted-foreground)] transition-colors focus-ring">
           <span class="flex items-center gap-2 min-w-0">
             <span class="w-2 h-2 rounded-full bg-[var(--warning)] shrink-0"></span>
@@ -356,7 +356,7 @@
           </button>
         </div>
       </div>
-      <nav id="mobile-nav" class="px-3 pb-2 flex items-center gap-1 overflow-x-auto whitespace-nowrap no-scrollbar"></nav>
+      <nav id="mobile-nav" class="px-3 pb-2 flex items-center gap-1 overflow-x-auto whitespace-nowrap no-scrollbar md:grid md:grid-cols-6 md:gap-1.5 md:overflow-visible"></nav>
     </header>
 
     <!-- 메인 워크스페이스 -->
@@ -369,8 +369,8 @@
         <div id="header-actions" class="flex flex-wrap items-center gap-1.5 sm:gap-2"></div>
       </div>
 
-      <div class="flex-1 overflow-y-auto">
-        <main class="max-w-[1440px] w-full mx-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-6 space-y-5 sm:space-y-6">
+      <div class="flex-1 min-h-0 overflow-y-auto">
+        <main class="max-w-[1440px] w-full mx-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] space-y-5 sm:space-y-6">
 
         <!-- ==================== 1. 경영 대시보드 ==================== -->
         <section id="tab-dashboard" class="tab-panel space-y-6">

@@ -142,3 +142,22 @@ table th {
 .lamp-cord-group.pulling {
   transform: translateY(14px);
 }
+
+/* ==================== Dynamic Viewport & Tablet Portrait Fitting ==================== */
+.app-shell-viewport {
+  height: 100vh;
+  height: 100dvh;
+  height: var(--app-dvh, 100dvh);
+  max-height: 100dvh;
+  max-height: var(--app-dvh, 100dvh);
+}
+
+@media (max-height: 760px) {
+  #desktop-sidebar {
+    padding-top: 0.625rem;
+    padding-bottom: max(0.625rem, env(safe-area-inset-bottom));
+  }
+  #desktop-nav .nav-item {
+    height: 2rem;
+  }
+}

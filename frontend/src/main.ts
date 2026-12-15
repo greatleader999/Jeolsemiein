@@ -234,7 +234,7 @@ function renderNavigation(): void {
   mNav.innerHTML = TABS.map(
     (t) => `
     <button onclick="switchTab('${t.id}')" data-nav="${t.id}"
-      class="nav-item h-8 px-2.5 rounded-lg inline-flex items-center gap-1.5 text-xs font-medium shrink-0">
+      class="nav-item h-8 px-2.5 md:px-1.5 md:w-full md:justify-center rounded-lg inline-flex items-center gap-1.5 text-xs font-medium shrink-0">
       ${svgIcon(t.icon, 16)}
       <span>${t.label}</span>
     </button>`
@@ -4917,7 +4917,18 @@ Object.assign(window, {
   showToast
 });
 
+function syncViewportHeight(): void {
+  const vh = Math.floor(window.visualViewport?.height || window.innerHeight || 0);
+  if (vh > 0) {
+    document.documentElement.style.setProperty('--app-dvh', `${vh}px`);
+  }
+}
+
 window.addEventListener('DOMContentLoaded', async () => {
+  syncViewportHeight();
+  window.addEventListener('resize', syncViewportHeight);
+  window.addEventListener('orientationchange', () => setTimeout(syncViewportHeight, 120));
+  window.visualViewport?.addEventListener('resize', syncViewportHeight);
   hydrateIcons();
   initJeolseAiResize();
   initLampLogin({

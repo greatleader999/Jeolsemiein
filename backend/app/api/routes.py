@@ -63,7 +63,7 @@ from app.services.grant_service import (
     serialize_grant,
     sync_grants_for_company,
 )
-from app.services.llm_router import answer_jeolse_ai, test_jeolse_ai_connection
+from app.services.llm_router import answer_jeolse_ai, build_live_ledger_ai_context, test_jeolse_ai_connection
 from app.services.payroll_service import calculate_monthly_payroll_settlement, simulate_year_end_bonus
 from app.services.rate_service import add_active_rate, approve_draft_rate, serialize_rate
 
@@ -219,6 +219,7 @@ class AiChatRequest(BaseModel):
     question: str
     context: dict[str, Any] = {}
     aiConfig: dict[str, Any] = {}
+    history: list[dict[str, str]] = []
 
 
 class AiSettingsPatchRequest(BaseModel):
@@ -1623,8 +1624,48 @@ async def ai_chat(
     db: Session = Depends(get_db),
 ):
     _require_permission(db, _user, "ai_chat", "절세AI 챗봇 사용")
+    enriched_context = dict(req.context or {})
+    cfg = {c.key: c.value for c in db.query(CompanyConfig).all()}
+    enriched_context.setdefault("company", cfg.get("company_name", "(주)퍼펙트텍"))
+    enriched_context.setdefault("bizType", cfg.get("biz_type", "CORP"))
+    enriched_context.setdefault("isSme", cfg.get("is_sme", "true").lower() == "true")
+
+    can_ledger = (
+        _is_admin_user(db, _user)
+        or user_has_permission(db, _user, "dashboard")
+        or user_has_permission(db, _user, "ledger_view")
+        or user_has_permission(db, _user, "ledger_edit")
+    )
+    if can_ledger:
+        raw_ledger = [
+            serialize_ledger_row(r)
+            for r in db.query(TxLedger).order_by(TxLedger.tx_date.desc(), TxLedger.tx_id.desc()).all()
+        ]
+        sel_year_raw = enriched_context.get("selectedYear")
+        sel_year = int(sel_year_raw) if isinstance(sel_year_raw, (int, float, str)) and str(sel_year_raw).isdigit() else None
+        sel_months_raw = enriched_context.get("selectedMonths")
+        sel_months = [int(m) for m in sel_months_raw if str(m).isdigit()] if isinstance(sel_months_raw, list) else None
+        enriched_context["liveLedger"] = build_live_ledger_ai_context(
+            question=req.question,
+            ledger_rows=raw_ledger,
+            selected_year=sel_year,
+            selected_months=sel_months,
+            today=date.today(),
+        )
+
+    if _is_admin_user(db, _user) or user_has_permission(db, _user, "payroll"):
+        emps = db.query(MasterEmployee).all()
+        enriched_context.setdefault(
+            "payrollSummary",
+            {
+                "employeeCount": len(emps),
+                "youthCount": sum(1 for e in emps if str(e.is_youth or "N").upper() == "Y"),
+                "monthlyBaseTotal": sum(int(e.base_salary or 0) for e in emps),
+            },
+        )
+
     merged = _merge_runtime_ai_config(db, req.aiConfig)
-    return await answer_jeolse_ai(req.question, req.context, merged)
+    return await answer_jeolse_ai(req.question, enriched_context, merged, history=req.history)
 
 
 def _build_backup_snapshot(db: Session) -> dict[str, Any]:

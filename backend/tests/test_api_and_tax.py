@@ -2066,3 +2066,104 @@ def test_rbac_admin_vs_user_selective_permissions(monkeypatch):
     finally:
         get_engine().dispose()
         get_settings.cache_clear()
+
+
+def test_jeolse_ai_live_ledger_quarter_and_admin_expense_context(monkeypatch):
+    """Verify JeolseAI receives live quarterly/account/item ledger context and answers accurately."""
+    monkeypatch.setenv("JEOLSEMIEIN_TEST_DB_URL", "sqlite:///:memory:")
+    from app.config import get_settings
+    from app.database import get_engine
+    from app.services import llm_router
+
+    get_settings.cache_clear()
+    captured_prompts: list[dict[str, str]] = []
+
+    async def fake_single_provider(client, provider, api_key, model_override, endpoint_override, sys_prompt, user_prompt):
+        captured_prompts.append({"sys": sys_prompt, "user": user_prompt})
+        return f"OPENAI ({model_override or 'gpt-4.1-mini'})", "실제 원장 기반 분석 응답"
+
+    try:
+        with TestClient(app) as client:
+            login = client.post(
+                "/api/auth/login",
+                json={"email": "admin@jeolsemiein.local", "password": "jeolsemiein2026!"},
+            )
+            assert login.status_code == 200
+
+            # 1. 내장 엔진 폴백에서도 이번 분기 비용 & 관리비 항목 목록이 정확히 응답되는지 검증
+            r_cost = client.post(
+                "/api/ai/chat",
+                json={
+                    "question": "이번 분기 비용 중 주된 비용 발생 부분은?",
+                    "context": {"selectedYear": 2026, "selectedMonths": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]},
+                },
+            )
+            assert r_cost.status_code == 200
+            ans_cost = r_cost.json()["answer"]
+            assert "비용 분류별 비중" in ans_cost
+            assert "확인할 수 없습니다" not in ans_cost
+
+            r_mgmt = client.post(
+                "/api/ai/chat",
+                json={
+                    "question": "이번 분기 관리비 항목 목록 분석해줘",
+                    "context": {"selectedYear": 2026, "selectedMonths": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]},
+                },
+            )
+            assert r_mgmt.status_code == 200
+            ans_mgmt = r_mgmt.json()["answer"]
+            assert "일반관리비·지급수수료 세부 계정" in ans_mgmt
+            assert "관리비" in ans_mgmt
+            assert "강남빌딩관리단" in ans_mgmt
+
+            # 2. 외부 LLM 호출 시에도 liveLedger 분기별·계정별·거래처 전표 목록이 24KB 한도 내 온전히 전달되는지 검증
+            monkeypatch.setattr(llm_router, "_call_single_provider", fake_single_provider)
+            r_ext = client.post(
+                "/api/ai/chat",
+                json={
+                    "question": "이번 분기 관리비 항목 목록 분석해줘",
+                    "history": [{"role": "user", "text": "이번 분기 비용 중 주된 비용 발생 부분은?"}],
+                    "context": {"selectedYear": 2026},
+                    "aiConfig": {"provider": "openai", "model": "gpt-4.1-mini", "keys": {"openai": "sk-test-1234"}},
+                },
+            )
+            assert r_ext.status_code == 200
+            assert len(captured_prompts) == 1
+            prompt_txt = captured_prompts[0]["user"]
+            assert '"liveLedger"' in prompt_txt
+            assert '"quarterlyBreakdown"' in prompt_txt
+            assert '"adminExpenseSummary"' in prompt_txt
+            assert "강남빌딩관리단" in prompt_txt
+            assert "최근 대화 맥락" in prompt_txt
+
+            # 3. 원장 조회 권한이 없는 일반 사용자(ai_chat만 허용)에게는 liveLedger 원장 상세를 주입하지 않는지 검증
+            create_u = client.post(
+                "/api/auth/users",
+                json={
+                    "email": "chatonly@company.kr",
+                    "name": "챗전용",
+                    "role": "경리담당",
+                    "accessLevel": "USER",
+                    "permissions": ["ai_chat"],
+                    "password": "chat-only-1234",
+                },
+            )
+            assert create_u.status_code == 200
+            assert client.post(
+                "/api/auth/login",
+                json={"email": "chatonly@company.kr", "password": "chat-only-1234"},
+            ).status_code == 200
+
+            captured_prompts.clear()
+            r_restricted = client.post(
+                "/api/ai/chat",
+                json={
+                    "question": "이번 분기 관리비 항목 목록 분석해줘",
+                    "aiConfig": {"provider": "openai", "model": "gpt-4.1-mini", "keys": {"openai": "sk-test-1234"}},
+                },
+            )
+            assert r_restricted.status_code == 200
+            assert '"liveLedger"' not in captured_prompts[0]["user"]
+    finally:
+        get_engine().dispose()
+        get_settings.cache_clear()

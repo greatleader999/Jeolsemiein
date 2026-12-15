@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import time
+from collections import defaultdict
+from datetime import date
 from typing import Any
 from urllib.parse import urlparse
 
@@ -46,6 +49,295 @@ def _extract_http_error_detail(exc: Exception) -> str:
     if isinstance(exc, (httpx.ConnectError, httpx.ConnectTimeout)):
         return f"{type(exc).__name__} (외부 AI API 서버 연결 불가)"
     return f"{type(exc).__name__}: {str(exc)[:120]}"
+
+
+_COST_GROUP_LABELS = {
+    "PURCHASE": "매출원가(매입·외주)",
+    "LABOR": "인건비·직원복지",
+    "SALES": "판매·판촉·접대·출장비",
+    "RENT": "차량·장비 렌트 및 유지",
+    "ADMIN": "일반관리비·지급수수료",
+}
+
+
+def _classify_cost_bucket(tx_type: str, acct: str) -> str:
+    if tx_type == "매출":
+        return "REVENUE"
+    a = str(acct or "").strip()
+    if tx_type == "매입" or a == "외주용역비":
+        return "PURCHASE"
+    if "인건비" in a or "복지" in a:
+        return "LABOR"
+    if a in {"판매비", "판촉비", "판촉비(광고선전비)", "접대비", "출장비", "출장비(여비교통비)"}:
+        return "SALES"
+    if "차량" in a or "장비" in a:
+        return "RENT"
+    return "ADMIN"
+
+
+def _row_recognized_cost(row: dict[str, Any]) -> int:
+    sup = int(row.get("supply") or 0)
+    vat = int(row.get("vat") or 0)
+    if row.get("type") != "매출" and str(row.get("deduct") or "Y").upper() == "N":
+        return sup + vat
+    return sup
+
+
+def _summarize_period_rows(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    revenue = 0
+    total_cost = 0
+    vat_out = 0
+    vat_in = 0
+    unconfirmed = 0
+    group_totals: dict[str, int] = defaultdict(int)
+    acct_totals: dict[tuple[str, str], list[int]] = {}  # (acct, group) -> [amount, count]
+
+    for r in rows:
+        t = str(r.get("type") or "")
+        sup = int(r.get("supply") or 0)
+        v = int(r.get("vat") or 0)
+        if str(r.get("confirmed") or "N").upper() != "Y":
+            unconfirmed += 1
+        if t == "매출":
+            revenue += sup
+            vat_out += v
+        else:
+            cost = _row_recognized_cost(r)
+            total_cost += cost
+            if str(r.get("deduct") or "Y").upper() == "Y":
+                vat_in += v
+            acct = str(r.get("acct") or "미분류")
+            grp = _classify_cost_bucket(t, acct)
+            group_totals[grp] += cost
+            key = (acct, grp)
+            if key not in acct_totals:
+                acct_totals[key] = [0, 0]
+            acct_totals[key][0] += cost
+            acct_totals[key][1] += 1
+
+    op_profit = revenue - total_cost
+    margin_pct = round((op_profit / revenue * 100.0), 1) if revenue > 0 else 0.0
+    cost_denom = abs(total_cost) if total_cost else 1
+    by_cost_group = [
+        {
+            "group": grp,
+            "label": _COST_GROUP_LABELS.get(grp, grp),
+            "amount": amt,
+            "sharePct": round((amt / cost_denom) * 100.0, 1) if total_cost > 0 else 0.0,
+        }
+        for grp, amt in sorted(group_totals.items(), key=lambda x: abs(x[1]), reverse=True)
+    ]
+    by_account = [
+        {
+            "acct": acct,
+            "group": grp,
+            "groupLabel": _COST_GROUP_LABELS.get(grp, grp),
+            "amount": vals[0],
+            "count": vals[1],
+            "sharePct": round((vals[0] / cost_denom) * 100.0, 1) if total_cost > 0 else 0.0,
+        }
+        for (acct, grp), vals in sorted(acct_totals.items(), key=lambda x: abs(x[1][0]), reverse=True)
+    ]
+    return {
+        "revenue": revenue,
+        "totalCost": total_cost,
+        "opProfit": op_profit,
+        "marginPct": margin_pct,
+        "vatOut": vat_out,
+        "vatIn": vat_in,
+        "txCount": len(rows),
+        "unconfirmedCount": unconfirmed,
+        "byCostGroup": by_cost_group,
+        "byAccount": by_account,
+    }
+
+
+def _detect_focused_period(
+    question: str,
+    year_rows: list[dict[str, Any]],
+    target_year: int,
+    selected_months: list[int] | None,
+    today: date,
+) -> tuple[str, list[int]]:
+    q = (question or "").replace(" ", "").lower()
+    m_q = re.search(r"([1-4])분기", q)
+    if m_q:
+        qn = int(m_q.group(1))
+        months = [(qn - 1) * 3 + 1, (qn - 1) * 3 + 2, (qn - 1) * 3 + 3]
+        return f"{target_year}년 {qn}분기 ({months[0]}~{months[-1]}월)", months
+
+    m_mon = re.search(r"(1[0-2]|[1-9])월", q)
+    if m_mon:
+        mn = int(m_mon.group(1))
+        return f"{target_year}년 {mn}월", [mn]
+
+    cur_q = ((today.month - 1) // 3) + 1
+    if any(k in q for k in ["전분기", "지난분기", "저번분기"]):
+        pq = 4 if cur_q == 1 else cur_q - 1
+        months = [(pq - 1) * 3 + 1, (pq - 1) * 3 + 2, (pq - 1) * 3 + 3]
+        return f"{target_year}년 {pq}분기 ({months[0]}~{months[-1]}월)", months
+
+    if any(k in q for k in ["지난달", "전월", "저번달"]):
+        pm = 12 if today.month == 1 else today.month - 1
+        return f"{target_year}년 {pm}월", [pm]
+
+    if any(k in q for k in ["이번달", "당월", "금월"]):
+        return f"{target_year}년 {today.month}월", [today.month]
+
+    if any(k in q for k in ["이번분기", "당분기", "금분기", "분기"]):
+        months = [(cur_q - 1) * 3 + 1, (cur_q - 1) * 3 + 2, (cur_q - 1) * 3 + 3]
+        has_rows = any(int(str(r.get("date") or "")[5:7] or 0) in months for r in year_rows)
+        if not has_rows and year_rows:
+            for qn in (4, 3, 2, 1):
+                q_months = [(qn - 1) * 3 + 1, (qn - 1) * 3 + 2, (qn - 1) * 3 + 3]
+                if any(int(str(r.get("date") or "")[5:7] or 0) in q_months for r in year_rows):
+                    return f"{target_year}년 {qn}분기 ({q_months[0]}~{q_months[-1]}월)", q_months
+        return f"{target_year}년 {cur_q}분기 ({months[0]}~{months[-1]}월)", months
+
+    if selected_months and 0 < len(selected_months) < 12:
+        clean_m = sorted({int(m) for m in selected_months if 1 <= int(m) <= 12})
+        if clean_m:
+            return f"{target_year}년 {clean_m[0]}~{clean_m[-1]}월", clean_m
+
+    months = [(cur_q - 1) * 3 + 1, (cur_q - 1) * 3 + 2, (cur_q - 1) * 3 + 3]
+    return f"{target_year}년 {cur_q}분기 ({months[0]}~{months[-1]}월)", months
+
+
+def _filter_focused_transactions(question: str, expense_rows: list[dict[str, Any]]) -> tuple[str, list[dict[str, Any]]]:
+    q = (question or "").replace(" ", "").lower()
+    if any(k in q for k in ["관리비", "일반관리비", "판관비", "지급수수료", "임차료", "소모품", "통신"]):
+        if "일반관리비" in q or "판관비" in q or "관리비" in q:
+            exact_mgmt = [r for r in expense_rows if str(r.get("acct") or "") == "관리비"]
+            admin_group = [r for r in expense_rows if _classify_cost_bucket(str(r.get("type") or ""), str(r.get("acct") or "")) == "ADMIN"]
+            if "판관비" in q:
+                filtered = [r for r in expense_rows if _classify_cost_bucket(str(r.get("type") or ""), str(r.get("acct") or "")) != "PURCHASE"]
+                return "판매비와관리비(판관비) 전체", filtered
+            return "일반관리비·관리비 계정 목록", admin_group or exact_mgmt
+    if any(k in q for k in ["인건비", "급여", "상여", "복지", "4대보험"]):
+        return "인건비·직원복지 지출", [r for r in expense_rows if _classify_cost_bucket(str(r.get("type") or ""), str(r.get("acct") or "")) == "LABOR"]
+    if any(k in q for k in ["접대비", "판촉", "광고", "출장", "여비", "판매비"]):
+        return "판매·판촉·접대·출장비", [r for r in expense_rows if _classify_cost_bucket(str(r.get("type") or ""), str(r.get("acct") or "")) == "SALES"]
+    if any(k in q for k in ["차량", "렌트", "임차료", "유류", "장비"]):
+        return "차량·장비 렌트 및 유지", [r for r in expense_rows if _classify_cost_bucket(str(r.get("type") or ""), str(r.get("acct") or "")) == "RENT"]
+    if any(k in q for k in ["매출원가", "원가", "매입", "외주"]):
+        return "매출원가(매입·외주용역비)", [r for r in expense_rows if _classify_cost_bucket(str(r.get("type") or ""), str(r.get("acct") or "")) == "PURCHASE"]
+    if any(k in q for k in ["불공제"]):
+        return "부가세 매입세액 불공제 지출", [r for r in expense_rows if str(r.get("deduct") or "Y").upper() == "N"]
+    if any(k in q for k in ["미확정", "검토"]):
+        return "미확정 검토 필요 지출", [r for r in expense_rows if str(r.get("confirmed") or "N").upper() != "Y"]
+    return "조회 기간 주요 비용 지출", expense_rows
+
+
+def build_live_ledger_ai_context(
+    question: str,
+    ledger_rows: list[dict[str, Any]],
+    selected_year: int | None = None,
+    selected_months: list[int] | None = None,
+    today: date | None = None,
+) -> dict[str, Any]:
+    ref_day = today or date.today()
+    years = sorted(
+        {
+            int(str(r.get("date") or "")[:4])
+            for r in ledger_rows
+            if len(str(r.get("date") or "")) >= 4 and str(r.get("date") or "")[:4].isdigit()
+        },
+        reverse=True,
+    )
+    target_year = selected_year if (selected_year and selected_year in years) else (years[0] if years else ref_day.year)
+    year_rows = [r for r in ledger_rows if str(r.get("date") or "").startswith(f"{target_year:04d}-")]
+    annual = _summarize_period_rows(year_rows)
+
+    quarterly_breakdown = []
+    for qn in (1, 2, 3, 4):
+        q_months = [(qn - 1) * 3 + 1, (qn - 1) * 3 + 2, (qn - 1) * 3 + 3]
+        q_rows = [r for r in year_rows if int(str(r.get("date") or "")[5:7] or 0) in q_months]
+        q_sum = _summarize_period_rows(q_rows)
+        quarterly_breakdown.append(
+            {
+                "quarter": f"Q{qn}",
+                "label": f"{target_year}년 {qn}분기 ({q_months[0]}~{q_months[-1]}월)",
+                "months": q_months,
+                **q_sum,
+            }
+        )
+
+    monthly_summary = []
+    for mn in range(1, 13):
+        m_rows = [r for r in year_rows if int(str(r.get("date") or "")[5:7] or 0) == mn]
+        m_rev = sum(int(r.get("supply") or 0) for r in m_rows if r.get("type") == "매출")
+        m_cost = sum(_row_recognized_cost(r) for r in m_rows if r.get("type") != "매출")
+        monthly_summary.append({"month": mn, "revenue": m_rev, "totalCost": m_cost, "opProfit": m_rev - m_cost})
+
+    focus_label, focus_months = _detect_focused_period(question, year_rows, target_year, selected_months, ref_day)
+    focus_rows = [r for r in year_rows if int(str(r.get("date") or "")[5:7] or 0) in focus_months]
+    focus_summary = _summarize_period_rows(focus_rows)
+
+    expense_rows = [r for r in focus_rows if r.get("type") != "매출"]
+    vendor_totals: dict[str, int] = defaultdict(int)
+    for r in expense_rows:
+        vendor_totals[str(r.get("vendor") or "-")] += _row_recognized_cost(r)
+    top_vendors = [
+        {"vendor": v, "amount": amt}
+        for v, amt in sorted(vendor_totals.items(), key=lambda x: abs(x[1]), reverse=True)[:12]
+    ]
+
+    match_scope_label, matched_rows = _filter_focused_transactions(question, expense_rows)
+    sorted_matched = sorted(matched_rows, key=lambda r: abs(_row_recognized_cost(r)), reverse=True)
+    matched_items = [
+        {
+            "date": r.get("date"),
+            "vendor": r.get("vendor"),
+            "desc": r.get("desc"),
+            "acct": r.get("acct"),
+            "evidence": r.get("evidence"),
+            "recognizedCost": _row_recognized_cost(r),
+            "supply": int(r.get("supply") or 0),
+            "vat": int(r.get("vat") or 0),
+            "deduct": r.get("deduct"),
+        }
+        for r in sorted_matched[:40]
+    ]
+
+    admin_rows = [r for r in expense_rows if _classify_cost_bucket(str(r.get("type") or ""), str(r.get("acct") or "")) == "ADMIN"]
+    exact_mgmt_rows = [r for r in admin_rows if str(r.get("acct") or "") == "관리비"]
+    admin_acct_totals: dict[str, int] = defaultdict(int)
+    for r in admin_rows:
+        admin_acct_totals[str(r.get("acct") or "미분류")] += _row_recognized_cost(r)
+
+    return {
+        "targetYear": target_year,
+        "today": ref_day.isoformat(),
+        "currentQuarter": f"{ref_day.year}년 {((ref_day.month - 1) // 3) + 1}분기",
+        "annualSummary": annual,
+        "quarterlyBreakdown": quarterly_breakdown,
+        "monthlySummary": monthly_summary,
+        "focusedPeriod": {
+            "label": focus_label,
+            "months": focus_months,
+            **focus_summary,
+            "topVendors": top_vendors,
+            "adminExpenseSummary": {
+                "adminGroupTotal": sum(admin_acct_totals.values()),
+                "exactMgmtAccountTotal": sum(_row_recognized_cost(r) for r in exact_mgmt_rows),
+                "accounts": [
+                    {"acct": k, "amount": v}
+                    for k, v in sorted(admin_acct_totals.items(), key=lambda x: abs(x[1]), reverse=True)
+                ],
+                "exactMgmtItems": [
+                    {
+                        "date": r.get("date"),
+                        "vendor": r.get("vendor"),
+                        "desc": r.get("desc"),
+                        "recognizedCost": _row_recognized_cost(r),
+                    }
+                    for r in sorted(exact_mgmt_rows, key=lambda x: abs(_row_recognized_cost(x)), reverse=True)[:20]
+                ],
+            },
+            "matchedScope": match_scope_label,
+            "matchedTransactions": matched_items,
+        },
+    }
 
 
 def _builtin_jeolse_answer(question: str, context: dict[str, Any] | None = None) -> str:
@@ -131,6 +423,44 @@ def _builtin_jeolse_answer(question: str, context: dict[str, Any] | None = None)
             "• **급여·보너스**: 임직원 클릭으로 비과세·개인별 보너스·입/퇴사월 관리 및 월별 전표·연간 결산 반영\n"
             "• **환경설정**: 회사 프로필, AI API 키/모델 연결 테스트, 계정 관리 및 DB 백업"
         )
+    live_ledger = ctx.get("liveLedger") or {}
+    focused = live_ledger.get("focusedPeriod") or {}
+    if focused and any(k in q for k in ["비용", "관리비", "지출", "항목", "분기", "원가", "수수료", "임차료", "거래처", "많이"]):
+        f_label = focused.get("label") or "조회 기간"
+        f_rev = int(focused.get("revenue") or 0)
+        f_cost = int(focused.get("totalCost") or 0)
+        f_op = int(focused.get("opProfit") or 0)
+        groups = focused.get("byCostGroup") or []
+        accts = focused.get("byAccount") or []
+        txs = focused.get("matchedTransactions") or []
+        admin_sum = focused.get("adminExpenseSummary") or {}
+        lines = [
+            f"**{company} · {f_label} 비용 분석 ({focused.get('matchedScope') or '전체 비용'})**",
+            f"• **매출액**: {f_rev:,}원 · **총 비용(원가+판관비)**: {f_cost:,}원 · **영업이익**: {f_op:,}원",
+        ]
+        if groups:
+            lines.append("\n**1. 비용 분류별 비중**")
+            for g in groups[:5]:
+                lines.append(f"• **{g.get('label', '')}**: {int(g.get('amount') or 0):,}원 ({g.get('sharePct', 0)}%)")
+        if "관리비" in q and admin_sum.get("accounts"):
+            lines.append(
+                f"\n**2. 일반관리비·지급수수료 세부 계정 (합계 {int(admin_sum.get('adminGroupTotal') or 0):,}원 / 순수 '관리비' 계정 {int(admin_sum.get('exactMgmtAccountTotal') or 0):,}원)**"
+            )
+            for a in (admin_sum.get("accounts") or [])[:8]:
+                lines.append(f"• **{a.get('acct', '')}**: {int(a.get('amount') or 0):,}원")
+        elif accts:
+            lines.append("\n**2. 주요 계정과목별 발생액**")
+            for a in accts[:8]:
+                lines.append(
+                    f"• **{a.get('acct', '')}** ({a.get('groupLabel', '')}): {int(a.get('amount') or 0):,}원 ({a.get('sharePct', 0)}% · {a.get('count', 0)}건)"
+                )
+        if txs:
+            lines.append(f"\n**3. 주요 세부 전표 내역 (상위 {min(8, len(txs))}건)**")
+            for t in txs[:8]:
+                lines.append(
+                    f"• `{t.get('date', '')}` **{t.get('vendor', '')}** [{t.get('acct', '')}] — {int(t.get('recognizedCost') or 0):,}원 ({t.get('desc', '')})"
+                )
+        return "\n".join(lines)
     if any(k in q for k in ["매출", "이익", "손익", "부가세", "재무", "현재", "조회"]):
         return (
             f"**{company} 현재 집계 요약**\n"
@@ -227,7 +557,7 @@ async def _call_single_provider(
             },
             json={
                 "model": model,
-                "max_tokens": 900,
+                "max_tokens": 1800,
                 "system": sys_prompt,
                 "messages": [{"role": "user", "content": user_prompt}],
             },
@@ -326,6 +656,7 @@ async def answer_jeolse_ai(
     question: str,
     context: dict[str, Any] | None = None,
     runtime_ai: dict[str, Any] | None = None,
+    history: list[dict[str, str]] | None = None,
 ) -> dict[str, str]:
     settings = get_settings()
     rt = runtime_ai or {}
@@ -352,10 +683,24 @@ async def answer_jeolse_ai(
 
     sys_prompt = (
         "당신은 한국 중소기업·자영업자 관리회계 솔루션 '절세미인'의 세무·회계 AI 어시스턴트 '절세AI'입니다. "
-        "제공된 실시간 재무/세무 컨텍스트를 근거로 한국어로 간결하고 정확하게 답변하세요."
+        "제공된 [현재 시스템 컨텍스트]의 `liveLedger`(PostgreSQL 원장 실시간 집계: `quarterlyBreakdown`, `annualSummary`, "
+        "`focusedPeriod.byCostGroup`, `focusedPeriod.byAccount`, `focusedPeriod.adminExpenseSummary`, `focusedPeriod.matchedTransactions`, `focusedPeriod.topVendors`)와 "
+        "재무·세율·지원사업 데이터를 최우선 근거로 삼아 한국어로 정확하고 구조화해 답변하세요. "
+        "`liveLedger`에 분기별 비용 분류·계정과목·거래처·세부 전표 목록이 제공된 경우 절대로 '자료가 없다'고 답하지 말고, "
+        "실제 계정과목명, 금액(원), 비중(%), 거래처·전표 내역을 구체적으로 제시하세요. "
+        "'관리비' 질문 시에는 `focusedPeriod.adminExpenseSummary`를 활용해 순수 `관리비` 계정 내역과 `일반관리비·지급수수료` 그룹(지급수수료·임차료·소모품비 등) 내역을 구분해 설명하세요."
     )
-    compact_ctx = json.dumps(context or {}, ensure_ascii=False)[:8000]
-    user_prompt = f"[현재 시스템 컨텍스트]\n{compact_ctx}\n\n[사용자 질문]\n{question}"
+    compact_ctx = json.dumps(context or {}, ensure_ascii=False)[:24000]
+    history_lines: list[str] = []
+    for h in (history or [])[-6:]:
+        if not isinstance(h, dict):
+            continue
+        role_label = "사용자" if h.get("role") == "user" else "절세AI"
+        txt = str(h.get("text") or "").strip()[:500]
+        if txt:
+            history_lines.append(f"- {role_label}: {txt}")
+    history_block = ("\n[최근 대화 맥락]\n" + "\n".join(history_lines) + "\n") if history_lines else ""
+    user_prompt = f"[현재 시스템 컨텍스트]\n{compact_ctx}{history_block}\n[사용자 질문]\n{question}"
     endpoint_override = str(rt.get("endpoint") or settings.ai_endpoint or "").strip()
 
     last_exc: Exception | None = None

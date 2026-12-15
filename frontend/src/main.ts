@@ -4941,6 +4941,11 @@ function renderJeolseAiMessages(): void {
 async function askJeolseAi(text: string): Promise<void> {
   const q = (text || '').trim();
   if (!q) return;
+  const recentHistory = aiMessages
+    .slice(1)
+    .filter((m) => m.text && (m.role === 'user' || m.role === 'assistant'))
+    .slice(-6)
+    .map((m) => ({ role: m.role, text: String(m.text).slice(0, 600) }));
   aiMessages.push({ role: 'user', text: q });
   const companyLabel = (companyProfile.name || '기업').trim();
   aiMessages.push({ role: 'assistant', source: '절세AI', text: `${companyLabel} 원장 및 재무 데이터를 조회 중입니다...` });
@@ -4964,11 +4969,16 @@ async function askJeolseAi(text: string): Promise<void> {
   try {
     const res = await apiPost<{ source: string; answer: string }>('/api/ai/chat', {
       question: q,
+      history: recentHistory,
       context: {
         company: companyProfile.name,
         bizType: companyProfile.bizType,
         isSme: companyProfile.isSme,
         employeeCount: employeesSample.length,
+        selectedYear: Number(dashYear) || new Date().getFullYear(),
+        selectedPeriodType: dashPeriodType,
+        selectedPeriodLabel: stats.label,
+        selectedMonths: (stats.months || []).map((m: number) => Number(m) + 1),
         revenue: stats.revenue,
         opProfit: stats.opProfit,
         estVat: stats.estVat,

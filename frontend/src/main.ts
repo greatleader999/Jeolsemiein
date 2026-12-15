@@ -1,8 +1,9 @@
 import './styles/main.css';
-import { apiDelete, apiGet, apiPatch, apiPost, apiPostForm, apiPut } from './api/client';
+import { apiDelete, apiGet, apiPatch, apiPost, apiPostForm, apiPut, apiRequest } from './api/client';
 import { initLampLogin } from './components/lampLogin';
 import { renderNavIconSlot } from './components/navIcons3d';
 import { renderWorkflowDagSvg, WorkflowCaseDetail, WorkflowNodeItem } from './components/workflowGraph';
+import { DirectoryUser, WorkflowStudioController } from './components/workflowStudio';
 
 // ==================== 1. 통일된 18px Lucide 라인 아이콘 (stroke 1.5) ====================
 const ICONS: Record<string, string> = {
@@ -5211,14 +5212,40 @@ function submitJeolseAi(e: Event): void {
 
 // ==================== 13B. ERP Phase 1: 그래픽 DAG 워크플로우 · 병목 레이더 · MDM · TechMentor PLM 연계 ====================
 let workflowRadarData: any = null;
-let workflowSubTab: 'RADAR' | 'GRAPH' | 'MY' = 'RADAR';
+let workflowSubTab: 'RADAR' | 'GRAPH' | 'MY' | 'STUDIO' = 'RADAR';
 let selectedWorkflowCaseId = '';
 let selectedWorkflowDeptFilter = '';
 let workflowGraphZoom = 1.0;
+let workflowDirectory: DirectoryUser[] = [];
+let workflowStudioCtrl: WorkflowStudioController | null = null;
 
-function setWorkflowSubTab(tab: 'RADAR' | 'GRAPH' | 'MY'): void {
+function getWorkflowStudio(): WorkflowStudioController {
+  if (!workflowStudioCtrl) {
+    workflowStudioCtrl = new WorkflowStudioController({
+      apiFetch: <T = any>(path: string, init?: RequestInit) => apiRequest<T>('/api' + path, init),
+      escHtml,
+      showToast: (msg, _isErr) => showToast(msg),
+      onBlueprintsChanged: async () => {
+        await loadWorkflowRadar();
+      }
+    });
+  }
+  return workflowStudioCtrl;
+}
+
+async function ensureWorkflowDirectory(): Promise<void> {
+  if (workflowDirectory.length > 0 || !hasPerm('workflow_use')) return;
+  try {
+    const res = await apiGet<{ users: DirectoryUser[] }>('/api/workflow/directory');
+    workflowDirectory = res.users || [];
+  } catch {
+    // non-fatal
+  }
+}
+
+function setWorkflowSubTab(tab: 'RADAR' | 'GRAPH' | 'MY' | 'STUDIO'): void {
   workflowSubTab = tab;
-  (['RADAR', 'GRAPH', 'MY'] as const).forEach((t) => {
+  (['RADAR', 'GRAPH', 'MY', 'STUDIO'] as const).forEach((t) => {
     const btn = document.getElementById('wf-sub-' + t);
     const view = document.getElementById('wf-view-' + t);
     const on = t === tab;
@@ -5233,7 +5260,14 @@ function setWorkflowSubTab(tab: 'RADAR' | 'GRAPH' | 'MY'): void {
       selectedWorkflowCaseId = workflowRadarData.cases[0].id;
     }
     renderWorkflowGraphView();
+  } else if (tab === 'STUDIO') {
+    void getWorkflowStudio().mount();
   }
+}
+
+function openWorkflowBlueprintInStudio(bpIdOrCode: string): void {
+  setWorkflowSubTab('STUDIO');
+  void getWorkflowStudio().mount(bpIdOrCode);
 }
 
 function zoomWorkflowGraph(delta: number): void {
@@ -5257,6 +5291,7 @@ function openWorkflowCaseGraph(caseId: string): void {
 async function loadWorkflowRadar(): Promise<void> {
   if (!hasPerm('workflow_use')) return;
   try {
+    await ensureWorkflowDirectory();
     workflowRadarData = await apiGet<any>('/api/workflow/radar');
     if (!selectedWorkflowCaseId && workflowRadarData?.cases?.length) {
       const bn = workflowRadarData.cases.find((c: any) => c.hasBottleneck);
@@ -5446,7 +5481,10 @@ function renderWorkflowMyAndBlueprints(): void {
           <td class="py-2.5 px-3"><div class="font-medium">${escHtml(b.name)}</div><div class="text-[11px] text-[var(--muted-foreground)]">${escHtml(b.description)}</div></td>
           <td class="py-2.5 px-3 tabular-nums whitespace-nowrap">${(b.definition?.nodes || []).length}노드</td>
           <td class="py-2.5 px-3 whitespace-nowrap"><span class="px-2 py-0.5 rounded bg-[var(--success)]/15 text-[var(--success)] font-medium">v${b.version} · ${escHtml(b.state)}</span></td>
-          <td class="py-2.5 px-3 text-right whitespace-nowrap"><button type="button" onclick="openCreateWorkflowCaseModal('${escHtml(b.code)}')" class="btn-secondary h-7 px-2.5 rounded font-medium">기안</button></td>
+          <td class="py-2.5 px-3 text-right whitespace-nowrap space-x-1">
+            <button type="button" onclick="openWorkflowBlueprintInStudio('${escHtml(b.id)}')" class="btn-secondary h-7 px-2.5 rounded font-medium">스튜디오 편집</button>
+            <button type="button" onclick="openCreateWorkflowCaseModal('${escHtml(b.code)}')" class="btn-secondary h-7 px-2.5 rounded font-medium">기안</button>
+          </td>
         </tr>`
       )
       .join('');
@@ -5455,6 +5493,9 @@ function renderWorkflowMyAndBlueprints(): void {
 
 function openWorkflowNodeDrawer(caseId: string, taskId: string): void {
   selectedWorkflowCaseId = caseId;
+  void ensureWorkflowDirectory().then(() => {
+    if (activeKpiDrawer?.startsWith('WF_NODE:')) renderKpiDrawerContent(activeKpiDrawer);
+  });
   openKpiDrawer(`WF_NODE:${caseId}:${taskId}`);
   if (workflowSubTab === 'GRAPH') renderWorkflowGraphView();
 }
@@ -5462,7 +5503,7 @@ function openWorkflowNodeDrawer(caseId: string, taskId: string): void {
 function renderWorkflowNodeDrawerContent(caseId: string, taskId: string): string {
   const titleEl = document.getElementById('drawer-title')!;
   const subEl = document.getElementById('drawer-subtitle')!;
-  document.getElementById('drawer-period-badge')!.textContent = '워크플로우 노드 상세 · 결재';
+  document.getElementById('drawer-period-badge')!.textContent = '워크플로우 노드 상세 · 프로세스 변경';
   const detail: any = (workflowRadarData?.cases || []).find((c: any) => c.id === caseId);
   if (!detail) {
     titleEl.textContent = '워크플로우 상세';
@@ -5476,8 +5517,24 @@ function renderWorkflowNodeDrawerContent(caseId: string, taskId: string): string
   subEl.textContent = `${detail.caseNo} · ${detail.blueprintCode} · Cycle #${detail.cycle}`;
 
   const canAct = node.state === 'PENDING' || node.state === 'ON_HOLD';
+  const caseMutable = detail.state === 'ACTIVE' || detail.state === 'REWORK';
+  const isAdminUser = isCurrentUserAdmin;
   const reqDocs: string[] = detail.requiredDocuments || [];
   const factsEntries = Object.entries(detail.facts || {});
+
+  const dirOpts = workflowDirectory
+    .map(
+      (u) =>
+        `<option value="${u.id}" ${node.assigneeId === u.id ? 'selected' : ''}>${escHtml(u.name)} (${escHtml(u.role)})</option>`
+    )
+    .join('');
+
+  const returnTargets = (detail.nodes || []).filter(
+    (n: WorkflowNodeItem) => n.nodeType !== 'CC' && n.key !== node.key
+  );
+  const returnOpts = returnTargets
+    .map((n: WorkflowNodeItem) => `<option value="${escHtml(n.key)}">${escHtml(n.title)} (${escHtml(n.state)})</option>`)
+    .join('');
 
   return `
     <div class="p-4 rounded-xl bg-[var(--content)] border border-[var(--card-border)] flex items-center justify-between gap-3">
@@ -5507,6 +5564,69 @@ function renderWorkflowNodeDrawerContent(caseId: string, taskId: string): string
               <button type="button" onclick="executeWorkflowTaskAction('${escHtml(detail.id)}', '${escHtml(node.taskId)}', 'NUDGE', ${node.version})" class="btn-secondary h-8 px-3 rounded-lg font-medium">독촉 알림</button>
               <button type="button" onclick="executeWorkflowTaskAction('${escHtml(detail.id)}', '${escHtml(node.taskId)}', 'REJECT', ${node.version})" class="btn-secondary h-8 px-3 rounded-lg font-medium text-[var(--error)]">반려(REWORK)</button>
             </div>
+          </div>`
+        : ''
+    }
+
+    ${
+      caseMutable
+        ? `<div class="p-3.5 rounded-xl bg-[var(--card)] border border-[var(--card-border)] space-y-3 text-xs">
+            <div class="font-semibold">진행 중 프로세스 동적 변경 (회송 · 담당자 · 노드 추가/삭제)</div>
+            ${
+              isAdminUser && dirOpts
+                ? `<div class="space-y-1.5">
+                    <div class="text-[11px] text-[var(--muted-foreground)]">1) 현재 단계 담당자 지정/변경</div>
+                    <div class="flex gap-1.5">
+                      <select id="wf-drawer-reassign-user" class="flex-1 px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]">${dirOpts}</select>
+                      <button type="button" onclick="executeWorkflowReassign('${escHtml(detail.id)}', '${escHtml(node.taskId)}', ${node.version})" class="btn-secondary h-8 px-3 rounded-lg font-medium shrink-0">담당자 변경</button>
+                    </div>
+                  </div>`
+                : ''
+            }
+            ${
+              returnTargets.length > 0
+                ? `<div class="space-y-1.5 pt-2 border-t border-[var(--card-border)]">
+                    <div class="text-[11px] text-[var(--muted-foreground)]">2) 특정 선행 단계로 회송 (이후 노드 WAITING 초기화)</div>
+                    <div class="flex gap-1.5">
+                      <select id="wf-drawer-return-target" class="flex-1 px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]">${returnOpts}</select>
+                      <button type="button" onclick="executeWorkflowReturnToNode('${escHtml(detail.id)}', ${detail.version})" class="btn-secondary h-8 px-3 rounded-lg font-medium text-[var(--warning)] shrink-0">선행 회송</button>
+                    </div>
+                    <input id="wf-drawer-return-reason" type="text" placeholder="회송 사유 입력 (선택)" class="w-full px-2.5 py-1 rounded-lg bg-[var(--content)] border border-[var(--border)]" />
+                  </div>`
+                : ''
+            }
+            ${
+              isAdminUser
+                ? `<div class="space-y-1.5 pt-2 border-t border-[var(--card-border)]">
+                    <div class="text-[11px] text-[var(--muted-foreground)]">3) 기준 노드('${escHtml(node.title)}') 주변에 새 단계 삽입</div>
+                    <div class="grid grid-cols-2 gap-1.5">
+                      <select id="wf-drawer-ins-place" class="px-2 py-1 rounded-lg bg-[var(--content)] border border-[var(--border)]">
+                        <option value="AFTER">다음 단계(AFTER)</option>
+                        <option value="BEFORE">이전 단계(BEFORE)</option>
+                        <option value="PARALLEL">병렬 단계(PARALLEL)</option>
+                      </select>
+                      <select id="wf-drawer-ins-type" class="px-2 py-1 rounded-lg bg-[var(--content)] border border-[var(--border)]">
+                        <option value="REVIEW">검토 (REVIEW)</option>
+                        <option value="APPROVE">승인 (APPROVE)</option>
+                        <option value="CONSENSUS">합의 (CONSENSUS)</option>
+                        <option value="CC">참조 (CC)</option>
+                      </select>
+                    </div>
+                    <div class="grid grid-cols-2 gap-1.5">
+                      <input id="wf-drawer-ins-title" type="text" placeholder="추가 단계명 (예: 세무 검토)" class="px-2.5 py-1 rounded-lg bg-[var(--content)] border border-[var(--border)]" />
+                      <select id="wf-drawer-ins-user" class="px-2 py-1 rounded-lg bg-[var(--content)] border border-[var(--border)]"><option value="">부서 자동배정</option>${dirOpts}</select>
+                    </div>
+                    <div class="flex items-center justify-between gap-2">
+                      <button type="button" onclick="executeWorkflowInsertNode('${escHtml(detail.id)}', '${escHtml(node.key)}')" class="btn-primary h-7 px-3 rounded-lg font-medium">+ 단계 삽입</button>
+                      ${
+                        node.state !== 'APPROVED'
+                          ? `<button type="button" onclick="executeWorkflowRemoveNode('${escHtml(detail.id)}', '${escHtml(node.taskId)}')" class="btn-secondary h-7 px-2.5 rounded-lg font-medium text-[var(--error)]">현재 단계 제외/삭제</button>`
+                          : ''
+                      }
+                    </div>
+                  </div>`
+                : ''
+            }
           </div>`
         : ''
     }
@@ -5549,6 +5669,92 @@ async function executeWorkflowTaskAction(caseId: string, taskId: string, action:
     showToast(`태스크가 ${action} 처리되었습니다`);
   } catch (err: any) {
     showToast(err?.message || '워크플로우 처리 실패');
+  }
+}
+
+async function executeWorkflowReassign(caseId: string, taskId: string, expectedVersion: number): Promise<void> {
+  const sel = document.getElementById('wf-drawer-reassign-user') as HTMLSelectElement | null;
+  const reassignUserId = Number(sel?.value || 0);
+  if (!reassignUserId) return;
+  try {
+    await apiPost(`/api/workflow/cases/${encodeURIComponent(caseId)}/tasks/${encodeURIComponent(taskId)}/action`, {
+      action: 'REASSIGN',
+      reassignUserId,
+      expectedVersion,
+      comment: '드래그 스튜디오/드로어에서 담당자 재배정'
+    });
+    await loadWorkflowRadar();
+    if (activeKpiDrawer?.startsWith('WF_NODE:')) renderKpiDrawerContent(activeKpiDrawer);
+    showToast('담당자를 변경했습니다.');
+  } catch (err: any) {
+    showToast(err?.message || '담당자 변경 실패');
+  }
+}
+
+async function executeWorkflowReturnToNode(caseId: string, expectedVersion: number): Promise<void> {
+  const targetNodeKey = (document.getElementById('wf-drawer-return-target') as HTMLSelectElement | null)?.value || '';
+  const reason = (document.getElementById('wf-drawer-return-reason') as HTMLInputElement | null)?.value.trim() || '';
+  if (!targetNodeKey) return;
+  try {
+    await apiPost(`/api/workflow/cases/${encodeURIComponent(caseId)}/return`, {
+      targetNodeKey,
+      reason,
+      expectedVersion
+    });
+    await loadWorkflowRadar();
+    const updatedCase = (workflowRadarData?.cases || []).find((c: any) => c.id === caseId);
+    const nextNode = updatedCase?.nodes?.find((n: any) => n.key === targetNodeKey);
+    if (nextNode) {
+      openKpiDrawer(`WF_NODE:${caseId}:${nextNode.taskId}`);
+    } else if (activeKpiDrawer?.startsWith('WF_NODE:')) {
+      renderKpiDrawerContent(activeKpiDrawer);
+    }
+    showToast('선택한 선행 단계로 회송했습니다.');
+  } catch (err: any) {
+    showToast(err?.message || '선행 회송 실패');
+  }
+}
+
+async function executeWorkflowInsertNode(caseId: string, anchorNodeKey: string): Promise<void> {
+  const placement = (document.getElementById('wf-drawer-ins-place') as HTMLSelectElement | null)?.value || 'AFTER';
+  const nodeType = (document.getElementById('wf-drawer-ins-type') as HTMLSelectElement | null)?.value || 'REVIEW';
+  const title = (document.getElementById('wf-drawer-ins-title') as HTMLInputElement | null)?.value.trim() || '';
+  const uidRaw = (document.getElementById('wf-drawer-ins-user') as HTMLSelectElement | null)?.value || '';
+  if (!title) {
+    showToast('추가할 단계 이름을 입력하세요.');
+    return;
+  }
+  try {
+    await apiPost(`/api/workflow/cases/${encodeURIComponent(caseId)}/nodes`, {
+      anchorNodeKey,
+      placement,
+      title,
+      nodeType,
+      dept: '공통',
+      assigneeId: uidRaw ? Number(uidRaw) : null
+    });
+    await loadWorkflowRadar();
+    if (activeKpiDrawer?.startsWith('WF_NODE:')) renderKpiDrawerContent(activeKpiDrawer);
+    showToast(`'${title}' 단계를 추가했습니다.`);
+  } catch (err: any) {
+    showToast(err?.message || '단계 삽입 실패');
+  }
+}
+
+async function executeWorkflowRemoveNode(caseId: string, taskId: string): Promise<void> {
+  try {
+    await apiDelete(`/api/workflow/cases/${encodeURIComponent(caseId)}/tasks/${encodeURIComponent(taskId)}?reason=${encodeURIComponent('프로세스 편집에서 단계 제외')}`);
+    await loadWorkflowRadar();
+    const updatedCase = (workflowRadarData?.cases || []).find((c: any) => c.id === caseId);
+    const fallbackNode = updatedCase?.nodes?.[0];
+    if (fallbackNode) {
+      openKpiDrawer(`WF_NODE:${caseId}:${fallbackNode.taskId}`);
+    } else {
+      closeKpiDrawer();
+    }
+    showToast('선택한 단계를 제외/삭제했습니다.');
+  } catch (err: any) {
+    showToast(err?.message || '단계 삭제 실패');
   }
 }
 
@@ -7689,7 +7895,12 @@ Object.assign(window, {
   renderWorkflowRadarView,
   openWorkflowCaseGraph,
   openWorkflowNodeDrawer,
+  openWorkflowBlueprintInStudio,
   executeWorkflowTaskAction,
+  executeWorkflowReassign,
+  executeWorkflowReturnToNode,
+  executeWorkflowInsertNode,
+  executeWorkflowRemoveNode,
   openCreateWorkflowCaseModal,
   openWorkflowResubmitModal,
   setMdmSubTab,

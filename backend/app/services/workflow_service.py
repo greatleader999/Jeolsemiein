@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 from collections import defaultdict
@@ -10,6 +11,7 @@ from typing import Any
 from uuid import uuid4
 
 from sqlalchemy.orm import Session
+from sqlalchemy.orm.attributes import flag_modified
 
 from app.models import (
     ErpPlmSyncOutbox,
@@ -35,6 +37,161 @@ def _as_utc(dt: datetime | None) -> datetime | None:
     if dt.tzinfo is None:
         return dt.replace(tzinfo=timezone.utc)
     return dt.astimezone(timezone.utc)
+
+
+class WorkflowConflictError(ValueError):
+    """Raised when optimistic version locks or deletion constraints collide."""
+
+
+VALID_NODE_TYPES = {"REVIEW", "APPROVE", "CONSENSUS", "CC"}
+VALID_COMPLETIONS = {"ALL", "ANY", "QUORUM"}
+
+
+def validate_workflow_definition(defn: dict[str, Any]) -> dict[str, Any]:
+    raw_nodes = list((defn or {}).get("nodes") or [])
+    if not raw_nodes:
+        raise ValueError("최소 1개 이상의 워크플로우 노드가 필요합니다.")
+
+    seen_keys: set[str] = set()
+    normalized_nodes: list[dict[str, Any]] = []
+    for idx, raw in enumerate(raw_nodes):
+        if not isinstance(raw, dict):
+            raise ValueError(f"노드 #{idx + 1} 형식이 올바르지 않습니다.")
+        key = str(raw.get("key") or "").strip()
+        title = str(raw.get("title") or "").strip()
+        if not key:
+            raise ValueError(f"노드 #{idx + 1}의 key가 비어 있습니다.")
+        if key in seen_keys:
+            raise ValueError(f"중복된 노드 key가 있습니다: {key}")
+        seen_keys.add(key)
+        if not title:
+            raise ValueError(f"노드 '{key}'의 제목(title)을 입력하세요.")
+
+        ntype = str(raw.get("type") or "REVIEW").strip().upper()
+        if ntype not in VALID_NODE_TYPES:
+            raise ValueError(f"노드 '{key}'의 유형({ntype})이 올바르지 않습니다.")
+
+        completion = str(raw.get("completion") or "ALL").strip().upper()
+        if completion not in VALID_COMPLETIONS:
+            raise ValueError(f"노드 '{key}'의 완료 조건({completion})이 올바르지 않습니다.")
+
+        quorum_raw = raw.get("quorum")
+        quorum_val: int | None = None
+        if completion == "QUORUM":
+            try:
+                quorum_val = max(1, int(quorum_raw or 1))
+            except (TypeError, ValueError) as exc:
+                raise ValueError(f"노드 '{key}'의 정족수(quorum)는 1 이상 정수여야 합니다.") from exc
+
+        try:
+            sla_hours = max(1, int(raw.get("sla_hours") or 24))
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"노드 '{key}'의 SLA 시간은 1 이상 정수여야 합니다.") from exc
+
+        sys_owner = str(raw.get("system") or "JEOLSEMIEIN").strip().upper()
+        if sys_owner not in {"JEOLSEMIEIN", "TECHMENTOR"}:
+            sys_owner = "JEOLSEMIEIN"
+
+        raw_assignees = raw.get("assignee_ids") or raw.get("assigneeIds") or []
+        assignee_ids: list[int] = []
+        for aid in raw_assignees:
+            try:
+                iv = int(aid)
+                if iv > 0 and iv not in assignee_ids:
+                    assignee_ids.append(iv)
+            except (TypeError, ValueError):
+                continue
+
+        node_obj: dict[str, Any] = {
+            "key": key,
+            "title": title,
+            "role": str(raw.get("role") or "").strip(),
+            "dept": str(raw.get("dept") or "공통").strip() or "공통",
+            "type": ntype,
+            "after": [],
+            "sla_hours": sla_hours,
+            "system": sys_owner,
+            "completion": completion,
+        }
+        if quorum_val is not None:
+            node_obj["quorum"] = quorum_val
+        if assignee_ids:
+            node_obj["assignee_ids"] = assignee_ids
+        when_expr = str(raw.get("when") or "").strip()
+        if when_expr:
+            node_obj["when"] = when_expr
+        if isinstance(raw.get("rework"), list):
+            node_obj["_raw_rework"] = raw.get("rework")
+        node_obj["_raw_after"] = list(raw.get("after") or [])
+        normalized_nodes.append(node_obj)
+
+    for n in normalized_nodes:
+        dedup_after: list[str] = []
+        for dep in n.pop("_raw_after"):
+            dep_k = str(dep or "").strip()
+            if not dep_k or dep_k == n["key"]:
+                if dep_k == n["key"]:
+                    raise ValueError(f"노드 '{n['key']}'가 자기 자신을 선행 노드로 참조할 수 없습니다.")
+                continue
+            if dep_k not in seen_keys:
+                raise ValueError(f"노드 '{n['key']}'의 선행 노드 '{dep_k}'를 찾을 수 없습니다.")
+            if dep_k not in dedup_after:
+                dedup_after.append(dep_k)
+        n["after"] = dedup_after
+
+        raw_rw = n.pop("_raw_rework", None)
+        if raw_rw is not None:
+            reworks: list[dict[str, str]] = []
+            for r in raw_rw:
+                if not isinstance(r, dict):
+                    continue
+                target_k = str(r.get("after_node_key") or r.get("afterNodeKey") or "").strip()
+                if target_k and target_k in seen_keys:
+                    reworks.append(
+                        {
+                            "after_node_key": target_k,
+                            "label": str(r.get("label") or "").strip() or "반려 회송",
+                        }
+                    )
+            if reworks:
+                n["rework"] = reworks
+
+    # DAG cycle detection using Kahn's topological sort
+    indeg: dict[str, int] = {n["key"]: len(n["after"]) for n in normalized_nodes}
+    children: dict[str, list[str]] = defaultdict(list)
+    for n in normalized_nodes:
+        for p in n["after"]:
+            children[p].append(n["key"])
+    queue = [k for k, d in indeg.items() if d == 0]
+    visited = 0
+    while queue:
+        cur = queue.pop(0)
+        visited += 1
+        for nxt in children[cur]:
+            indeg[nxt] -= 1
+            if indeg[nxt] == 0:
+                queue.append(nxt)
+    if visited != len(normalized_nodes):
+        cyclic = [k for k, d in indeg.items() if d > 0]
+        raise ValueError(f"워크플로우 정의에 순환 참조(Cycle)가 존재합니다: {', '.join(cyclic)}")
+
+    req_docs = [str(d).strip() for d in ((defn or {}).get("required_documents") or (defn or {}).get("requiredDocuments") or []) if str(d).strip()]
+    out: dict[str, Any] = {
+        "nodes": normalized_nodes,
+        "required_documents": req_docs,
+    }
+    raw_layout = (defn or {}).get("layout")
+    if isinstance(raw_layout, dict):
+        clean_layout: dict[str, dict[str, float]] = {}
+        for k, pos in raw_layout.items():
+            if k in seen_keys and isinstance(pos, dict) and "x" in pos and "y" in pos:
+                try:
+                    clean_layout[k] = {"x": float(pos["x"]), "y": float(pos["y"])}
+                except (TypeError, ValueError):
+                    continue
+        if clean_layout:
+            out["layout"] = clean_layout
+    return out
 
 
 def _node(
@@ -401,11 +558,41 @@ def list_blueprints(db: Session) -> list[dict[str, Any]]:
             "version": r.version,
             "state": r.state,
             "publishedVersionId": r.published_version_id,
-            "definition": r.draft_json,
+            "definition": copy.deepcopy(r.draft_json or {"nodes": [], "required_documents": []}),
             "updatedAt": r.updated_at.isoformat() if r.updated_at else "",
         }
         for r in rows
     ]
+
+
+def list_workflow_directory(db: Session) -> list[dict[str, Any]]:
+    users = db.query(User).filter(User.is_active.is_(True)).order_by(User.id.asc()).all()
+    return [
+        {
+            "id": u.id,
+            "name": u.name,
+            "email": u.email,
+            "role": u.role,
+            "kind": u.kind,
+            "avatarColor": u.avatar_color,
+        }
+        for u in users
+    ]
+
+
+def _serialize_blueprint(bp: ErpWorkflowBlueprint) -> dict[str, Any]:
+    return {
+        "id": bp.id,
+        "code": bp.blueprint_code,
+        "category": bp.category,
+        "name": bp.name,
+        "description": bp.description,
+        "version": bp.version,
+        "state": bp.state,
+        "publishedVersionId": bp.published_version_id,
+        "definition": copy.deepcopy(bp.draft_json or {"nodes": [], "required_documents": []}),
+        "updatedAt": bp.updated_at.isoformat() if bp.updated_at else "",
+    }
 
 
 def create_blueprint(db: Session, payload: dict[str, Any], actor: User) -> dict[str, Any]:
@@ -415,38 +602,163 @@ def create_blueprint(db: Session, payload: dict[str, Any], actor: User) -> dict[
     if db.query(ErpWorkflowBlueprint).filter(ErpWorkflowBlueprint.blueprint_code == code).first():
         raise ValueError("동일한 블루프린트 코드가 이미 존재합니다.")
     wf_id = str(uuid4())
-    ver_id = str(uuid4())
-    defn = {
-        "nodes": payload.get("nodes") or [],
-        "required_documents": payload.get("requiredDocuments") or [],
-    }
-    if not defn["nodes"]:
-        raise ValueError("최소 1개 이상의 워크플로우 노드가 필요합니다.")
+    defn = validate_workflow_definition(
+        {
+            "nodes": payload.get("nodes") or [],
+            "required_documents": payload.get("requiredDocuments") or payload.get("required_documents") or [],
+            "layout": payload.get("layout"),
+        }
+    )
+    publish_now = payload.get("publishNow")
+    should_publish = True if publish_now is None else bool(publish_now)
+    ver_id = str(uuid4()) if should_publish else None
     bp = ErpWorkflowBlueprint(
         id=wf_id,
         blueprint_code=code,
         category=str(payload.get("category") or code[:3]).upper(),
         name=str(payload.get("name") or code).strip(),
         description=str(payload.get("description") or "").strip(),
-        draft_json=defn,
+        draft_json=copy.deepcopy(defn),
         version=1,
-        state="PUBLISHED",
+        state="PUBLISHED" if should_publish else "DRAFT",
         published_version_id=ver_id,
         created_by=actor.id,
     )
-    ver = ErpWorkflowVersion(
-        id=ver_id,
-        workflow_id=wf_id,
-        number=1,
-        name=bp.name,
-        description=bp.description,
-        definition_json=defn,
-        content_hash=canonical_hash(defn),
-        published_by=actor.id,
-    )
-    db.add_all([bp, ver])
+    db.add(bp)
+    if should_publish and ver_id:
+        ver = ErpWorkflowVersion(
+            id=ver_id,
+            workflow_id=wf_id,
+            number=1,
+            name=bp.name,
+            description=bp.description,
+            definition_json=copy.deepcopy(defn),
+            content_hash=canonical_hash(defn),
+            published_by=actor.id,
+        )
+        db.add(ver)
     db.commit()
-    return {"id": bp.id, "code": bp.blueprint_code, "name": bp.name, "version": bp.version, "state": bp.state}
+    db.refresh(bp)
+    return _serialize_blueprint(bp)
+
+
+def update_blueprint_draft(db: Session, wf_id: str, payload: dict[str, Any], actor: User) -> dict[str, Any]:
+    _ = actor
+    bp = db.query(ErpWorkflowBlueprint).filter(ErpWorkflowBlueprint.id == wf_id).first()
+    if not bp:
+        raise ValueError("블루프린트를 찾을 수 없습니다.")
+    if bp.state == "RETIRED":
+        raise WorkflowConflictError("종료(RETIRED)된 블루프린트는 수정할 수 없습니다.")
+    exp = payload.get("expectedVersion")
+    if exp is not None and int(exp) != bp.version:
+        raise WorkflowConflictError(f"다른 사용자가 먼저 블루프린트를 수정했습니다 (현재 v{bp.version}). 새로고침 후 다시 시도하세요.")
+
+    defn = validate_workflow_definition(
+        {
+            "nodes": payload.get("nodes") or [],
+            "required_documents": payload.get("requiredDocuments") or payload.get("required_documents") or [],
+            "layout": payload.get("layout"),
+        }
+    )
+    if payload.get("name") is not None:
+        name = str(payload.get("name") or "").strip()
+        if not name:
+            raise ValueError("블루프린트 이름을 입력하세요.")
+        bp.name = name
+    if payload.get("description") is not None:
+        bp.description = str(payload.get("description") or "").strip()
+    if payload.get("category") is not None:
+        cat = str(payload.get("category") or "").strip().upper()
+        if cat:
+            bp.category = cat
+    bp.draft_json = copy.deepcopy(defn)
+    flag_modified(bp, "draft_json")
+    bp.version += 1
+    bp.state = "DRAFT"
+    bp.updated_at = datetime.now(timezone.utc)
+    db.commit()
+    db.refresh(bp)
+    return _serialize_blueprint(bp)
+
+
+def publish_blueprint(
+    db: Session,
+    wf_id: str,
+    actor: User,
+    expected_version: int | None = None,
+) -> dict[str, Any]:
+    bp = db.query(ErpWorkflowBlueprint).filter(ErpWorkflowBlueprint.id == wf_id).first()
+    if not bp:
+        raise ValueError("블루프린트를 찾을 수 없습니다.")
+    if bp.state == "RETIRED":
+        raise WorkflowConflictError("종료(RETIRED)된 블루프린트는 게시할 수 없습니다.")
+    if expected_version is not None and int(expected_version) != bp.version:
+        raise WorkflowConflictError(f"다른 사용자가 먼저 블루프린트를 수정했습니다 (현재 v{bp.version}). 새로고침 후 다시 시도하세요.")
+
+    defn = validate_workflow_definition(bp.draft_json or {"nodes": []})
+    latest_ver = (
+        db.query(ErpWorkflowVersion)
+        .filter(ErpWorkflowVersion.workflow_id == bp.id)
+        .order_by(ErpWorkflowVersion.number.desc())
+        .first()
+    )
+    next_num = (latest_ver.number + 1) if latest_ver else 1
+
+    bp.draft_json = copy.deepcopy(defn)
+    flag_modified(bp, "draft_json")
+    bp.version += 1
+    bp.state = "PUBLISHED"
+    ver_id = str(uuid4())
+    bp.published_version_id = ver_id
+    bp.updated_at = datetime.now(timezone.utc)
+    db.add(
+        ErpWorkflowVersion(
+            id=ver_id,
+            workflow_id=bp.id,
+            number=next_num,
+            name=bp.name,
+            description=bp.description,
+            definition_json=copy.deepcopy(defn),
+            content_hash=canonical_hash(defn),
+            published_by=actor.id,
+        )
+    )
+    db.commit()
+    db.refresh(bp)
+    return {
+        "ok": True,
+        "version": bp.version,
+        "publishedVersionNumber": next_num,
+        "publishedVersionId": ver_id,
+        "blueprint": _serialize_blueprint(bp),
+    }
+
+
+def retire_blueprint(db: Session, wf_id: str) -> dict[str, Any]:
+    bp = db.query(ErpWorkflowBlueprint).filter(ErpWorkflowBlueprint.id == wf_id).first()
+    if not bp:
+        raise ValueError("블루프린트를 찾을 수 없습니다.")
+    bp.state = "RETIRED"
+    bp.version += 1
+    bp.updated_at = datetime.now(timezone.utc)
+    db.commit()
+    db.refresh(bp)
+    return _serialize_blueprint(bp)
+
+
+def delete_blueprint(db: Session, wf_id: str) -> dict[str, Any]:
+    bp = db.query(ErpWorkflowBlueprint).filter(ErpWorkflowBlueprint.id == wf_id).first()
+    if not bp:
+        raise ValueError("블루프린트를 찾을 수 없습니다.")
+    case_cnt = db.query(ErpWorkflowCase).filter(ErpWorkflowCase.blueprint_code == bp.blueprint_code).count()
+    if case_cnt > 0:
+        raise WorkflowConflictError(
+            f"이미 생성된 워크플로우 케이스({case_cnt}건)가 있어 삭제할 수 없습니다. 대신 종료(RETIRE)하세요."
+        )
+    db.query(ErpWorkflowVersion).filter(ErpWorkflowVersion.workflow_id == bp.id).delete()
+    db.delete(bp)
+    db.commit()
+    return {"ok": True, "deletedId": wf_id}
 
 
 def _next_case_no(db: Session, blueprint_code: str) -> str:
@@ -476,7 +788,7 @@ def _sync_dag_unlocks(tasks: list[ErpWorkflowCaseTask], defn_nodes: list[dict[st
         if t.state != "WAITING":
             continue
         parents = list((node_meta.get(t.node_key) or {}).get("after") or [])
-        if all(state_by_key.get(p) == "APPROVED" for p in parents):
+        if all(state_by_key.get(p) in {"APPROVED", "SKIPPED"} for p in parents):
             if t.node_type == "CC":
                 t.state = "REFERENCE"
                 t.started_at = now
@@ -505,14 +817,17 @@ def create_workflow_case(
     bp = db.query(ErpWorkflowBlueprint).filter(ErpWorkflowBlueprint.blueprint_code == blueprint_code).first()
     if not bp or not bp.published_version_id:
         raise ValueError(f"발행된 워크플로우 블루프린트({blueprint_code})를 찾을 수 없습니다.")
+    if bp.state == "RETIRED":
+        raise ValueError(f"종료(RETIRED)된 워크플로우 블루프린트({blueprint_code})로는 기안할 수 없습니다.")
     ver = db.query(ErpWorkflowVersion).filter(ErpWorkflowVersion.id == bp.published_version_id).first()
     if not ver:
         raise ValueError("블루프린트 발행 버전을 찾을 수 없습니다.")
 
     now = datetime.now(timezone.utc)
-    defn = ver.definition_json or {"nodes": []}
+    defn = copy.deepcopy(ver.definition_json or {"nodes": []})
     nodes = list(defn.get("nodes") or [])
     users = db.query(User).filter(User.is_active.is_(True)).order_by(User.id.asc()).all()
+    user_by_id = {u.id: u for u in users}
 
     case_id = str(uuid4())
     cycle_id = str(uuid4())
@@ -549,7 +864,20 @@ def create_workflow_case(
     pre_done = set(pre_completed_keys or [])
     created_tasks: list[ErpWorkflowCaseTask] = []
     for n in nodes:
-        assignee_id, assignee_name = _pick_assignee_for_dept(users, str(n.get("dept") or "공통"), str(n.get("role") or ""))
+        explicit_ids = n.get("assignee_ids") or n.get("assigneeIds") or []
+        picked_user = None
+        for aid in explicit_ids:
+            try:
+                cand = user_by_id.get(int(aid))
+            except (TypeError, ValueError):
+                cand = None
+            if cand is not None:
+                picked_user = cand
+                break
+        if picked_user is not None:
+            assignee_id, assignee_name = picked_user.id, picked_user.name
+        else:
+            assignee_id, assignee_name = _pick_assignee_for_dept(users, str(n.get("dept") or "공통"), str(n.get("role") or ""))
         init_state = "APPROVED" if n["key"] in pre_done else "WAITING"
         t = ErpWorkflowCaseTask(
             id=str(uuid4()),
@@ -795,6 +1123,334 @@ def resubmit_workflow_case(
             actor_name=actor.name,
             action=f"RESUBMIT_{strat}",
             comment=f"Cycle #{new_cycle_no} 재상신 ({strat})",
+            case_version=case.version,
+        )
+    )
+    db.commit()
+    db.refresh(case)
+    return case
+
+
+def _active_cycle_context(db: Session, case_id: str) -> tuple[ErpWorkflowCase, ErpWorkflowCaseCycle, list[ErpWorkflowCaseTask]]:
+    case = db.query(ErpWorkflowCase).filter(ErpWorkflowCase.id == case_id).first()
+    if not case:
+        raise ValueError("워크플로우 케이스를 찾을 수 없습니다.")
+    if case.state not in {"ACTIVE", "REWORK"}:
+        raise WorkflowConflictError(f"종료된 케이스({case.state})의 프로세스는 변경할 수 없습니다.")
+    cycle_row = (
+        db.query(ErpWorkflowCaseCycle)
+        .filter(ErpWorkflowCaseCycle.case_id == case.id, ErpWorkflowCaseCycle.cycle == case.cycle)
+        .first()
+    )
+    if not cycle_row:
+        raise ValueError("현재 사이클 정의를 찾을 수 없습니다.")
+    tasks = db.query(ErpWorkflowCaseTask).filter(ErpWorkflowCaseTask.cycle_id == cycle_row.id).all()
+    return case, cycle_row, tasks
+
+
+def return_case_to_node(
+    db: Session,
+    *,
+    case_id: str,
+    target_node_key: str,
+    actor: User,
+    reason: str = "",
+    expected_version: int | None = None,
+) -> ErpWorkflowCase:
+    case, cycle_row, tasks = _active_cycle_context(db, case_id)
+    if expected_version is not None and int(expected_version) != case.version:
+        raise WorkflowConflictError(f"다른 사용자가 먼저 케이스를 변경했습니다 (현재 v{case.version}). 새로고침 후 다시 시도하세요.")
+
+    defn = copy.deepcopy(cycle_row.definition_json or {"nodes": []})
+    nodes = list(defn.get("nodes") or [])
+    node_map = {n["key"]: n for n in nodes}
+    task_map = {t.node_key: t for t in tasks}
+
+    tkey = target_node_key.strip()
+    if tkey not in node_map or tkey not in task_map:
+        raise ValueError(f"회송 대상 단계({tkey})를 찾을 수 없습니다.")
+    target_task = task_map[tkey]
+    if target_task.node_type == "CC":
+        raise ValueError("참조(CC) 단계로는 회송할 수 없습니다.")
+
+    # Parents of target must already be completed so target can become cleanly PENDING
+    target_parents = list(node_map[tkey].get("after") or [])
+    if any(task_map.get(p) and task_map[p].state not in {"APPROVED", "SKIPPED"} for p in target_parents):
+        raise ValueError("선행 단계가 아직 완료되지 않은 노드로는 회송할 수 없습니다.")
+
+    downstream: set[str] = set()
+    frontier = [tkey]
+    children_map: dict[str, list[str]] = defaultdict(list)
+    for n in nodes:
+        for p in n.get("after") or []:
+            children_map[p].append(n["key"])
+    while frontier:
+        cur = frontier.pop(0)
+        for ch in children_map.get(cur, []):
+            if ch not in downstream:
+                downstream.add(ch)
+                frontier.append(ch)
+
+    now = datetime.now(timezone.utc)
+    target_task.state = "PENDING"
+    target_task.started_at = now
+    target_task.due_at = now + timedelta(hours=max(1, int(target_task.sla_hours or 24)))
+    target_task.completed_at = None
+    target_task.hold_reason = ""
+    target_task.version += 1
+
+    for dkey in downstream:
+        dt = task_map.get(dkey)
+        if not dt:
+            continue
+        dt.state = "WAITING"
+        dt.started_at = None
+        dt.due_at = None
+        dt.completed_at = None
+        dt.hold_reason = ""
+        dt.version += 1
+
+    case.state = "ACTIVE"
+    case.version += 1
+    case.updated_at = now
+    msg = reason.strip() or f"[{target_task.node_title}] 단계로 회송"
+    db.add(
+        ErpWorkflowCaseEvent(
+            id=str(uuid4()),
+            case_id=case.id,
+            cycle_id=cycle_row.id,
+            actor_id=actor.id,
+            actor_name=actor.name,
+            task_id=target_task.id,
+            action="RETURN_TO_NODE",
+            comment=f"[{target_task.node_title}] 단계로 회송: {msg}",
+            case_version=case.version,
+        )
+    )
+    db.commit()
+    db.refresh(case)
+    return case
+
+
+def insert_case_adhoc_node(
+    db: Session,
+    *,
+    case_id: str,
+    anchor_node_key: str,
+    placement: str = "AFTER",
+    title: str,
+    role: str = "",
+    dept: str = "공통",
+    node_type: str = "REVIEW",
+    sla_hours: int = 24,
+    system: str = "JEOLSEMIEIN",
+    assignee_id: int | None = None,
+    actor: User,
+) -> ErpWorkflowCase:
+    case, cycle_row, tasks = _active_cycle_context(db, case_id)
+    defn = copy.deepcopy(cycle_row.definition_json or {"nodes": []})
+    nodes = list(defn.get("nodes") or [])
+    node_map = {n["key"]: n for n in nodes}
+    task_map = {t.node_key: t for t in tasks}
+
+    akey = anchor_node_key.strip()
+    if akey not in node_map:
+        raise ValueError(f"기준 노드({akey})를 찾을 수 없습니다.")
+    anchor_def = node_map[akey]
+    anchor_task = task_map.get(akey)
+    place = placement.strip().upper()
+    if place not in {"AFTER", "BEFORE", "PARALLEL"}:
+        raise ValueError("삽입 위치는 AFTER, BEFORE, PARALLEL 중 하나여야 합니다.")
+
+    clean_title = title.strip()
+    if not clean_title:
+        raise ValueError("추가할 단계 이름을 입력하세요.")
+
+    if place == "BEFORE" and anchor_task and anchor_task.state in {"APPROVED", "REJECTED"}:
+        raise ValueError("이미 처리된 단계 앞(BEFORE)에는 노드를 삽입할 수 없습니다. '이후(AFTER)'를 사용하세요.")
+
+    new_key = f"adhoc_{uuid4().hex[:6]}"
+    while new_key in node_map:
+        new_key = f"adhoc_{uuid4().hex[:6]}"
+
+    new_node: dict[str, Any] = {
+        "key": new_key,
+        "title": clean_title,
+        "role": role.strip(),
+        "dept": dept.strip() or "공통",
+        "type": node_type.strip().upper() or "REVIEW",
+        "after": [],
+        "sla_hours": max(1, int(sla_hours or 24)),
+        "system": (system.strip().upper() or "JEOLSEMIEIN"),
+    }
+
+    if place == "BEFORE":
+        new_node["after"] = list(anchor_def.get("after") or [])
+        anchor_def["after"] = [new_key]
+        if anchor_task and anchor_task.state in {"PENDING", "ON_HOLD"}:
+            anchor_task.state = "WAITING"
+            anchor_task.started_at = None
+            anchor_task.due_at = None
+            anchor_task.hold_reason = ""
+            anchor_task.version += 1
+    elif place == "AFTER":
+        new_node["after"] = [akey]
+        for n in nodes:
+            deps = list(n.get("after") or [])
+            if akey in deps:
+                n["after"] = [new_key if d == akey else d for d in deps]
+    else:  # PARALLEL
+        new_node["after"] = list(anchor_def.get("after") or [])
+        if new_node["type"] != "CC":
+            for n in nodes:
+                deps = list(n.get("after") or [])
+                if akey in deps and new_key not in deps:
+                    n["after"] = deps + [new_key]
+
+    idx = nodes.index(anchor_def)
+    insert_at = idx if place == "BEFORE" else idx + 1
+    nodes.insert(insert_at, new_node)
+    new_defn = validate_workflow_definition(
+        {
+            "nodes": nodes,
+            "required_documents": defn.get("required_documents") or [],
+            "layout": defn.get("layout"),
+        }
+    )
+
+    users = db.query(User).filter(User.is_active.is_(True)).order_by(User.id.asc()).all()
+    if assignee_id:
+        picked = next((u for u in users if u.id == int(assignee_id)), None)
+        if not picked:
+            raise ValueError("지정한 담당자를 찾을 수 없습니다.")
+        final_uid, final_uname = picked.id, picked.name
+        new_node["assignee_ids"] = [picked.id]
+    else:
+        final_uid, final_uname = _pick_assignee_for_dept(users, new_node["dept"], new_node["role"])
+
+    now = datetime.now(timezone.utc)
+    new_task = ErpWorkflowCaseTask(
+        id=str(uuid4()),
+        case_id=case.id,
+        cycle_id=cycle_row.id,
+        node_key=new_key,
+        node_title=new_node["title"],
+        node_type=new_node["type"],
+        dept=new_node["dept"],
+        role_label=new_node["role"],
+        system_owner=new_node["system"],
+        assignee_id=final_uid,
+        assignee_name=final_uname,
+        state="WAITING",
+        version=1,
+        sla_hours=new_node["sla_hours"],
+    )
+    db.add(new_task)
+    all_tasks = list(tasks) + [new_task]
+    _sync_dag_unlocks(all_tasks, new_defn["nodes"], now)
+
+    cycle_row.definition_json = copy.deepcopy(new_defn)
+    flag_modified(cycle_row, "definition_json")
+    case.state = "ACTIVE"
+    case.version += 1
+    case.updated_at = now
+    db.add(
+        ErpWorkflowCaseEvent(
+            id=str(uuid4()),
+            case_id=case.id,
+            cycle_id=cycle_row.id,
+            actor_id=actor.id,
+            actor_name=actor.name,
+            task_id=new_task.id,
+            action="INSERT_NODE",
+            comment=f"'{new_node['title']}' 단계 삽입 ({place} · 기준: {anchor_def.get('title', akey)})",
+            case_version=case.version,
+        )
+    )
+    db.commit()
+    db.refresh(case)
+    return case
+
+
+def remove_case_node(
+    db: Session,
+    *,
+    case_id: str,
+    task_id: str,
+    actor: User,
+    reason: str = "",
+) -> ErpWorkflowCase:
+    case, cycle_row, tasks = _active_cycle_context(db, case_id)
+    target_task = next((t for t in tasks if t.id == task_id), None)
+    if not target_task:
+        raise ValueError("대상 워크플로우 태스크를 찾을 수 없습니다.")
+    if target_task.state == "APPROVED":
+        raise ValueError("이미 승인 완료된 단계는 삭제할 수 없습니다.")
+
+    defn = copy.deepcopy(cycle_row.definition_json or {"nodes": []})
+    nodes = list(defn.get("nodes") or [])
+    target_def = next((n for n in nodes if n["key"] == target_task.node_key), None)
+    if not target_def:
+        raise ValueError("노드 정의를 찾을 수 없습니다.")
+
+    remaining_non_cc = [n for n in nodes if n["key"] != target_task.node_key and n.get("type") != "CC"]
+    if not remaining_non_cc:
+        raise ValueError("최소 1개 이상의 결재 노드가 남아 있어야 합니다.")
+
+    parents = list(target_def.get("after") or [])
+    new_nodes: list[dict[str, Any]] = []
+    for n in nodes:
+        if n["key"] == target_task.node_key:
+            continue
+        cloned = copy.deepcopy(n)
+        old_after = list(cloned.get("after") or [])
+        if target_task.node_key in old_after:
+            stitched: list[str] = []
+            for dep in old_after:
+                if dep == target_task.node_key:
+                    for p in parents:
+                        if p not in stitched and p != cloned["key"]:
+                            stitched.append(p)
+                else:
+                    if dep not in stitched:
+                        stitched.append(dep)
+            cloned["after"] = stitched
+        new_nodes.append(cloned)
+
+    new_defn = validate_workflow_definition(
+        {
+            "nodes": new_nodes,
+            "required_documents": defn.get("required_documents") or [],
+            "layout": defn.get("layout"),
+        }
+    )
+
+    now = datetime.now(timezone.utc)
+    remaining_tasks = [t for t in tasks if t.id != target_task.id]
+    removed_title = target_task.node_title
+    db.delete(target_task)
+    db.flush()
+
+    _sync_dag_unlocks(remaining_tasks, new_defn["nodes"], now)
+    required_tasks = [t for t in remaining_tasks if t.node_type != "CC"]
+    if required_tasks and all(t.state == "APPROVED" for t in required_tasks):
+        case.state = "SUCCEEDED"
+        if case.external_source == "TECHMENTOR":
+            enqueue_safety_evidence_callback(db, case)
+
+    cycle_row.definition_json = copy.deepcopy(new_defn)
+    flag_modified(cycle_row, "definition_json")
+    case.version += 1
+    case.updated_at = now
+    db.add(
+        ErpWorkflowCaseEvent(
+            id=str(uuid4()),
+            case_id=case.id,
+            cycle_id=cycle_row.id,
+            actor_id=actor.id,
+            actor_name=actor.name,
+            action="SKIP_NODE",
+            comment=f"'{removed_title}' 단계 제외/삭제: {reason.strip() or '프로세스 간소화'}",
             case_version=case.version,
         )
     )

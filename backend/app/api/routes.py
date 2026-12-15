@@ -57,13 +57,22 @@ from app.services.plm_bridge_service import (
     verify_plm_signature,
 )
 from app.services.workflow_service import (
+    WorkflowConflictError,
     act_on_task,
     build_workflow_radar,
     create_blueprint,
     create_workflow_case,
+    delete_blueprint,
     evaluate_case_detail,
+    insert_case_adhoc_node,
     list_blueprints,
+    list_workflow_directory,
+    publish_blueprint,
+    remove_case_node,
     resubmit_workflow_case,
+    retire_blueprint,
+    return_case_to_node,
+    update_blueprint_draft,
 )
 from app.services.bom_service import (
     compare_baselines,
@@ -1874,6 +1883,40 @@ class WorkflowBlueprintCreateRequest(BaseModel):
     description: str = ""
     nodes: list[dict[str, Any]]
     requiredDocuments: list[str] = []
+    layout: dict[str, Any] | None = None
+    publishNow: bool = True
+
+
+class WorkflowBlueprintDraftUpdateRequest(BaseModel):
+    name: str | None = None
+    description: str | None = None
+    category: str | None = None
+    nodes: list[dict[str, Any]]
+    requiredDocuments: list[str] = []
+    layout: dict[str, Any] | None = None
+    expectedVersion: int | None = None
+
+
+class WorkflowBlueprintPublishRequest(BaseModel):
+    expectedVersion: int | None = None
+
+
+class WorkflowCaseReturnRequest(BaseModel):
+    targetNodeKey: str
+    reason: str = ""
+    expectedVersion: int | None = None
+
+
+class WorkflowCaseInsertNodeRequest(BaseModel):
+    anchorNodeKey: str
+    placement: Literal["AFTER", "BEFORE", "PARALLEL"] = "AFTER"
+    title: str
+    role: str = ""
+    dept: str = "공통"
+    nodeType: Literal["REVIEW", "APPROVE", "CONSENSUS", "CC"] = "REVIEW"
+    slaHours: int = Field(ge=1, le=720, default=24)
+    system: Literal["JEOLSEMIEIN", "TECHMENTOR"] = "JEOLSEMIEIN"
+    assigneeId: int | None = None
 
 
 class WorkflowCaseCreateRequest(BaseModel):
@@ -1997,6 +2040,15 @@ def get_workflow_radar(
     return build_workflow_radar(db, current_user)
 
 
+@router.get("/workflow/directory")
+def get_workflow_directory(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "workflow_use", "워크플로우 조회·결재")
+    return {"users": list_workflow_directory(db)}
+
+
 @router.get("/workflow/blueprints")
 def get_workflow_blueprints(
     current_user: User = Depends(get_current_user),
@@ -2016,41 +2068,80 @@ def create_workflow_blueprint(
     try:
         bp = create_blueprint(db, req.model_dump(), current_user)
         return {"blueprint": bp}
+    except WorkflowConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.patch("/workflow/blueprints/{wf_id}/draft")
+def patch_workflow_blueprint_draft(
+    wf_id: str,
+    req: WorkflowBlueprintDraftUpdateRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_admin_user(db, current_user, "관리자만 워크플로우 초안을 수정할 수 있습니다.")
+    try:
+        bp = update_blueprint_draft(db, wf_id, req.model_dump(), current_user)
+        return {"blueprint": bp}
+    except WorkflowConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ValueError as exc:
+        detail = str(exc)
+        code = 404 if "찾을 수 없습니다" in detail else 400
+        raise HTTPException(status_code=code, detail=detail) from exc
 
 
 @router.post("/workflow/blueprints/{wf_id}/publish")
 def publish_workflow_blueprint(
     wf_id: str,
+    req: WorkflowBlueprintPublishRequest | None = None,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     _require_admin_user(db, current_user, "관리자만 워크플로우 버전을 발행할 수 있습니다.")
-    bp = db.query(ErpWorkflowBlueprint).filter(ErpWorkflowBlueprint.id == wf_id).first()
-    if not bp:
-        raise HTTPException(status_code=404, detail="블루프린트를 찾을 수 없습니다.")
-    from uuid import uuid4
-    from app.services.workflow_service import canonical_hash
-
-    bp.version += 1
-    bp.state = "PUBLISHED"
-    ver_id = str(uuid4())
-    bp.published_version_id = ver_id
-    db.add(
-        ErpWorkflowVersion(
-            id=ver_id,
-            workflow_id=bp.id,
-            number=bp.version,
-            name=bp.name,
-            description=bp.description,
-            definition_json=bp.draft_json,
-            content_hash=canonical_hash(bp.draft_json),
-            published_by=current_user.id,
+    try:
+        return publish_blueprint(
+            db,
+            wf_id,
+            current_user,
+            expected_version=(req.expectedVersion if req else None),
         )
-    )
-    db.commit()
-    return {"ok": True, "version": bp.version, "publishedVersionId": ver_id}
+    except WorkflowConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ValueError as exc:
+        detail = str(exc)
+        code = 404 if "찾을 수 없습니다" in detail else 400
+        raise HTTPException(status_code=code, detail=detail) from exc
+
+
+@router.post("/workflow/blueprints/{wf_id}/retire")
+def retire_workflow_blueprint(
+    wf_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_admin_user(db, current_user, "관리자만 워크플로우를 종료(RETIRE)할 수 있습니다.")
+    try:
+        return {"blueprint": retire_blueprint(db, wf_id)}
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.delete("/workflow/blueprints/{wf_id}")
+def delete_workflow_blueprint(
+    wf_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_admin_user(db, current_user, "관리자만 워크플로우 블루프린트를 삭제할 수 있습니다.")
+    try:
+        return delete_blueprint(db, wf_id)
+    except WorkflowConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
 @router.get("/workflow/cases/{case_id}")
@@ -2117,6 +2208,86 @@ def workflow_task_action(
             reassign_user_id=req.reassignUserId,
         )
         return {"case": evaluate_case_detail(db, case)}
+    except WorkflowConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/workflow/cases/{case_id}/return")
+def workflow_case_return_to_node(
+    case_id: str,
+    req: WorkflowCaseReturnRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "workflow_use", "워크플로우 선행 단계 회송")
+    try:
+        case = return_case_to_node(
+            db,
+            case_id=case_id,
+            target_node_key=req.targetNodeKey,
+            actor=current_user,
+            reason=req.reason,
+            expected_version=req.expectedVersion,
+        )
+        return {"case": evaluate_case_detail(db, case)}
+    except WorkflowConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/workflow/cases/{case_id}/nodes")
+def workflow_case_insert_node(
+    case_id: str,
+    req: WorkflowCaseInsertNodeRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_admin_user(db, current_user, "진행 중 프로세스에 단계를 추가하는 것은 관리자만 가능합니다.")
+    try:
+        case = insert_case_adhoc_node(
+            db,
+            case_id=case_id,
+            anchor_node_key=req.anchorNodeKey,
+            placement=req.placement,
+            title=req.title,
+            role=req.role,
+            dept=req.dept,
+            node_type=req.nodeType,
+            sla_hours=req.slaHours,
+            system=req.system,
+            assignee_id=req.assigneeId,
+            actor=current_user,
+        )
+        return {"case": evaluate_case_detail(db, case)}
+    except WorkflowConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.delete("/workflow/cases/{case_id}/tasks/{task_id}")
+def workflow_case_remove_task(
+    case_id: str,
+    task_id: str,
+    reason: str = Query(default=""),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_admin_user(db, current_user, "진행 중 프로세스 단계 삭제는 관리자만 가능합니다.")
+    try:
+        case = remove_case_node(
+            db,
+            case_id=case_id,
+            task_id=task_id,
+            actor=current_user,
+            reason=reason,
+        )
+        return {"case": evaluate_case_detail(db, case)}
+    except WorkflowConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 

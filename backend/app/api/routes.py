@@ -22,6 +22,9 @@ from app.config import get_settings, mask_secret
 from app.database import check_db_health, get_db, get_engine
 from app.models import CompanyConfig, ConfigTaxRate, GrantMatched, MasterEmployee, TxLedger, User
 from app.services.auth_service import (
+    ADMIN_ROLES,
+    ASSIGNABLE_PERMISSIONS,
+    DEFAULT_USER_PERMISSIONS,
     SESSION_COOKIE_NAME,
     SESSION_TTL_SECONDS,
     AuthError,
@@ -35,9 +38,13 @@ from app.services.auth_service import (
     get_gmail_smtp_credentials,
     get_google_oauth_credentials,
     hash_password,
+    normalize_permissions,
     parse_oauth_state,
     request_password_reset,
+    resolve_access_level,
+    resolve_user_permissions,
     serialize_user,
+    user_has_permission,
     verify_password,
     verify_session_token,
 )
@@ -260,6 +267,8 @@ class AdminUserCreateRequest(BaseModel):
     name: str
     role: str = "경리담당"
     password: str = Field(min_length=4)
+    accessLevel: Literal["ADMIN", "USER"] | None = None
+    permissions: list[str] | None = None
 
 
 class AdminUserPatchRequest(BaseModel):
@@ -267,6 +276,8 @@ class AdminUserPatchRequest(BaseModel):
     role: str | None = None
     isActive: bool | None = None
     newPassword: str | None = Field(default=None, min_length=4)
+    accessLevel: Literal["ADMIN", "USER"] | None = None
+    permissions: list[str] | None = None
 
 
 def _google_popup_html(ok: bool, error: str = "") -> HTMLResponse:
@@ -322,6 +333,7 @@ def save_google_oauth_config(
     _user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    _require_admin_user(db, _user)
     updates = {
         "google_client_id": req.clientId.strip(),
         "google_redirect_uri": req.redirectUri.strip(),
@@ -404,7 +416,7 @@ def google_quick_login(
 
     token = create_session_token(user.id, user.email)
     _set_session_cookie(response, token, remember=True)
-    return {"user": serialize_user(user)}
+    return {"user": serialize_user(user, db)}
 
 
 @router.get("/auth/google/callback")
@@ -449,7 +461,7 @@ def get_me(
     user = db.query(User).filter(User.id == payload.get("uid"), User.is_active.is_(True)).first()
     if not user:
         return {"authenticated": False, "user": None}
-    return {"authenticated": True, "user": serialize_user(user)}
+    return {"authenticated": True, "user": serialize_user(user, db)}
 
 
 @router.post("/auth/login")
@@ -460,7 +472,7 @@ def login(req: LoginRequest, response: Response, db: Session = Depends(get_db)):
         raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
     token = create_session_token(user.id, user.email)
     _set_session_cookie(response, token, remember=req.remember)
-    return {"user": serialize_user(user)}
+    return {"user": serialize_user(user, db)}
 
 
 @router.get("/auth/password-reset/status")
@@ -478,6 +490,7 @@ def save_gmail_smtp_config(
     _user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    _require_admin_user(db, _user)
     updates = {"smtp_gmail_user": req.smtpUser.strip()}
     app_pw = req.smtpAppPassword.replace(" ", "").strip()
     if app_pw and "****" not in app_pw:
@@ -517,7 +530,7 @@ def password_reset_confirm(req: PasswordResetConfirmRequest, response: Response,
     _set_session_cookie(response, token, remember=True)
     return {
         "ok": True,
-        "user": serialize_user(user),
+        "user": serialize_user(user, db),
         "message": "비밀번호가 재설정되어 자동 로그인되었습니다.",
     }
 
@@ -543,16 +556,19 @@ def register(req: RegisterRequest, response: Response, db: Session = Depends(get
         db.refresh(existing)
         token = create_session_token(existing.id, existing.email)
         _set_session_cookie(response, token, remember=True)
-        return {"user": serialize_user(existing)}
+        return {"user": serialize_user(existing, db)}
 
     kind = "개인 Gmail" if email.endswith("@gmail.com") else "사내"
+    role_val = req.role.strip() or "대표자"
     user = User(
         email=email,
         name=req.name.strip() or email.split("@")[0],
-        role=req.role.strip() or "대표자",
+        role=role_val,
         kind=kind,
         password_hash=hash_password(req.password),
         avatar_color="#0F766E",
+        access_level=("ADMIN" if role_val in ADMIN_ROLES else "USER"),
+        permissions_json=("" if role_val in ADMIN_ROLES else json.dumps(DEFAULT_USER_PERMISSIONS, ensure_ascii=False)),
         is_active=True,
     )
     db.add(user)
@@ -560,25 +576,27 @@ def register(req: RegisterRequest, response: Response, db: Session = Depends(get
     db.refresh(user)
     token = create_session_token(user.id, user.email)
     _set_session_cookie(response, token, remember=True)
-    return {"user": serialize_user(user)}
+    return {"user": serialize_user(user, db)}
 
 
 def _is_admin_user(db: Session, user: User) -> bool:
-    if (user.role or "").strip() in {"대표자", "관리임원", "CFO"}:
-        return True
-    if user.email.strip().lower() == "admin@jeolsemiein.local":
-        return True
-    row = db.query(CompanyConfig).filter(CompanyConfig.key == "admin_email").first()
-    if row and row.value and user.email.strip().lower() == row.value.strip().lower():
-        return True
-    return False
+    return resolve_access_level(db, user) == "ADMIN"
 
 
-def _require_admin_user(db: Session, user: User) -> None:
+def _require_admin_user(db: Session, user: User, detail: str = "") -> None:
     if not _is_admin_user(db, user):
         raise HTTPException(
             status_code=403,
-            detail="관리자 계정(대표자·관리임원·CFO)만 사용자 계정을 관리할 수 있습니다.",
+            detail=detail or "관리자 권한(ADMIN)이 있는 계정만 접근할 수 있습니다.",
+        )
+
+
+def _require_permission(db: Session, user: User, perm: str, feature_label: str = "") -> None:
+    if not user_has_permission(db, user, perm):
+        label = feature_label or perm
+        raise HTTPException(
+            status_code=403,
+            detail=f"접근 권한이 없습니다: '{label}' 기능은 관리자가 권한을 부여한 계정 또는 관리자만 사용할 수 있습니다.",
         )
 
 
@@ -591,9 +609,11 @@ def list_users(
     rows = db.query(User).order_by(User.id.asc()).all() if is_admin else [current_user]
     return {
         "isAdmin": is_admin,
+        "permissionCatalog": ASSIGNABLE_PERMISSIONS,
+        "defaultUserPermissions": DEFAULT_USER_PERMISSIONS,
         "users": [
             {
-                **serialize_user(u),
+                **serialize_user(u, db),
                 "isActive": bool(u.is_active),
                 "isSelf": u.id == current_user.id,
             }
@@ -614,7 +634,7 @@ def change_own_password(
     clear_login_failures(db, current_user.email)
     db.commit()
     db.refresh(current_user)
-    return {"ok": True, "user": serialize_user(current_user)}
+    return {"ok": True, "user": serialize_user(current_user, db)}
 
 
 @router.post("/auth/users")
@@ -623,37 +643,46 @@ def create_managed_user(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    _require_admin_user(db, current_user)
+    _require_admin_user(db, current_user, "관리자 계정만 사용자 계정을 생성·관리할 수 있습니다.")
     email = req.email.strip().lower()
     if "@" not in email or not email.split("@", 1)[0] or "." not in email.split("@", 1)[1]:
         raise HTTPException(status_code=400, detail="올바른 이메일 주소를 입력하세요.")
+    role_val = req.role.strip() or "경리담당"
+    level = req.accessLevel or ("ADMIN" if role_val in ADMIN_ROLES else "USER")
+    perms_list = normalize_permissions(req.permissions) if req.permissions is not None else list(DEFAULT_USER_PERMISSIONS)
+    perms_json = "" if level == "ADMIN" else json.dumps(perms_list, ensure_ascii=False)
+
     existing = db.query(User).filter(User.email == email).first()
     if existing:
         if existing.password_hash:
             raise HTTPException(status_code=409, detail="이미 등록된 이메일 계정입니다.")
         existing.password_hash = hash_password(req.password)
         existing.name = req.name.strip() or existing.name
-        existing.role = req.role.strip() or existing.role
+        existing.role = role_val
+        existing.access_level = level
+        existing.permissions_json = perms_json
         existing.is_active = True
         clear_login_failures(db, email)
         db.commit()
         db.refresh(existing)
-        return {"user": {**serialize_user(existing), "isActive": True, "isSelf": False}}
+        return {"user": {**serialize_user(existing, db), "isActive": True, "isSelf": False}}
 
     kind = "개인 Gmail" if email.endswith("@gmail.com") else "사내"
     user = User(
         email=email,
         name=req.name.strip() or email.split("@")[0],
-        role=req.role.strip() or "경리담당",
+        role=role_val,
         kind=kind,
         password_hash=hash_password(req.password),
         avatar_color="#0F766E",
+        access_level=level,
+        permissions_json=perms_json,
         is_active=True,
     )
     db.add(user)
     db.commit()
     db.refresh(user)
-    return {"user": {**serialize_user(user), "isActive": True, "isSelf": False}}
+    return {"user": {**serialize_user(user, db), "isActive": True, "isSelf": False}}
 
 
 @router.patch("/auth/users/{user_id}")
@@ -663,16 +692,32 @@ def patch_managed_user(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    _require_admin_user(db, current_user)
+    _require_admin_user(db, current_user, "관리자 계정만 사용자 계정을 수정할 수 있습니다.")
     target = db.query(User).filter(User.id == user_id).first()
     if not target:
         raise HTTPException(status_code=404, detail="계정을 찾을 수 없습니다.")
     if req.isActive is False and target.id == current_user.id:
         raise HTTPException(status_code=400, detail="현재 로그인한 본인 계정은 비활성화할 수 없습니다.")
+    if req.accessLevel == "USER" and target.id == current_user.id:
+        raise HTTPException(status_code=400, detail="현재 로그인한 본인 계정의 관리자 권한은 해제할 수 없습니다.")
     if req.name is not None and req.name.strip():
         target.name = req.name.strip()
     if req.role is not None and req.role.strip():
         target.role = req.role.strip()
+        if req.accessLevel is None and not (target.access_level or "").strip():
+            inferred = "ADMIN" if target.role in ADMIN_ROLES else "USER"
+            if target.id == current_user.id and inferred == "USER":
+                inferred = "ADMIN"
+            target.access_level = inferred
+    if req.accessLevel is not None:
+        target.access_level = req.accessLevel
+        if req.accessLevel == "ADMIN":
+            target.permissions_json = ""
+        elif req.permissions is None and not (target.permissions_json or "").strip():
+            target.permissions_json = json.dumps(DEFAULT_USER_PERMISSIONS, ensure_ascii=False)
+    if req.permissions is not None:
+        eff_level = resolve_access_level(db, target)
+        target.permissions_json = "" if eff_level == "ADMIN" else json.dumps(normalize_permissions(req.permissions), ensure_ascii=False)
     if req.isActive is not None:
         target.is_active = req.isActive
     if req.newPassword is not None:
@@ -682,7 +727,7 @@ def patch_managed_user(
     db.refresh(target)
     return {
         "user": {
-            **serialize_user(target),
+            **serialize_user(target, db),
             "isActive": bool(target.is_active),
             "isSelf": target.id == current_user.id,
         }
@@ -730,11 +775,13 @@ def update_profile(
         user.avatar_img = req.avatarImg
     db.commit()
     db.refresh(user)
-    return {"user": serialize_user(user)}
+    return {"user": serialize_user(user, db)}
 
 
 @router.get("/bootstrap")
 def bootstrap(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    is_admin = _is_admin_user(db, user)
+    perms = set(resolve_user_permissions(db, user))
     cfg_rows = db.query(CompanyConfig).all()
     cfg = {c.key: c.value for c in cfg_rows}
     hq_raw = cfg["company_region_hq"] if "company_region_hq" in cfg else cfg.get("company_region", "서울")
@@ -759,25 +806,42 @@ def bootstrap(user: User = Depends(get_current_user), db: Session = Depends(get_
         "hqRegion": hq_region,
         "labRegion": lab_region,
         "factoryRegion": factory_region,
-        "adminEmail": cfg.get("admin_email", user.email),
+        "adminEmail": cfg.get("admin_email", user.email) if is_admin else "",
     }
 
-    ledger = [
-        serialize_ledger_row(r)
-        for r in db.query(TxLedger).order_by(TxLedger.tx_date.desc(), TxLedger.tx_id.desc()).all()
-    ]
-    employees = [
-        _serialize_employee(e)
-        for e in db.query(MasterEmployee).order_by(MasterEmployee.emp_id.asc()).all()
-    ]
-    bonus_schedule = _load_bonus_schedule(cfg)
-    detail_map = load_grant_detail_map(db)
-    grants = [
-        serialize_grant(g, detail_map)
-        for g in db.query(GrantMatched).order_by(GrantMatched.fit_score.desc()).all()
-    ]
-    grant_sync_meta = get_grant_sync_meta(db)
-    all_rates = db.query(ConfigTaxRate).all()
+    can_ledger = is_admin or "dashboard" in perms or "ledger_view" in perms or "ledger_edit" in perms
+    can_payroll = is_admin or "payroll" in perms
+    can_grants = is_admin or "grants" in perms or "dashboard" in perms
+    can_rates = is_admin or "taxrates_view" in perms or "taxrates_edit" in perms or "dashboard" in perms or "payroll" in perms
+
+    ledger = (
+        [
+            serialize_ledger_row(r)
+            for r in db.query(TxLedger).order_by(TxLedger.tx_date.desc(), TxLedger.tx_id.desc()).all()
+        ]
+        if can_ledger
+        else []
+    )
+    employees = (
+        [
+            _serialize_employee(e)
+            for e in db.query(MasterEmployee).order_by(MasterEmployee.emp_id.asc()).all()
+        ]
+        if can_payroll
+        else []
+    )
+    bonus_schedule = _load_bonus_schedule(cfg) if can_payroll else {}
+    detail_map = load_grant_detail_map(db) if can_grants else {}
+    grants = (
+        [
+            serialize_grant(g, detail_map)
+            for g in db.query(GrantMatched).order_by(GrantMatched.fit_score.desc()).all()
+        ]
+        if can_grants
+        else []
+    )
+    grant_sync_meta = get_grant_sync_meta(db) if can_grants else {}
+    all_rates = db.query(ConfigTaxRate).all() if can_rates else []
     active_rates = [serialize_rate(r) for r in all_rates if r.status == "ACTIVE"]
     draft_rates = [serialize_rate(r) for r in all_rates if r.status == "DRAFT"]
 
@@ -786,9 +850,23 @@ def bootstrap(user: User = Depends(get_current_user), db: Session = Depends(get_
     g_creds = get_google_oauth_credentials(db)
     smtp_creds = get_gmail_smtp_credentials(db)
     persisted_ai = _load_persisted_ai_config(db)
+    ai_settings_payload = (
+        _serialize_ai_settings(persisted_ai)
+        if is_admin
+        else {
+            "provider": persisted_ai.get("provider", "gemini"),
+            "fallback": persisted_ai.get("fallback", "openai"),
+            "model": "",
+            "fallbackModel": "",
+            "endpoint": "",
+            "hasKeys": {p: False for p in AI_PROVIDERS},
+            "maskedKeys": {p: "" for p in AI_PROVIDERS},
+        }
+    )
     return {
-        "user": serialize_user(user),
-        "usersCount": db.query(User).count(),
+        "user": serialize_user(user, db),
+        "permissionCatalog": ASSIGNABLE_PERMISSIONS,
+        "usersCount": db.query(User).count() if is_admin else 1,
         "companyProfile": company,
         "ledgerRows": ledger,
         "employees": employees,
@@ -797,23 +875,34 @@ def bootstrap(user: User = Depends(get_current_user), db: Session = Depends(get_
         "grantSyncMeta": grant_sync_meta,
         "activeRates": active_rates,
         "draftRates": draft_rates,
-        "aiSettings": _serialize_ai_settings(persisted_ai),
+        "aiSettings": ai_settings_payload,
         "serverInfo": {
             "dbConnected": ok,
             "dbDialect": dialect,
             "googleOAuthEnabled": bool(g_creds["client_id"] and g_creds["client_secret"]),
-            "googleClientId": g_creds["client_id"],
-            "googleRedirectUri": g_creds["redirect_uri"],
+            "googleClientId": g_creds["client_id"] if is_admin else "",
+            "googleRedirectUri": g_creds["redirect_uri"] if is_admin else "",
             "gmailSmtpEnabled": bool(smtp_creds["user"] and smtp_creds["app_password"]),
-            "smtpGmailUser": smtp_creds["user"],
-            "maskedKeys": {
-                "gemini": mask_secret(persisted_ai["keys"].get("gemini") or settings.gemini_api_key),
-                "openai": mask_secret(persisted_ai["keys"].get("openai") or settings.openai_api_key),
-                "claude": mask_secret(persisted_ai["keys"].get("claude") or settings.claude_api_key),
-                "googleSecret": mask_secret(g_creds["client_secret"]),
-                "gmailAppPw": mask_secret(smtp_creds["app_password"]),
-                "bizinfo": mask_secret(cfg.get("bizinfo_api_key") or os.environ.get("BIZINFO_API_KEY", "")),
-            },
+            "smtpGmailUser": smtp_creds["user"] if is_admin else "",
+            "maskedKeys": (
+                {
+                    "gemini": mask_secret(persisted_ai["keys"].get("gemini") or settings.gemini_api_key),
+                    "openai": mask_secret(persisted_ai["keys"].get("openai") or settings.openai_api_key),
+                    "claude": mask_secret(persisted_ai["keys"].get("claude") or settings.claude_api_key),
+                    "googleSecret": mask_secret(g_creds["client_secret"]),
+                    "gmailAppPw": mask_secret(smtp_creds["app_password"]),
+                    "bizinfo": mask_secret(cfg.get("bizinfo_api_key") or os.environ.get("BIZINFO_API_KEY", "")),
+                }
+                if is_admin
+                else {
+                    "gemini": "",
+                    "openai": "",
+                    "claude": "",
+                    "googleSecret": "",
+                    "gmailAppPw": "",
+                    "bizinfo": "",
+                }
+            ),
         },
     }
 
@@ -824,6 +913,7 @@ def update_company(
     _user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    _require_permission(db, _user, "company_edit", "기업 기본 정보 수정")
     if req.logoImg is not None and len(req.logoImg) > 2_500_000:
         raise HTTPException(status_code=413, detail="회사 로고 이미지 크기가 너무 큽니다 (2MB 이하 권장).")
     eff_hq = (
@@ -870,6 +960,7 @@ def create_ledger(
     _user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    _require_permission(db, _user, "ledger_edit", "매입·매출·비용 입력 및 수정")
     if not req.vendor.strip():
         raise HTTPException(status_code=400, detail="거래처명을 입력하세요.")
     try:
@@ -886,6 +977,7 @@ def patch_ledger(
     _user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    _require_permission(db, _user, "ledger_edit", "매입·매출·비용 입력 및 수정")
     updated = update_ledger_entry(db, tx_id, req.model_dump(exclude_none=True))
     if not updated:
         raise HTTPException(status_code=404, detail="전표를 찾을 수 없습니다.")
@@ -898,6 +990,7 @@ def import_ledger_csv(
     _user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    _require_permission(db, _user, "ledger_edit", "매입·매출·비용 입력 및 수정")
     rows = import_csv_transactions(db, req.csvText, req.sourceType)
     return {"imported": len(rows), "rows": rows}
 
@@ -913,6 +1006,7 @@ async def import_ledger_uploaded_file(
     _user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    _require_permission(db, _user, "ledger_edit", "매입·매출·비용 입력 및 수정")
     filename = file.filename or "upload.csv"
     ext = Path(filename).suffix.lower()
     if ext not in ALLOWED_IMPORT_EXTENSIONS:
@@ -937,6 +1031,7 @@ def classify_ledger(
     _user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    _require_permission(db, _user, "ledger_edit", "매입·매출·비용 입력 및 수정")
     updated = classify_pending_transactions(db)
     return {"classified": len(updated), "rows": updated}
 
@@ -1011,6 +1106,7 @@ def create_employee(
     _user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    _require_permission(db, _user, "payroll", "급여·보너스 관리")
     clean_name = req.name.strip()
     if not clean_name:
         raise HTTPException(status_code=400, detail="직원 성명을 입력하세요.")
@@ -1066,6 +1162,7 @@ def update_employee(
     _user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    _require_permission(db, _user, "payroll", "급여·보너스 관리")
     clean_name = req.name.strip()
     if not clean_name:
         raise HTTPException(status_code=400, detail="직원 성명을 입력하세요.")
@@ -1109,6 +1206,7 @@ def delete_employee(
     _user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    _require_permission(db, _user, "payroll", "급여·보너스 관리")
     emp = db.query(MasterEmployee).filter(MasterEmployee.emp_id == emp_id).first()
     if not emp:
         raise HTTPException(status_code=404, detail="임직원을 찾을 수 없습니다.")
@@ -1123,6 +1221,7 @@ def save_payroll_bonus_schedule(
     _user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    _require_permission(db, _user, "payroll", "급여·보너스 관리")
     sched = _save_bonus_schedule_month(db, req.month, req.mode, req.total)
     db.commit()
     return {"schedule": sched}
@@ -1203,6 +1302,7 @@ def post_monthly_payroll_to_ledger(
     _user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    _require_permission(db, _user, "payroll", "급여·보너스 관리")
     cfg = {c.key: c.value for c in db.query(CompanyConfig).all()}
     emps = [_serialize_employee(e) for e in db.query(MasterEmployee).all()]
     rates = [
@@ -1244,6 +1344,7 @@ def post_annual_payroll_to_ledger(
     _user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    _require_permission(db, _user, "payroll", "급여·보너스 관리")
     cfg = {c.key: c.value for c in db.query(CompanyConfig).all()}
     emps = [_serialize_employee(e) for e in db.query(MasterEmployee).all()]
     rates = [
@@ -1293,6 +1394,7 @@ def simulate_bonus(
     _user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    _require_permission(db, _user, "payroll", "급여·보너스 관리")
     cfg = {c.key: c.value for c in db.query(CompanyConfig).all()}
     emps = [
         {
@@ -1327,6 +1429,7 @@ async def sync_grants(
     _user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    _require_permission(db, _user, "grants", "지원사업 조회·반영")
     persisted_ai = _load_persisted_ai_config(db)
     return await sync_grants_for_company(db, fetch_external=True, runtime_ai=persisted_ai)
 
@@ -1338,6 +1441,7 @@ def toggle_grant(
     _user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    _require_permission(db, _user, "grants", "지원사업 조회·반영")
     row = db.query(GrantMatched).filter(GrantMatched.grant_id == grant_id).first()
     if not row:
         raise HTTPException(status_code=404, detail="지원사업을 찾을 수 없습니다.")
@@ -1352,6 +1456,7 @@ def create_rate(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    _require_permission(db, user, "taxrates_edit", "세율·4대보험 등록 및 승인")
     rule_id = req.id.strip()
     cat = req.cat.strip()
     val = req.val.strip()
@@ -1375,6 +1480,7 @@ def approve_rate(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    _require_permission(db, user, "taxrates_edit", "세율·4대보험 등록 및 승인")
     res = approve_draft_rate(db, rule_id, user.email)
     if not res:
         raise HTTPException(status_code=404, detail="승인 대기 중인 개정 초안을 찾을 수 없습니다.")
@@ -1467,6 +1573,7 @@ def save_ai_settings(
     _user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    _require_admin_user(db, _user, "AI 공급자 및 API 키 설정은 관리자만 수정할 수 있습니다.")
     if req.provider is not None:
         prov = req.provider.strip().lower()
         if prov not in AI_PROVIDERS:
@@ -1503,6 +1610,7 @@ async def ai_test_connection(
     _user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    _require_admin_user(db, _user, "AI 공급자 연결 테스트는 관리자만 실행할 수 있습니다.")
     incoming = req.model_dump(exclude_none=True) if req else {}
     merged = _merge_runtime_ai_config(db, incoming)
     return await test_jeolse_ai_connection(merged)
@@ -1514,6 +1622,7 @@ async def ai_chat(
     _user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    _require_permission(db, _user, "ai_chat", "절세AI 챗봇 사용")
     merged = _merge_runtime_ai_config(db, req.aiConfig)
     return await answer_jeolse_ai(req.question, req.context, merged)
 
@@ -1543,6 +1652,7 @@ def export_backup(
     _user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    _require_admin_user(db, _user, "DB 백업 다운로드는 관리자만 사용할 수 있습니다.")
     snapshot = _build_backup_snapshot(db)
     body = json.dumps(snapshot, ensure_ascii=False, indent=2)
     return Response(

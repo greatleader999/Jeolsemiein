@@ -79,6 +79,16 @@ def init_db() -> None:
             with engine.begin() as conn:
                 for col, ddl in missing:
                     conn.execute(text(f"ALTER TABLE master_employees ADD COLUMN {col} {ddl}"))
+        user_cols = {c["name"] for c in inspect(engine).get_columns("users")}
+        new_user_cols = {
+            "access_level": "VARCHAR(16) NOT NULL DEFAULT ''",
+            "permissions_json": "TEXT NOT NULL DEFAULT ''",
+        }
+        missing_user = [(col, ddl) for col, ddl in new_user_cols.items() if col not in user_cols]
+        if missing_user:
+            with engine.begin() as conn:
+                for col, ddl in missing_user:
+                    conn.execute(text(f"ALTER TABLE users ADD COLUMN {col} {ddl}"))
     except Exception:
         pass
 

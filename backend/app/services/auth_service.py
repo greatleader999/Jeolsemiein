@@ -25,6 +25,68 @@ MAX_PASSWORD_ATTEMPTS = 5
 LOCKOUT_SECONDS = 15 * 60
 RESET_CODE_TTL_SECONDS = 10 * 60
 
+ADMIN_ROLES = {"대표자", "관리임원", "CFO"}
+
+ASSIGNABLE_PERMISSIONS: list[dict[str, str]] = [
+    {"key": "dashboard", "label": "경영 대시보드 조회", "group": "조회", "desc": "손익 KPI, 월별 차트, 세무조정 점검 및 재무제표 열람"},
+    {"key": "ledger_view", "label": "매입·매출·비용 조회", "group": "전표", "desc": "세금계산서·법인카드·현금영수증 원장 목록 열람"},
+    {"key": "ledger_edit", "label": "매입·매출·비용 입력·수정", "group": "전표", "desc": "신규 전표 등록, CSV·엑셀 업로드, 계정과목·공제여부 변경"},
+    {"key": "payroll", "label": "급여·보너스 관리", "group": "관리", "desc": "직원 급여명세·4대보험·인원 변동·보너스 배분 및 결산 반영"},
+    {"key": "taxrates_view", "label": "세율·4대보험 조회", "group": "세율", "desc": "현재 적용 세율·4대보험 기준표 열람"},
+    {"key": "taxrates_edit", "label": "세율·4대보험 등록·승인", "group": "세율", "desc": "개정 세율 초안 승인 및 신규 세율 등록"},
+    {"key": "grants", "label": "지원사업 조회·반영", "group": "지원사업", "desc": "정부·지자체 매칭 공고 열람, 동기화 및 결산 반영"},
+    {"key": "company_edit", "label": "기업 기본 정보 수정", "group": "설정", "desc": "설정 탭의 기업 기본 정보, 로고, 업종·소재지 변경"},
+    {"key": "ai_chat", "label": "절세AI 챗봇 사용", "group": "AI", "desc": "절세AI 어시스턴트 질의 및 실적·세무 분석 요청"},
+]
+ALL_ASSIGNABLE_PERM_KEYS: list[str] = [p["key"] for p in ASSIGNABLE_PERMISSIONS]
+DEFAULT_USER_PERMISSIONS: list[str] = ["dashboard", "ledger_view", "ledger_edit", "taxrates_view", "grants", "ai_chat"]
+
+
+def normalize_permissions(perms: list[str] | None) -> list[str]:
+    if not perms:
+        return []
+    selected = {str(p).strip() for p in perms if str(p).strip() in ALL_ASSIGNABLE_PERM_KEYS}
+    if "ledger_edit" in selected:
+        selected.add("ledger_view")
+    if "taxrates_edit" in selected:
+        selected.add("taxrates_view")
+    return [k for k in ALL_ASSIGNABLE_PERM_KEYS if k in selected]
+
+
+def resolve_access_level(db: Session | None, user: User) -> str:
+    explicit = (getattr(user, "access_level", "") or "").strip().upper()
+    if explicit in {"ADMIN", "USER"}:
+        return explicit
+    if (user.role or "").strip() in ADMIN_ROLES:
+        return "ADMIN"
+    if user.email.strip().lower() == "admin@jeolsemiein.local":
+        return "ADMIN"
+    if db is not None:
+        row = db.query(CompanyConfig).filter(CompanyConfig.key == "admin_email").first()
+        if row and row.value and user.email.strip().lower() == row.value.strip().lower():
+            return "ADMIN"
+    return "USER"
+
+
+def resolve_user_permissions(db: Session | None, user: User) -> list[str]:
+    if resolve_access_level(db, user) == "ADMIN":
+        return list(ALL_ASSIGNABLE_PERM_KEYS)
+    raw = (getattr(user, "permissions_json", "") or "").strip()
+    if raw:
+        try:
+            parsed = json.loads(raw)
+            if isinstance(parsed, list):
+                return normalize_permissions([str(x) for x in parsed])
+        except Exception:
+            pass
+    return list(DEFAULT_USER_PERMISSIONS)
+
+
+def user_has_permission(db: Session | None, user: User, perm: str) -> bool:
+    if resolve_access_level(db, user) == "ADMIN":
+        return True
+    return perm in resolve_user_permissions(db, user)
+
 
 class AuthError(Exception):
     """Structured authentication or password-recovery error mapped to HTTP status codes."""
@@ -74,13 +136,17 @@ def verify_session_token(token: str | None) -> dict[str, Any] | None:
         return None
 
 
-def serialize_user(u: User) -> dict[str, Any]:
+def serialize_user(u: User, db: Session | None = None) -> dict[str, Any]:
+    level = resolve_access_level(db, u)
     return {
         "id": u.id,
         "email": u.email,
         "name": u.name,
         "role": u.role,
         "kind": u.kind,
+        "accessLevel": level,
+        "isAdmin": level == "ADMIN",
+        "permissions": resolve_user_permissions(db, u),
         "color": u.avatar_color or "#0F766E",
         "avatarIcon": u.avatar_icon or "",
         "avatarImg": u.avatar_img or "",

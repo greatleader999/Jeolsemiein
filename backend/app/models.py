@@ -27,6 +27,8 @@ class User(Base):
     avatar_icon: Mapped[str] = mapped_column(String(32), nullable=False, default="")
     avatar_img: Mapped[str] = mapped_column(Text, nullable=False, default="")
     google_sub: Mapped[str] = mapped_column(String(128), nullable=False, default="")
+    access_level: Mapped[str] = mapped_column(String(16), nullable=False, default="")
+    permissions_json: Mapped[str] = mapped_column(Text, nullable=False, default="")
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 

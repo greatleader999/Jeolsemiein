@@ -311,7 +311,7 @@ def test_five_attempt_lockout_and_gmail_password_reset(monkeypatch):
     monkeypatch.setattr(smtplib, "SMTP", FakeSMTP)
 
     with TestClient(app) as client:
-        # 1. 신규 Gmail 사용자 등록 + 로그인 상태에서 Gmail 발신 SMTP 설정 저장
+        # 1. 신규 Gmail 일반 사용자 등록 -> SMTP 설정 403 확인 -> 관리자 로그인으로 Gmail 발신 SMTP 설정 저장
         reg = client.post(
             "/api/auth/register",
             json={
@@ -322,6 +322,21 @@ def test_five_attempt_lockout_and_gmail_password_reset(monkeypatch):
             },
         )
         assert reg.status_code == 200
+
+        non_admin_smtp = client.put(
+            "/api/auth/smtp/config",
+            json={
+                "smtpUser": "sender.bot@gmail.com",
+                "smtpAppPassword": "abcd abcd abcd abcd",
+            },
+        )
+        assert non_admin_smtp.status_code == 403
+
+        admin_login = client.post(
+            "/api/auth/login",
+            json={"email": "admin@jeolsemiein.local", "password": "jeolsemiein2026!"},
+        )
+        assert admin_login.status_code == 200
 
         smtp_cfg = client.put(
             "/api/auth/smtp/config",
@@ -1928,6 +1943,126 @@ def test_company_products_field_stage_and_10_category_grant_matching(monkeypatch
             gen_cats = {g["category"] for g in gen_grants}
             assert "재창업" not in gen_cats
             assert {"국가R&D", "지자체R&D", "세제혜택", "근로자혜택", "복지혜택", "정부 지원", "지자체 지원"}.issubset(gen_cats)
+    finally:
+        get_engine().dispose()
+        get_settings.cache_clear()
+
+
+def test_rbac_admin_vs_user_selective_permissions(monkeypatch):
+    """Verify ADMIN full access vs USER selective permission enforcement and dynamic updates."""
+    monkeypatch.setenv("JEOLSEMIEIN_TEST_DB_URL", "sqlite:///:memory:")
+    from app.config import get_settings
+    from app.database import get_engine
+
+    get_settings.cache_clear()
+    try:
+        with TestClient(app) as client:
+            login = client.post(
+                "/api/auth/login",
+                json={"email": "admin@jeolsemiein.local", "password": "jeolsemiein2026!"},
+            )
+            assert login.status_code == 200
+            admin_user = login.json()["user"]
+            assert admin_user["accessLevel"] == "ADMIN"
+            assert admin_user["isAdmin"] is True
+            assert "payroll" in admin_user["permissions"]
+
+            # 1. 제한된 일반 사용자 생성 (dashboard + ledger_view 만 허용)
+            create_u = client.post(
+                "/api/auth/users",
+                json={
+                    "email": "viewer@company.kr",
+                    "name": "김조회",
+                    "role": "경리담당",
+                    "accessLevel": "USER",
+                    "permissions": ["dashboard", "ledger_view"],
+                    "password": "viewer-pass-111",
+                },
+            )
+            assert create_u.status_code == 200
+            u_obj = create_u.json()["user"]
+            uid = u_obj["id"]
+            assert u_obj["accessLevel"] == "USER"
+            assert u_obj["isAdmin"] is False
+            assert set(u_obj["permissions"]) == {"dashboard", "ledger_view"}
+
+            # 2. 제한된 사용자로 로그인 시 허용 외 기능·데이터는 차단(403 / 빈 목록)
+            assert client.post(
+                "/api/auth/login",
+                json={"email": "viewer@company.kr", "password": "viewer-pass-111"},
+            ).status_code == 200
+
+            boot_u = client.get("/api/bootstrap").json()
+            assert boot_u["user"]["accessLevel"] == "USER"
+            assert boot_u["user"]["isAdmin"] is False
+            assert len(boot_u["ledgerRows"]) > 0
+            assert boot_u["employees"] == []
+            assert boot_u["aiSettings"]["maskedKeys"]["openai"] == ""
+            assert boot_u["serverInfo"]["maskedKeys"]["gemini"] == ""
+
+            # 관리자 전용 기능 차단 확인
+            assert client.put("/api/settings/ai", json={"provider": "openai"}).status_code == 403
+            assert client.post("/api/ai/test", json={"provider": "openai"}).status_code == 403
+            assert client.get("/api/backup/export").status_code == 403
+            assert client.post("/api/auth/users", json={"email": "x@y.kr", "name": "x", "password": "pass-1234"}).status_code == 403
+
+            # 미부여 기능 차단 확인
+            assert client.post("/api/ai/chat", json={"question": "매출 알려줘"}).status_code == 403
+            assert client.put("/api/company", json={"name": "변조회사"}).status_code == 403
+            assert client.post(
+                "/api/ledger",
+                json={"date": "2026-12-15", "evidence": "법인카드", "type": "비용", "vendor": "테스트", "supply": 10000, "vat": 1000},
+            ).status_code == 403
+            assert client.post(
+                "/api/employees",
+                json={"name": "신입", "rawType": "REGULAR", "base": 3000000},
+            ).status_code == 403
+
+            # 3. 관리자로 재로그인하여 급여·전표수정 권한 부여 후 접근 허용 확인 (관리자 전용은 여전히 403)
+            assert client.post(
+                "/api/auth/login",
+                json={"email": "admin@jeolsemiein.local", "password": "jeolsemiein2026!"},
+            ).status_code == 200
+            grant_res = client.patch(
+                f"/api/auth/users/{uid}",
+                json={"accessLevel": "USER", "permissions": ["dashboard", "ledger_edit", "payroll"]},
+            )
+            assert grant_res.status_code == 200
+            assert "ledger_view" in grant_res.json()["user"]["permissions"]
+            assert "payroll" in grant_res.json()["user"]["permissions"]
+
+            assert client.post(
+                "/api/auth/login",
+                json={"email": "viewer@company.kr", "password": "viewer-pass-111"},
+            ).status_code == 200
+            boot_u2 = client.get("/api/bootstrap").json()
+            assert len(boot_u2["employees"]) > 0
+            assert client.post(
+                "/api/ledger",
+                json={"date": "2026-12-15", "evidence": "법인카드", "type": "비용", "vendor": "허용거래처", "supply": 10000, "vat": 1000},
+            ).status_code == 200
+            assert client.post(
+                "/api/employees",
+                json={"name": "허용신규직원", "rawType": "REGULAR", "base": 3500000},
+            ).status_code == 200
+            assert client.put("/api/settings/ai", json={"provider": "openai"}).status_code == 403
+            assert client.get("/api/backup/export").status_code == 403
+
+            # 4. 관리자로 승격 시 모든 데이터·관리 기능 접근 가능
+            assert client.post(
+                "/api/auth/login",
+                json={"email": "admin@jeolsemiein.local", "password": "jeolsemiein2026!"},
+            ).status_code == 200
+            promo = client.patch(f"/api/auth/users/{uid}", json={"accessLevel": "ADMIN"})
+            assert promo.status_code == 200
+            assert promo.json()["user"]["isAdmin"] is True
+
+            assert client.post(
+                "/api/auth/login",
+                json={"email": "viewer@company.kr", "password": "viewer-pass-111"},
+            ).status_code == 200
+            assert client.put("/api/settings/ai", json={"provider": "gemini"}).status_code == 200
+            assert client.get("/api/backup/export").status_code == 200
     finally:
         get_engine().dispose()
         get_settings.cache_clear()

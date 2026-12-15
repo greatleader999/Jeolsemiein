@@ -165,7 +165,99 @@ let modalMode: string | null = null;
 let editingEmployeeId: string | null = null;
 let editingUserId: number | null = null;
 let isCurrentUserAdmin = false;
+let currentUserPermissions = new Set<string>();
+const ADMIN_ROLE_SET = new Set(['대표자', '관리임원', 'CFO']);
 const USER_ROLES = ['대표자', '관리임원', 'CFO', '경리담당', '인사담당', '외부 세무사'];
+
+interface PermissionDef {
+  key: string;
+  label: string;
+  group: string;
+  desc: string;
+}
+
+let PERMISSION_CATALOG: PermissionDef[] = [
+  { key: 'dashboard', label: '경영 대시보드 조회', group: '조회', desc: '손익 KPI, 월별 차트, 세무조정 점검 및 재무제표 열람' },
+  { key: 'ledger_view', label: '매입·매출·비용 조회', group: '전표', desc: '세금계산서·법인카드·현금영수증 원장 목록 열람' },
+  { key: 'ledger_edit', label: '매입·매출·비용 입력·수정', group: '전표', desc: '신규 전표 등록, CSV·엑셀 업로드, 계정과목·공제여부 변경' },
+  { key: 'payroll', label: '급여·보너스 관리', group: '관리', desc: '직원 급여명세·4대보험·인원 변동·보너스 배분 및 결산 반영' },
+  { key: 'taxrates_view', label: '세율·4대보험 조회', group: '세율', desc: '현재 적용 세율·4대보험 기준표 열람' },
+  { key: 'taxrates_edit', label: '세율·4대보험 등록·승인', group: '세율', desc: '개정 세율 초안 승인 및 신규 세율 등록' },
+  { key: 'grants', label: '지원사업 조회·반영', group: '지원사업', desc: '정부·지자체 매칭 공고 열람, 동기화 및 결산 반영' },
+  { key: 'company_edit', label: '기업 기본 정보 수정', group: '설정', desc: '설정 탭의 기업 기본 정보, 로고, 업종·소재지 변경' },
+  { key: 'ai_chat', label: '절세AI 챗봇 사용', group: 'AI', desc: '절세AI 어시스턴트 질의 및 실적·세무 분석 요청' }
+];
+let DEFAULT_USER_PERMISSIONS: string[] = ['dashboard', 'ledger_view', 'ledger_edit', 'taxrates_view', 'grants', 'ai_chat'];
+
+function syncCurrentUserAccess(user: any): void {
+  if (!user) {
+    isCurrentUserAdmin = false;
+    currentUserPermissions = new Set<string>();
+    return;
+  }
+  const explicitLevel = String(user.accessLevel || '').toUpperCase();
+  isCurrentUserAdmin = typeof user.isAdmin === 'boolean' ? user.isAdmin : explicitLevel ? explicitLevel === 'ADMIN' : ADMIN_ROLE_SET.has(String(user.role || ''));
+  const perms = Array.isArray(user.permissions)
+    ? user.permissions.map((p: any) => String(p))
+    : isCurrentUserAdmin
+      ? PERMISSION_CATALOG.map((p) => p.key)
+      : DEFAULT_USER_PERMISSIONS;
+  currentUserPermissions = new Set<string>(perms);
+}
+
+function hasPerm(perm: string): boolean {
+  if (isCurrentUserAdmin) return true;
+  if (perm === 'ledger_view' && currentUserPermissions.has('ledger_edit')) return true;
+  if (perm === 'taxrates_view' && currentUserPermissions.has('taxrates_edit')) return true;
+  return currentUserPermissions.has(perm);
+}
+
+function canAccessTab(tabId: string): boolean {
+  if (isCurrentUserAdmin) return true;
+  if (tabId === 'settings') return true;
+  if (tabId === 'dashboard') return hasPerm('dashboard');
+  if (tabId === 'ledger') return hasPerm('ledger_view') || hasPerm('ledger_edit');
+  if (tabId === 'payroll') return hasPerm('payroll');
+  if (tabId === 'taxrates') return hasPerm('taxrates_view') || hasPerm('taxrates_edit');
+  if (tabId === 'grants') return hasPerm('grants');
+  return false;
+}
+
+function applyAccessControlUi(): void {
+  renderNavigation();
+
+  const showAi = hasPerm('ai_chat');
+  document.getElementById('desktop-ai-btn')?.classList.toggle('hidden', !showAi);
+  document.getElementById('mobile-ai-btn')?.classList.toggle('hidden', !showAi);
+  if (!showAi && !document.getElementById('ai-drawer')?.classList.contains('hidden')) {
+    document.getElementById('ai-drawer')?.classList.add('hidden');
+  }
+
+  const showRates = hasPerm('taxrates_view') || hasPerm('taxrates_edit');
+  document.getElementById('sidebar-draft-btn')?.classList.toggle('hidden', !showRates);
+  document.getElementById('mobile-draft-btn')?.classList.toggle('hidden', !showRates);
+
+  document.getElementById('settings-ai-header-actions')?.classList.toggle('hidden', !isCurrentUserAdmin);
+  document.getElementById('settings-ai-admin-wrap')?.classList.toggle('hidden', !isCurrentUserAdmin);
+  document.getElementById('settings-ai-locked-note')?.classList.toggle('hidden', isCurrentUserAdmin);
+  document.getElementById('btn-db-backup')?.classList.toggle('hidden', !isCurrentUserAdmin);
+
+  const canEditCompany = hasPerm('company_edit');
+  document.getElementById('btn-save-company')?.classList.toggle('hidden', !canEditCompany);
+  document.getElementById('settings-company-readonly-badge')?.classList.toggle('hidden', canEditCompany);
+  document.querySelectorAll<HTMLInputElement | HTMLSelectElement>('#settings-company-fields input, #settings-company-fields select').forEach((el) => {
+    if (el.id === 'cfg-emp-summary') return;
+    el.disabled = !canEditCompany;
+  });
+
+  if (!canAccessTab(currentTab)) {
+    const fallback = TABS.find((t) => canAccessTab(t.id))?.id || 'settings';
+    switchTab(fallback);
+  } else {
+    renderHeaderActions(currentTab);
+  }
+  renderManagedUsers();
+}
 
 let companyProfile = {
   name: '(주)퍼펙트텍',
@@ -221,24 +313,29 @@ function toggleSidebarCollapse(mode: 'desktop' | 'mobile'): void {
 }
 
 function renderNavigation(): void {
+  const visibleTabs = TABS.filter((t) => canAccessTab(t.id));
   const dNav = document.getElementById('desktop-nav')!;
   const mNav = document.getElementById('mobile-nav')!;
-  dNav.innerHTML = TABS.map(
-    (t) => `
+  dNav.innerHTML = visibleTabs
+    .map(
+      (t) => `
     <button onclick="switchTab('${t.id}')" data-nav="${t.id}" data-tip-title="${t.label}" data-tip="${t.tip}"
       class="nav-item w-full h-9 px-2.5 rounded-lg flex items-center gap-2.5 text-xs font-medium focus-ring">
       ${svgIcon(t.icon)}
       <span class="sidebar-label truncate">${t.label}</span>
     </button>`
-  ).join('');
-  mNav.innerHTML = TABS.map(
-    (t) => `
+    )
+    .join('');
+  mNav.innerHTML = visibleTabs
+    .map(
+      (t) => `
     <button onclick="switchTab('${t.id}')" data-nav="${t.id}"
       class="nav-item h-8 px-2.5 md:px-1.5 md:w-full md:justify-center rounded-lg inline-flex items-center gap-1.5 text-xs font-medium shrink-0">
       ${svgIcon(t.icon, 16)}
       <span>${t.label}</span>
     </button>`
-  ).join('');
+    )
+    .join('');
 }
 
 function renderHeaderActions(tabId: string): void {
@@ -256,7 +353,8 @@ function renderHeaderActions(tabId: string): void {
         <span class="hidden sm:inline">경영 대시보드 다운로드</span>
       </button>`;
   } else if (tabId === 'ledger') {
-    box.innerHTML = `
+    box.innerHTML = hasPerm('ledger_edit')
+      ? `
       <button onclick="openEntryModal('ledger')" class="btn-secondary h-9 px-3 rounded-lg inline-flex items-center gap-1.5 text-xs font-medium focus-ring">
         ${svgIcon('plus')}<span>비용·전표 입력</span>
       </button>
@@ -265,7 +363,8 @@ function renderHeaderActions(tabId: string): void {
       </button>
       <button onclick="runAiClassify()" class="btn-primary h-9 px-3.5 rounded-lg inline-flex items-center gap-1.5 text-xs font-medium focus-ring">
         ${svgIcon('wand')}<span>자동 분류</span>
-      </button>`;
+      </button>`
+      : `<span class="px-2.5 py-1 rounded-lg bg-[var(--content)] border border-[var(--border)] text-xs text-[var(--muted-foreground)]">조회 전용</span>`;
   } else if (tabId === 'payroll') {
     box.innerHTML = `
       <button onclick="openEntryModal('employee')" class="btn-secondary h-9 px-3 rounded-lg inline-flex items-center gap-1.5 text-xs font-medium focus-ring">
@@ -280,19 +379,26 @@ function renderHeaderActions(tabId: string): void {
         ${svgIcon('refresh')}<span>공고 동기화</span>
       </button>`;
   } else if (tabId === 'taxrates') {
-    box.innerHTML = `
+    box.innerHTML = hasPerm('taxrates_edit')
+      ? `
       <button onclick="openEntryModal('rate')" class="btn-secondary h-9 px-3 rounded-lg inline-flex items-center gap-1.5 text-xs font-medium focus-ring">
         ${svgIcon('plus')}<span>요율 추가</span>
       </button>
       <button onclick="showToast('법제처 개정 감시 점검 완료: 대기 중인 초안 ${draftRates.length}건')" class="btn-primary h-9 px-3.5 rounded-lg inline-flex items-center gap-2 text-xs font-medium focus-ring">
         ${svgIcon('refresh')}<span>개정 확인</span>
-      </button>`;
+      </button>`
+      : `<span class="px-2.5 py-1 rounded-lg bg-[var(--content)] border border-[var(--border)] text-xs text-[var(--muted-foreground)]">조회 전용 (승인·등록은 허용 계정/관리자 전용)</span>`;
   } else {
     box.innerHTML = '';
   }
 }
 
 function switchTab(tabId: string): void {
+  if (!canAccessTab(tabId)) {
+    const fallback = TABS.find((t) => canAccessTab(t.id))?.id || 'settings';
+    if (tabId !== fallback) showToast('해당 메뉴에 대한 접근 권한이 없습니다');
+    tabId = fallback;
+  }
   currentTab = tabId;
   const meta = TABS.find((t) => t.id === tabId)!;
   document.getElementById('page-title')!.textContent = meta.label;
@@ -1682,6 +1788,7 @@ function renderLedger(): void {
   const acctOptionsHtml = (selected: string) =>
     ACCOUNT_GROUPS.map((g) => `<optgroup label="${g.group}">${g.items.map((a) => `<option ${a === selected ? 'selected' : ''}>${a}</option>`).join('')}</optgroup>`).join('');
 
+  const canEditLedger = hasPerm('ledger_edit');
   document.getElementById('ledger-tbody')!.innerHTML = filtered
     .map((r) => {
       const idx = ledgerRows.indexOf(r);
@@ -1693,18 +1800,18 @@ function renderLedger(): void {
         <td class="py-2.5 px-3 text-right tabular-nums whitespace-nowrap">${fmt(r.supply)}</td>
         <td class="py-2.5 px-3 text-right tabular-nums whitespace-nowrap">${fmt(r.vat)}</td>
         <td class="py-2.5 px-3 whitespace-nowrap">
-          <select onchange="patchLedgerItem(${idx}, { acct: this.value })" aria-label="계정과목" class="px-2 py-1 rounded-md bg-[var(--content)] border border-[var(--border)] text-xs max-w-[165px]">
+          <select ${canEditLedger ? `onchange="patchLedgerItem(${idx}, { acct: this.value })"` : 'disabled'} aria-label="계정과목" class="px-2 py-1 rounded-md bg-[var(--content)] border border-[var(--border)] text-xs max-w-[165px]">
             ${acctOptionsHtml(r.acct)}
           </select>
         </td>
         <td class="py-2.5 px-3 text-center whitespace-nowrap">
-          <button onclick="patchLedgerItem(${idx}, { deduct: '${r.deduct === 'Y' ? 'N' : 'Y'}' })" class="px-2.5 py-1 rounded-md font-medium transition-colors focus-ring ${r.deduct === 'Y' ? 'bg-[var(--success)]/15 text-[var(--success)]' : 'bg-[var(--error)]/15 text-[var(--error)]'}">
+          <button ${canEditLedger ? `onclick="patchLedgerItem(${idx}, { deduct: '${r.deduct === 'Y' ? 'N' : 'Y'}' })"` : 'disabled'} class="px-2.5 py-1 rounded-md font-medium transition-colors focus-ring ${r.deduct === 'Y' ? 'bg-[var(--success)]/15 text-[var(--success)]' : 'bg-[var(--error)]/15 text-[var(--error)]'}">
             ${r.deduct === 'Y' ? '공제' : '불공제'}
           </button>
         </td>
         <td class="py-2.5 px-3 text-right tabular-nums font-medium whitespace-nowrap" style="color:${confColor}">${r.conf > 0 ? Math.round(r.conf * 100) + '%' : '대기'}</td>
         <td class="py-2.5 px-4 text-center whitespace-nowrap">
-          ${r.confirmed === 'Y' ? `<span class="inline-flex items-center justify-center w-8 h-8 rounded-lg text-[var(--success)]">${svgIcon('check')}</span>` : `<button onclick="patchLedgerItem(${idx}, { confirmed: 'Y' })" class="btn-primary w-8 h-8 rounded-lg inline-flex items-center justify-center focus-ring">${svgIcon('check')}</button>`}
+          ${r.confirmed === 'Y' ? `<span class="inline-flex items-center justify-center w-8 h-8 rounded-lg text-[var(--success)]">${svgIcon('check')}</span>` : canEditLedger ? `<button onclick="patchLedgerItem(${idx}, { confirmed: 'Y' })" class="btn-primary w-8 h-8 rounded-lg inline-flex items-center justify-center focus-ring">${svgIcon('check')}</button>` : `<span class="text-[var(--muted-foreground)] text-xs">미확정</span>`}
         </td>
       </tr>`;
     })
@@ -2393,9 +2500,13 @@ function renderTaxRates(): void {
                 <div>↳ 근거: ${escHtml(d.basis)}</div>
               </div>
             </div>
-            <button onclick="approveDraft(${i})" class="btn-primary h-8 px-3 rounded-lg inline-flex items-center gap-1.5 font-medium shrink-0 focus-ring">
-              ${svgIcon('check', 16)}<span>승인</span>
-            </button>
+            ${
+              hasPerm('taxrates_edit')
+                ? `<button onclick="approveDraft(${i})" class="btn-primary h-8 px-3 rounded-lg inline-flex items-center gap-1.5 font-medium shrink-0 focus-ring">
+                    ${svgIcon('check', 16)}<span>승인</span>
+                  </button>`
+                : `<span class="px-2.5 py-1 rounded-lg bg-[var(--card)] border border-[var(--border)] text-[var(--muted-foreground)] font-medium shrink-0">승인 권한 필요</span>`
+            }
           </div>`
           )
           .join('');
@@ -2810,8 +2921,10 @@ async function submitEntryModal(e: Event): Promise<void> {
     } else if (modalMode === 'user_edit' && editingUserId !== null) {
       const name = String(fd.get('name') || '').trim();
       const role = String(fd.get('role') || '경리담당').trim();
+      const accessLevelVal = fd.get('accessLevel');
       const isActiveVal = fd.get('isActive');
       const newPassword = String(fd.get('newPassword') || '');
+      const selectedPerms = fd.getAll('perms').map((v) => String(v));
       if (!name) {
         showToast('성명을 입력하세요');
         return;
@@ -2821,12 +2934,21 @@ async function submitEntryModal(e: Event): Promise<void> {
         return;
       }
       const payload: any = { name, role };
+      if (accessLevelVal !== null) {
+        const lvl = String(accessLevelVal);
+        payload.accessLevel = lvl;
+        if (lvl === 'USER') payload.permissions = selectedPerms;
+      } else {
+        payload.permissions = selectedPerms;
+      }
       if (isActiveVal !== null) payload.isActive = String(isActiveVal) === 'true';
       if (newPassword) payload.newPassword = newPassword;
       const res = await apiPatch<{ user: any }>(`/api/auth/users/${editingUserId}`, payload);
       if (res.user?.isSelf) {
         currentUser = { ...currentUser, ...res.user };
+        syncCurrentUserAccess(currentUser);
         renderAuthState();
+        applyAccessControlUi();
       }
       await loadManagedUsers();
       showToast(`${res.user?.name || name} 계정 정보가 수정되었습니다`);
@@ -3890,7 +4012,7 @@ function renderAuthState(): void {
   setAvatar(document.getElementById('sidebar-avatar'), currentUser, 17);
   setAvatar(document.getElementById('mobile-avatar'), currentUser, 16);
   document.getElementById('sidebar-user-name')!.textContent = currentUser.name;
-  document.getElementById('sidebar-user-role')!.textContent = `${currentUser.role} · ${currentUser.kind}`;
+  document.getElementById('sidebar-user-role')!.textContent = `${currentUser.role} · ${isCurrentUserAdmin ? '관리자' : '사용자'} · ${currentUser.kind}`;
 }
 
 function renderAvatarPicker(): void {
@@ -4151,16 +4273,83 @@ function downloadDbBackup(): void {
 
 let managedUsers: any[] = [];
 
+function renderPermissionCheckboxes(selectedKeys: string[], inputName: string): string {
+  const selSet = new Set(selectedKeys);
+  return PERMISSION_CATALOG.map((p) => {
+    const on = selSet.has(p.key);
+    return `
+      <label class="p-2 rounded-lg bg-[var(--card)] border border-[var(--card-border)] hover:border-[var(--primary)]/50 flex items-start gap-2 cursor-pointer transition-colors">
+        <input type="checkbox" name="${inputName}" value="${p.key}" ${on ? 'checked' : ''} class="mt-0.5 accent-[var(--primary)] shrink-0" />
+        <div class="min-w-0 leading-tight">
+          <div class="font-medium text-[var(--foreground)]">${escHtml(p.label)}</div>
+          <div class="text-[11px] text-[var(--muted-foreground)] mt-0.5">${escHtml(p.desc)}</div>
+        </div>
+      </label>`;
+  }).join('');
+}
+
+function renderNewUserPermCheckboxes(selectedKeys = DEFAULT_USER_PERMISSIONS): void {
+  const wrap = document.getElementById('new-user-perms-list');
+  if (!wrap) return;
+  wrap.innerHTML = renderPermissionCheckboxes(selectedKeys, 'new-user-perm');
+}
+
+function onNewUserAccessLevelChange(): void {
+  const lvl = (document.getElementById('new-user-access-level') as HTMLSelectElement | null)?.value || 'USER';
+  const box = document.getElementById('new-user-perms-box');
+  if (box) box.classList.toggle('hidden', lvl === 'ADMIN');
+}
+
+function syncNewUserAccessLevelFromRole(): void {
+  const roleVal = (document.getElementById('new-user-role') as HTMLSelectElement | null)?.value || '경리담당';
+  const lvlEl = document.getElementById('new-user-access-level') as HTMLSelectElement | null;
+  if (lvlEl) {
+    lvlEl.value = ADMIN_ROLE_SET.has(roleVal) ? 'ADMIN' : 'USER';
+    onNewUserAccessLevelChange();
+  }
+}
+
+function setNewUserPermPreset(preset: 'DEFAULT' | 'READONLY' | 'ALL'): void {
+  const keys =
+    preset === 'ALL'
+      ? PERMISSION_CATALOG.map((p) => p.key)
+      : preset === 'READONLY'
+        ? ['dashboard', 'ledger_view', 'taxrates_view', 'grants', 'ai_chat']
+        : DEFAULT_USER_PERMISSIONS;
+  renderNewUserPermCheckboxes(keys);
+}
+
+function onEditUserAccessLevelChange(): void {
+  const lvlEl = document.querySelector<HTMLSelectElement>('#modal-form select[name="accessLevel"]');
+  const box = document.getElementById('edit-user-perms-box');
+  if (!lvlEl || !box) return;
+  box.classList.toggle('hidden', lvlEl.value === 'ADMIN');
+}
+
 function renderManagedUsers(): void {
   const tbody = document.getElementById('managed-users-tbody');
   if (!tbody) return;
   const createRow = document.getElementById('admin-create-user-row');
-  if (createRow) createRow.classList.toggle('hidden', !isCurrentUserAdmin);
+  if (createRow) {
+    createRow.classList.toggle('hidden', !isCurrentUserAdmin);
+    if (isCurrentUserAdmin) {
+      const listEl = document.getElementById('new-user-perms-list');
+      if (listEl && !listEl.children.length) renderNewUserPermCheckboxes(DEFAULT_USER_PERMISSIONS);
+      onNewUserAccessLevelChange();
+    }
+  }
   const cntEl = document.getElementById('server-users-count');
-  if (cntEl) cntEl.textContent = `${managedUsers.length}명`;
+  if (cntEl && isCurrentUserAdmin) cntEl.textContent = `${managedUsers.length}명`;
+  const permLabelMap = new Map(PERMISSION_CATALOG.map((p) => [p.key, p.label]));
   tbody.innerHTML = managedUsers
     .map((u) => {
       const uid = Number(u.id);
+      const isUAdmin = typeof u.isAdmin === 'boolean' ? u.isAdmin : String(u.accessLevel || '') === 'ADMIN' || ADMIN_ROLE_SET.has(String(u.role || ''));
+      const perms: string[] = Array.isArray(u.permissions) ? u.permissions : [];
+      const permLabels = perms.map((k) => permLabelMap.get(k) || k);
+      const permCell = isUAdmin
+        ? `<div class="inline-flex items-center gap-1.5"><span class="px-2 py-0.5 rounded bg-[var(--primary)]/15 text-[var(--primary)] font-semibold">관리자</span><span class="text-[var(--muted-foreground)]">모든 데이터·기능</span></div>`
+        : `<div class="flex flex-wrap items-center gap-1 max-w-[320px]"><span class="px-2 py-0.5 rounded bg-[var(--content)] border border-[var(--border)] font-semibold shrink-0">사용자 (${perms.length}개)</span><span class="text-[var(--muted-foreground)] truncate" title="${escHtml(permLabels.join(', '))}">${escHtml(permLabels.slice(0, 3).join(', ') + (permLabels.length > 3 ? ` 외 ${permLabels.length - 3}건` : '') || '권한 없음')}</span></div>`;
       const authBadges = [
         u.hasPassword ? `<span class="px-1.5 py-0.5 rounded bg-[var(--primary)]/15 text-[var(--primary)] font-medium">이메일·PW</span>` : '',
         u.googleLinked ? `<span class="px-1.5 py-0.5 rounded bg-[var(--content)] border border-[var(--border)] text-[var(--foreground)] font-medium">Google</span>` : ''
@@ -4184,12 +4373,13 @@ function renderManagedUsers(): void {
             </div>`;
       }
       const rowAttrs = isCurrentUserAdmin
-        ? `onclick="openEditManagedUserModal(${uid})" title="클릭하여 계정 정보·역할·비밀번호 수정 또는 삭제" class="cursor-pointer hover:bg-[var(--content)]/80 transition-colors"`
+        ? `onclick="openEditManagedUserModal(${uid})" title="클릭하여 계정 정보·권한·비밀번호 수정 또는 삭제" class="cursor-pointer hover:bg-[var(--content)]/80 transition-colors"`
         : '';
       return `<tr ${rowAttrs}>
         <td class="py-2 px-3 tabular-nums whitespace-nowrap">${escHtml(u.email)}</td>
         <td class="py-2 px-3 whitespace-nowrap font-medium">${escHtml(u.name)}</td>
         <td class="py-2 px-3 whitespace-nowrap">${escHtml(u.role)}</td>
+        <td class="py-2 px-3">${permCell}</td>
         <td class="py-2 px-3 whitespace-nowrap"><div class="inline-flex items-center gap-1">${authBadges || '-'} · ${activeBadge}</div></td>
         <td class="py-2 px-3 text-right whitespace-nowrap">${actionBtns}</td>
       </tr>`;
@@ -4199,9 +4389,21 @@ function renderManagedUsers(): void {
 
 async function loadManagedUsers(): Promise<void> {
   try {
-    const res = await apiGet<{ isAdmin?: boolean; users: any[] }>('/api/auth/users');
+    const res = await apiGet<{ isAdmin?: boolean; permissionCatalog?: PermissionDef[]; defaultUserPermissions?: string[]; users: any[] }>('/api/auth/users');
     isCurrentUserAdmin = Boolean(res.isAdmin);
+    if (Array.isArray(res.permissionCatalog) && res.permissionCatalog.length > 0) {
+      PERMISSION_CATALOG = res.permissionCatalog;
+    }
+    if (Array.isArray(res.defaultUserPermissions)) {
+      DEFAULT_USER_PERMISSIONS = res.defaultUserPermissions;
+    }
     managedUsers = res.users || [];
+    const selfRow = managedUsers.find((item) => item.isSelf);
+    if (selfRow) {
+      currentUser = { ...currentUser, ...selfRow };
+      syncCurrentUserAccess(currentUser);
+      renderAuthState();
+    }
     renderManagedUsers();
   } catch {}
 }
@@ -4216,21 +4418,36 @@ function openEditManagedUserModal(userId: number): void {
   const title = document.getElementById('modal-title')!;
   const form = document.getElementById('modal-form')!;
 
+  const isUAdmin = typeof u.isAdmin === 'boolean' ? u.isAdmin : String(u.accessLevel || '') === 'ADMIN' || ADMIN_ROLE_SET.has(String(u.role || ''));
+  const accessLevel = isUAdmin ? 'ADMIN' : 'USER';
+  const curPerms: string[] = Array.isArray(u.permissions) ? u.permissions : DEFAULT_USER_PERMISSIONS;
   const roleOpts = USER_ROLES.map((r) => `<option value="${r}" ${u.role === r ? 'selected' : ''}>${r}</option>`).join('');
-  title.textContent = `계정 편집 · 비밀번호 변경 (${u.email})`;
+  title.textContent = `계정 · 접근 권한 편집 (${u.email})`;
   form.innerHTML = `
-    <div class="pl-2.5 border-l-2 border-[var(--card-border)] text-[var(--muted-foreground)]">↳ 관리자 권한으로 개인 계정의 성명·역할·활성 상태·비밀번호를 수정하거나 삭제합니다</div>
+    <div class="pl-2.5 border-l-2 border-[var(--card-border)] text-[var(--muted-foreground)]">↳ 관리자 권한으로 계정의 권한 구분(관리자/사용자), 허용 기능, 상태·비밀번호를 수정합니다</div>
     <div class="space-y-1">
       <div class="text-[var(--muted-foreground)]">이메일</div>
       <div class="px-2.5 py-1.5 rounded-lg bg-[var(--content)]/60 border border-[var(--card-border)] tabular-nums text-[var(--foreground)]">${escHtml(u.email)}</div>
     </div>
-    <div class="grid grid-cols-2 gap-3">
+    <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
       <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">성명</span>
         <input name="name" required value="${escHtml(u.name)}" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" />
       </label>
-      <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">역할</span>
+      <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">직무 역할</span>
         <select name="role" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]">${roleOpts}</select>
       </label>
+      <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">권한 구분</span>
+        <select name="accessLevel" onchange="onEditUserAccessLevelChange()" ${u.isSelf ? 'disabled' : ''} class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]">
+          <option value="USER" ${accessLevel === 'USER' ? 'selected' : ''}>사용자 (권한 지정)</option>
+          <option value="ADMIN" ${accessLevel === 'ADMIN' ? 'selected' : ''}>관리자 (전체 권한)</option>
+        </select>
+      </label>
+    </div>
+    <div id="edit-user-perms-box" class="p-3 rounded-lg bg-[var(--content)]/50 border border-[var(--card-border)] space-y-2 ${accessLevel === 'ADMIN' ? 'hidden' : ''}">
+      <div class="font-medium text-[var(--foreground)]">사용자 허용 기능 선택 <span class="text-[11px] font-normal text-[var(--muted-foreground)]">(체크한 메뉴·기능만 접근 가능)</span></div>
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-56 overflow-y-auto pr-1">
+        ${renderPermissionCheckboxes(curPerms, 'perms')}
+      </div>
     </div>
     <div class="grid grid-cols-2 gap-3">
       <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">계정 상태</span>
@@ -4294,17 +4511,20 @@ async function createManagedUser(): Promise<void> {
   const emailEl = document.getElementById('new-user-email') as HTMLInputElement | null;
   const nameEl = document.getElementById('new-user-name') as HTMLInputElement | null;
   const roleEl = document.getElementById('new-user-role') as HTMLSelectElement | null;
+  const accessEl = document.getElementById('new-user-access-level') as HTMLSelectElement | null;
   const pwEl = document.getElementById('new-user-password') as HTMLInputElement | null;
   const email = (emailEl?.value || '').trim();
   const name = (nameEl?.value || '').trim();
   const role = roleEl?.value || '경리담당';
+  const accessLevel = (accessEl?.value === 'ADMIN' ? 'ADMIN' : 'USER') as 'ADMIN' | 'USER';
+  const permissions = Array.from(document.querySelectorAll<HTMLInputElement>('#new-user-perms-list input[name="new-user-perm"]:checked')).map((el) => el.value);
   const password = pwEl?.value || '';
   if (!email.includes('@') || password.length < 4) {
     showToast('이메일 주소와 4자 이상의 비밀번호를 입력하세요');
     return;
   }
   try {
-    await apiPost('/api/auth/users', { email, name: name || email.split('@')[0], role, password });
+    await apiPost('/api/auth/users', { email, name: name || email.split('@')[0], role, accessLevel, permissions, password });
     if (emailEl) emailEl.value = '';
     if (nameEl) nameEl.value = '';
     if (pwEl) pwEl.value = '';
@@ -4779,7 +4999,11 @@ function submitJeolseAi(e: Event): void {
 // ==================== 14. 초기화 & 부트스트랩 ====================
 async function loadAuthenticatedApp(): Promise<void> {
   const boot = await apiGet<any>('/api/bootstrap');
+  if (Array.isArray(boot.permissionCatalog) && boot.permissionCatalog.length > 0) {
+    PERMISSION_CATALOG = boot.permissionCatalog;
+  }
   currentUser = boot.user;
+  syncCurrentUserAccess(currentUser);
   Object.assign(companyProfile, boot.companyProfile || {});
   ledgerRows = boot.ledgerRows || [];
   employeesSample = boot.employees || [];
@@ -4823,7 +5047,8 @@ async function loadAuthenticatedApp(): Promise<void> {
   setDashPeriodType('YEAR');
   setDartScope('SEPARATE');
   setDartTab('SUMMARY');
-  switchTab('dashboard');
+  applyAccessControlUi();
+  switchTab(canAccessTab('dashboard') ? 'dashboard' : TABS.find((t) => canAccessTab(t.id))?.id || 'settings');
   setLedgerFilter('ALL');
   setPayrollMonth(12);
   renderGrants();
@@ -4903,6 +5128,10 @@ Object.assign(window, {
   setDashboardGaugePreset,
   saveMyPassword,
   createManagedUser,
+  onNewUserAccessLevelChange,
+  syncNewUserAccessLevelFromRole,
+  setNewUserPermPreset,
+  onEditUserAccessLevelChange,
   openEditManagedUserModal,
   deleteEditingManagedUser,
   toggleManagedUserActive,

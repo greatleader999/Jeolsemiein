@@ -19,9 +19,16 @@ from app.models import (
     ErpPurchaseOrder,
     ErpPurchaseOrderLine,
     ErpPurchaseRequest,
+    ErpRoutingStep,
+    ErpSalesOrder,
+    ErpSalesOrderLine,
+    ErpSalesQuote,
     ErpStockLot,
     ErpWarehouse,
+    ErpWorkCenter,
     ErpWorkflowCase,
+    ErpWorkOrder,
+    ErpMesReport,
     GrantMatched,
     MasterEmployee,
     TxLedger,
@@ -238,6 +245,7 @@ def seed_initial_data(db: Session) -> None:
     db.flush()
     seed_workflow_blueprints_and_samples(db)
     seed_phase2_erp_data(db)
+    seed_phase3_erp_data(db)
 
     db.commit()
 
@@ -471,6 +479,190 @@ def seed_phase2_erp_data(db: Session) -> None:
                 supply_amt=3_400_000,
                 vat_amt=340_000,
                 match_state="PENDING",
+            )
+        )
+        db.flush()
+
+
+def seed_phase3_erp_data(db: Session) -> None:
+    """Seed Work Centers, Routing Steps, Sales Quotes/Orders, and Sample Work Order (no TxLedger changes)."""
+    if db.query(ErpWorkCenter).count() == 0:
+        db.add_all(
+            [
+                ErpWorkCenter(code="WC-SMT", name="SMT 고속 실장 라인", dept="생산", hourly_rate_krw=55_000, daily_capacity_hrs=8.0),
+                ErpWorkCenter(code="WC-ASM", name="최종 조립 라인", dept="생산", hourly_rate_krw=42_000, daily_capacity_hrs=8.0),
+                ErpWorkCenter(code="WC-TST", name="에이징 · 기능검사 스테이션", dept="품질", hourly_rate_krw=48_000, daily_capacity_hrs=8.0),
+                ErpWorkCenter(code="WC-PKG", name="완제품 포장 · 라벨링", dept="물류", hourly_rate_krw=35_000, daily_capacity_hrs=8.0),
+            ]
+        )
+        db.flush()
+
+    if db.query(ErpRoutingStep).count() == 0:
+        db.add_all(
+            [
+                ErpRoutingStep(id=str(uuid4()), product_item_code="PRD-CTRL-01", step_no=10, op_name="PCB SMT 실장", work_center_code="WC-SMT", setup_mins=20, run_mins_per_unit=10),
+                ErpRoutingStep(id=str(uuid4()), product_item_code="PRD-CTRL-01", step_no=20, op_name="하우징 · 전원모듈 조립", work_center_code="WC-ASM", setup_mins=15, run_mins_per_unit=15),
+                ErpRoutingStep(id=str(uuid4()), product_item_code="PRD-CTRL-01", step_no=30, op_name="펌웨어 주입 · 기능검사", work_center_code="WC-TST", setup_mins=10, run_mins_per_unit=12),
+                ErpRoutingStep(id=str(uuid4()), product_item_code="PRD-CTRL-01", step_no=40, op_name="수출 포장 · 시리얼 라벨", work_center_code="WC-PKG", setup_mins=5, run_mins_per_unit=5),
+            ]
+        )
+        db.flush()
+
+    if db.query(ErpSalesQuote).count() == 0:
+        db.add(
+            ErpSalesQuote(
+                id=str(uuid4()),
+                quote_no="QT-2026-001",
+                partner_code="CUS-001",
+                partner_name="(주)한빛솔루션",
+                quote_date="2026-12-09",
+                valid_until="2026-12-31",
+                currency="KRW",
+                exchange_rate=1.0,
+                total_supply=19_200_000,
+                total_vat=1_920_000,
+                est_cost_krw=2_968_000,
+                margin_pct=84.5,
+                lines_json=[
+                    {
+                        "itemCode": "PRD-CTRL-01",
+                        "itemName": "차세대 스마트 제어기 본체",
+                        "qty": 40,
+                        "uom": "EA",
+                        "unitPrice": 480_000,
+                        "supplyAmt": 19_200_000,
+                        "vatAmt": 1_920_000,
+                        "stdUnitCost": 74_200,
+                    }
+                ],
+                state="OPEN",
+                note="2027년 1분기 물량 선견적 (수주 전환 대기)",
+                created_by="admin@jeolsemiein.local",
+            )
+        )
+        db.flush()
+
+    so2_id = ""
+    if db.query(ErpSalesOrder).count() == 0:
+        so1_id = str(uuid4())
+        db.add(
+            ErpSalesOrder(
+                id=so1_id,
+                so_no="SO-2026-001",
+                partner_code="CUS-001",
+                partner_name="(주)한빛솔루션",
+                order_date="2026-12-05",
+                due_date="2026-12-14",
+                currency="KRW",
+                exchange_rate=1.0,
+                total_supply=9_600_000,
+                total_vat=960_000,
+                total_krw=10_560_000,
+                paid_krw=0,
+                state="SHIPPED",
+                note="1차 납품 출하 완료 (세금계산서 매출확정 대기)",
+                created_by="admin@jeolsemiein.local",
+            )
+        )
+        db.add(
+            ErpSalesOrderLine(
+                id=str(uuid4()),
+                so_id=so1_id,
+                item_code="PRD-CTRL-01",
+                item_name="차세대 스마트 제어기 본체",
+                qty_ordered=20.0,
+                qty_shipped=20.0,
+                uom="EA",
+                unit_price=480_000,
+                supply_amt=9_600_000,
+                vat_amt=960_000,
+                std_unit_cost=74_200,
+            )
+        )
+
+        so2_id = str(uuid4())
+        db.add(
+            ErpSalesOrder(
+                id=so2_id,
+                so_no="SO-2026-002",
+                partner_code="CUS-002",
+                partner_name="K-Robotics GmbH",
+                order_date="2026-12-11",
+                due_date="2026-12-28",
+                currency="EUR",
+                exchange_rate=1495.0,
+                total_supply=18_000,
+                total_vat=0,
+                total_krw=26_910_000,
+                paid_krw=0,
+                state="CONFIRMED",
+                note="독일 수출 물량 50대 (MRP 생산 연계 대상)",
+                created_by="admin@jeolsemiein.local",
+            )
+        )
+        db.add(
+            ErpSalesOrderLine(
+                id=str(uuid4()),
+                so_id=so2_id,
+                item_code="PRD-CTRL-01",
+                item_name="차세대 스마트 제어기 본체",
+                qty_ordered=50.0,
+                qty_shipped=0.0,
+                uom="EA",
+                unit_price=360.0,
+                supply_amt=18_000,
+                vat_amt=0,
+                std_unit_cost=74_200,
+            )
+        )
+        db.flush()
+
+    if db.query(ErpWorkOrder).count() == 0:
+        mbom = (
+            db.query(ErpBomBaseline)
+            .filter(ErpBomBaseline.product_item_code == "PRD-CTRL-01", ErpBomBaseline.view_kind == "MBOM")
+            .first()
+        )
+        wo_id = str(uuid4())
+        db.add(
+            ErpWorkOrder(
+                id=wo_id,
+                wo_no="WO-2026-001",
+                so_id=so2_id,
+                so_no="SO-2026-002" if so2_id else "",
+                product_item_code="PRD-CTRL-01",
+                product_name="차세대 스마트 제어기 본체",
+                bom_baseline_id=mbom.id if mbom else "",
+                qty_planned=25.0,
+                qty_good=0.0,
+                qty_scrap=0.0,
+                start_date="2026-12-12",
+                due_date="2026-12-24",
+                state="RELEASED",
+                materials_issued=False,
+                std_material_cost=25 * 74_200,
+                actual_material_cost=0.0,
+                std_labor_cost=820_000,
+                actual_labor_cost=137_500,
+                actual_hours=2.5,
+                lot_no="LOT-WO-2026-001",
+                note="독일 수출 1차 생산분 (자재 불출 대기)",
+                created_by="admin@jeolsemiein.local",
+            )
+        )
+        db.add(
+            ErpMesReport(
+                id=str(uuid4()),
+                wo_id=wo_id,
+                wo_no="WO-2026-001",
+                step_no=10,
+                op_name="PCB SMT 실장",
+                work_center_code="WC-SMT",
+                report_date="2026-12-13",
+                qty_good=10.0,
+                qty_scrap=0.0,
+                run_hours=2.5,
+                operator_name="김생산",
             )
         )
         db.flush()

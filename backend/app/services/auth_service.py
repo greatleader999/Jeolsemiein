@@ -46,6 +46,10 @@ ASSIGNABLE_PERMISSIONS: list[dict[str, str]] = [
     {"key": "inv_edit", "label": "자재 입출고·조정·폐기", "group": "ERP", "desc": "재고 입출고·이동·조정·폐기 전표 처리 및 부족자재 PR 생성"},
     {"key": "purch_view", "label": "구매·발주 조회", "group": "ERP", "desc": "구매요청(PR), 발주서(PO) 및 3-Way 매칭 현황 열람"},
     {"key": "purch_edit", "label": "구매요청·발주·3-Way 매칭", "group": "ERP", "desc": "PR/PO 발행, 입고 확인 및 세금계산서 3-Way 매칭 원장 반영"},
+    {"key": "sales_view", "label": "영업·견적·수주·채권 조회", "group": "ERP", "desc": "견적·수주 잔고, 가용재고(ATP) 및 매출채권 현황 열람"},
+    {"key": "sales_edit", "label": "견적·수주·출하·매출확정·수금", "group": "ERP", "desc": "견적·수주 등록, 출하, 매출확정 원장 반영 및 수금 처리"},
+    {"key": "prod_view", "label": "생산·MRP·작업지시 조회", "group": "ERP", "desc": "MRP 자재소요 전개, 작업지시 및 공정실적(MES) 현황 열람"},
+    {"key": "prod_edit", "label": "MRP 전개·작업지시·공정실적·완료입고", "group": "ERP", "desc": "작업지시 생성, 자재불출, MES 보고 및 완제품 입고"},
 ]
 ALL_ASSIGNABLE_PERM_KEYS: list[str] = [p["key"] for p in ASSIGNABLE_PERMISSIONS]
 DEFAULT_USER_PERMISSIONS: list[str] = [
@@ -60,6 +64,8 @@ DEFAULT_USER_PERMISSIONS: list[str] = [
     "eng_view",
     "inv_view",
     "purch_view",
+    "sales_view",
+    "prod_view",
 ]
 
 
@@ -79,6 +85,10 @@ def normalize_permissions(perms: list[str] | None) -> list[str]:
         selected.add("inv_view")
     if "purch_edit" in selected:
         selected.add("purch_view")
+    if "sales_edit" in selected:
+        selected.add("sales_view")
+    if "prod_edit" in selected:
+        selected.add("prod_view")
     return [k for k in ALL_ASSIGNABLE_PERM_KEYS if k in selected]
 
 

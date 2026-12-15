@@ -77,6 +77,24 @@ from app.services.purchasing_service import (
     match_po_invoice_3way,
     receive_purchase_order,
 )
+from app.services.sales_service import (
+    approve_so_credit_hold,
+    bill_sales_order,
+    create_sales_order,
+    create_sales_quote,
+    get_sales_overview,
+    record_ar_payment,
+    ship_sales_order,
+)
+from app.services.production_service import (
+    complete_work_order,
+    create_prs_from_mrp,
+    create_work_order,
+    get_production_overview,
+    issue_work_order_materials,
+    record_mes_progress,
+    run_mrp_explosion,
+)
 from app.services.auth_service import (
     ADMIN_ROLES,
     ASSIGNABLE_PERMISSIONS,
@@ -1793,6 +1811,16 @@ async def ai_chat(
     if erp_p2:
         enriched_context["erpPhase2"] = erp_p2
 
+    erp_p3: dict[str, Any] = {}
+    if is_adm or user_has_permission(db, _user, "sales_view"):
+        sal_ov = get_sales_overview(db)
+        erp_p3["sales"] = sal_ov["kpis"]
+    if is_adm or user_has_permission(db, _user, "prod_view"):
+        prd_ov = get_production_overview(db)
+        erp_p3["production"] = prd_ov["kpis"]
+    if erp_p3:
+        enriched_context["erpPhase3"] = erp_p3
+
     merged = _merge_runtime_ai_config(db, req.aiConfig)
     return await answer_jeolse_ai(req.question, enriched_context, merged, history=req.history)
 
@@ -2796,6 +2824,278 @@ def post_purch_match_invoice(
             invoice_no=req.invoiceNo,
             tolerance_pct=req.tolerancePct,
             force_approve=req.forceApprove,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+# ==================== Phase 3: Sales (SD) & Production / MES (PP) ====================
+
+
+class SalesQuoteCreateRequest(BaseModel):
+    partnerCode: str
+    quoteDate: str = ""
+    validUntil: str = ""
+    currency: str = "KRW"
+    exchangeRate: float | None = None
+    note: str = ""
+    lines: list[dict[str, Any]]
+
+
+class SalesOrderCreateRequest(BaseModel):
+    quoteId: str = ""
+    partnerCode: str = ""
+    orderDate: str = ""
+    dueDate: str = ""
+    currency: str = ""
+    exchangeRate: float | None = None
+    note: str = ""
+    lines: list[dict[str, Any]] = []
+
+
+class SalesShipRequest(BaseModel):
+    shipDate: str = ""
+    warehouseCode: str = "WH-FG"
+    lines: list[dict[str, Any]] = []
+
+
+class SalesBillRequest(BaseModel):
+    billDate: str = ""
+    invoiceNo: str = ""
+
+
+class ArPaymentRequest(BaseModel):
+    payDate: str = ""
+    amountKrw: float = Field(gt=0)
+    method: str = "BANK_TRANSFER"
+    note: str = ""
+
+
+class WorkOrderCreateRequest(BaseModel):
+    productItemCode: str
+    qtyPlanned: float = Field(gt=0)
+    soId: str = ""
+    startDate: str = ""
+    dueDate: str = ""
+    requireSopApproval: bool = False
+    note: str = ""
+
+
+class WorkOrderIssueRequest(BaseModel):
+    issueDate: str = ""
+
+
+class MesReportRequest(BaseModel):
+    stepNo: int = 20
+    opName: str = ""
+    workCenterCode: str = "WC-ASM"
+    reportDate: str = ""
+    qtyGood: float = Field(ge=0, default=0)
+    qtyScrap: float = Field(ge=0, default=0)
+    runHours: float = Field(ge=0, default=0)
+    defectReason: str = ""
+    operatorName: str = ""
+
+
+class WorkOrderCompleteRequest(BaseModel):
+    completeDate: str = ""
+    qtyGood: float = Field(gt=0)
+    warehouseCode: str = "WH-FG"
+
+
+@router.get("/sales/overview")
+def get_sal_overview(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "sales_view", "영업·견적·수주·채권 조회")
+    return get_sales_overview(db)
+
+
+@router.post("/sales/quotes")
+def post_sal_quote(
+    req: SalesQuoteCreateRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "sales_edit", "견적 등록")
+    try:
+        return create_sales_quote(db, req.model_dump(), actor=current_user)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/sales/orders")
+def post_sal_order(
+    req: SalesOrderCreateRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "sales_edit", "수주 등록")
+    try:
+        return create_sales_order(db, req.model_dump(), actor=current_user)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/sales/orders/{so_id}/approve-credit")
+def post_sal_approve_credit(
+    so_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    if not (_is_admin_user(db, current_user) or user_has_permission(db, current_user, "sales_edit")):
+        _require_permission(db, current_user, "sales_edit", "여신 보류 수주 승인")
+    try:
+        return approve_so_credit_hold(db, so_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/sales/orders/{so_id}/ship")
+def post_sal_ship(
+    so_id: str,
+    req: SalesShipRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    if not (user_has_permission(db, current_user, "sales_edit") or user_has_permission(db, current_user, "inv_edit")):
+        _require_permission(db, current_user, "sales_edit", "수주 출하 처리")
+    try:
+        return ship_sales_order(
+            db,
+            so_id=so_id,
+            ship_date=req.shipDate,
+            warehouse_code=req.warehouseCode,
+            line_ships=req.lines,
+            actor_name=current_user.email,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/sales/orders/{so_id}/bill")
+def post_sal_bill(
+    so_id: str,
+    req: SalesBillRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "sales_edit", "매출확정 및 세금계산서 반영")
+    try:
+        return bill_sales_order(db, so_id=so_id, bill_date=req.billDate, invoice_no=req.invoiceNo)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/sales/orders/{so_id}/payments")
+def post_sal_payment(
+    so_id: str,
+    req: ArPaymentRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "sales_edit", "매출채권 수금 등록")
+    try:
+        return record_ar_payment(
+            db,
+            so_id=so_id,
+            pay_date=req.payDate,
+            amount_krw=req.amountKrw,
+            method=req.method,
+            note=req.note,
+            actor_name=current_user.email,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/production/overview")
+def get_prod_overview(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "prod_view", "생산·MRP·작업지시 조회")
+    return get_production_overview(db)
+
+
+@router.get("/production/mrp")
+def get_prod_mrp(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "prod_view", "MRP 자재소요 전개")
+    return run_mrp_explosion(db)
+
+
+@router.post("/production/mrp/create-prs")
+def post_prod_mrp_prs(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    if not (user_has_permission(db, current_user, "prod_edit") or user_has_permission(db, current_user, "purch_edit")):
+        _require_permission(db, current_user, "prod_edit", "MRP 부족자재 구매요청 생성")
+    return create_prs_from_mrp(db, actor_name=current_user.email)
+
+
+@router.post("/production/work-orders")
+def post_prod_wo(
+    req: WorkOrderCreateRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "prod_edit", "작업지시(WO) 생성")
+    try:
+        return create_work_order(db, req.model_dump(), actor=current_user)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/production/work-orders/{wo_id}/issue-materials")
+def post_prod_issue_materials(
+    wo_id: str,
+    req: WorkOrderIssueRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    if not (user_has_permission(db, current_user, "prod_edit") or user_has_permission(db, current_user, "inv_edit")):
+        _require_permission(db, current_user, "prod_edit", "작업지시 자재불출")
+    try:
+        return issue_work_order_materials(db, wo_id=wo_id, issue_date=req.issueDate, actor_name=current_user.email)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/production/work-orders/{wo_id}/mes-report")
+def post_prod_mes_report(
+    wo_id: str,
+    req: MesReportRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "prod_edit", "공정 실적(MES) 보고")
+    try:
+        return record_mes_progress(db, wo_id=wo_id, payload=req.model_dump(), actor_name=current_user.email)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/production/work-orders/{wo_id}/complete")
+def post_prod_complete(
+    wo_id: str,
+    req: WorkOrderCompleteRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "prod_edit", "작업지시 완료 및 완제품 입고")
+    try:
+        return complete_work_order(
+            db,
+            wo_id=wo_id,
+            complete_date=req.completeDate,
+            qty_good=req.qtyGood,
+            warehouse_code=req.warehouseCode,
+            actor_name=current_user.email,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

@@ -497,6 +497,20 @@
             </div>
           </div>
 
+          <!-- 전사 제조 · 운영 ERP 실시간 현황판 (1-클릭 바로가기) -->
+          <div id="dash-erp-ops-strip" class="hidden p-4 rounded-xl bg-[var(--card)] border border-[var(--border)] space-y-3 text-xs">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex items-center gap-2">
+                <h2 class="text-sm font-semibold">전사 제조 · 운영 ERP 실시간 현황</h2>
+                <span id="dash-erp-plm-badge" class="px-2 py-0.5 rounded bg-[var(--content)] border border-[var(--card-border)] text-[11px] text-[var(--muted-foreground)]">TechMentor PLM 연계</span>
+              </div>
+              <button type="button" onclick="loadDashboardErpOpsSummary()" class="btn-secondary h-7 px-2.5 rounded-lg inline-flex items-center gap-1 font-medium">
+                <span data-icon="refresh"></span><span>ERP 현황 갱신</span>
+              </button>
+            </div>
+            <div id="dash-erp-ops-grid" class="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-8 gap-2.5"></div>
+          </div>
+
           <!-- 재무보고서 -->
           <div id="dart-report-section" class="rounded-xl bg-[var(--card)] border border-[var(--border)] overflow-hidden">
             <div class="p-4 sm:p-5 border-b border-[var(--card-border)] flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">

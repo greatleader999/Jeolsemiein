@@ -554,7 +554,10 @@ function switchTab(tabId: string): void {
     btn.style.boxShadow = active ? 'inset 0 0 0 1px var(--border)' : 'none';
   });
   renderHeaderActions(tabId);
-  if (tabId === 'dashboard') drawMonthlyChart();
+  if (tabId === 'dashboard') {
+    drawMonthlyChart();
+    loadDashboardErpOpsSummary();
+  }
   if (tabId === 'workflow') loadWorkflowRadar();
   if (tabId === 'sales') loadSalesOverview();
   if (tabId === 'engineering') loadEngineeringOverview();
@@ -5952,6 +5955,7 @@ async function loadAuthenticatedApp(): Promise<void> {
   if (hasPerm('inv_view')) loadInventoryOverview();
   if (hasPerm('qc_view')) loadQualityOverview();
   if (hasPerm('as_view')) loadAsOverview();
+  if (hasPerm('dashboard')) loadDashboardErpOpsSummary();
   if (isCurrentUserAdmin) loadPlmBridgeStatus();
 }
 
@@ -7553,6 +7557,92 @@ async function escalateAsToNcr(ticketId: string): Promise<void> {
   }
 }
 
+// ==================== 20. Phase 5: 전사 ERP 통합 현황판 ====================
+async function loadDashboardErpOpsSummary(): Promise<void> {
+  const strip = document.getElementById('dash-erp-ops-strip');
+  const grid = document.getElementById('dash-erp-ops-grid');
+  if (!strip || !grid) return;
+  try {
+    const s = await apiGet<any>('/api/erp/ops-summary');
+    const cards: string[] = [];
+    const plmBadge = document.getElementById('dash-erp-plm-badge');
+    if (plmBadge && s.plmSync) {
+      plmBadge.textContent =
+        s.plmSync.pendingOutboxCount > 0
+          ? `TechMentor Outbox 대기 ${s.plmSync.pendingOutboxCount}건`
+          : `TechMentor PLM ${s.plmSync.enabled ? '연동 활성' : '대기'}`;
+    }
+
+    if (s.workflow) {
+      const bn = Number(s.workflow.bottleneckCases || 0);
+      cards.push(`<button type="button" onclick="switchTab('workflow')" class="text-left p-2.5 rounded-lg bg-[var(--content)]/60 border border-[var(--card-border)] hover:border-[var(--primary)] transition-colors space-y-1">
+        <div class="flex items-center justify-between"><span class="text-[var(--muted-foreground)]">워크플로우</span>${bn > 0 ? `<span class="px-1.5 py-0.5 rounded bg-[var(--error)]/15 text-[var(--error)] text-[10px] font-semibold">병목 ${bn}</span>` : `<span class="text-[10px] text-[var(--success)]">정상</span>`}</div>
+        <div class="font-semibold text-sm tabular-nums">진행 ${s.workflow.activeCases || 0}건</div>
+        <div class="text-[11px] text-[var(--muted-foreground)] tabular-nums">SLA ${s.workflow.slaCompliancePct ?? 100}%</div>
+      </button>`);
+    }
+    if (s.sales) {
+      const hold = Number(s.sales.creditHoldCount || 0);
+      cards.push(`<button type="button" onclick="switchTab('sales')" class="text-left p-2.5 rounded-lg bg-[var(--content)]/60 border border-[var(--card-border)] hover:border-[var(--primary)] transition-colors space-y-1">
+        <div class="flex items-center justify-between"><span class="text-[var(--muted-foreground)]">영업 · 수주</span>${hold > 0 ? `<span class="px-1.5 py-0.5 rounded bg-[var(--error)]/15 text-[var(--error)] text-[10px] font-semibold">여신 ${hold}</span>` : ''}</div>
+        <div class="font-semibold text-sm tabular-nums text-[var(--primary)]">${fmt(s.sales.openOrderBacklogKrw || 0)}</div>
+        <div class="text-[11px] text-[var(--muted-foreground)] tabular-nums">채권 ${fmt(s.sales.arOutstandingKrw || 0)}</div>
+      </button>`);
+    }
+    if (s.engineering) {
+      cards.push(`<button type="button" onclick="switchTab('engineering')" class="text-left p-2.5 rounded-lg bg-[var(--content)]/60 border border-[var(--card-border)] hover:border-[var(--primary)] transition-colors space-y-1">
+        <div class="flex items-center justify-between"><span class="text-[var(--muted-foreground)]">설계 · BOM</span><span class="text-[10px] text-[var(--muted-foreground)]">PLM</span></div>
+        <div class="font-semibold text-sm tabular-nums">BOM ${s.engineering.baselineCount || 0}종</div>
+        <div class="text-[11px] text-[var(--muted-foreground)] tabular-nums">진행 ECO ${s.engineering.activeEcoCount || 0}건</div>
+      </button>`);
+    }
+    if (s.production) {
+      cards.push(`<button type="button" onclick="switchTab('production')" class="text-left p-2.5 rounded-lg bg-[var(--content)]/60 border border-[var(--card-border)] hover:border-[var(--primary)] transition-colors space-y-1">
+        <div class="flex items-center justify-between"><span class="text-[var(--muted-foreground)]">생산 · MES</span><span class="text-[10px] text-[var(--success)]">${s.production.yieldPct ?? 100}%</span></div>
+        <div class="font-semibold text-sm tabular-nums">WO ${s.production.activeWoCount || 0}건</div>
+        <div class="text-[11px] text-[var(--muted-foreground)] tabular-nums">양품 ${s.production.goodQtyTotal || 0}개</div>
+      </button>`);
+    }
+    if (s.purchasing) {
+      const pm = Number(s.purchasing.pendingMatchCount || 0);
+      cards.push(`<button type="button" onclick="switchTab('purchasing')" class="text-left p-2.5 rounded-lg bg-[var(--content)]/60 border border-[var(--card-border)] hover:border-[var(--primary)] transition-colors space-y-1">
+        <div class="flex items-center justify-between"><span class="text-[var(--muted-foreground)]">구매 · 3-Way</span>${pm > 0 ? `<span class="px-1.5 py-0.5 rounded bg-[var(--warning)]/15 text-[var(--warning)] text-[10px] font-semibold">대기 ${pm}</span>` : ''}</div>
+        <div class="font-semibold text-sm tabular-nums">${fmt(s.purchasing.openPoAmountKrw || 0)}</div>
+        <div class="text-[11px] text-[var(--muted-foreground)] tabular-nums">미발주 PR ${s.purchasing.openPrCount || 0}건</div>
+      </button>`);
+    }
+    if (s.inventory) {
+      const red = Number(s.inventory.redAlertCount || 0);
+      cards.push(`<button type="button" onclick="switchTab('inventory')" class="text-left p-2.5 rounded-lg bg-[var(--content)]/60 border border-[var(--card-border)] hover:border-[var(--primary)] transition-colors space-y-1">
+        <div class="flex items-center justify-between"><span class="text-[var(--muted-foreground)]">자재 · 재고</span>${red > 0 ? `<span class="px-1.5 py-0.5 rounded bg-[var(--error)]/15 text-[var(--error)] text-[10px] font-semibold">RED ${red}</span>` : `<span class="text-[10px] text-[var(--success)]">안정</span>`}</div>
+        <div class="font-semibold text-sm tabular-nums">${fmt(s.inventory.totalValuationKrw || 0)}</div>
+        <div class="text-[11px] text-[var(--muted-foreground)] tabular-nums">Lot ${s.inventory.lotCount || 0}개</div>
+      </button>`);
+    }
+    if (s.quality) {
+      const ncr = Number(s.quality.openNcrCount || 0);
+      const ovg = Number(s.quality.overdueGaugeCount || 0);
+      cards.push(`<button type="button" onclick="switchTab('quality')" class="text-left p-2.5 rounded-lg bg-[var(--content)]/60 border border-[var(--card-border)] hover:border-[var(--primary)] transition-colors space-y-1">
+        <div class="flex items-center justify-between"><span class="text-[var(--muted-foreground)]">품질 · QM</span>${ncr + ovg > 0 ? `<span class="px-1.5 py-0.5 rounded bg-[var(--error)]/15 text-[var(--error)] text-[10px] font-semibold">NCR ${ncr}</span>` : ''}</div>
+        <div class="font-semibold text-sm tabular-nums text-[var(--success)]">${s.quality.inspectionPassRatePct ?? 100}%</div>
+        <div class="text-[11px] text-[var(--muted-foreground)] tabular-nums">교정만료 ${ovg}대</div>
+      </button>`);
+    }
+    if (s.as) {
+      cards.push(`<button type="button" onclick="switchTab('as')" class="text-left p-2.5 rounded-lg bg-[var(--content)]/60 border border-[var(--card-border)] hover:border-[var(--primary)] transition-colors space-y-1">
+        <div class="flex items-center justify-between"><span class="text-[var(--muted-foreground)]">AS · 서비스</span><span class="text-[10px] text-[var(--muted-foreground)]">RMA</span></div>
+        <div class="font-semibold text-sm tabular-nums">미결 ${s.as.openTicketCount || 0}건</div>
+        <div class="text-[11px] text-[var(--muted-foreground)] tabular-nums">유상 ${fmt(s.as.paidRevenueKrw || 0)}</div>
+      </button>`);
+    }
+
+    strip.classList.toggle('hidden', cards.length === 0);
+    grid.innerHTML = cards.join('');
+  } catch {
+    strip.classList.add('hidden');
+  }
+}
+
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
     closeEntryModal();
@@ -7656,6 +7746,7 @@ Object.assign(window, {
   submitAsRepair,
   billAsTicketNow,
   escalateAsToNcr,
+  loadDashboardErpOpsSummary,
   toggleDashGrants,
   setDashYear,
   setDashPeriodType,

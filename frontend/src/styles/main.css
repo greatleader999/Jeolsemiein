@@ -152,12 +152,23 @@ table th {
   max-height: var(--app-dvh, 100dvh);
 }
 
-@media (max-height: 760px) {
+@media (max-height: 920px) {
   #desktop-sidebar {
-    padding-top: 0.625rem;
-    padding-bottom: max(0.625rem, env(safe-area-inset-bottom));
+    padding-top: 0.75rem;
+    padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
   }
   #desktop-nav .nav-item {
     height: 2rem;
+  }
+}
+
+@media (max-height: 760px) {
+  #desktop-sidebar {
+    padding-top: 0.5rem;
+    padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+  }
+  #desktop-nav .nav-item {
+    height: 1.75rem;
+    font-size: 0.72rem;
   }
 }

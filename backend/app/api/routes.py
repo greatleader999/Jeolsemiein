@@ -23,14 +23,25 @@ from app.database import check_db_health, get_db, get_engine
 from app.models import (
     CompanyConfig,
     ConfigTaxRate,
+    ErpAsAsset,
+    ErpAsTicket,
+    ErpBomBaseline,
+    ErpCapaAction,
     ErpCurrencyRate,
+    ErpEcoChangeOrder,
     ErpItem,
+    ErpNcrReport,
     ErpPartner,
     ErpPeriodLock,
     ErpPlmSyncOutbox,
+    ErpPurchaseOrder,
+    ErpSalesOrder,
+    ErpStockLot,
     ErpUserIdentityMap,
     ErpWorkflowBlueprint,
+    ErpWorkflowCase,
     ErpWorkflowVersion,
+    ErpWorkOrder,
     GrantMatched,
     MasterEmployee,
     TxLedger,
@@ -3439,6 +3450,70 @@ def post_cs_escalate_ncr(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
+@router.get("/erp/ops-summary")
+def get_erp_ops_summary(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    is_adm = _is_admin_user(db, current_user)
+    out: dict[str, Any] = {}
+
+    if is_adm or user_has_permission(db, current_user, "workflow_use"):
+        radar = build_workflow_radar(db, current_user)
+        out["workflow"] = radar["kpis"]
+
+    if is_adm or user_has_permission(db, current_user, "sales_view"):
+        sal = get_sales_overview(db)
+        out["sales"] = {
+            **sal["kpis"],
+            "creditHoldCount": sum(1 for o in sal["orders"] if o["state"] == "HOLD_CREDIT"),
+        }
+
+    if is_adm or user_has_permission(db, current_user, "eng_view"):
+        eng = get_engineering_overview(db)
+        out["engineering"] = {
+            "baselineCount": len(eng["baselines"]),
+            "activeEcoCount": sum(1 for e in eng["ecos"] if e["state"] != "RELEASED"),
+            "totalEcoCount": len(eng["ecos"]),
+        }
+
+    if is_adm or user_has_permission(db, current_user, "prod_view"):
+        prd = get_production_overview(db)
+        out["production"] = prd["kpis"]
+
+    if is_adm or user_has_permission(db, current_user, "purch_view"):
+        purch = get_purchasing_overview(db)
+        out["purchasing"] = purch["kpis"]
+
+    if is_adm or user_has_permission(db, current_user, "inv_view"):
+        inv = get_inventory_overview(db)
+        out["inventory"] = {
+            "totalValuationKrw": inv["kpis"]["totalValuationKrw"],
+            "redAlertCount": inv["kpis"]["redAlertCount"],
+            "yellowAlertCount": inv["kpis"]["yellowAlertCount"],
+            "lotCount": inv["kpis"]["lotCount"],
+        }
+
+    if is_adm or user_has_permission(db, current_user, "qc_view"):
+        qc = get_quality_overview(db)
+        out["quality"] = qc["kpis"]
+
+    if is_adm or user_has_permission(db, current_user, "as_view"):
+        cs = get_as_overview(db)
+        out["as"] = cs["kpis"]
+
+    if is_adm or user_has_permission(db, current_user, "eng_view"):
+        binding = get_or_create_binding(db)
+        pending_outbox = db.query(ErpPlmSyncOutbox).filter(ErpPlmSyncOutbox.state == "PENDING").count()
+        out["plmSync"] = {
+            "enabled": bool(binding.enabled),
+            "pendingOutboxCount": pending_outbox,
+            "lastSyncedAt": binding.last_synced_at.isoformat() if binding.last_synced_at else "",
+        }
+
+    return out
+
+
 def _build_backup_snapshot(db: Session) -> dict[str, Any]:
     return {
         "exportedAt": datetime.now(timezone.utc).isoformat(),
@@ -3456,6 +3531,37 @@ def _build_backup_snapshot(db: Session) -> dict[str, Any]:
             {"id": g.grant_id, "title": g.title, "benefit": int(g.est_cash_benefit), "apply": g.apply_to_sim}
             for g in db.query(GrantMatched).all()
         ],
+        "erpSnapshot": {
+            "counts": {
+                "items": db.query(ErpItem).count(),
+                "partners": db.query(ErpPartner).count(),
+                "workflowCases": db.query(ErpWorkflowCase).count(),
+                "bomBaselines": db.query(ErpBomBaseline).count(),
+                "ecos": db.query(ErpEcoChangeOrder).count(),
+                "stockLots": db.query(ErpStockLot).count(),
+                "purchaseOrders": db.query(ErpPurchaseOrder).count(),
+                "salesOrders": db.query(ErpSalesOrder).count(),
+                "workOrders": db.query(ErpWorkOrder).count(),
+                "ncrs": db.query(ErpNcrReport).count(),
+                "capas": db.query(ErpCapaAction).count(),
+                "asAssets": db.query(ErpAsAsset).count(),
+                "asTickets": db.query(ErpAsTicket).count(),
+            },
+            "items": [_serialize_item(it) for it in db.query(ErpItem).all()],
+            "partners": [_serialize_partner(p) for p in db.query(ErpPartner).all()],
+            "salesOrders": [
+                {"soNo": o.so_no, "partner": o.partner_name, "totalKrw": round(float(o.total_krw)), "paidKrw": round(float(o.paid_krw)), "state": o.state}
+                for o in db.query(ErpSalesOrder).all()
+            ],
+            "purchaseOrders": [
+                {"poNo": o.po_no, "partner": o.partner_name, "totalSupply": round(float(o.total_supply)), "state": o.state}
+                for o in db.query(ErpPurchaseOrder).all()
+            ],
+            "workOrders": [
+                {"woNo": w.wo_no, "itemCode": w.product_item_code, "qtyPlanned": float(w.qty_planned), "qtyGood": float(w.qty_good), "state": w.state}
+                for w in db.query(ErpWorkOrder).all()
+            ],
+        },
     }
 
 

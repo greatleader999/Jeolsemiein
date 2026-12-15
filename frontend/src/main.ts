@@ -1,6 +1,7 @@
 import './styles/main.css';
 import { apiDelete, apiGet, apiPatch, apiPost, apiPostForm, apiPut } from './api/client';
 import { initLampLogin } from './components/lampLogin';
+import { renderNavIconSlot } from './components/navIcons3d';
 import { renderWorkflowDagSvg, WorkflowCaseDetail, WorkflowNodeItem } from './components/workflowGraph';
 
 // ==================== 1. 통일된 18px Lucide 라인 아이콘 (stroke 1.5) ====================
@@ -422,6 +423,7 @@ function toggleErpNavGroup(): void {
   renderNavigation();
   document.querySelectorAll<HTMLElement>('[data-nav]').forEach((btn) => {
     const active = btn.getAttribute('data-nav') === currentTab;
+    btn.setAttribute('data-active', active ? 'true' : 'false');
     btn.style.background = active ? 'var(--content)' : 'transparent';
     btn.style.color = active ? 'var(--foreground)' : 'var(--muted-foreground)';
     btn.style.boxShadow = active ? 'inset 0 0 0 1px var(--border)' : 'none';
@@ -444,7 +446,7 @@ function renderNavigation(): void {
     return `
       <button onclick="switchTab('${t.id}')" data-nav="${t.id}" data-tip-title="${t.label}" data-tip="${t.tip}"
         class="nav-item w-full h-9 px-2.5 rounded-lg flex items-center gap-2.5 text-xs font-medium focus-ring ${sidebarCollapsed ? 'justify-center px-0' : ''}">
-        ${svgIcon(t.icon)}
+        ${renderNavIconSlot(t.icon, svgIcon(t.icon, 18), 18, 'd')}
         <span class="sidebar-label truncate ${sidebarCollapsed ? 'hidden' : ''}">${t.label}</span>
         ${bnBadge}
       </button>`;
@@ -472,7 +474,7 @@ function renderNavigation(): void {
       (t) => `
     <button onclick="switchTab('${t.id}')" data-nav="${t.id}"
       class="nav-item h-8 px-2.5 rounded-lg inline-flex items-center gap-1.5 text-xs font-medium shrink-0">
-      ${svgIcon(t.icon, 16)}
+      ${renderNavIconSlot(t.icon, svgIcon(t.icon, 16), 16, 'm')}
       <span>${t.label}</span>
     </button>`
     )
@@ -549,6 +551,7 @@ function switchTab(tabId: string): void {
 
   document.querySelectorAll<HTMLElement>('[data-nav]').forEach((btn) => {
     const active = btn.getAttribute('data-nav') === tabId;
+    btn.setAttribute('data-active', active ? 'true' : 'false');
     btn.style.background = active ? 'var(--content)' : 'transparent';
     btn.style.color = active ? 'var(--foreground)' : 'var(--muted-foreground)';
     btn.style.boxShadow = active ? 'inset 0 0 0 1px var(--border)' : 'none';

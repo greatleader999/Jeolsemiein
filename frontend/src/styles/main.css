@@ -172,3 +172,56 @@ table th {
     font-size: 0.72rem;
   }
 }
+
+/* ==================== TechMentor-style 2D Monochrome -> 3D Color Menu Icons ==================== */
+.nav-item {
+  transition: background-color 160ms ease, color 160ms ease, box-shadow 160ms ease;
+}
+
+.nav-item:hover {
+  background: var(--content) !important;
+  color: var(--foreground) !important;
+}
+
+.nav-icon-slot {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.nav-icon-slot .nav-icon-rest,
+.nav-icon-slot .nav-icon-3d {
+  position: absolute;
+  inset: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: opacity 180ms ease, transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.nav-icon-slot .nav-icon-rest {
+  opacity: 1;
+  transform: scale(1);
+}
+
+.nav-icon-slot .nav-icon-3d {
+  opacity: 0;
+  transform: scale(0.84) translateY(1px);
+  pointer-events: none;
+}
+
+.nav-item:hover .nav-icon-slot .nav-icon-rest,
+.nav-item:focus-visible .nav-icon-slot .nav-icon-rest,
+.nav-item[data-active='true'] .nav-icon-slot .nav-icon-rest {
+  opacity: 0;
+  transform: scale(0.86);
+}
+
+.nav-item:hover .nav-icon-slot .nav-icon-3d,
+.nav-item:focus-visible .nav-icon-slot .nav-icon-3d,
+.nav-item[data-active='true'] .nav-icon-slot .nav-icon-3d {
+  opacity: 1;
+  transform: scale(1.12);
+}

@@ -136,7 +136,7 @@ const TABS = [
   { id: 'payroll', label: '급여·보너스', meta: '임직원 4대보험·절세 시뮬레이션', icon: 'payroll', tip: '보너스 지급액에 따른 4대보험·법인세 절감액과 현금유출을 계산합니다.' },
   { id: 'taxrates', label: '세율·4대보험', meta: '유효기간별 법령 기준표', icon: 'rates', tip: '개정 세율 초안을 검토·승인하고 기준표를 관리합니다.' },
   { id: 'grants', label: '지원사업', meta: '정부·지자체 매칭 공고', icon: 'grants', tip: '기업 조건에 맞는 지원사업을 탐색하고 예상 손익에 반영합니다.' },
-  { id: 'settings', label: '설정', meta: '기업 프로필·PostgreSQL 서버·AI 키', icon: 'settings', tip: '사업자 정보, AI 공급자 및 서버/백업 상태를 관리합니다.' }
+  { id: 'settings', label: '설정', meta: '기업 프로필·DB서버·AI 키', icon: 'settings', tip: '사업자 정보, AI 공급자 및 서버/백업 상태를 관리합니다.' }
 ];
 
 let currentUser: any = null;

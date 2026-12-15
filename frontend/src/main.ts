@@ -164,6 +164,7 @@ let includeGrantsInDash = true;
 let currentTab = 'dashboard';
 let sidebarCollapsed = false;
 let mobileNavCollapsed = false;
+let coreNavExpanded = true;
 let erpNavExpanded = true;
 let dashYear = '2026';
 let dashPeriodType: 'MONTH' | 'QUARTER' | 'HALF' | 'YEAR' = 'YEAR';
@@ -418,9 +419,7 @@ function toggleSidebarCollapse(mode: 'desktop' | 'mobile'): void {
   }
 }
 
-function toggleErpNavGroup(): void {
-  erpNavExpanded = !erpNavExpanded;
-  renderNavigation();
+function refreshNavActiveHighlight(): void {
   document.querySelectorAll<HTMLElement>('[data-nav]').forEach((btn) => {
     const active = btn.getAttribute('data-nav') === currentTab;
     btn.setAttribute('data-active', active ? 'true' : 'false');
@@ -428,6 +427,18 @@ function toggleErpNavGroup(): void {
     btn.style.color = active ? 'var(--foreground)' : 'var(--muted-foreground)';
     btn.style.boxShadow = active ? 'inset 0 0 0 1px var(--border)' : 'none';
   });
+}
+
+function toggleCoreNavGroup(): void {
+  coreNavExpanded = !coreNavExpanded;
+  renderNavigation();
+  refreshNavActiveHighlight();
+}
+
+function toggleErpNavGroup(): void {
+  erpNavExpanded = !erpNavExpanded;
+  renderNavigation();
+  refreshNavActiveHighlight();
 }
 
 function renderNavigation(): void {
@@ -452,8 +463,19 @@ function renderNavigation(): void {
       </button>`;
   };
 
-  let dHtml = `<div class="sidebar-label px-2 pt-0.5 pb-1 text-[11px] text-[var(--muted-foreground)] font-medium ${sidebarCollapsed ? 'hidden' : ''}">경영 · 세무 코어</div>`;
-  dHtml += coreTabs.map(renderDesktopBtn).join('');
+  let dHtml = '';
+  if (coreTabs.length > 0) {
+    dHtml += `
+      <div>
+        <button type="button" onclick="toggleCoreNavGroup()" class="sidebar-label w-full px-2 pt-0.5 pb-1 flex items-center justify-between text-[11px] font-medium text-[var(--muted-foreground)] hover:text-[var(--foreground)] ${sidebarCollapsed ? 'hidden' : ''}">
+          <span>경영 · 세무 코어</span>
+          <span>${coreNavExpanded ? '▾' : '▸'}</span>
+        </button>
+        <div class="space-y-0.5 ${coreNavExpanded || sidebarCollapsed ? '' : 'hidden'}">
+          ${coreTabs.map(renderDesktopBtn).join('')}
+        </div>
+      </div>`;
+  }
   if (erpTabs.length > 0) {
     dHtml += `
       <div class="pt-2.5 mt-2 border-t border-[var(--card-border)]">
@@ -7657,6 +7679,7 @@ document.addEventListener('keydown', (e) => {
 
 Object.assign(window, {
   toggleSidebarCollapse,
+  toggleCoreNavGroup,
   toggleErpNavGroup,
   switchTab,
   setWorkflowSubTab,

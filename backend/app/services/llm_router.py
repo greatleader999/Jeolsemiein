@@ -423,6 +423,25 @@ def _builtin_jeolse_answer(question: str, context: dict[str, Any] | None = None)
             "• **급여·보너스**: 임직원 클릭으로 비과세·개인별 보너스·입/퇴사월 관리 및 월별 전표·연간 결산 반영\n"
             "• **환경설정**: 회사 프로필, AI API 키/모델 연결 테스트, 계정 관리 및 DB 백업"
         )
+    wf_bn = ctx.get("workflowBottlenecks") or {}
+    if wf_bn and any(k in q for k in ["워크플로우", "병목", "결재", "지연", "eco", "ecr"]):
+        kpis = wf_bn.get("kpis") or {}
+        bn_cases = wf_bn.get("bottleneckCases") or []
+        lines = [
+            f"**{company} · 워크플로우 진행 · 병목 현황**",
+            f"• **진행 중 케이스**: {kpis.get('activeCases', 0)}건 · **병목 발생**: {kpis.get('bottleneckCases', 0)}건 · **SLA 준수율**: {kpis.get('slaCompliancePct', 100)}%",
+        ]
+        if bn_cases:
+            lines.append("\n**병목 감지 케이스**")
+            for c in bn_cases[:5]:
+                nodes_str = ", ".join(
+                    f"[{b.get('dept')}] {b.get('title')}({b.get('assignee')}, {'/'.join(b.get('reasons') or [])}, +{b.get('overdueHours', 0)}h)"
+                    for b in (c.get("bottleneckNodes") or [])
+                )
+                lines.append(f"• **{c.get('caseNo')}** {c.get('title')} → {nodes_str}")
+        else:
+            lines.append("• 현재 병목 상태인 워크플로우 노드가 없습니다.")
+        return "\n".join(lines)
     live_ledger = ctx.get("liveLedger") or {}
     focused = live_ledger.get("focusedPeriod") or {}
     if focused and any(k in q for k in ["비용", "관리비", "지출", "항목", "분기", "원가", "수수료", "임차료", "거래처", "많이"]):

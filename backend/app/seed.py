@@ -4,8 +4,20 @@ from __future__ import annotations
 
 from sqlalchemy.orm import Session
 
-from app.models import CompanyConfig, ConfigTaxRate, GrantMatched, MasterEmployee, TxLedger, User
+from app.models import (
+    CompanyConfig,
+    ConfigTaxRate,
+    ErpCurrencyRate,
+    ErpItem,
+    ErpPartner,
+    GrantMatched,
+    MasterEmployee,
+    TxLedger,
+    User,
+)
 from app.services.auth_service import hash_password
+from app.services.plm_bridge_service import get_or_create_binding
+from app.services.workflow_service import seed_workflow_blueprints_and_samples
 
 MONTHLY_SEED = [
     (1, 95, 82),
@@ -176,5 +188,41 @@ def seed_initial_data(db: Session) -> None:
                 )
 
         db.add_all(all_rows)
+
+    if db.query(ErpItem).count() == 0:
+        db.add_all(
+            [
+                ErpItem(item_code="PRD-CTRL-01", name="차세대 스마트 제어기 본체", item_type="FINISHED", spec="24V DC / AI Edge MCU", uom="EA", standard_cost=285_000, currency="KRW", lead_time_days=5, safety_stock=25, techmentor_part_id="TM-PART-1001", rev_label="Rev.B"),
+                ErpItem(item_code="ASM-PWR-02", name="고신뢰성 SMPS 전원모듈", item_type="SEMI", spec="480W / 450V 내압", uom="EA", standard_cost=94_000, currency="KRW", lead_time_days=7, safety_stock=40, techmentor_part_id="TM-PART-1002", rev_label="Rev.A"),
+                ErpItem(item_code="RAW-MCU-03", name="산업용 ARM Cortex-M7 MCU", item_type="RAW", spec="LQFP-144 / 480MHz", uom="EA", standard_cost=18_500, currency="KRW", lead_time_days=21, safety_stock=200, techmentor_part_id="TM-PART-1003", rev_label="Rev.B"),
+                ErpItem(item_code="RAW-HSG-04", name="아노다이징 알루미늄 하우징", item_type="RAW", spec="AL6061 CNC 가공", uom="EA", standard_cost=34_000, currency="KRW", lead_time_days=10, safety_stock=80, techmentor_part_id="TM-PART-1004", rev_label="Rev.A"),
+                ErpItem(item_code="PKG-BOX-05", name="수출용 완충 포장 박스", item_type="CONSUMABLE", spec="이중골판지 + 대전방지폼", uom="EA", standard_cost=3_200, currency="KRW", lead_time_days=3, safety_stock=300, techmentor_part_id="", rev_label="Rev.A"),
+                ErpItem(item_code="SVC-KIT-06", name="현장 AS 전원부 교체 키트", item_type="SERVICE", spec="SMPS+하네스+서멀패드", uom="SET", standard_cost=105_000, currency="KRW", lead_time_days=3, safety_stock=15, techmentor_part_id="TM-PART-2001", rev_label="Rev.A"),
+            ]
+        )
+
+    if db.query(ErpPartner).count() == 0:
+        db.add_all(
+            [
+                ErpPartner(partner_code="CUS-001", name="(주)한빛솔루션", biz_no="120-88-41209", partner_type="CUSTOMER", contact_name="정영업 팀장", contact_email="sales@hanbit.co.kr", contact_phone="02-555-1201", payment_terms="NET30", currency="KRW", credit_limit=100_000_000),
+                ErpPartner(partner_code="CUS-002", name="K-Robotics GmbH", biz_no="EXPORT-EU-09", partner_type="CUSTOMER", contact_name="H. Weber", contact_email="procure@k-robotics.de", contact_phone="+49-89-2019", payment_terms="TT60", currency="EUR", credit_limit=250_000_000),
+                ErpPartner(partner_code="SUP-001", name="(주)정밀반도체", biz_no="214-86-99104", partner_type="SUPPLIER", contact_name="오자재 과장", contact_email="order@jeongmil-semi.kr", contact_phone="031-701-8840", payment_terms="NET30", currency="KRW", credit_limit=0),
+                ErpPartner(partner_code="SUP-002", name="서울정공 CNC", biz_no="134-81-55210", partner_type="BOTH", contact_name="박가공 대표", contact_email="cnc@seoulmech.kr", contact_phone="032-672-4410", payment_terms="NET45", currency="KRW", credit_limit=50_000_000),
+            ]
+        )
+
+    if db.query(ErpCurrencyRate).count() == 0:
+        db.add_all(
+            [
+                ErpCurrencyRate(currency="KRW", krw_rate=1.0, effective_date="2026-12-15"),
+                ErpCurrencyRate(currency="USD", krw_rate=1380.0, effective_date="2026-12-15"),
+                ErpCurrencyRate(currency="EUR", krw_rate=1495.0, effective_date="2026-12-15"),
+                ErpCurrencyRate(currency="JPY", krw_rate=9.2, effective_date="2026-12-15"),
+            ]
+        )
+
+    get_or_create_binding(db)
+    db.flush()
+    seed_workflow_blueprints_and_samples(db)
 
     db.commit()

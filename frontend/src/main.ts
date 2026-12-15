@@ -1,6 +1,7 @@
 import './styles/main.css';
 import { apiDelete, apiGet, apiPatch, apiPost, apiPostForm, apiPut } from './api/client';
 import { initLampLogin } from './components/lampLogin';
+import { renderWorkflowDagSvg, WorkflowCaseDetail, WorkflowNodeItem } from './components/workflowGraph';
 
 // ==================== 1. 통일된 18px Lucide 라인 아이콘 (stroke 1.5) ====================
 const ICONS: Record<string, string> = {
@@ -9,6 +10,8 @@ const ICONS: Record<string, string> = {
   payroll: '<path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1"/><path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4"/>',
   grants: '<path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"/>',
   rates: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/>',
+  workflow: '<circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M6 21V9a9 9 0 0 0 9 9"/><path d="M18 15V3"/>',
+  mdm: '<ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5"/><path d="M3 12a9 3 0 0 0 18 0"/>',
   settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>',
   upload: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/>',
   download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>',
@@ -131,12 +134,14 @@ function showToast(msg: string): void {
 
 // ==================== 3. 전역 상태 (PostgreSQL 백엔드 동기화) ====================
 const TABS = [
-  { id: 'dashboard', label: '경영 대시보드', meta: '2026년 12월 누적 가결산', icon: 'dashboard', tip: '누적 손익, 부가세·법인세 예상액과 월별 추이를 한눈에 확인합니다.' },
-  { id: 'ledger', label: '매입·매출·비용', meta: '세금계산서·법인카드·현금 영수증 원장', icon: 'ledger', tip: '매출·매입뿐 아니라 관리비·인건비·접대비 등 모든 비용을 입력·분류합니다.' },
-  { id: 'payroll', label: '급여·보너스', meta: '임직원 4대보험·절세 시뮬레이션', icon: 'payroll', tip: '보너스 지급액에 따른 4대보험·법인세 절감액과 현금유출을 계산합니다.' },
-  { id: 'taxrates', label: '세율·4대보험', meta: '유효기간별 법령 기준표', icon: 'rates', tip: '개정 세율 초안을 검토·승인하고 기준표를 관리합니다.' },
-  { id: 'grants', label: '지원사업', meta: '정부·지자체 매칭 공고', icon: 'grants', tip: '기업 조건에 맞는 지원사업을 탐색하고 예상 손익에 반영합니다.' },
-  { id: 'settings', label: '설정', meta: '기업 프로필·DB서버·AI 키', icon: 'settings', tip: '사업자 정보, AI 공급자 및 서버/백업 상태를 관리합니다.' }
+  { id: 'dashboard', group: 'CORE', label: '경영 대시보드', meta: '2026년 12월 누적 가결산', icon: 'dashboard', tip: '누적 손익, 부가세·법인세 예상액과 월별 추이를 한눈에 확인합니다.' },
+  { id: 'ledger', group: 'CORE', label: '매입·매출·비용', meta: '세금계산서·법인카드·현금 영수증 원장', icon: 'ledger', tip: '매출·매입뿐 아니라 관리비·인건비·접대비 등 모든 비용을 입력·분류합니다.' },
+  { id: 'payroll', group: 'CORE', label: '급여·보너스', meta: '임직원 4대보험·절세 시뮬레이션', icon: 'payroll', tip: '보너스 지급액에 따른 4대보험·법인세 절감액과 현금유출을 계산합니다.' },
+  { id: 'taxrates', group: 'CORE', label: '세율·4대보험', meta: '유효기간별 법령 기준표', icon: 'rates', tip: '개정 세율 초안을 검토·승인하고 기준표를 관리합니다.' },
+  { id: 'grants', group: 'CORE', label: '지원사업', meta: '정부·지자체 매칭 공고', icon: 'grants', tip: '기업 조건에 맞는 지원사업을 탐색하고 예상 손익에 반영합니다.' },
+  { id: 'workflow', group: 'ERP', label: '워크플로우', meta: '진행현황 · 병목 레이더 · TechMentor 연계', icon: 'workflow', tip: '전체 업무 결재·ECR·ECO 진행 위치와 SLA 초과·단독지체 병목을 그래픽으로 점검합니다.' },
+  { id: 'mdm', group: 'ERP', label: '기준정보 · MDM', meta: '품목·거래처·다중통화·회계월마감', icon: 'mdm', tip: 'ERP 공용 품목·거래처 마스터, 환율 및 회계 기간 잠금을 관리합니다.' },
+  { id: 'settings', group: 'SYS', label: '설정', meta: '기업 프로필·DB서버·AI·PLM 연계', icon: 'settings', tip: '사업자 정보, AI 공급자, 계정 권한 및 TechMentor PLM 연계를 관리합니다.' }
 ];
 
 let currentUser: any = null;
@@ -144,6 +149,7 @@ let includeGrantsInDash = true;
 let currentTab = 'dashboard';
 let sidebarCollapsed = false;
 let mobileNavCollapsed = false;
+let erpNavExpanded = true;
 let dashYear = '2026';
 let dashPeriodType: 'MONTH' | 'QUARTER' | 'HALF' | 'YEAR' = 'YEAR';
 let dartScope: 'CONSOLIDATED' | 'SEPARATE' = 'SEPARATE';
@@ -185,9 +191,12 @@ let PERMISSION_CATALOG: PermissionDef[] = [
   { key: 'taxrates_edit', label: '세율·4대보험 등록·승인', group: '세율', desc: '개정 세율 초안 승인 및 신규 세율 등록' },
   { key: 'grants', label: '지원사업 조회·반영', group: '지원사업', desc: '정부·지자체 매칭 공고 열람, 동기화 및 결산 반영' },
   { key: 'company_edit', label: '기업 기본 정보 수정', group: '설정', desc: '설정 탭의 기업 기본 정보, 로고, 업종·소재지 변경' },
-  { key: 'ai_chat', label: '절세AI 챗봇 사용', group: 'AI', desc: '절세AI 어시스턴트 질의 및 실적·세무 분석 요청' }
+  { key: 'ai_chat', label: '절세AI 챗봇 사용', group: 'AI', desc: '절세AI 어시스턴트 질의 및 실적·세무 분석 요청' },
+  { key: 'workflow_use', label: '워크플로우 조회·결재', group: 'ERP', desc: '워크플로우 진행현황·병목 레이더 열람 및 배정 태스크 승인·반려' },
+  { key: 'mdm_view', label: '기준정보(품목·거래처) 조회', group: 'ERP', desc: '품목·거래처 마스터, 환율 및 기간마감 현황 열람' },
+  { key: 'mdm_edit', label: '기준정보(품목·거래처) 수정', group: 'ERP', desc: '품목·거래처 등록·수정 및 환율 변경' }
 ];
-let DEFAULT_USER_PERMISSIONS: string[] = ['dashboard', 'ledger_view', 'ledger_edit', 'taxrates_view', 'grants', 'ai_chat'];
+let DEFAULT_USER_PERMISSIONS: string[] = ['dashboard', 'ledger_view', 'ledger_edit', 'taxrates_view', 'grants', 'ai_chat', 'workflow_use', 'mdm_view'];
 
 function syncCurrentUserAccess(user: any): void {
   if (!user) {
@@ -209,6 +218,7 @@ function hasPerm(perm: string): boolean {
   if (isCurrentUserAdmin) return true;
   if (perm === 'ledger_view' && currentUserPermissions.has('ledger_edit')) return true;
   if (perm === 'taxrates_view' && currentUserPermissions.has('taxrates_edit')) return true;
+  if (perm === 'mdm_view' && currentUserPermissions.has('mdm_edit')) return true;
   return currentUserPermissions.has(perm);
 }
 
@@ -220,6 +230,8 @@ function canAccessTab(tabId: string): boolean {
   if (tabId === 'payroll') return hasPerm('payroll');
   if (tabId === 'taxrates') return hasPerm('taxrates_view') || hasPerm('taxrates_edit');
   if (tabId === 'grants') return hasPerm('grants');
+  if (tabId === 'workflow') return hasPerm('workflow_use');
+  if (tabId === 'mdm') return hasPerm('mdm_view') || hasPerm('mdm_edit');
   return false;
 }
 
@@ -241,6 +253,13 @@ function applyAccessControlUi(): void {
   document.getElementById('settings-ai-admin-wrap')?.classList.toggle('hidden', !isCurrentUserAdmin);
   document.getElementById('settings-ai-locked-note')?.classList.toggle('hidden', isCurrentUserAdmin);
   document.getElementById('btn-db-backup')?.classList.toggle('hidden', !isCurrentUserAdmin);
+  document.getElementById('settings-plm-bridge-card')?.classList.toggle('hidden', !isCurrentUserAdmin);
+
+  const canEditMdm = hasPerm('mdm_edit');
+  document.getElementById('mdm-item-form-card')?.classList.toggle('hidden', !canEditMdm);
+  document.getElementById('mdm-partner-form-card')?.classList.toggle('hidden', !canEditMdm);
+  document.getElementById('mdm-currency-form')?.classList.toggle('hidden', !canEditMdm);
+  document.getElementById('mdm-period-form')?.classList.toggle('hidden', !isCurrentUserAdmin);
 
   const canEditCompany = hasPerm('company_edit');
   document.getElementById('btn-save-company')?.classList.toggle('hidden', !canEditCompany);
@@ -312,25 +331,61 @@ function toggleSidebarCollapse(mode: 'desktop' | 'mobile'): void {
   }
 }
 
+function toggleErpNavGroup(): void {
+  erpNavExpanded = !erpNavExpanded;
+  renderNavigation();
+  document.querySelectorAll<HTMLElement>('[data-nav]').forEach((btn) => {
+    const active = btn.getAttribute('data-nav') === currentTab;
+    btn.style.background = active ? 'var(--content)' : 'transparent';
+    btn.style.color = active ? 'var(--foreground)' : 'var(--muted-foreground)';
+    btn.style.boxShadow = active ? 'inset 0 0 0 1px var(--border)' : 'none';
+  });
+}
+
 function renderNavigation(): void {
   const visibleTabs = TABS.filter((t) => canAccessTab(t.id));
+  const coreTabs = visibleTabs.filter((t) => t.group === 'CORE');
+  const erpTabs = visibleTabs.filter((t) => t.group === 'ERP');
+  const sysTabs = visibleTabs.filter((t) => t.group === 'SYS');
   const dNav = document.getElementById('desktop-nav')!;
   const mNav = document.getElementById('mobile-nav')!;
-  dNav.innerHTML = visibleTabs
-    .map(
-      (t) => `
-    <button onclick="switchTab('${t.id}')" data-nav="${t.id}" data-tip-title="${t.label}" data-tip="${t.tip}"
-      class="nav-item w-full h-9 px-2.5 rounded-lg flex items-center gap-2.5 text-xs font-medium focus-ring">
-      ${svgIcon(t.icon)}
-      <span class="sidebar-label truncate">${t.label}</span>
-    </button>`
-    )
-    .join('');
+
+  const renderDesktopBtn = (t: (typeof TABS)[number]) => {
+    const bnBadge =
+      t.id === 'workflow' && workflowRadarData?.kpis?.bottleneckCases > 0
+        ? `<span class="sidebar-label ml-auto px-1.5 py-0.5 rounded bg-[var(--error)]/15 text-[var(--error)] text-[10px] font-semibold tabular-nums">${workflowRadarData.kpis.bottleneckCases}</span>`
+        : '';
+    return `
+      <button onclick="switchTab('${t.id}')" data-nav="${t.id}" data-tip-title="${t.label}" data-tip="${t.tip}"
+        class="nav-item w-full h-9 px-2.5 rounded-lg flex items-center gap-2.5 text-xs font-medium focus-ring ${sidebarCollapsed ? 'justify-center px-0' : ''}">
+        ${svgIcon(t.icon)}
+        <span class="sidebar-label truncate ${sidebarCollapsed ? 'hidden' : ''}">${t.label}</span>
+        ${bnBadge}
+      </button>`;
+  };
+
+  let dHtml = `<div class="sidebar-label px-2 pt-0.5 pb-1 text-[11px] text-[var(--muted-foreground)] font-medium ${sidebarCollapsed ? 'hidden' : ''}">경영 · 세무 코어</div>`;
+  dHtml += coreTabs.map(renderDesktopBtn).join('');
+  if (erpTabs.length > 0) {
+    dHtml += `
+      <div class="pt-2.5 mt-2 border-t border-[var(--card-border)]">
+        <button type="button" onclick="toggleErpNavGroup()" class="sidebar-label w-full px-2 pb-1 flex items-center justify-between text-[11px] font-medium text-[var(--muted-foreground)] hover:text-[var(--foreground)] ${sidebarCollapsed ? 'hidden' : ''}">
+          <span>제조 · 운영 ERP</span>
+          <span>${erpNavExpanded ? '▾' : '▸'}</span>
+        </button>
+        <div class="space-y-0.5 ${erpNavExpanded || sidebarCollapsed ? '' : 'hidden'}">
+          ${erpTabs.map(renderDesktopBtn).join('')}
+        </div>
+      </div>`;
+  }
+  dHtml += `<div class="pt-2 mt-2 border-t border-[var(--card-border)]">${sysTabs.map(renderDesktopBtn).join('')}</div>`;
+  dNav.innerHTML = dHtml;
+
   mNav.innerHTML = visibleTabs
     .map(
       (t) => `
     <button onclick="switchTab('${t.id}')" data-nav="${t.id}"
-      class="nav-item h-8 px-2.5 md:px-1.5 md:w-full md:justify-center rounded-lg inline-flex items-center gap-1.5 text-xs font-medium shrink-0">
+      class="nav-item h-8 px-2.5 rounded-lg inline-flex items-center gap-1.5 text-xs font-medium shrink-0">
       ${svgIcon(t.icon, 16)}
       <span>${t.label}</span>
     </button>`
@@ -414,6 +469,9 @@ function switchTab(tabId: string): void {
   });
   renderHeaderActions(tabId);
   if (tabId === 'dashboard') drawMonthlyChart();
+  if (tabId === 'workflow') loadWorkflowRadar();
+  if (tabId === 'mdm') loadMdmSummary();
+  if (tabId === 'settings' && isCurrentUserAdmin) loadPlmBridgeStatus();
 }
 
 function toggleDashGrants(): void {
@@ -2963,6 +3021,27 @@ async function submitEntryModal(e: Event): Promise<void> {
       activeRates.unshift(res.rate);
       renderTaxRates();
       showToast(`${res.rate.id} 요율이 기준표에 저장되었습니다`);
+    } else if (modalMode === 'wf_create') {
+      const title = String(fd.get('title') || '').trim();
+      const blueprintCode = String(fd.get('blueprintCode') || 'ENG-02').trim();
+      const priority = String(fd.get('priority') || 'NORMAL').trim();
+      const body = String(fd.get('body') || '').trim();
+      if (!title) {
+        showToast('워크플로우 제목을 입력하세요');
+        return;
+      }
+      const res = await apiPost<{ case: WorkflowCaseDetail }>('/api/workflow/cases', { blueprintCode, title, priority, body });
+      selectedWorkflowCaseId = res.case.id;
+      await loadWorkflowRadar();
+      setWorkflowSubTab('GRAPH');
+      showToast(`${res.case.caseNo} 워크플로우가 시작되었습니다`);
+    } else if (modalMode === 'wf_resubmit' && selectedWorkflowCaseId) {
+      const strategy = String(fd.get('strategy') || 'RESET_AFFECTED');
+      const body = String(fd.get('body') || '').trim();
+      const res = await apiPost<{ case: WorkflowCaseDetail }>(`/api/workflow/cases/${encodeURIComponent(selectedWorkflowCaseId)}/resubmit`, { strategy, body });
+      await loadWorkflowRadar();
+      openWorkflowCaseGraph(res.case.id);
+      showToast(`Cycle #${res.case.cycle} 재상신되었습니다`);
     }
     closeEntryModal();
   } catch (err: any) {
@@ -3776,7 +3855,10 @@ function renderKpiDrawerContent(type: string): void {
   const periodRows = stats.periodRows;
 
   let html = '';
-  if (type.startsWith('TAX_CHECK:')) {
+  if (type.startsWith('WF_NODE:')) {
+    const parts = type.slice(8).split(':');
+    html = renderWorkflowNodeDrawerContent(parts[0] || '', parts[1] || '');
+  } else if (type.startsWith('TAX_CHECK:')) {
     html = renderTaxCheckDrawerContent(type.slice(10), stats);
   } else if (type.startsWith('STMT:')) {
     html = renderStatementItemDrawerContent(type.slice(5), stats);
@@ -5006,6 +5088,700 @@ function submitJeolseAi(e: Event): void {
   askJeolseAi(val);
 }
 
+// ==================== 13B. ERP Phase 1: 그래픽 DAG 워크플로우 · 병목 레이더 · MDM · TechMentor PLM 연계 ====================
+let workflowRadarData: any = null;
+let workflowSubTab: 'RADAR' | 'GRAPH' | 'MY' = 'RADAR';
+let selectedWorkflowCaseId = '';
+let selectedWorkflowDeptFilter = '';
+let workflowGraphZoom = 1.0;
+
+function setWorkflowSubTab(tab: 'RADAR' | 'GRAPH' | 'MY'): void {
+  workflowSubTab = tab;
+  (['RADAR', 'GRAPH', 'MY'] as const).forEach((t) => {
+    const btn = document.getElementById('wf-sub-' + t);
+    const view = document.getElementById('wf-view-' + t);
+    const on = t === tab;
+    if (btn) {
+      btn.style.background = on ? 'var(--primary)' : 'var(--content)';
+      btn.style.color = on ? 'var(--primary-foreground)' : 'var(--muted-foreground)';
+    }
+    view?.classList.toggle('hidden', !on);
+  });
+  if (tab === 'GRAPH' && workflowRadarData?.cases?.length) {
+    if (!selectedWorkflowCaseId || !workflowRadarData.cases.some((c: any) => c.id === selectedWorkflowCaseId)) {
+      selectedWorkflowCaseId = workflowRadarData.cases[0].id;
+    }
+    renderWorkflowGraphView();
+  }
+}
+
+function zoomWorkflowGraph(delta: number): void {
+  workflowGraphZoom = delta === 0 ? 1.0 : Math.max(0.65, Math.min(1.6, Number((workflowGraphZoom + delta).toFixed(2))));
+  const lbl = document.getElementById('wf-zoom-label');
+  if (lbl) lbl.textContent = `${Math.round(workflowGraphZoom * 100)}%`;
+  renderWorkflowGraphView();
+}
+
+function filterWorkflowByDept(dept: string): void {
+  selectedWorkflowDeptFilter = selectedWorkflowDeptFilter === dept ? '' : dept;
+  renderWorkflowRadarView();
+}
+
+function openWorkflowCaseGraph(caseId: string): void {
+  selectedWorkflowCaseId = caseId;
+  setWorkflowSubTab('GRAPH');
+  renderWorkflowGraphView();
+}
+
+async function loadWorkflowRadar(): Promise<void> {
+  if (!hasPerm('workflow_use')) return;
+  try {
+    workflowRadarData = await apiGet<any>('/api/workflow/radar');
+    if (!selectedWorkflowCaseId && workflowRadarData?.cases?.length) {
+      const bn = workflowRadarData.cases.find((c: any) => c.hasBottleneck);
+      selectedWorkflowCaseId = (bn || workflowRadarData.cases[0]).id;
+    }
+    renderWorkflowRadarView();
+    renderWorkflowMyAndBlueprints();
+    if (workflowSubTab === 'GRAPH') renderWorkflowGraphView();
+    renderNavigation();
+    document.querySelectorAll<HTMLElement>('[data-nav]').forEach((btn) => {
+      const active = btn.getAttribute('data-nav') === currentTab;
+      btn.style.background = active ? 'var(--content)' : 'transparent';
+      btn.style.color = active ? 'var(--foreground)' : 'var(--muted-foreground)';
+      btn.style.boxShadow = active ? 'inset 0 0 0 1px var(--border)' : 'none';
+    });
+  } catch (err: any) {
+    showToast(err?.message || '워크플로우 조회 실패');
+  }
+}
+
+function renderWorkflowRadarView(): void {
+  if (!workflowRadarData) return;
+  const kpis = workflowRadarData.kpis || {};
+  const activeEl = document.getElementById('wf-kpi-active');
+  if (activeEl) activeEl.textContent = `${kpis.activeCases || 0}건`;
+  const totalEl = document.getElementById('wf-kpi-total-sub');
+  if (totalEl) totalEl.textContent = `전체 ${kpis.totalCases || 0}건 등록`;
+  const bnEl = document.getElementById('wf-kpi-bottleneck');
+  if (bnEl) bnEl.textContent = `${kpis.bottleneckCases || 0}건`;
+  const leadEl = document.getElementById('wf-kpi-lead');
+  if (leadEl) leadEl.textContent = `${kpis.avgLeadHours || 0}h`;
+  const slaEl = document.getElementById('wf-kpi-sla');
+  if (slaEl) slaEl.textContent = `${kpis.slaCompliancePct ?? 100}%`;
+  const myPEl = document.getElementById('wf-kpi-mypending');
+  if (myPEl) myPEl.textContent = `내 결재 대기 ${kpis.myPendingCount || 0}건`;
+
+  const deptWrap = document.getElementById('wf-dept-ranking');
+  if (deptWrap) {
+    const depts: any[] = workflowRadarData.deptRanking || [];
+    deptWrap.innerHTML =
+      depts.length === 0
+        ? `<div class="text-[var(--muted-foreground)] py-4 text-center">집계된 부서 태스크가 없습니다.</div>`
+        : depts
+            .map((d) => {
+              const on = selectedWorkflowDeptFilter === d.dept;
+              const isBn = d.bottleneckCount > 0;
+              return `<button type="button" onclick="filterWorkflowByDept('${escHtml(d.dept)}')" class="w-full text-left p-2.5 rounded-lg border transition-colors ${
+                on ? 'bg-[var(--primary)]/12 border-[var(--primary)]' : 'bg-[var(--content)]/60 border-[var(--card-border)] hover:border-[var(--border)]'
+              }">
+                <div class="flex items-center justify-between gap-2">
+                  <span class="font-semibold">${escHtml(d.dept)}</span>
+                  <div class="flex items-center gap-1.5 tabular-nums">
+                    ${isBn ? `<span class="px-1.5 py-0.5 rounded bg-[var(--error)]/15 text-[var(--error)] font-semibold">병목 ${d.bottleneckCount}건</span>` : ''}
+                    <span class="px-1.5 py-0.5 rounded bg-[var(--card)] border border-[var(--border)] text-[var(--muted-foreground)]">대기 ${d.pendingCount}건</span>
+                  </div>
+                </div>
+                <div class="text-[11px] text-[var(--muted-foreground)] mt-1 flex justify-between tabular-nums">
+                  <span>평균 처리 ${d.avgHours}h</span>
+                  <span class="${d.overdueHours > 0 ? 'text-[var(--error)] font-medium' : ''}">${d.overdueHours > 0 ? `SLA 초과 +${d.overdueHours}h` : 'SLA 정상'}</span>
+                </div>
+              </button>`;
+            })
+            .join('');
+  }
+
+  const filterVal = (document.getElementById('wf-case-filter') as HTMLSelectElement | null)?.value || 'ALL';
+  const cases: WorkflowCaseDetail[] = workflowRadarData.cases || [];
+  const filtered = cases.filter((c: any) => {
+    if (selectedWorkflowDeptFilter && !c.nodes.some((n: any) => n.dept === selectedWorkflowDeptFilter && n.state !== 'APPROVED' && n.state !== 'REFERENCE')) {
+      return false;
+    }
+    if (filterVal === 'BOTTLENECK') return c.hasBottleneck;
+    if (filterVal === 'ACTIVE') return c.state === 'ACTIVE' || c.state === 'REWORK';
+    if (filterVal === 'TECHMENTOR') return c.externalSource === 'TECHMENTOR';
+    if (filterVal === 'SUCCEEDED') return c.state === 'SUCCEEDED';
+    return true;
+  });
+
+  const listWrap = document.getElementById('wf-case-list');
+  if (listWrap) {
+    listWrap.innerHTML =
+      filtered.length === 0
+        ? `<div class="p-6 text-center text-[var(--muted-foreground)]">조건에 일치하는 워크플로우 케이스가 없습니다.</div>`
+        : filtered
+            .map((c: any) => {
+              const stateBadge =
+                c.state === 'SUCCEEDED'
+                  ? `<span class="px-2 py-0.5 rounded bg-[var(--success)]/15 text-[var(--success)] font-medium">완료</span>`
+                  : c.state === 'REWORK'
+                    ? `<span class="px-2 py-0.5 rounded bg-[var(--warning)]/15 text-[var(--warning)] font-medium">반려 · 재작업</span>`
+                    : `<span class="px-2 py-0.5 rounded bg-[var(--primary)]/15 text-[var(--primary)] font-medium">진행 중</span>`;
+              const bnSummary = c.hasBottleneck
+                ? `<span class="px-2 py-0.5 rounded bg-[var(--error)]/15 text-[var(--error)] font-semibold">병목: ${c.bottleneckNodes.map((b: any) => `${b.dept}(${b.title})`).join(', ')}</span>`
+                : `<span class="text-[var(--muted-foreground)]">진행률 ${c.progressPct}% (${c.doneCount}/${c.totalNodesCount})</span>`;
+              return `<button type="button" onclick="openWorkflowCaseGraph('${escHtml(c.id)}')" class="w-full text-left p-3 rounded-lg bg-[var(--content)]/60 border border-[var(--card-border)] hover:border-[var(--primary)]/60 space-y-1.5 transition-colors">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <div class="flex items-center gap-1.5 min-w-0">
+                    <span class="px-1.5 py-0.5 rounded bg-[var(--card)] border border-[var(--border)] font-mono text-[11px] shrink-0">${escHtml(c.blueprintCode)}</span>
+                    ${c.externalSource === 'TECHMENTOR' ? `<span class="px-1.5 py-0.5 rounded bg-[var(--warning)]/15 text-[var(--warning)] text-[11px] font-medium shrink-0">TechMentor</span>` : ''}
+                    <span class="font-semibold truncate">${escHtml(c.title)}</span>
+                  </div>
+                  ${stateBadge}
+                </div>
+                <div class="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                  <span class="text-[var(--muted-foreground)] tabular-nums">${escHtml(c.caseNo)} · Cycle #${c.cycle} · ${c.totalAgeHours}h 경과</span>
+                  ${bnSummary}
+                </div>
+                <div class="h-1.5 rounded-full bg-[var(--card)] overflow-hidden"><div class="h-full rounded-full" style="width:${c.progressPct}%; background:${c.hasBottleneck ? 'var(--error)' : 'var(--primary)'}"></div></div>
+              </button>`;
+            })
+            .join('');
+  }
+}
+
+function renderWorkflowGraphView(): void {
+  if (!workflowRadarData) return;
+  const cases: WorkflowCaseDetail[] = workflowRadarData.cases || [];
+  const selEl = document.getElementById('wf-graph-case-select') as HTMLSelectElement | null;
+  if (selEl) {
+    selEl.innerHTML = cases
+      .map((c) => `<option value="${escHtml(c.id)}" ${c.id === selectedWorkflowCaseId ? 'selected' : ''}>[${escHtml(c.caseNo)}] ${escHtml(c.title)}</option>`)
+      .join('');
+  }
+  const detail = cases.find((c) => c.id === selectedWorkflowCaseId) || cases[0];
+  const stageEl = document.getElementById('wf-dag-stage');
+  if (!detail || !stageEl) return;
+  selectedWorkflowCaseId = detail.id;
+
+  const badgesEl = document.getElementById('wf-graph-badges');
+  if (badgesEl) {
+    badgesEl.innerHTML = [
+      `<span class="px-2 py-0.5 rounded bg-[var(--content)] border border-[var(--border)] tabular-nums">Cycle #${detail.cycle}</span>`,
+      `<span class="px-2 py-0.5 rounded bg-[var(--content)] border border-[var(--border)]">${escHtml(detail.state)}</span>`,
+      detail.externalSource === 'TECHMENTOR' ? `<span class="px-2 py-0.5 rounded bg-[var(--warning)]/15 text-[var(--warning)] font-medium">TechMentor 연계 (${escHtml(detail.externalCaseId)})</span>` : '',
+      (detail as any).hasBottleneck ? `<span class="px-2 py-0.5 rounded bg-[var(--error)]/15 text-[var(--error)] font-semibold">병목 ${(detail as any).bottleneckNodes.length}건 감지</span>` : ''
+    ]
+      .filter(Boolean)
+      .join('');
+  }
+  const resubBtn = document.getElementById('wf-btn-resubmit');
+  resubBtn?.classList.toggle('hidden', detail.state !== 'REWORK');
+
+  const metaEl = document.getElementById('wf-graph-meta');
+  if (metaEl) {
+    const hashShort = detail.manifestHash ? `${detail.manifestHash.slice(0, 12)}…` : '-';
+    metaEl.innerHTML = `
+      <span>▸ ${escHtml((detail as any).body || '설명 없음')}</span>
+      <span class="tabular-nums shrink-0">진행 ${(detail as any).doneCount}/${(detail as any).totalNodesCount} (${(detail as any).progressPct}%) · Hash ${escHtml(hashShort)}</span>`;
+  }
+  const activeTaskId = activeKpiDrawer?.startsWith('WF_NODE:') ? activeKpiDrawer.split(':')[2] || '' : '';
+  stageEl.innerHTML = renderWorkflowDagSvg(detail, workflowGraphZoom, activeTaskId);
+}
+
+function renderWorkflowMyAndBlueprints(): void {
+  if (!workflowRadarData) return;
+  const tasks: any[] = workflowRadarData.myTasks || [];
+  const cntBadge = document.getElementById('wf-my-count-badge');
+  if (cntBadge) cntBadge.textContent = `${tasks.length}건`;
+
+  const tbody = document.getElementById('wf-my-tasks-tbody');
+  if (tbody) {
+    tbody.innerHTML =
+      tasks.length === 0
+        ? `<tr><td colspan="5" class="py-6 text-center text-[var(--muted-foreground)]">현재 대기 중인 결재·검토 태스크가 없습니다.</td></tr>`
+        : tasks
+            .map(
+              (t) => `<tr onclick="openWorkflowNodeDrawer('${escHtml(t.caseId)}', '${escHtml(t.taskId)}')" class="hover:bg-[var(--content)]/60 cursor-pointer">
+                <td class="py-2.5 px-3"><div class="font-medium">${escHtml(t.caseTitle)}</div><div class="text-[11px] text-[var(--muted-foreground)] tabular-nums">${escHtml(t.caseNo)} · Cycle #${t.cycle}</div></td>
+                <td class="py-2.5 px-3 whitespace-nowrap"><span class="font-medium">${escHtml(t.title)}</span> <span class="text-[11px] text-[var(--muted-foreground)]">[${t.systemOwner === 'TECHMENTOR' ? 'TechMentor' : '절세ERP'}]</span></td>
+                <td class="py-2.5 px-3 whitespace-nowrap">${escHtml(t.dept)} · ${escHtml(t.assigneeName)}</td>
+                <td class="py-2.5 px-3 whitespace-nowrap">${t.visualState === 'BOTTLENECK' ? `<span class="px-2 py-0.5 rounded bg-[var(--error)]/15 text-[var(--error)] font-semibold">병목 +${t.overdueHours}h</span>` : `<span class="px-2 py-0.5 rounded bg-[var(--primary)]/15 text-[var(--primary)] font-medium">${escHtml(t.state)}</span>`}</td>
+                <td class="py-2.5 px-3 text-right whitespace-nowrap"><button type="button" onclick="event.stopPropagation(); openWorkflowNodeDrawer('${escHtml(t.caseId)}', '${escHtml(t.taskId)}')" class="btn-secondary h-7 px-2.5 rounded font-medium">검토·결재 ›</button></td>
+              </tr>`
+            )
+            .join('');
+  }
+
+  const bps: any[] = workflowRadarData.blueprints || [];
+  const bpBadge = document.getElementById('wf-bp-count-badge');
+  if (bpBadge) bpBadge.textContent = `${bps.length}종`;
+  const bpTbody = document.getElementById('wf-blueprints-tbody');
+  if (bpTbody) {
+    bpTbody.innerHTML = bps
+      .map(
+        (b) => `<tr class="hover:bg-[var(--content)]/60">
+          <td class="py-2.5 px-3 font-mono font-semibold whitespace-nowrap">${escHtml(b.code)}</td>
+          <td class="py-2.5 px-3"><div class="font-medium">${escHtml(b.name)}</div><div class="text-[11px] text-[var(--muted-foreground)]">${escHtml(b.description)}</div></td>
+          <td class="py-2.5 px-3 tabular-nums whitespace-nowrap">${(b.definition?.nodes || []).length}노드</td>
+          <td class="py-2.5 px-3 whitespace-nowrap"><span class="px-2 py-0.5 rounded bg-[var(--success)]/15 text-[var(--success)] font-medium">v${b.version} · ${escHtml(b.state)}</span></td>
+          <td class="py-2.5 px-3 text-right whitespace-nowrap"><button type="button" onclick="openCreateWorkflowCaseModal('${escHtml(b.code)}')" class="btn-secondary h-7 px-2.5 rounded font-medium">기안</button></td>
+        </tr>`
+      )
+      .join('');
+  }
+}
+
+function openWorkflowNodeDrawer(caseId: string, taskId: string): void {
+  selectedWorkflowCaseId = caseId;
+  openKpiDrawer(`WF_NODE:${caseId}:${taskId}`);
+  if (workflowSubTab === 'GRAPH') renderWorkflowGraphView();
+}
+
+function renderWorkflowNodeDrawerContent(caseId: string, taskId: string): string {
+  const titleEl = document.getElementById('drawer-title')!;
+  const subEl = document.getElementById('drawer-subtitle')!;
+  document.getElementById('drawer-period-badge')!.textContent = '워크플로우 노드 상세 · 결재';
+  const detail: any = (workflowRadarData?.cases || []).find((c: any) => c.id === caseId);
+  if (!detail) {
+    titleEl.textContent = '워크플로우 상세';
+    subEl.textContent = '';
+    return `<div class="p-4 text-[var(--muted-foreground)]">케이스 정보를 불러오는 중입니다.</div>`;
+  }
+  const node: WorkflowNodeItem | undefined = (detail.nodes || []).find((n: WorkflowNodeItem) => n.taskId === taskId) || detail.nodes?.[0];
+  if (!node) return '';
+
+  titleEl.textContent = `${node.title} (${node.dept})`;
+  subEl.textContent = `${detail.caseNo} · ${detail.blueprintCode} · Cycle #${detail.cycle}`;
+
+  const canAct = node.state === 'PENDING' || node.state === 'ON_HOLD';
+  const reqDocs: string[] = detail.requiredDocuments || [];
+  const factsEntries = Object.entries(detail.facts || {});
+
+  return `
+    <div class="p-4 rounded-xl bg-[var(--content)] border border-[var(--card-border)] flex items-center justify-between gap-3">
+      <div>
+        <div class="text-[var(--muted-foreground)]">${node.systemOwner === 'TECHMENTOR' ? 'TechMentor PLM 노드' : '절세미인 ERP 노드'} · ${escHtml(node.nodeType)}</div>
+        <div class="text-base font-semibold mt-0.5">${escHtml(node.assigneeName)} <span class="text-xs font-normal text-[var(--muted-foreground)]">(${escHtml(node.role)})</span></div>
+      </div>
+      <span class="px-2.5 py-1 rounded-md text-xs font-semibold bg-[var(--card)] border border-[var(--border)]" style="color:${
+        node.visualState === 'BOTTLENECK' ? 'var(--error)' : node.visualState === 'DONE' ? 'var(--success)' : 'var(--primary)'
+      }">${escHtml(node.state)}</span>
+    </div>
+
+    <div class="rounded-xl border border-[var(--card-border)] divide-y divide-[var(--card-border)] text-xs">
+      <div class="px-3.5 py-2 flex justify-between"><span class="text-[var(--muted-foreground)]">경과 / 기준 SLA</span><span class="tabular-nums font-medium">${node.elapsedHours}h / ${node.slaHours}h ${node.overdueHours > 0 ? `(<span class="text-[var(--error)]">+${node.overdueHours}h 초과</span>)` : ''}</span></div>
+      <div class="px-3.5 py-2 flex justify-between"><span class="text-[var(--muted-foreground)]">병목 진단 점수</span><span class="tabular-nums font-semibold ${node.bottleneckScore >= 30 ? 'text-[var(--error)]' : 'text-[var(--success)]'}">${node.bottleneckScore}점 ${node.bottleneckReasons.length ? `(${node.bottleneckReasons.join(', ')})` : '(정상)'}</span></div>
+      ${node.holdReason ? `<div class="px-3.5 py-2 text-[var(--warning)]">사유: ${escHtml(node.holdReason)}</div>` : ''}
+    </div>
+
+    ${
+      canAct
+        ? `<div class="p-3.5 rounded-xl bg-[var(--content)]/60 border border-[var(--card-border)] space-y-2.5 text-xs">
+            <div class="font-semibold">결재 · 병목 해소 액션</div>
+            <input id="wf-drawer-comment" type="text" placeholder="검토 의견, 보류/반려 사유 또는 독촉 메시지 입력" class="w-full px-3 py-1.5 rounded-lg bg-[var(--card)] border border-[var(--border)]" />
+            <div class="flex flex-wrap gap-1.5">
+              <button type="button" onclick="executeWorkflowTaskAction('${escHtml(detail.id)}', '${escHtml(node.taskId)}', 'APPROVE', ${node.version})" class="btn-primary h-8 px-3 rounded-lg font-medium">승인</button>
+              ${node.state === 'PENDING' ? `<button type="button" onclick="executeWorkflowTaskAction('${escHtml(detail.id)}', '${escHtml(node.taskId)}', 'HOLD', ${node.version})" class="btn-secondary h-8 px-3 rounded-lg font-medium">보류</button>` : `<button type="button" onclick="executeWorkflowTaskAction('${escHtml(detail.id)}', '${escHtml(node.taskId)}', 'RESUME', ${node.version})" class="btn-secondary h-8 px-3 rounded-lg font-medium">재개</button>`}
+              <button type="button" onclick="executeWorkflowTaskAction('${escHtml(detail.id)}', '${escHtml(node.taskId)}', 'NUDGE', ${node.version})" class="btn-secondary h-8 px-3 rounded-lg font-medium">독촉 알림</button>
+              <button type="button" onclick="executeWorkflowTaskAction('${escHtml(detail.id)}', '${escHtml(node.taskId)}', 'REJECT', ${node.version})" class="btn-secondary h-8 px-3 rounded-lg font-medium text-[var(--error)]">반려(REWORK)</button>
+            </div>
+          </div>`
+        : ''
+    }
+
+    ${
+      factsEntries.length > 0
+        ? `<div class="space-y-1.5 text-xs"><div class="font-semibold">연계 데이터 · 영향 지표</div><div class="rounded-xl border border-[var(--card-border)] divide-y divide-[var(--card-border)]">${factsEntries
+            .map(([k, v]) => `<div class="px-3 py-1.5 flex justify-between gap-2"><span class="text-[var(--muted-foreground)]">${escHtml(k)}</span><span class="tabular-nums font-medium text-right">${escHtml(typeof v === 'object' ? JSON.stringify(v) : String(v))}</span></div>`)
+            .join('')}</div></div>`
+        : ''
+    }
+
+    ${
+      reqDocs.length > 0
+        ? `<div class="space-y-1.5 text-xs"><div class="font-semibold">필수 증빙 서류 (${reqDocs.length}종)</div><div class="p-3 rounded-xl bg-[var(--content)]/60 border border-[var(--card-border)] space-y-1 text-[var(--muted-foreground)]">${reqDocs.map((d) => `<div>• ${escHtml(d)}</div>`).join('')}</div></div>`
+        : ''
+    }
+
+    <div class="space-y-1.5 text-xs">
+      <div class="font-semibold">감사 이력 (${(detail.events || []).length}건)</div>
+      <div class="rounded-xl border border-[var(--card-border)] divide-y divide-[var(--card-border)] max-h-48 overflow-y-auto">
+        ${(detail.events || [])
+          .map((ev: any) => `<div class="px-3 py-2 flex items-start justify-between gap-2"><div><span class="font-medium">${escHtml(ev.action)}</span> · ${escHtml(ev.actorName)}<div class="text-[var(--muted-foreground)]">${escHtml(ev.comment)}</div></div><span class="text-[10px] text-[var(--muted-foreground)] shrink-0">v${ev.caseVersion}</span></div>`)
+          .join('')}
+      </div>
+    </div>`;
+}
+
+async function executeWorkflowTaskAction(caseId: string, taskId: string, action: string, expectedVersion: number): Promise<void> {
+  const commentEl = document.getElementById('wf-drawer-comment') as HTMLInputElement | null;
+  const comment = (commentEl?.value || '').trim();
+  try {
+    await apiPost<{ case: WorkflowCaseDetail }>(`/api/workflow/cases/${encodeURIComponent(caseId)}/tasks/${encodeURIComponent(taskId)}/action`, {
+      action,
+      comment,
+      expectedVersion
+    });
+    await loadWorkflowRadar();
+    if (activeKpiDrawer?.startsWith('WF_NODE:')) renderKpiDrawerContent(activeKpiDrawer);
+    showToast(`태스크가 ${action} 처리되었습니다`);
+  } catch (err: any) {
+    showToast(err?.message || '워크플로우 처리 실패');
+  }
+}
+
+function openCreateWorkflowCaseModal(preferCode = 'ENG-02'): void {
+  modalMode = 'wf_create';
+  const modal = document.getElementById('entry-modal')!;
+  const title = document.getElementById('modal-title')!;
+  const form = document.getElementById('modal-form')!;
+  const bps: any[] = workflowRadarData?.blueprints || [];
+  const opts = bps.map((b) => `<option value="${escHtml(b.code)}" ${b.code === preferCode ? 'selected' : ''}>[${escHtml(b.code)}] ${escHtml(b.name)}</option>`).join('');
+  title.textContent = '새 워크플로우 기안';
+  form.innerHTML = `
+    <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">표준 워크플로우 선택</span>
+      <select name="blueprintCode" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]">${opts}</select>
+    </label>
+    <div class="grid grid-cols-3 gap-3">
+      <label class="col-span-2 space-y-1 block"><span class="text-[var(--muted-foreground)]">기안 제목</span>
+        <input name="title" required placeholder="예: 신규 제어기 Rev.C ECO 영향평가" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" />
+      </label>
+      <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">우선순위</span>
+        <select name="priority" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]">
+          <option value="NORMAL" selected>일반</option><option value="HIGH">높음</option><option value="URGENT">긴급</option>
+        </select>
+      </label>
+    </div>
+    <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">상세 내용 · 검토 요청 사항</span>
+      <textarea name="body" rows="3" placeholder="변경 배경, 영향 품목, 예산/납기 검토 포인트를 입력하세요" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]"></textarea>
+    </label>
+    <div class="pt-2 flex justify-end gap-2">
+      <button type="button" onclick="closeEntryModal()" class="btn-secondary h-9 px-3 rounded-lg font-medium">취소</button>
+      <button type="submit" class="btn-primary h-9 px-4 rounded-lg font-medium">기안 시작</button>
+    </div>`;
+  modal.classList.remove('hidden');
+  modal.classList.add('flex');
+}
+
+function openWorkflowResubmitModal(): void {
+  if (!selectedWorkflowCaseId) return;
+  modalMode = 'wf_resubmit';
+  const modal = document.getElementById('entry-modal')!;
+  const title = document.getElementById('modal-title')!;
+  const form = document.getElementById('modal-form')!;
+  title.textContent = '반려 케이스 재상신 (Resubmit)';
+  form.innerHTML = `
+    <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">재상신 전략 (TechMentor 호환)</span>
+      <select name="strategy" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]">
+        <option value="RESET_AFFECTED" selected>RESET_AFFECTED — 반려 노드 및 후속 단계만 재검토</option>
+        <option value="ONLY_REJECTORS">ONLY_REJECTORS — 반려자만 재검토</option>
+        <option value="RESET_ALL">RESET_ALL — 전체 단계 초기화 재검토</option>
+      </select>
+    </label>
+    <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">보완 설명</span>
+      <textarea name="body" rows="3" placeholder="반려 사유에 대한 시정·보완 내용을 입력하세요" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]"></textarea>
+    </label>
+    <div class="pt-2 flex justify-end gap-2">
+      <button type="button" onclick="closeEntryModal()" class="btn-secondary h-9 px-3 rounded-lg font-medium">취소</button>
+      <button type="submit" class="btn-primary h-9 px-4 rounded-lg font-medium">재상신 실행</button>
+    </div>`;
+  modal.classList.remove('hidden');
+  modal.classList.add('flex');
+}
+
+// ---------- MDM · 기준정보 · 월마감 잠금 ----------
+let mdmData: any = { items: [], partners: [], currencies: [], periodLocks: [] };
+
+function setMdmSubTab(tab: 'ITEMS' | 'PARTNERS' | 'PERIOD'): void {
+  (['ITEMS', 'PARTNERS', 'PERIOD'] as const).forEach((t) => {
+    const btn = document.getElementById('mdm-sub-' + t);
+    const view = document.getElementById('mdm-view-' + t);
+    const on = t === tab;
+    if (btn) {
+      btn.style.background = on ? 'var(--primary)' : 'var(--content)';
+      btn.style.color = on ? 'var(--primary-foreground)' : 'var(--muted-foreground)';
+    }
+    view?.classList.toggle('hidden', !on);
+  });
+}
+
+async function loadMdmSummary(): Promise<void> {
+  if (!hasPerm('mdm_view')) return;
+  try {
+    mdmData = await apiGet<any>('/api/mdm/summary');
+    renderMdmSummary();
+  } catch (err: any) {
+    showToast(err?.message || '기준정보 조회 실패');
+  }
+}
+
+function renderMdmSummary(): void {
+  const canEdit = hasPerm('mdm_edit');
+  const iBody = document.getElementById('mdm-items-tbody');
+  if (iBody) {
+    iBody.innerHTML = (mdmData.items || [])
+      .map(
+        (it: any) => `<tr class="hover:bg-[var(--content)]/60">
+          <td class="py-2 px-3 font-mono font-semibold whitespace-nowrap">${escHtml(it.itemCode)}</td>
+          <td class="py-2 px-3"><div class="font-medium">${escHtml(it.name)}</div><div class="text-[11px] text-[var(--muted-foreground)]">${escHtml(it.spec || '-')}</div></td>
+          <td class="py-2 px-3 whitespace-nowrap">${escHtml(it.itemType)} · ${escHtml(it.revLabel)}</td>
+          <td class="py-2 px-3 text-right tabular-nums whitespace-nowrap">${fmt(it.standardCost)} (${escHtml(it.uom)})</td>
+          <td class="py-2 px-3 text-right tabular-nums whitespace-nowrap">${it.safetyStock} / ${it.leadTimeDays}일</td>
+          <td class="py-2 px-3 font-mono text-[11px] text-[var(--muted-foreground)]">${escHtml(it.techmentorPartId || '-')}</td>
+          <td class="py-2 px-3 text-right">${canEdit ? `<button type="button" onclick="deleteMdmItem(${it.id})" class="btn-secondary h-7 px-2 rounded text-[var(--error)]">삭제</button>` : '-'}</td>
+        </tr>`
+      )
+      .join('');
+  }
+  const pBody = document.getElementById('mdm-partners-tbody');
+  if (pBody) {
+    pBody.innerHTML = (mdmData.partners || [])
+      .map(
+        (p: any) => `<tr class="hover:bg-[var(--content)]/60">
+          <td class="py-2 px-3 font-mono font-semibold whitespace-nowrap">${escHtml(p.partnerCode)}</td>
+          <td class="py-2 px-3"><div class="font-medium">${escHtml(p.name)}</div><div class="text-[11px] text-[var(--muted-foreground)] tabular-nums">${escHtml(p.bizNo || '-')}</div></td>
+          <td class="py-2 px-3 whitespace-nowrap">${escHtml(p.partnerType)}</td>
+          <td class="py-2 px-3 whitespace-nowrap">${escHtml(p.contactName || '-')} · ${escHtml(p.paymentTerms)} (${escHtml(p.currency)})</td>
+          <td class="py-2 px-3 text-right tabular-nums whitespace-nowrap">${fmt(p.creditLimit)}</td>
+          <td class="py-2 px-3 text-right">${canEdit ? `<button type="button" onclick="deleteMdmPartner(${p.id})" class="btn-secondary h-7 px-2 rounded text-[var(--error)]">삭제</button>` : '-'}</td>
+        </tr>`
+      )
+      .join('');
+  }
+  const curWrap = document.getElementById('mdm-currencies-list');
+  if (curWrap) {
+    curWrap.innerHTML = (mdmData.currencies || [])
+      .map((c: any) => `<div class="px-3 py-2 flex items-center justify-between"><span class="font-mono font-semibold">${escHtml(c.currency)}</span><span class="tabular-nums font-medium">${Number(c.krwRate).toLocaleString('ko-KR')}원 <span class="text-[var(--muted-foreground)] font-normal">(${escHtml(c.effectiveDate)})</span></span></div>`)
+      .join('');
+  }
+  const lockWrap = document.getElementById('mdm-locks-list');
+  if (lockWrap) {
+    const locks = mdmData.periodLocks || [];
+    lockWrap.innerHTML =
+      locks.length === 0
+        ? `<div class="px-3 py-4 text-center text-[var(--muted-foreground)]">잠금 처리된 마감 연월이 없습니다.</div>`
+        : locks
+            .map(
+              (l: any) => `<div class="px-3 py-2 flex items-center justify-between gap-2">
+                <div><span class="font-mono font-semibold">${escHtml(l.periodYm)}</span> <span class="px-1.5 py-0.5 rounded ${l.locked ? 'bg-[var(--error)]/15 text-[var(--error)]' : 'bg-[var(--success)]/15 text-[var(--success)]'} text-[11px] font-medium">${l.locked ? '잠금됨' : '해제됨'}</span><div class="text-[11px] text-[var(--muted-foreground)]">${escHtml(l.note || '-')} · ${escHtml(l.lockedBy)}</div></div>
+                ${isCurrentUserAdmin ? `<button type="button" onclick="togglePeriodLock(${!l.locked}, '${escHtml(l.periodYm)}')" class="btn-secondary h-7 px-2.5 rounded">${l.locked ? '잠금 해제' : '다시 잠금'}</button>` : ''}
+              </div>`
+            )
+            .join('');
+  }
+}
+
+async function saveMdmItem(): Promise<void> {
+  const itemCode = ((document.getElementById('mdm-item-code') as HTMLInputElement)?.value || '').trim();
+  const name = ((document.getElementById('mdm-item-name') as HTMLInputElement)?.value || '').trim();
+  const itemType = (document.getElementById('mdm-item-type') as HTMLSelectElement)?.value || 'RAW';
+  const uom = ((document.getElementById('mdm-item-uom') as HTMLInputElement)?.value || 'EA').trim();
+  const standardCost = Number((document.getElementById('mdm-item-cost') as HTMLInputElement)?.value || 0);
+  const techmentorPartId = ((document.getElementById('mdm-item-tmid') as HTMLInputElement)?.value || '').trim();
+  if (!itemCode || !name) {
+    showToast('품목코드와 품명을 입력하세요');
+    return;
+  }
+  try {
+    await apiPost('/api/mdm/items', { itemCode, name, itemType, uom, standardCost, techmentorPartId });
+    (document.getElementById('mdm-item-code') as HTMLInputElement).value = '';
+    (document.getElementById('mdm-item-name') as HTMLInputElement).value = '';
+    await loadMdmSummary();
+    showToast(`${itemCode} 품목이 등록되었습니다`);
+  } catch (err: any) {
+    showToast(err?.message || '품목 등록 실패');
+  }
+}
+
+async function deleteMdmItem(id: number): Promise<void> {
+  try {
+    await apiDelete(`/api/mdm/items/${id}`);
+    await loadMdmSummary();
+    showToast('품목이 삭제되었습니다');
+  } catch (err: any) {
+    showToast(err?.message || '품목 삭제 실패');
+  }
+}
+
+async function saveMdmPartner(): Promise<void> {
+  const partnerCode = ((document.getElementById('mdm-partner-code') as HTMLInputElement)?.value || '').trim();
+  const name = ((document.getElementById('mdm-partner-name') as HTMLInputElement)?.value || '').trim();
+  const partnerType = (document.getElementById('mdm-partner-type') as HTMLSelectElement)?.value || 'BOTH';
+  const bizNo = ((document.getElementById('mdm-partner-bizno') as HTMLInputElement)?.value || '').trim();
+  const paymentTerms = ((document.getElementById('mdm-partner-terms') as HTMLInputElement)?.value || 'NET30').trim();
+  const creditLimit = Number((document.getElementById('mdm-partner-credit') as HTMLInputElement)?.value || 0);
+  if (!partnerCode || !name) {
+    showToast('거래처코드와 거래처명을 입력하세요');
+    return;
+  }
+  try {
+    await apiPost('/api/mdm/partners', { partnerCode, name, partnerType, bizNo, paymentTerms, creditLimit });
+    (document.getElementById('mdm-partner-code') as HTMLInputElement).value = '';
+    (document.getElementById('mdm-partner-name') as HTMLInputElement).value = '';
+    await loadMdmSummary();
+    showToast(`${name} 거래처가 등록되었습니다`);
+  } catch (err: any) {
+    showToast(err?.message || '거래처 등록 실패');
+  }
+}
+
+async function deleteMdmPartner(id: number): Promise<void> {
+  try {
+    await apiDelete(`/api/mdm/partners/${id}`);
+    await loadMdmSummary();
+    showToast('거래처가 삭제되었습니다');
+  } catch (err: any) {
+    showToast(err?.message || '거래처 삭제 실패');
+  }
+}
+
+async function saveMdmCurrency(): Promise<void> {
+  const currency = ((document.getElementById('mdm-cur-code') as HTMLInputElement)?.value || '').trim();
+  const krwRate = Number((document.getElementById('mdm-cur-rate') as HTMLInputElement)?.value || 0);
+  try {
+    await apiPut('/api/mdm/currencies', { currency, krwRate });
+    await loadMdmSummary();
+    showToast(`${currency.toUpperCase()} 환율이 저장되었습니다`);
+  } catch (err: any) {
+    showToast(err?.message || '환율 저장 실패');
+  }
+}
+
+async function togglePeriodLock(locked: boolean, overrideYm?: string): Promise<void> {
+  const ym = overrideYm || (document.getElementById('mdm-lock-ym') as HTMLInputElement)?.value || '';
+  const note = ((document.getElementById('mdm-lock-note') as HTMLInputElement)?.value || '').trim();
+  try {
+    await apiPost('/api/mdm/period-locks', { periodYm: ym, locked, note });
+    await loadMdmSummary();
+    showToast(`${ym} 기간이 ${locked ? '회계 마감 잠금' : '잠금 해제'}되었습니다`);
+  } catch (err: any) {
+    showToast(err?.message || '기간 잠금 처리 실패');
+  }
+}
+
+// ---------- TechMentor PLM Bridge 컨트롤러 (관리자 전용) ----------
+async function loadPlmBridgeStatus(): Promise<void> {
+  if (!isCurrentUserAdmin) return;
+  try {
+    const res = await apiGet<any>('/api/plm/status');
+    const b = res.binding || {};
+    (document.getElementById('plm-base-url') as HTMLInputElement).value = b.baseUrl || 'http://localhost:8001';
+    (document.getElementById('plm-tenant-id') as HTMLInputElement).value = b.ownerTenantId || '';
+    (document.getElementById('plm-field-id') as HTMLInputElement).value = b.technicalFieldId || '';
+    (document.getElementById('plm-collection-id') as HTMLInputElement).value = b.collectionId || '';
+    (document.getElementById('plm-scope-key') as HTMLInputElement).value = b.packageScopeKey || 'core:';
+    (document.getElementById('plm-enabled') as HTMLSelectElement).value = b.enabled ? 'true' : 'false';
+    const secEl = document.getElementById('plm-shared-secret') as HTMLInputElement | null;
+    if (secEl) {
+      secEl.value = '';
+      secEl.placeholder = b.hasSharedSecret ? `저장됨 (${b.maskedSharedSecret}) — 변경 시에만 입력` : 'HMAC 서명 비밀키 입력';
+    }
+    const badge = document.getElementById('plm-binding-badge');
+    if (badge) {
+      badge.textContent = b.enabled ? '양방향 연계 활성' : '대기 (수동 테스트 가능)';
+      badge.className = b.enabled
+        ? 'px-2 py-0.5 rounded bg-[var(--success)]/15 text-[var(--success)] font-medium'
+        : 'px-2 py-0.5 rounded bg-[var(--content)] border border-[var(--border)] text-[var(--muted-foreground)] font-medium';
+    }
+
+    const idWrap = document.getElementById('plm-identity-list');
+    if (idWrap) {
+      idWrap.innerHTML = (res.identityMaps || [])
+        .map(
+          (m: any) => `<div class="p-2.5 flex flex-wrap items-center justify-between gap-2">
+            <div class="min-w-0"><div class="font-medium truncate">${escHtml(m.erpName)} <span class="text-[var(--muted-foreground)]">(${escHtml(m.erpEmail)})</span></div></div>
+            <div class="flex items-center gap-1.5">
+              <input id="plm-map-uuid-${m.erpUserId}" type="text" value="${escHtml(m.techmentorActorId)}" placeholder="TechMentor Actor UUID" class="w-44 px-2 py-1 rounded bg-[var(--content)] border border-[var(--border)] text-[11px] font-mono" />
+              <button type="button" onclick="saveUserIdentityMap(${m.erpUserId}, '${escHtml(m.erpEmail)}')" class="btn-secondary h-7 px-2 rounded text-[11px]">저장</button>
+            </div>
+          </div>`
+        )
+        .join('');
+    }
+    const obWrap = document.getElementById('plm-outbox-list');
+    if (obWrap) {
+      const obs: any[] = res.outbox || [];
+      obWrap.innerHTML =
+        obs.length === 0
+          ? `<div class="p-4 text-center text-[var(--muted-foreground)]">동기화 Outbox 이벤트가 아직 없습니다.</div>`
+          : obs
+              .map(
+                (ev) => `<div class="p-2.5 flex items-center justify-between gap-2">
+                  <div class="min-w-0"><div class="font-medium truncate">[${escHtml(ev.direction)}] ${escHtml(ev.eventType)}</div><div class="text-[11px] text-[var(--muted-foreground)] truncate">${escHtml(ev.state)} · 시도 ${ev.attempts}회 ${ev.lastError ? `(${escHtml(ev.lastError)})` : ''}</div></div>
+                  ${ev.direction === 'OUTBOUND' ? `<button type="button" onclick="retryPlmOutbox('${escHtml(ev.id)}')" class="btn-secondary h-7 px-2 rounded text-[11px] shrink-0">재전송</button>` : ''}
+                </div>`
+              )
+              .join('');
+    }
+  } catch {}
+}
+
+async function savePlmBinding(): Promise<void> {
+  try {
+    await apiPut('/api/plm/binding', {
+      baseUrl: (document.getElementById('plm-base-url') as HTMLInputElement).value.trim(),
+      ownerTenantId: (document.getElementById('plm-tenant-id') as HTMLInputElement).value.trim(),
+      technicalFieldId: (document.getElementById('plm-field-id') as HTMLInputElement).value.trim(),
+      collectionId: (document.getElementById('plm-collection-id') as HTMLInputElement).value.trim(),
+      packageScopeKey: (document.getElementById('plm-scope-key') as HTMLInputElement).value.trim(),
+      sharedSecret: (document.getElementById('plm-shared-secret') as HTMLInputElement).value.trim(),
+      enabled: (document.getElementById('plm-enabled') as HTMLSelectElement).value === 'true'
+    });
+    await loadPlmBridgeStatus();
+    showToast('TechMentor PLM 연계 설정이 저장되었습니다');
+  } catch (err: any) {
+    showToast(err?.message || '연계 설정 저장 실패');
+  }
+}
+
+async function testPlmConnection(): Promise<void> {
+  try {
+    const res = await apiPost<any>('/api/plm/test-connection', {});
+    showToast(res.message || '연결 테스트 완료');
+  } catch (err: any) {
+    showToast(err?.message || '연결 테스트 실패');
+  }
+}
+
+async function simulatePlmEcoHandoff(): Promise<void> {
+  try {
+    const res = await apiPost<any>('/api/plm/handoff', {
+      external_case_id: `TM-ECO-${Date.now().toString().slice(-6)}`,
+      blueprint_code: 'ENG-02',
+      title: '[TechMentor ECO 연동] 스마트 제어기 BOM Rev.C 변경 영향평가',
+      body: 'TechMentor Flexible BOM 변경 요청에 따라 절세미인 ERP 자재·생산·구매·원가 병렬 검토를 시작합니다.',
+      facts: { itemCode: 'PRD-CTRL-01', disposition: 'USE_UP', estimatedUnitCostDelta: -2100 },
+      completed_nodes: ['review_1']
+    });
+    await loadPlmBridgeStatus();
+    await loadWorkflowRadar();
+    showToast(`ECO 핸드오프 수신 완료 (${res.case.caseNo})`);
+  } catch (err: any) {
+    showToast(err?.message || 'ECO 핸드오프 실패');
+  }
+}
+
+async function saveUserIdentityMap(erpUserId: number, email: string): Promise<void> {
+  const uuidVal = ((document.getElementById(`plm-map-uuid-${erpUserId}`) as HTMLInputElement | null)?.value || '').trim();
+  try {
+    await apiPut('/api/plm/identity-map', { erpUserId, techmentorActorId: uuidVal, techmentorEmail: email, verified: Boolean(uuidVal) });
+    showToast('사용자 TechMentor UUID 매핑이 저장되었습니다');
+  } catch (err: any) {
+    showToast(err?.message || '매핑 저장 실패');
+  }
+}
+
+async function retryPlmOutbox(outboxId: string): Promise<void> {
+  try {
+    const res = await apiPost<any>(`/api/plm/outbox/${encodeURIComponent(outboxId)}/retry`, {});
+    await loadPlmBridgeStatus();
+    showToast(`Outbox 재전송 상태: ${res.event?.state || '완료'}`);
+  } catch (err: any) {
+    showToast(err?.message || 'Outbox 재전송 실패');
+  }
+}
+
 // ==================== 14. 초기화 & 부트스트랩 ====================
 async function loadAuthenticatedApp(): Promise<void> {
   const boot = await apiGet<any>('/api/bootstrap');
@@ -5064,7 +5840,12 @@ async function loadAuthenticatedApp(): Promise<void> {
   renderGrants();
   renderDashboard();
   renderTaxRates();
+  setWorkflowSubTab('RADAR');
+  setMdmSubTab('ITEMS');
   loadManagedUsers();
+  if (hasPerm('workflow_use')) loadWorkflowRadar();
+  if (hasPerm('mdm_view')) loadMdmSummary();
+  if (isCurrentUserAdmin) loadPlmBridgeStatus();
 }
 
 document.addEventListener('keydown', (e) => {
@@ -5078,7 +5859,32 @@ document.addEventListener('keydown', (e) => {
 
 Object.assign(window, {
   toggleSidebarCollapse,
+  toggleErpNavGroup,
   switchTab,
+  setWorkflowSubTab,
+  zoomWorkflowGraph,
+  filterWorkflowByDept,
+  loadWorkflowRadar,
+  renderWorkflowRadarView,
+  openWorkflowCaseGraph,
+  openWorkflowNodeDrawer,
+  executeWorkflowTaskAction,
+  openCreateWorkflowCaseModal,
+  openWorkflowResubmitModal,
+  setMdmSubTab,
+  loadMdmSummary,
+  saveMdmItem,
+  deleteMdmItem,
+  saveMdmPartner,
+  deleteMdmPartner,
+  saveMdmCurrency,
+  togglePeriodLock,
+  loadPlmBridgeStatus,
+  savePlmBinding,
+  testPlmConnection,
+  simulatePlmEcoHandoff,
+  saveUserIdentityMap,
+  retryPlmOutbox,
   toggleDashGrants,
   setDashYear,
   setDashPeriodType,

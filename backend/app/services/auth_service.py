@@ -37,9 +37,21 @@ ASSIGNABLE_PERMISSIONS: list[dict[str, str]] = [
     {"key": "grants", "label": "지원사업 조회·반영", "group": "지원사업", "desc": "정부·지자체 매칭 공고 열람, 동기화 및 결산 반영"},
     {"key": "company_edit", "label": "기업 기본 정보 수정", "group": "설정", "desc": "설정 탭의 기업 기본 정보, 로고, 업종·소재지 변경"},
     {"key": "ai_chat", "label": "절세AI 챗봇 사용", "group": "AI", "desc": "절세AI 어시스턴트 질의 및 실적·세무 분석 요청"},
+    {"key": "workflow_use", "label": "워크플로우 조회·결재", "group": "ERP", "desc": "워크플로우 진행현황·병목 레이더 열람 및 배정 태스크 승인·반려"},
+    {"key": "mdm_view", "label": "기준정보(품목·거래처) 조회", "group": "ERP", "desc": "품목·거래처 마스터, 환율 및 기간마감 현황 열람"},
+    {"key": "mdm_edit", "label": "기준정보(품목·거래처) 수정", "group": "ERP", "desc": "품목·거래처 등록·수정 및 환율 변경"},
 ]
 ALL_ASSIGNABLE_PERM_KEYS: list[str] = [p["key"] for p in ASSIGNABLE_PERMISSIONS]
-DEFAULT_USER_PERMISSIONS: list[str] = ["dashboard", "ledger_view", "ledger_edit", "taxrates_view", "grants", "ai_chat"]
+DEFAULT_USER_PERMISSIONS: list[str] = [
+    "dashboard",
+    "ledger_view",
+    "ledger_edit",
+    "taxrates_view",
+    "grants",
+    "ai_chat",
+    "workflow_use",
+    "mdm_view",
+]
 
 
 def normalize_permissions(perms: list[str] | None) -> list[str]:
@@ -50,6 +62,8 @@ def normalize_permissions(perms: list[str] | None) -> list[str]:
         selected.add("ledger_view")
     if "taxrates_edit" in selected:
         selected.add("taxrates_view")
+    if "mdm_edit" in selected:
+        selected.add("mdm_view")
     return [k for k in ALL_ASSIGNABLE_PERM_KEYS if k in selected]
 
 

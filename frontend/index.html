@@ -281,7 +281,6 @@
 
         <!-- 네비게이션 -->
         <div class="min-h-0 flex-1 overflow-y-auto no-scrollbar space-y-1">
-          <div id="sidebar-menu-heading" class="sidebar-label px-2 pb-1.5 text-xs text-[var(--muted-foreground)] font-medium">업무 메뉴</div>
           <nav id="desktop-nav" class="space-y-0.5"></nav>
         </div>
       </div>
@@ -356,7 +355,7 @@
           </button>
         </div>
       </div>
-      <nav id="mobile-nav" class="px-3 pb-2 flex items-center gap-1 overflow-x-auto whitespace-nowrap no-scrollbar md:grid md:grid-cols-6 md:gap-1.5 md:overflow-visible"></nav>
+      <nav id="mobile-nav" class="px-3 pb-2 flex items-center gap-1 overflow-x-auto whitespace-nowrap no-scrollbar md:flex-wrap md:overflow-visible"></nav>
     </header>
 
     <!-- 메인 워크스페이스 -->
@@ -792,6 +791,244 @@
           </div>
         </section>
 
+        <!-- ==================== ERP Phase 1-A. 워크플로우 (진행현황 · 병목 레이더 · DAG) ==================== -->
+        <section id="tab-workflow" class="tab-panel hidden space-y-5">
+          <!-- 서브 탭 & 기안 액션 -->
+          <div class="p-3.5 rounded-xl bg-[var(--card)] border border-[var(--border)] flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div class="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="워크플로우 보기">
+              <button type="button" id="wf-sub-RADAR" onclick="setWorkflowSubTab('RADAR')" class="wf-sub-btn px-3 py-1.5 rounded-lg font-medium transition-colors">전사 진행·병목 레이더</button>
+              <button type="button" id="wf-sub-GRAPH" onclick="setWorkflowSubTab('GRAPH')" class="wf-sub-btn px-3 py-1.5 rounded-lg font-medium transition-colors">그래픽 DAG 뷰어</button>
+              <button type="button" id="wf-sub-MY" onclick="setWorkflowSubTab('MY')" class="wf-sub-btn px-3 py-1.5 rounded-lg font-medium transition-colors">내 할 일 · 블루프린트</button>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+              <button type="button" onclick="loadWorkflowRadar()" class="btn-secondary h-8 px-3 rounded-lg inline-flex items-center gap-1.5 font-medium focus-ring">
+                <span data-icon="refresh"></span><span>새로고침</span>
+              </button>
+              <button type="button" onclick="openCreateWorkflowCaseModal()" class="btn-primary h-8 px-3.5 rounded-lg inline-flex items-center gap-1.5 font-medium focus-ring">
+                <span data-icon="plus"></span><span>새 워크플로우 기안</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- 서브뷰 1: 전사 진행·병목 레이더 -->
+          <div id="wf-view-RADAR" class="space-y-4">
+            <div class="grid grid-cols-2 xl:grid-cols-4 gap-3 text-xs">
+              <div class="p-4 rounded-xl bg-[var(--card)] border border-[var(--border)]">
+                <div class="text-[var(--muted-foreground)]">진행 중 케이스</div>
+                <div id="wf-kpi-active" class="text-2xl font-semibold tabular-nums mt-1">0건</div>
+                <div id="wf-kpi-total-sub" class="text-[var(--muted-foreground)] mt-1">전체 0건</div>
+              </div>
+              <div class="p-4 rounded-xl bg-[var(--card)] border border-[var(--border)]">
+                <div class="text-[var(--muted-foreground)]">병목 발생 케이스</div>
+                <div id="wf-kpi-bottleneck" class="text-2xl font-semibold tabular-nums mt-1 text-[var(--error)]">0건</div>
+                <div class="text-[var(--muted-foreground)] mt-1">SLA 초과·단독지체·반려루프</div>
+              </div>
+              <div class="p-4 rounded-xl bg-[var(--card)] border border-[var(--border)]">
+                <div class="text-[var(--muted-foreground)]">평균 단계 리드타임</div>
+                <div id="wf-kpi-lead" class="text-2xl font-semibold tabular-nums mt-1">0h</div>
+                <div class="text-[var(--muted-foreground)] mt-1">실시간 처리 시간 평균</div>
+              </div>
+              <div class="p-4 rounded-xl bg-[var(--card)] border border-[var(--border)]">
+                <div class="text-[var(--muted-foreground)]">SLA 준수율</div>
+                <div id="wf-kpi-sla" class="text-2xl font-semibold tabular-nums mt-1 text-[var(--success)]">100%</div>
+                <div id="wf-kpi-mypending" class="text-[var(--muted-foreground)] mt-1">내 미결 0건</div>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
+              <div class="lg:col-span-5 p-4 rounded-xl bg-[var(--card)] border border-[var(--border)] space-y-3 text-xs">
+                <div class="flex items-center justify-between">
+                  <h2 class="text-sm font-semibold">부서별 병목 · 대기 히트맵</h2>
+                  <span class="text-[var(--muted-foreground)]">클릭 시 해당 케이스 강조</span>
+                </div>
+                <div id="wf-dept-ranking" class="space-y-2"></div>
+              </div>
+              <div class="lg:col-span-7 p-4 rounded-xl bg-[var(--card)] border border-[var(--border)] space-y-3 text-xs">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <h2 class="text-sm font-semibold">워크플로우 케이스 목록 (그래프 클릭 열기)</h2>
+                  <select id="wf-case-filter" onchange="renderWorkflowRadarView()" class="px-2.5 py-1 rounded-lg bg-[var(--content)] border border-[var(--border)]">
+                    <option value="ALL">전체 상태</option>
+                    <option value="BOTTLENECK">병목 발생만</option>
+                    <option value="ACTIVE">진행 중·반려</option>
+                    <option value="TECHMENTOR">TechMentor 연계 건</option>
+                    <option value="SUCCEEDED">완료</option>
+                  </select>
+                </div>
+                <div id="wf-case-list" class="space-y-2 max-h-[420px] overflow-y-auto pr-1"></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 서브뷰 2: 그래픽 DAG 뷰어 -->
+          <div id="wf-view-GRAPH" class="hidden space-y-4 text-xs">
+            <div class="p-4 rounded-xl bg-[var(--card)] border border-[var(--border)] space-y-3">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="flex flex-wrap items-center gap-2 min-w-0">
+                  <select id="wf-graph-case-select" onchange="openWorkflowCaseGraph(this.value)" class="px-3 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] font-medium max-w-[380px]"></select>
+                  <span id="wf-graph-badges" class="inline-flex flex-wrap items-center gap-1.5"></span>
+                </div>
+                <div class="flex flex-wrap items-center gap-1.5">
+                  <button type="button" id="wf-btn-resubmit" onclick="openWorkflowResubmitModal()" class="hidden btn-primary h-8 px-3 rounded-lg font-medium">재상신 (Cycle 증가)</button>
+                  <button type="button" onclick="zoomWorkflowGraph(-0.15)" class="btn-icon w-8 h-8" title="축소">−</button>
+                  <button type="button" onclick="zoomWorkflowGraph(0)" class="btn-secondary h-8 px-2.5 rounded-lg tabular-nums font-medium" id="wf-zoom-label">100%</button>
+                  <button type="button" onclick="zoomWorkflowGraph(0.15)" class="btn-icon w-8 h-8" title="확대">+</button>
+                </div>
+              </div>
+
+              <div id="wf-graph-meta" class="p-2.5 rounded-lg bg-[var(--content)]/60 border border-[var(--card-border)] flex flex-wrap items-center justify-between gap-2 text-[var(--muted-foreground)]"></div>
+
+              <!-- 범례 -->
+              <div class="flex flex-wrap items-center gap-3 text-[11px] text-[var(--muted-foreground)]">
+                <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-sm bg-[var(--success)]"></span>완료</span>
+                <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-sm bg-[var(--primary)]"></span>진행 중</span>
+                <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-sm bg-[var(--warning)]"></span>주의·보류(SLA 75%↑)</span>
+                <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-sm bg-[var(--error)]"></span>병목 확정 (점선 크리티컬 패스)</span>
+                <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-sm border border-dashed border-[var(--border)]"></span>선행 대기</span>
+                <span class="ml-auto">노드를 클릭하면 우측 상세 창에서 승인·반려·보류·독촉할 수 있습니다</span>
+              </div>
+
+              <div id="wf-dag-stage" class="rounded-xl bg-[var(--background)] border border-[var(--card-border)] p-3 overflow-auto min-h-[260px]"></div>
+            </div>
+          </div>
+
+          <!-- 서브뷰 3: 내 할 일 · 블루프린트 -->
+          <div id="wf-view-MY" class="hidden space-y-4 text-xs">
+            <div class="rounded-xl bg-[var(--card)] border border-[var(--border)] overflow-x-auto">
+              <div class="px-4 py-3 border-b border-[var(--card-border)] flex items-center justify-between">
+                <h2 class="text-sm font-semibold">내 결재 · 검토 대기함 (병목 우선 정렬)</h2>
+                <span id="wf-my-count-badge" class="text-[var(--muted-foreground)]">0건</span>
+              </div>
+              <table class="w-full text-left border-collapse">
+                <thead class="bg-[var(--content)] text-[var(--muted-foreground)]">
+                  <tr>
+                    <th class="py-2 px-3 font-medium">케이스 · 문서번호</th>
+                    <th class="py-2 px-3 font-medium">단계 · 시스템</th>
+                    <th class="py-2 px-3 font-medium">부서 · 담당</th>
+                    <th class="py-2 px-3 font-medium">상태 · SLA</th>
+                    <th class="py-2 px-3 text-right font-medium">처리</th>
+                  </tr>
+                </thead>
+                <tbody id="wf-my-tasks-tbody" class="divide-y divide-[var(--card-border)]"></tbody>
+              </table>
+            </div>
+
+            <div class="rounded-xl bg-[var(--card)] border border-[var(--border)] overflow-x-auto">
+              <div class="px-4 py-3 border-b border-[var(--card-border)] flex items-center justify-between">
+                <h2 class="text-sm font-semibold">발행된 표준 워크플로우 블루프린트 (TechMentor 호환)</h2>
+                <span id="wf-bp-count-badge" class="text-[var(--muted-foreground)]">12종</span>
+              </div>
+              <table class="w-full text-left border-collapse">
+                <thead class="bg-[var(--content)] text-[var(--muted-foreground)]">
+                  <tr>
+                    <th class="py-2 px-3 font-medium">코드</th>
+                    <th class="py-2 px-3 font-medium">명칭 · 설명</th>
+                    <th class="py-2 px-3 font-medium">단계 수</th>
+                    <th class="py-2 px-3 font-medium">버전 · 상태</th>
+                    <th class="py-2 px-3 text-right font-medium">기안</th>
+                  </tr>
+                </thead>
+                <tbody id="wf-blueprints-tbody" class="divide-y divide-[var(--card-border)]"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- ==================== ERP Phase 1-B. 기준정보 · MDM · 기간마감 ==================== -->
+        <section id="tab-mdm" class="tab-panel hidden space-y-5 text-xs">
+          <div class="p-3.5 rounded-xl bg-[var(--card)] border border-[var(--border)] flex flex-wrap items-center justify-between gap-2">
+            <div class="flex flex-wrap items-center gap-1.5">
+              <button type="button" id="mdm-sub-ITEMS" onclick="setMdmSubTab('ITEMS')" class="mdm-sub-btn px-3 py-1.5 rounded-lg font-medium transition-colors">품목 마스터 (E-BOM 연계)</button>
+              <button type="button" id="mdm-sub-PARTNERS" onclick="setMdmSubTab('PARTNERS')" class="mdm-sub-btn px-3 py-1.5 rounded-lg font-medium transition-colors">거래처 마스터 (고객·공급사)</button>
+              <button type="button" id="mdm-sub-PERIOD" onclick="setMdmSubTab('PERIOD')" class="mdm-sub-btn px-3 py-1.5 rounded-lg font-medium transition-colors">다중 통화 · 회계 월마감 잠금</button>
+            </div>
+            <button type="button" onclick="loadMdmSummary()" class="btn-secondary h-8 px-3 rounded-lg inline-flex items-center gap-1.5 font-medium">
+              <span data-icon="refresh"></span><span>동기화</span>
+            </button>
+          </div>
+
+          <div id="mdm-view-ITEMS" class="space-y-4">
+            <div id="mdm-item-form-card" class="p-4 rounded-xl bg-[var(--card)] border border-[var(--border)] space-y-3">
+              <div class="font-semibold">신규 품목 등록</div>
+              <div class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2.5 items-end">
+                <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">품목코드</span><input id="mdm-item-code" type="text" placeholder="RAW-NEW-01" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" /></label>
+                <label class="sm:col-span-2 space-y-1 block"><span class="text-[var(--muted-foreground)]">품명</span><input id="mdm-item-name" type="text" placeholder="품목명" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" /></label>
+                <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">유형</span>
+                  <select id="mdm-item-type" class="w-full px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]">
+                    <option value="RAW">원자재(RAW)</option><option value="SEMI">반제품(SEMI)</option><option value="FINISHED">완제품(FINISHED)</option><option value="SERVICE">AS부품(SERVICE)</option><option value="CONSUMABLE">소모품</option>
+                  </select>
+                </label>
+                <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">단위</span><input id="mdm-item-uom" type="text" value="EA" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" /></label>
+                <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">표준원가(원)</span><input id="mdm-item-cost" type="number" min="0" value="0" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] tabular-nums text-right" /></label>
+                <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">TechMentor Part ID</span><input id="mdm-item-tmid" type="text" placeholder="선택" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" /></label>
+                <button type="button" onclick="saveMdmItem()" class="btn-primary h-8 px-3 rounded-lg font-medium">품목 추가</button>
+              </div>
+            </div>
+            <div class="rounded-xl bg-[var(--card)] border border-[var(--border)] overflow-x-auto">
+              <table class="w-full text-left border-collapse">
+                <thead class="bg-[var(--content)] text-[var(--muted-foreground)]">
+                  <tr>
+                    <th class="py-2 px-3 font-medium">품목코드</th><th class="py-2 px-3 font-medium">품명 · 규격</th><th class="py-2 px-3 font-medium">유형 · 리비전</th>
+                    <th class="py-2 px-3 text-right font-medium">표준원가</th><th class="py-2 px-3 text-right font-medium">안전재고 / L/T</th><th class="py-2 px-3 font-medium">TechMentor Part</th><th class="py-2 px-3 text-right font-medium">관리</th>
+                  </tr>
+                </thead>
+                <tbody id="mdm-items-tbody" class="divide-y divide-[var(--card-border)]"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div id="mdm-view-PARTNERS" class="hidden space-y-4">
+            <div id="mdm-partner-form-card" class="p-4 rounded-xl bg-[var(--card)] border border-[var(--border)] space-y-3">
+              <div class="font-semibold">신규 거래처 등록</div>
+              <div class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2.5 items-end">
+                <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">코드</span><input id="mdm-partner-code" type="text" placeholder="SUP-010" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" /></label>
+                <label class="sm:col-span-2 space-y-1 block"><span class="text-[var(--muted-foreground)]">거래처명</span><input id="mdm-partner-name" type="text" placeholder="(주)협력사" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" /></label>
+                <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">구분</span>
+                  <select id="mdm-partner-type" class="w-full px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]">
+                    <option value="BOTH">겸용(매출·매입)</option><option value="CUSTOMER">고객사</option><option value="SUPPLIER">공급사</option>
+                  </select>
+                </label>
+                <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">사업자번호</span><input id="mdm-partner-bizno" type="text" placeholder="000-00-00000" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" /></label>
+                <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">결제·통화</span><input id="mdm-partner-terms" type="text" value="NET30" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" /></label>
+                <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">여신한도(원)</span><input id="mdm-partner-credit" type="number" min="0" value="50000000" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] tabular-nums text-right" /></label>
+                <button type="button" onclick="saveMdmPartner()" class="btn-primary h-8 px-3 rounded-lg font-medium">거래처 추가</button>
+              </div>
+            </div>
+            <div class="rounded-xl bg-[var(--card)] border border-[var(--border)] overflow-x-auto">
+              <table class="w-full text-left border-collapse">
+                <thead class="bg-[var(--content)] text-[var(--muted-foreground)]">
+                  <tr>
+                    <th class="py-2 px-3 font-medium">코드</th><th class="py-2 px-3 font-medium">거래처명 · 사업자번호</th><th class="py-2 px-3 font-medium">구분</th>
+                    <th class="py-2 px-3 font-medium">담당자 · 결제조건</th><th class="py-2 px-3 text-right font-medium">여신한도</th><th class="py-2 px-3 text-right font-medium">관리</th>
+                  </tr>
+                </thead>
+                <tbody id="mdm-partners-tbody" class="divide-y divide-[var(--card-border)]"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div id="mdm-view-PERIOD" class="hidden grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <div class="p-4 rounded-xl bg-[var(--card)] border border-[var(--border)] space-y-3">
+              <h2 class="text-sm font-semibold">다중 통화 기준 환율</h2>
+              <div id="mdm-currency-form" class="flex flex-wrap items-end gap-2">
+                <label class="space-y-1"><span class="text-[var(--muted-foreground)] block">통화</span><input id="mdm-cur-code" type="text" value="USD" class="w-20 px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] uppercase" /></label>
+                <label class="space-y-1"><span class="text-[var(--muted-foreground)] block">원화 환율(KRW)</span><input id="mdm-cur-rate" type="number" step="0.1" value="1380" class="w-28 px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] tabular-nums text-right" /></label>
+                <button type="button" onclick="saveMdmCurrency()" class="btn-primary h-8 px-3 rounded-lg font-medium">환율 저장</button>
+              </div>
+              <div id="mdm-currencies-list" class="divide-y divide-[var(--card-border)] rounded-lg border border-[var(--card-border)]"></div>
+            </div>
+            <div class="p-4 rounded-xl bg-[var(--card)] border border-[var(--border)] space-y-3">
+              <h2 class="text-sm font-semibold">회계·재고 월마감 잠금 (Period Close Lock · 관리자)</h2>
+              <p class="text-[var(--muted-foreground)]">마감 잠금된 연월에는 매입·매출·비용 전표 신규 입력 및 소급 수정을 서버가 자동 차단합니다.</p>
+              <div id="mdm-period-form" class="flex flex-wrap items-end gap-2">
+                <label class="space-y-1"><span class="text-[var(--muted-foreground)] block">대상 연월</span><input id="mdm-lock-ym" type="month" value="2026-11" class="px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" /></label>
+                <label class="flex-1 min-w-[140px] space-y-1"><span class="text-[var(--muted-foreground)] block">사유</span><input id="mdm-lock-note" type="text" placeholder="11월 부가세·원가 마감 확정" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" /></label>
+                <button type="button" onclick="togglePeriodLock(true)" class="btn-primary h-8 px-3 rounded-lg font-medium">월마감 잠금</button>
+              </div>
+              <div id="mdm-locks-list" class="divide-y divide-[var(--card-border)] rounded-lg border border-[var(--card-border)]"></div>
+            </div>
+          </div>
+        </section>
+
         <!-- ==================== 6. 시스템 설정 ==================== -->
         <section id="tab-settings" class="tab-panel hidden space-y-5">
           <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
@@ -1136,6 +1373,51 @@
             <div class="pl-2.5 border-l-2 border-[var(--card-border)] text-[var(--muted-foreground)] space-y-0.5">
               <div>▸ 같은 사내 네트워크(Wi-Fi / LAN)의 직원 PC·태블릿·모바일에서 서버 IP(<code class="text-[var(--foreground)]">:8000</code>)로 동시 접속할 수 있습니다</div>
               <div>↳ 백엔드 세무·급여·AI 엔진은 오픈소스 Python(FastAPI + SQLAlchemy + PostgreSQL) 서버에서 실행됩니다</div>
+            </div>
+          </div>
+
+          <!-- AI 기술명장 테크멘토(PLM) 연계 설정 (관리자 전용) -->
+          <div id="settings-plm-bridge-card" class="hidden p-5 rounded-xl bg-[var(--card)] border border-[var(--border)] space-y-4 text-xs">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex flex-wrap items-center gap-2">
+                <h2 class="text-sm font-semibold">AI 기술명장 테크멘토 (TechMentor PLM) 양방향 연계</h2>
+                <span id="plm-binding-badge" class="px-2 py-0.5 rounded bg-[var(--content)] border border-[var(--border)] text-[var(--muted-foreground)] font-medium">대기</span>
+              </div>
+              <div class="flex flex-wrap items-center gap-2">
+                <button type="button" onclick="testPlmConnection()" class="btn-secondary px-2.5 py-1.5 rounded-lg font-medium">연결 테스트</button>
+                <button type="button" onclick="simulatePlmEcoHandoff()" class="btn-secondary px-2.5 py-1.5 rounded-lg font-medium">ECO 핸드오프 테스트</button>
+                <button type="button" onclick="savePlmBinding()" class="btn-primary px-3 py-1.5 rounded-lg font-medium">연계 저장</button>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+              <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">TechMentor 서버 URL</span><input id="plm-base-url" type="url" value="http://localhost:8001" class="w-full px-3 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" /></label>
+              <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">HMAC 서명 비밀키 (Shared Secret)</span><input id="plm-shared-secret" type="password" placeholder="변경 시에만 입력" class="w-full px-3 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" /></label>
+              <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">연계 활성화</span>
+                <select id="plm-enabled" class="w-full px-3 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]">
+                  <option value="false">수동/테스트 대기 (비활성)</option>
+                  <option value="true">실시간 S2S 양방향 연계 활성</option>
+                </select>
+              </label>
+              <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">owner_tenant_id (UUID)</span><input id="plm-tenant-id" type="text" class="w-full px-3 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] tabular-nums" /></label>
+              <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">technical_field_id (UUID)</span><input id="plm-field-id" type="text" class="w-full px-3 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] tabular-nums" /></label>
+              <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">collection_id (UUID) · package_scope_key</span>
+                <div class="flex gap-1.5">
+                  <input id="plm-collection-id" type="text" class="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] tabular-nums" />
+                  <input id="plm-scope-key" type="text" value="core:" class="w-24 px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" />
+                </div>
+              </label>
+            </div>
+
+            <div class="grid grid-cols-1 lg:grid-cols-2 gap-4 pt-2 border-t border-[var(--card-border)]">
+              <div class="space-y-2">
+                <div class="font-semibold">사용자 ID ↔ TechMentor Actor UUID 매핑</div>
+                <div id="plm-identity-list" class="rounded-lg border border-[var(--card-border)] divide-y divide-[var(--card-border)] max-h-52 overflow-y-auto"></div>
+              </div>
+              <div class="space-y-2">
+                <div class="font-semibold">PLM ↔ ERP Outbox / Inbox 동기화 이력</div>
+                <div id="plm-outbox-list" class="rounded-lg border border-[var(--card-border)] divide-y divide-[var(--card-border)] max-h-52 overflow-y-auto"></div>
+              </div>
             </div>
           </div>
         </section>

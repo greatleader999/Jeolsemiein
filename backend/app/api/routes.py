@@ -20,7 +20,40 @@ from sqlalchemy.orm import Session
 
 from app.config import get_settings, mask_secret
 from app.database import check_db_health, get_db, get_engine
-from app.models import CompanyConfig, ConfigTaxRate, GrantMatched, MasterEmployee, TxLedger, User
+from app.models import (
+    CompanyConfig,
+    ConfigTaxRate,
+    ErpCurrencyRate,
+    ErpItem,
+    ErpPartner,
+    ErpPeriodLock,
+    ErpPlmSyncOutbox,
+    ErpUserIdentityMap,
+    ErpWorkflowBlueprint,
+    ErpWorkflowVersion,
+    GrantMatched,
+    MasterEmployee,
+    TxLedger,
+    User,
+)
+from app.services.plm_bridge_service import (
+    get_or_create_binding,
+    receive_techmentor_handoff,
+    retry_outbox_event,
+    serialize_binding,
+    serialize_outbox,
+    test_techmentor_connection,
+    verify_plm_signature,
+)
+from app.services.workflow_service import (
+    act_on_task,
+    build_workflow_radar,
+    create_blueprint,
+    create_workflow_case,
+    evaluate_case_detail,
+    list_blueprints,
+    resubmit_workflow_case,
+)
 from app.services.auth_service import (
     ADMIN_ROLES,
     ASSIGNABLE_PERMISSIONS,
@@ -955,6 +988,17 @@ def update_company(
     return {"ok": True}
 
 
+def _assert_period_unlocked(db: Session, tx_date: str) -> None:
+    ym = str(tx_date or "").strip()[:7]
+    if len(ym) == 7:
+        lock = db.query(ErpPeriodLock).filter(ErpPeriodLock.period_ym == ym, ErpPeriodLock.locked.is_(True)).first()
+        if lock:
+            raise HTTPException(
+                status_code=409,
+                detail=f"{ym} 기간은 회계 마감 잠금 상태입니다. 관리자가 기간 잠금을 해제한 후 입력·수정하세요.",
+            )
+
+
 @router.post("/ledger")
 def create_ledger(
     req: LedgerCreateRequest,
@@ -968,6 +1012,7 @@ def create_ledger(
         date.fromisoformat(req.date.strip()[:10])
     except ValueError as exc:
         raise HTTPException(status_code=400, detail="거래일자는 YYYY-MM-DD 형식이어야 합니다.") from exc
+    _assert_period_unlocked(db, req.date)
     return {"row": add_ledger_entry(db, req.model_dump())}
 
 
@@ -979,6 +1024,10 @@ def patch_ledger(
     db: Session = Depends(get_db),
 ):
     _require_permission(db, _user, "ledger_edit", "매입·매출·비용 입력 및 수정")
+    existing = db.query(TxLedger).filter(TxLedger.tx_id == tx_id).first()
+    if not existing:
+        raise HTTPException(status_code=404, detail="전표를 찾을 수 없습니다.")
+    _assert_period_unlocked(db, existing.tx_date)
     updated = update_ledger_entry(db, tx_id, req.model_dump(exclude_none=True))
     if not updated:
         raise HTTPException(status_code=404, detail="전표를 찾을 수 없습니다.")
@@ -1664,8 +1713,674 @@ async def ai_chat(
             },
         )
 
+    if _is_admin_user(db, _user) or user_has_permission(db, _user, "workflow_use"):
+        radar = build_workflow_radar(db, _user)
+        bottleneck_list = [
+            {
+                "caseNo": c["caseNo"],
+                "title": c["title"],
+                "blueprintCode": c["blueprintCode"],
+                "state": c["state"],
+                "bottleneckNodes": [
+                    {
+                        "dept": b["dept"],
+                        "title": b["title"],
+                        "assignee": b["assigneeName"],
+                        "reasons": b["bottleneckReasons"],
+                        "overdueHours": b["overdueHours"],
+                        "score": b["bottleneckScore"],
+                    }
+                    for b in c["bottleneckNodes"]
+                ],
+            }
+            for c in radar["cases"]
+            if c["hasBottleneck"]
+        ]
+        enriched_context["workflowBottlenecks"] = {
+            "kpis": radar["kpis"],
+            "deptRanking": radar["deptRanking"],
+            "bottleneckCases": bottleneck_list,
+        }
+
     merged = _merge_runtime_ai_config(db, req.aiConfig)
     return await answer_jeolse_ai(req.question, enriched_context, merged, history=req.history)
+
+
+# ==================== Phase 1: Workflow Engine · MDM · Period Lock · TechMentor PLM Bridge ====================
+
+
+class WorkflowBlueprintCreateRequest(BaseModel):
+    code: str
+    category: str = "ERP"
+    name: str
+    description: str = ""
+    nodes: list[dict[str, Any]]
+    requiredDocuments: list[str] = []
+
+
+class WorkflowCaseCreateRequest(BaseModel):
+    blueprintCode: str
+    title: str
+    body: str = ""
+    facts: dict[str, Any] = {}
+    priority: Literal["LOW", "NORMAL", "HIGH", "URGENT"] = "NORMAL"
+
+
+class WorkflowTaskActionRequest(BaseModel):
+    action: Literal["APPROVE", "REJECT", "HOLD", "RESUME", "REASSIGN", "NUDGE"]
+    comment: str = ""
+    expectedVersion: int | None = None
+    reassignUserId: int | None = None
+
+
+class WorkflowResubmitRequest(BaseModel):
+    strategy: Literal["RESET_ALL", "RESET_AFFECTED", "ONLY_REJECTORS"] = "RESET_AFFECTED"
+    body: str = ""
+    facts: dict[str, Any] | None = None
+
+
+class MdmItemRequest(BaseModel):
+    itemCode: str
+    name: str
+    itemType: Literal["RAW", "SEMI", "FINISHED", "SERVICE", "CONSUMABLE"] = "RAW"
+    spec: str = ""
+    uom: str = "EA"
+    standardCost: int = Field(ge=0, default=0)
+    currency: str = "KRW"
+    leadTimeDays: int = Field(ge=0, default=7)
+    safetyStock: float = Field(ge=0.0, default=0.0)
+    techmentorPartId: str = ""
+    revLabel: str = "Rev.A"
+
+
+class MdmPartnerRequest(BaseModel):
+    partnerCode: str
+    name: str
+    bizNo: str = ""
+    partnerType: Literal["CUSTOMER", "SUPPLIER", "BOTH"] = "BOTH"
+    contactName: str = ""
+    contactEmail: str = ""
+    contactPhone: str = ""
+    paymentTerms: str = "NET30"
+    currency: str = "KRW"
+    creditLimit: int = Field(ge=0, default=0)
+
+
+class MdmCurrencyUpsertRequest(BaseModel):
+    currency: str
+    krwRate: float = Field(gt=0)
+    effectiveDate: str = ""
+
+
+class PeriodLockRequest(BaseModel):
+    periodYm: str
+    locked: bool = True
+    note: str = ""
+
+
+class PlmBindingUpdateRequest(BaseModel):
+    baseUrl: str = "http://localhost:8001"
+    ownerTenantId: str = ""
+    technicalFieldId: str = ""
+    collectionId: str = ""
+    packageScopeKey: str = "core:"
+    sharedSecret: str = ""
+    enabled: bool = False
+
+
+class PlmIdentityMapRequest(BaseModel):
+    erpUserId: int
+    techmentorActorId: str = ""
+    techmentorEmail: str = ""
+    verified: bool = True
+
+
+def _serialize_item(it: ErpItem) -> dict[str, Any]:
+    return {
+        "id": it.id,
+        "itemCode": it.item_code,
+        "name": it.name,
+        "itemType": it.item_type,
+        "spec": it.spec,
+        "uom": it.uom,
+        "standardCost": int(it.standard_cost),
+        "currency": it.currency,
+        "leadTimeDays": int(it.lead_time_days),
+        "safetyStock": float(it.safety_stock),
+        "techmentorPartId": it.techmentor_part_id,
+        "revLabel": it.rev_label,
+        "isActive": bool(it.is_active),
+    }
+
+
+def _serialize_partner(p: ErpPartner) -> dict[str, Any]:
+    return {
+        "id": p.id,
+        "partnerCode": p.partner_code,
+        "name": p.name,
+        "bizNo": p.biz_no,
+        "partnerType": p.partner_type,
+        "contactName": p.contact_name,
+        "contactEmail": p.contact_email,
+        "contactPhone": p.contact_phone,
+        "paymentTerms": p.payment_terms,
+        "currency": p.currency,
+        "creditLimit": int(p.credit_limit),
+        "isActive": bool(p.is_active),
+    }
+
+
+@router.get("/workflow/radar")
+def get_workflow_radar(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "workflow_use", "워크플로우 조회·결재")
+    return build_workflow_radar(db, current_user)
+
+
+@router.get("/workflow/blueprints")
+def get_workflow_blueprints(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "workflow_use", "워크플로우 조회·결재")
+    return {"blueprints": list_blueprints(db)}
+
+
+@router.post("/workflow/blueprints")
+def create_workflow_blueprint(
+    req: WorkflowBlueprintCreateRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_admin_user(db, current_user, "관리자만 새 워크플로우 블루프린트를 등록할 수 있습니다.")
+    try:
+        bp = create_blueprint(db, req.model_dump(), current_user)
+        return {"blueprint": bp}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/workflow/blueprints/{wf_id}/publish")
+def publish_workflow_blueprint(
+    wf_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_admin_user(db, current_user, "관리자만 워크플로우 버전을 발행할 수 있습니다.")
+    bp = db.query(ErpWorkflowBlueprint).filter(ErpWorkflowBlueprint.id == wf_id).first()
+    if not bp:
+        raise HTTPException(status_code=404, detail="블루프린트를 찾을 수 없습니다.")
+    from uuid import uuid4
+    from app.services.workflow_service import canonical_hash
+
+    bp.version += 1
+    bp.state = "PUBLISHED"
+    ver_id = str(uuid4())
+    bp.published_version_id = ver_id
+    db.add(
+        ErpWorkflowVersion(
+            id=ver_id,
+            workflow_id=bp.id,
+            number=bp.version,
+            name=bp.name,
+            description=bp.description,
+            definition_json=bp.draft_json,
+            content_hash=canonical_hash(bp.draft_json),
+            published_by=current_user.id,
+        )
+    )
+    db.commit()
+    return {"ok": True, "version": bp.version, "publishedVersionId": ver_id}
+
+
+@router.get("/workflow/cases/{case_id}")
+def get_workflow_case(
+    case_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "workflow_use", "워크플로우 조회·결재")
+    from app.models import ErpWorkflowCase
+
+    case = db.query(ErpWorkflowCase).filter(ErpWorkflowCase.id == case_id).first()
+    if not case:
+        raise HTTPException(status_code=404, detail="워크플로우 케이스를 찾을 수 없습니다.")
+    return {"case": evaluate_case_detail(db, case)}
+
+
+@router.post("/workflow/cases")
+def start_workflow_case(
+    req: WorkflowCaseCreateRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "workflow_use", "워크플로우 조회·결재")
+    if not req.title.strip():
+        raise HTTPException(status_code=400, detail="워크플로우 제목을 입력하세요.")
+    try:
+        case = create_workflow_case(
+            db,
+            blueprint_code=req.blueprintCode,
+            title=req.title,
+            author=current_user,
+            body=req.body,
+            facts=req.facts,
+            priority=req.priority,
+        )
+        db.commit()
+        db.refresh(case)
+        return {"case": evaluate_case_detail(db, case)}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/workflow/cases/{case_id}/tasks/{task_id}/action")
+def workflow_task_action(
+    case_id: str,
+    task_id: str,
+    req: WorkflowTaskActionRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "workflow_use", "워크플로우 조회·결재")
+    if req.action == "REASSIGN":
+        _require_admin_user(db, current_user, "담당자 재배정은 관리자만 수행할 수 있습니다.")
+    try:
+        case = act_on_task(
+            db,
+            case_id=case_id,
+            task_id=task_id,
+            actor=current_user,
+            action=req.action,
+            comment=req.comment,
+            expected_version=req.expectedVersion,
+            reassign_user_id=req.reassignUserId,
+        )
+        return {"case": evaluate_case_detail(db, case)}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/workflow/cases/{case_id}/resubmit")
+def workflow_case_resubmit(
+    case_id: str,
+    req: WorkflowResubmitRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "workflow_use", "워크플로우 조회·결재")
+    try:
+        case = resubmit_workflow_case(
+            db,
+            case_id=case_id,
+            actor=current_user,
+            strategy=req.strategy,
+            body=req.body,
+            facts=req.facts,
+        )
+        return {"case": evaluate_case_detail(db, case)}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/mdm/summary")
+def get_mdm_summary(
+    _user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, _user, "mdm_view", "기준정보(품목·거래처) 조회")
+    items = [_serialize_item(i) for i in db.query(ErpItem).order_by(ErpItem.item_code.asc()).all()]
+    partners = [_serialize_partner(p) for p in db.query(ErpPartner).order_by(ErpPartner.partner_code.asc()).all()]
+    currencies = [
+        {"currency": c.currency, "krwRate": float(c.krw_rate), "effectiveDate": c.effective_date}
+        for c in db.query(ErpCurrencyRate).order_by(ErpCurrencyRate.currency.asc()).all()
+    ]
+    locks = [
+        {
+            "periodYm": l.period_ym,
+            "locked": bool(l.locked),
+            "lockedBy": l.locked_by,
+            "lockedAt": l.locked_at.isoformat() if l.locked_at else "",
+            "note": l.note,
+        }
+        for l in db.query(ErpPeriodLock).order_by(ErpPeriodLock.period_ym.desc()).all()
+    ]
+    return {"items": items, "partners": partners, "currencies": currencies, "periodLocks": locks}
+
+
+@router.post("/mdm/items")
+def create_mdm_item(
+    req: MdmItemRequest,
+    _user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, _user, "mdm_edit", "기준정보(품목·거래처) 수정")
+    code = req.itemCode.strip().upper()
+    if not code or not req.name.strip():
+        raise HTTPException(status_code=400, detail="품목코드와 품명을 입력하세요.")
+    if db.query(ErpItem).filter(ErpItem.item_code == code).first():
+        raise HTTPException(status_code=409, detail="동일한 품목코드가 이미 존재합니다.")
+    item = ErpItem(
+        item_code=code,
+        name=req.name.strip(),
+        item_type=req.itemType,
+        spec=req.spec.strip(),
+        uom=req.uom.strip() or "EA",
+        standard_cost=req.standardCost,
+        currency=req.currency.strip().upper() or "KRW",
+        lead_time_days=req.leadTimeDays,
+        safety_stock=req.safetyStock,
+        techmentor_part_id=req.techmentorPartId.strip(),
+        rev_label=req.revLabel.strip() or "Rev.A",
+    )
+    db.add(item)
+    db.commit()
+    db.refresh(item)
+    return {"item": _serialize_item(item)}
+
+
+@router.put("/mdm/items/{item_id}")
+def update_mdm_item(
+    item_id: int,
+    req: MdmItemRequest,
+    _user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, _user, "mdm_edit", "기준정보(품목·거래처) 수정")
+    item = db.query(ErpItem).filter(ErpItem.id == item_id).first()
+    if not item:
+        raise HTTPException(status_code=404, detail="품목을 찾을 수 없습니다.")
+    item.item_code = req.itemCode.strip().upper() or item.item_code
+    item.name = req.name.strip() or item.name
+    item.item_type = req.itemType
+    item.spec = req.spec.strip()
+    item.uom = req.uom.strip() or "EA"
+    item.standard_cost = req.standardCost
+    item.currency = req.currency.strip().upper() or "KRW"
+    item.lead_time_days = req.leadTimeDays
+    item.safety_stock = req.safetyStock
+    item.techmentor_part_id = req.techmentorPartId.strip()
+    item.rev_label = req.revLabel.strip() or "Rev.A"
+    db.commit()
+    db.refresh(item)
+    return {"item": _serialize_item(item)}
+
+
+@router.delete("/mdm/items/{item_id}")
+def delete_mdm_item(
+    item_id: int,
+    _user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, _user, "mdm_edit", "기준정보(품목·거래처) 수정")
+    item = db.query(ErpItem).filter(ErpItem.id == item_id).first()
+    if not item:
+        raise HTTPException(status_code=404, detail="품목을 찾을 수 없습니다.")
+    db.delete(item)
+    db.commit()
+    return {"ok": True}
+
+
+@router.post("/mdm/partners")
+def create_mdm_partner(
+    req: MdmPartnerRequest,
+    _user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, _user, "mdm_edit", "기준정보(품목·거래처) 수정")
+    code = req.partnerCode.strip().upper()
+    if not code or not req.name.strip():
+        raise HTTPException(status_code=400, detail="거래처코드와 거래처명을 입력하세요.")
+    if db.query(ErpPartner).filter(ErpPartner.partner_code == code).first():
+        raise HTTPException(status_code=409, detail="동일한 거래처코드가 이미 존재합니다.")
+    p = ErpPartner(
+        partner_code=code,
+        name=req.name.strip(),
+        biz_no=req.bizNo.strip(),
+        partner_type=req.partnerType,
+        contact_name=req.contactName.strip(),
+        contact_email=req.contactEmail.strip(),
+        contact_phone=req.contactPhone.strip(),
+        payment_terms=req.paymentTerms.strip() or "NET30",
+        currency=req.currency.strip().upper() or "KRW",
+        credit_limit=req.creditLimit,
+    )
+    db.add(p)
+    db.commit()
+    db.refresh(p)
+    return {"partner": _serialize_partner(p)}
+
+
+@router.put("/mdm/partners/{partner_id}")
+def update_mdm_partner(
+    partner_id: int,
+    req: MdmPartnerRequest,
+    _user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, _user, "mdm_edit", "기준정보(품목·거래처) 수정")
+    p = db.query(ErpPartner).filter(ErpPartner.id == partner_id).first()
+    if not p:
+        raise HTTPException(status_code=404, detail="거래처를 찾을 수 없습니다.")
+    p.partner_code = req.partnerCode.strip().upper() or p.partner_code
+    p.name = req.name.strip() or p.name
+    p.biz_no = req.bizNo.strip()
+    p.partner_type = req.partnerType
+    p.contact_name = req.contactName.strip()
+    p.contact_email = req.contactEmail.strip()
+    p.contact_phone = req.contactPhone.strip()
+    p.payment_terms = req.paymentTerms.strip() or "NET30"
+    p.currency = req.currency.strip().upper() or "KRW"
+    p.credit_limit = req.creditLimit
+    db.commit()
+    db.refresh(p)
+    return {"partner": _serialize_partner(p)}
+
+
+@router.delete("/mdm/partners/{partner_id}")
+def delete_mdm_partner(
+    partner_id: int,
+    _user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, _user, "mdm_edit", "기준정보(품목·거래처) 수정")
+    p = db.query(ErpPartner).filter(ErpPartner.id == partner_id).first()
+    if not p:
+        raise HTTPException(status_code=404, detail="거래처를 찾을 수 없습니다.")
+    db.delete(p)
+    db.commit()
+    return {"ok": True}
+
+
+@router.put("/mdm/currencies")
+def upsert_mdm_currency(
+    req: MdmCurrencyUpsertRequest,
+    _user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, _user, "mdm_edit", "기준정보(품목·거래처) 수정")
+    cur = req.currency.strip().upper()
+    if len(cur) < 3:
+        raise HTTPException(status_code=400, detail="3자리 통화 코드를 입력하세요 (예: USD, EUR).")
+    eff = req.effectiveDate.strip()[:10] or date.today().isoformat()
+    row = db.query(ErpCurrencyRate).filter(ErpCurrencyRate.currency == cur).first()
+    if row:
+        row.krw_rate = req.krwRate
+        row.effective_date = eff
+    else:
+        row = ErpCurrencyRate(currency=cur, krw_rate=req.krwRate, effective_date=eff)
+        db.add(row)
+    db.commit()
+    return {"currency": {"currency": row.currency, "krwRate": float(row.krw_rate), "effectiveDate": row.effective_date}}
+
+
+@router.post("/mdm/period-locks")
+def toggle_mdm_period_lock(
+    req: PeriodLockRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_admin_user(db, current_user, "회계·재고 기간 마감 잠금은 관리자만 설정·해제할 수 있습니다.")
+    ym = req.periodYm.strip()[:7]
+    if not re.match(r"^\d{4}-\d{2}$", ym):
+        raise HTTPException(status_code=400, detail="마감 연월은 YYYY-MM 형식이어야 합니다.")
+    row = db.query(ErpPeriodLock).filter(ErpPeriodLock.period_ym == ym).first()
+    if row:
+        row.locked = req.locked
+        row.locked_by = current_user.email
+        row.note = req.note.strip()
+    else:
+        row = ErpPeriodLock(period_ym=ym, locked=req.locked, locked_by=current_user.email, note=req.note.strip())
+        db.add(row)
+    db.commit()
+    db.refresh(row)
+    return {
+        "periodLock": {
+            "periodYm": row.period_ym,
+            "locked": bool(row.locked),
+            "lockedBy": row.locked_by,
+            "lockedAt": row.locked_at.isoformat() if row.locked_at else "",
+            "note": row.note,
+        }
+    }
+
+
+@router.get("/plm/status")
+def get_plm_bridge_status(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_admin_user(db, current_user, "TechMentor PLM 연계 상태는 관리자만 조회할 수 있습니다.")
+    binding = get_or_create_binding(db)
+    db.commit()
+    users = db.query(User).filter(User.is_active.is_(True)).order_by(User.id.asc()).all()
+    maps = {m.erp_user_id: m for m in db.query(ErpUserIdentityMap).all()}
+    outbox = [
+        serialize_outbox(ev)
+        for ev in db.query(ErpPlmSyncOutbox).order_by(ErpPlmSyncOutbox.created_at.desc()).limit(20).all()
+    ]
+    return {
+        "binding": serialize_binding(binding),
+        "identityMaps": [
+            {
+                "erpUserId": u.id,
+                "erpEmail": u.email,
+                "erpName": u.name,
+                "erpRole": u.role,
+                "techmentorActorId": maps[u.id].techmentor_actor_id if u.id in maps else "",
+                "techmentorEmail": maps[u.id].techmentor_email if u.id in maps else u.email,
+                "verified": bool(maps[u.id].verified) if u.id in maps else False,
+            }
+            for u in users
+        ],
+        "outbox": outbox,
+    }
+
+
+@router.put("/plm/binding")
+def save_plm_binding(
+    req: PlmBindingUpdateRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_admin_user(db, current_user, "TechMentor PLM 연계 설정은 관리자만 수정할 수 있습니다.")
+    binding = get_or_create_binding(db)
+    binding.base_url = req.baseUrl.strip() or "http://localhost:8001"
+    binding.owner_tenant_id = req.ownerTenantId.strip()
+    binding.technical_field_id = req.technicalFieldId.strip()
+    binding.collection_id = req.collectionId.strip()
+    binding.package_scope_key = req.packageScopeKey.strip() or "core:"
+    sec = req.sharedSecret.strip()
+    if sec and "****" not in sec:
+        binding.shared_secret = sec
+    binding.enabled = req.enabled
+    db.commit()
+    db.refresh(binding)
+    return {"binding": serialize_binding(binding)}
+
+
+@router.post("/plm/test-connection")
+async def plm_test_connection(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_admin_user(db, current_user, "TechMentor PLM 연결 테스트는 관리자만 실행할 수 있습니다.")
+    return await test_techmentor_connection(db)
+
+
+@router.put("/plm/identity-map")
+def upsert_plm_identity_map(
+    req: PlmIdentityMapRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_admin_user(db, current_user, "사용자 UUID 매핑은 관리자만 수정할 수 있습니다.")
+    if not db.query(User).filter(User.id == req.erpUserId).first():
+        raise HTTPException(status_code=404, detail="ERP 사용자를 찾을 수 없습니다.")
+    row = db.query(ErpUserIdentityMap).filter(ErpUserIdentityMap.erp_user_id == req.erpUserId).first()
+    if row:
+        row.techmentor_actor_id = req.techmentorActorId.strip()
+        row.techmentor_email = req.techmentorEmail.strip()
+        row.verified = req.verified
+    else:
+        row = ErpUserIdentityMap(
+            erp_user_id=req.erpUserId,
+            techmentor_actor_id=req.techmentorActorId.strip(),
+            techmentor_email=req.techmentorEmail.strip(),
+            verified=req.verified,
+        )
+        db.add(row)
+    db.commit()
+    return {"ok": True}
+
+
+@router.post("/plm/handoff")
+async def plm_eco_handoff(
+    request: Request,
+    jeolsemiein_session: str | None = Cookie(default=None),
+    x_techmentor_signature: str = Header(default="", alias="X-TechMentor-Signature"),
+    db: Session = Depends(get_db),
+):
+    raw_body = await request.body()
+    try:
+        payload = json.loads(raw_body.decode("utf-8")) if raw_body else {}
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail="유효하지 않은 JSON 페이로드입니다.") from exc
+
+    binding = get_or_create_binding(db)
+    actor: User | None = None
+    if x_techmentor_signature:
+        if not verify_plm_signature(binding.shared_secret, raw_body, x_techmentor_signature):
+            raise HTTPException(status_code=403, detail="TechMentor HMAC 서명 검증에 실패했습니다.")
+    else:
+        sess = verify_session_token(jeolsemiein_session)
+        if not sess:
+            raise HTTPException(status_code=401, detail="로그인이 필요합니다.")
+        actor = db.query(User).filter(User.id == sess.get("uid"), User.is_active.is_(True)).first()
+        if not actor:
+            raise HTTPException(status_code=401, detail="유효하지 않은 계정입니다.")
+        _require_admin_user(db, actor, "수동 TechMentor 핸드오프는 관리자만 실행할 수 있습니다.")
+
+    case, created = receive_techmentor_handoff(db, payload, actor=actor)
+    db.commit()
+    db.refresh(case)
+    return {"created": created, "case": evaluate_case_detail(db, case)}
+
+
+@router.post("/plm/outbox/{outbox_id}/retry")
+async def plm_outbox_retry(
+    outbox_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_admin_user(db, current_user, "Outbox 재전송은 관리자만 실행할 수 있습니다.")
+    try:
+        ev = await retry_outbox_event(db, outbox_id)
+        return {"event": ev}
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
 def _build_backup_snapshot(db: Session) -> dict[str, Any]:

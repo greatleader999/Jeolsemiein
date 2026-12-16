@@ -4004,6 +4004,24 @@ function renderKpiDrawerContent(type: string): void {
       ed.renderDrawerContent(bodyEl);
     });
     return;
+  } else if (type.startsWith('QUICK_PARTNER:')) {
+    const parts = type.slice(14).split(':');
+    renderQuickPartnerDrawer(parts[0] || '', parts[1] || 'CUSTOMER', titleEl, subEl, document.getElementById('drawer-period-badge')!, bodyEl);
+    return;
+  } else if (type.startsWith('QUICK_ITEM:')) {
+    const parts = type.slice(11).split(':');
+    renderQuickItemDrawer(parts[0] || '', parts[1] || '', parts[2] || 'SO', titleEl, subEl, document.getElementById('drawer-period-badge')!, bodyEl);
+    return;
+  } else if (type.startsWith('EDIT_ERP_DOC:')) {
+    const parts = type.slice(13).split(':');
+    renderEditErpDocDrawer(parts[0] || 'SO', parts[1] || '', parts[2] || '', titleEl, subEl, document.getElementById('drawer-period-badge')!, bodyEl);
+    return;
+  } else if (type === 'DATA_ALERTS') {
+    titleEl.textContent = '누락 · 오류 입력 데이터 점검';
+    subEl.textContent = '항목을 클릭하면 해당 화면의 입력/수정 창으로 바로 이동합니다.';
+    document.getElementById('drawer-period-badge')!.textContent = '입력점검';
+    renderDataAlertsDrawer(bodyEl);
+    return;
   } else if (type.startsWith('SERIAL_TIMELINE:')) {
     const serialNo = type.slice(16).trim();
     titleEl.textContent = `시리얼 생애주기 타임라인 (${serialNo})`;
@@ -6319,6 +6337,7 @@ async function loadAuthenticatedApp(): Promise<void> {
   setPurchSubTab('PO');
   setInvSubTab('SUMMARY');
   void loadPickerCatalog();
+  void loadErpDataAlerts();
   setSalesSubTab('SO');
   setProdSubTab('WO');
   setQcSubTab('NCR');
@@ -6743,9 +6762,10 @@ function renderPurchasingOverview(): void {
                   ${canMatch ? `<button type="button" onclick="openPoMatchPanel('${escHtml(po.id)}')" class="btn-primary h-7 px-2 rounded font-medium">3-Way 매칭</button>` : ''}
                   ${po.workflowCaseId ? `<button type="button" onclick="openEcoWorkflowGraph('${escHtml(po.workflowCaseId)}')" class="btn-secondary h-7 px-2 rounded font-medium">결재</button>` : ''}
                   ${canEdit && (po.state === 'RECEIVED' || po.state === 'PARTIAL_RECEIVED' || po.state === 'MATCHED') ? `<button type="button" onclick="openErpReturnDrawer('PURCHASE_RETURN', '${escHtml(po.id)}')" class="btn-secondary h-7 px-2 rounded font-medium">반품</button>` : ''}
+                  ${canEdit && po.state !== 'CANCELLED' ? `<button type="button" onclick="openEditErpDocDrawer('PO', '${escHtml(po.id)}')" class="btn-secondary h-7 px-2 rounded">수정</button><button type="button" onclick="duplicateErpDocNow('PO', '${escHtml(po.id)}')" class="btn-secondary h-7 px-2 rounded">복제</button>` : ''}
                   <button type="button" onclick="openDocumentFlowDrawer('PO', '${escHtml(po.id)}')" class="btn-secondary h-7 px-2 rounded">흐름</button>
                   <button type="button" onclick="printErpDocById('PO', '${escHtml(po.id)}')" class="btn-secondary h-7 px-2 rounded">PDF</button>
-                  ${canCancel ? `<button type="button" onclick="cancelErpDocument('PO', '${escHtml(po.id)}')" class="btn-secondary h-7 px-2 rounded text-[var(--error)]">취소</button>` : ''}
+                  ${canCancel ? `<button type="button" onclick="cancelErpDocument('PO', '${escHtml(po.id)}')" class="btn-secondary h-7 px-2 rounded text-[var(--error)]">취소</button><button type="button" onclick="deleteErpDocNow('PO', '${escHtml(po.id)}', '${escHtml(po.poNo)}')" class="btn-secondary h-7 px-2 rounded text-[var(--error)]">삭제</button>` : ''}
                 </td>
               </tr>`;
             })
@@ -7192,9 +7212,10 @@ function renderSalesOverview(): void {
                   ${canPay ? `<button type="button" onclick="openSalesPayPanel('${escHtml(so.id)}')" class="btn-secondary h-7 px-2 rounded font-medium">수금</button>` : ''}
                   ${so.workflowCaseId ? `<button type="button" onclick="openEcoWorkflowGraph('${escHtml(so.workflowCaseId)}')" class="btn-secondary h-7 px-2 rounded font-medium">결재</button>` : ''}
                   ${canEdit && ['PARTIAL_SHIPPED', 'SHIPPED', 'BILLED', 'CLOSED'].includes(so.state) ? `<button type="button" onclick="openErpReturnDrawer('SALES_RETURN', '${escHtml(so.id)}')" class="btn-secondary h-7 px-2 rounded font-medium">반품</button>` : ''}
+                  ${canEdit && so.state !== 'CANCELLED' ? `<button type="button" onclick="openEditErpDocDrawer('SO', '${escHtml(so.id)}')" class="btn-secondary h-7 px-2 rounded">수정</button><button type="button" onclick="duplicateErpDocNow('SO', '${escHtml(so.id)}')" class="btn-secondary h-7 px-2 rounded">복제</button>` : ''}
                   <button type="button" onclick="openDocumentFlowDrawer('SO', '${escHtml(so.id)}')" class="btn-secondary h-7 px-2 rounded">흐름</button>
                   <button type="button" onclick="printErpDocById('SO', '${escHtml(so.id)}')" class="btn-secondary h-7 px-2 rounded">PDF</button>
-                  ${canCancel ? `<button type="button" onclick="cancelErpDocument('SO', '${escHtml(so.id)}')" class="btn-secondary h-7 px-2 rounded text-[var(--error)]">취소</button>` : ''}
+                  ${canCancel ? `<button type="button" onclick="cancelErpDocument('SO', '${escHtml(so.id)}')" class="btn-secondary h-7 px-2 rounded text-[var(--error)]">취소</button><button type="button" onclick="deleteErpDocNow('SO', '${escHtml(so.id)}', '${escHtml(so.soNo)}')" class="btn-secondary h-7 px-2 rounded text-[var(--error)]">삭제</button>` : ''}
                 </td>
               </tr>`;
             })
@@ -7227,11 +7248,11 @@ function renderSalesOverview(): void {
           <td class="py-2.5 px-3 text-right tabular-nums font-medium ${q.marginPct < 15 ? 'text-[var(--error)]' : 'text-[var(--success)]'}">${q.marginPct}%</td>
           <td class="py-2.5 px-3 whitespace-nowrap"><span class="px-2 py-0.5 rounded bg-[var(--content)] border border-[var(--border)]">${escHtml(q.state)}</span></td>
           <td class="py-2.5 px-3 text-right whitespace-nowrap space-x-1">
-            ${canEdit && q.state === 'OPEN' ? `<button type="button" onclick="convertQuoteToSo('${escHtml(q.id)}')" class="btn-primary h-7 px-2 rounded font-medium">SO 전환</button>` : ''}
+            ${canEdit && q.state === 'OPEN' ? `<button type="button" onclick="convertQuoteToSo('${escHtml(q.id)}')" class="btn-primary h-7 px-2 rounded font-medium">SO 전환</button><button type="button" onclick="openEditErpDocDrawer('QUOTE', '${escHtml(q.id)}')" class="btn-secondary h-7 px-2 rounded">수정</button>` : ''}
             ${q.workflowCaseId ? `<button type="button" onclick="openEcoWorkflowGraph('${escHtml(q.workflowCaseId)}')" class="btn-secondary h-7 px-2 rounded font-medium">결재</button>` : ''}
             <button type="button" onclick="openDocumentFlowDrawer('QUOTE', '${escHtml(q.id)}')" class="btn-secondary h-7 px-2 rounded">흐름</button>
             <button type="button" onclick="printErpDocById('QUOTE', '${escHtml(q.id)}')" class="btn-secondary h-7 px-2 rounded">PDF</button>
-            ${canEdit && q.state === 'OPEN' ? `<button type="button" onclick="cancelErpDocument('QUOTE', '${escHtml(q.id)}')" class="btn-secondary h-7 px-2 rounded text-[var(--error)]">취소</button>` : ''}
+            ${canEdit && q.state === 'OPEN' ? `<button type="button" onclick="cancelErpDocument('QUOTE', '${escHtml(q.id)}')" class="btn-secondary h-7 px-2 rounded text-[var(--error)]">취소</button><button type="button" onclick="deleteErpDocNow('QUOTE', '${escHtml(q.id)}', '${escHtml(q.quoteNo)}')" class="btn-secondary h-7 px-2 rounded text-[var(--error)]">삭제</button>` : ''}
           </td>
         </tr>`
       )
@@ -7503,10 +7524,10 @@ function renderProductionOverview(): void {
           <td class="py-2.5 px-3 text-right whitespace-nowrap space-x-1">
             ${canIssue ? `<button type="button" onclick="issueWorkOrderMaterials('${escHtml(wo.id)}')" class="btn-secondary h-7 px-2 rounded font-medium">자재불출</button>` : ''}
             ${canAct ? `<button type="button" onclick="openWoMesPanel('${escHtml(wo.id)}')" class="btn-secondary h-7 px-2 rounded font-medium">MES실적</button>` : ''}
-            ${canAct ? `<button type="button" onclick="openWoCompletePanel('${escHtml(wo.id)}')" class="btn-primary h-7 px-2 rounded font-medium">완료입고</button>` : ''}
+            ${canAct ? `<button type="button" onclick="openWoCompletePanel('${escHtml(wo.id)}')" class="btn-primary h-7 px-2 rounded font-medium">완료입고</button><button type="button" onclick="openEditErpDocDrawer('WO', '${escHtml(wo.id)}')" class="btn-secondary h-7 px-2 rounded">수정</button>` : ''}
             <button type="button" onclick="openDocumentFlowDrawer('WO', '${escHtml(wo.id)}')" class="btn-secondary h-7 px-2 rounded">흐름</button>
             <button type="button" onclick="printErpDocById('WO', '${escHtml(wo.id)}')" class="btn-secondary h-7 px-2 rounded">PDF</button>
-            ${canCancel ? `<button type="button" onclick="cancelErpDocument('WO', '${escHtml(wo.id)}')" class="btn-secondary h-7 px-2 rounded text-[var(--error)]">취소</button>` : ''}
+            ${canCancel ? `<button type="button" onclick="cancelErpDocument('WO', '${escHtml(wo.id)}')" class="btn-secondary h-7 px-2 rounded text-[var(--error)]">취소</button><button type="button" onclick="deleteErpDocNow('WO', '${escHtml(wo.id)}', '${escHtml(wo.woNo)}')" class="btn-secondary h-7 px-2 rounded text-[var(--error)]">삭제</button>` : ''}
           </td>
         </tr>`;
       })
@@ -8413,6 +8434,21 @@ Object.assign(window, {
   createAsPmSchedule,
   completeAsPmSchedule,
   openSerialTimelineDrawer,
+  autofillItemUnitPrice,
+  openQuickCreatePartnerDrawer,
+  submitQuickPartnerDrawer,
+  openQuickCreateItemDrawer,
+  submitQuickItemDrawer,
+  openEditErpDocDrawer,
+  addEditDocLine,
+  removeEditDocLine,
+  updateEditDocLineField,
+  submitEditErpDoc,
+  deleteErpDocNow,
+  duplicateErpDocNow,
+  openDataAlertsDrawer,
+  jumpToDataAlert,
+  loadErpDataAlerts,
   showToast
 });
 
@@ -8528,7 +8564,10 @@ function getMultiLineDocEditor(): MultiLineDocEditor {
         if (kind === 'PO') await loadPurchasingOverview();
         else await loadSalesOverview();
         await loadPickerCatalog();
-      }
+        void loadErpDataAlerts();
+      },
+      onQuickCreatePartner: (kind) => openQuickCreatePartnerDrawer('', kind === 'PO' ? 'SUPPLIER' : 'CUSTOMER'),
+      onQuickCreateItem: (kind) => openQuickCreateItemDrawer('', '', kind)
     });
   }
   return multiLineEditor;
@@ -8654,9 +8693,10 @@ async function loadFixedAssets(): Promise<void> {
     const tbody = document.getElementById('fa-assets-tbody');
     if (!tbody) return;
     const assets: any[] = res.assets || [];
+    const canEdit = hasPerm('mdm_edit');
     tbody.innerHTML =
       assets.length === 0
-        ? `<tr><td colspan="6" class="py-6 text-center text-[var(--muted-foreground)]">등록된 고정자산이 없습니다.</td></tr>`
+        ? `<tr><td colspan="7" class="py-6 text-center text-[var(--muted-foreground)]">등록된 고정자산이 없습니다.</td></tr>`
         : assets
             .map((a) => {
               const methodLbl = a.method === 'DECLINING_BALANCE' ? '정률법' : '정액법';
@@ -8670,6 +8710,7 @@ async function loadFixedAssets(): Promise<void> {
                 <td class="py-2.5 px-3 text-right tabular-nums whitespace-nowrap"><div>누계 ${fmt(a.accumulatedDeprKrw)}</div><div class="text-[11px] text-[var(--primary)] font-semibold">장부 ${fmt(a.bookValueKrw)}</div></td>
                 <td class="py-2.5 px-3 text-right tabular-nums font-semibold whitespace-nowrap">${fmt(a.estMonthlyDeprKrw)}</td>
                 <td class="py-2.5 px-3 text-[11px] whitespace-nowrap"><div>${methodLbl} (${a.usefulLifeYears}년) ${a.lastPostedYm ? `· 전기 ${escHtml(a.lastPostedYm)}` : ''}</div><div>${taxNote}</div></td>
+                <td class="py-2.5 px-3 text-right whitespace-nowrap space-x-1">${canEdit ? `<button type="button" onclick="openEditErpDocDrawer('FIXED_ASSET', '${escHtml(a.id)}')" class="btn-secondary h-7 px-2 rounded text-[11px]">수정</button><button type="button" onclick="deleteErpDocNow('FIXED_ASSET', '${escHtml(a.id)}', '${escHtml(a.assetCode)}')" class="btn-secondary h-7 px-2 rounded text-[11px] text-[var(--error)]">삭제</button>` : ''}</td>
               </tr>`;
             })
             .join('');
@@ -9283,7 +9324,7 @@ async function loadSubcontracts(): Promise<void> {
                 <td class="py-2.5 px-3 text-right tabular-nums font-medium whitespace-nowrap">${fmt(s.totalFeeKrw)}</td>
                 <td class="py-2.5 px-3 whitespace-nowrap"><span class="px-2 py-0.5 rounded bg-[var(--content)] border border-[var(--border)]">${escHtml(s.state)}</span> ${s.linkedTxId ? `<span class="font-mono text-[var(--success)]">${escHtml(s.linkedTxId)}</span>` : ''}</td>
                 <td class="py-2.5 px-3 text-right whitespace-nowrap space-x-1">
-                  ${canEdit && s.state === 'OPEN' ? `<button type="button" onclick="issueSubcontractMaterials('${escHtml(s.id)}')" class="btn-secondary h-7 px-2 rounded">사급출고</button>` : ''}
+                  ${canEdit && s.state === 'OPEN' ? `<button type="button" onclick="issueSubcontractMaterials('${escHtml(s.id)}')" class="btn-secondary h-7 px-2 rounded">사급출고</button><button type="button" onclick="deleteErpDocNow('SUB', '${escHtml(s.id)}', '${escHtml(s.subNo)}')" class="btn-secondary h-7 px-2 rounded text-[var(--error)]">삭제</button>` : ''}
                   ${canEdit && s.state !== 'COMPLETED' ? `<button type="button" onclick="completeSubcontractOrder('${escHtml(s.id)}', ${Number(s.qtyOrdered)})" class="btn-primary h-7 px-2 rounded font-medium">완료입고</button>` : ''}
                 </td>
               </tr>`
@@ -9477,7 +9518,7 @@ async function loadAsPmSchedules(): Promise<void> {
                 <td class="py-2.5 px-3 font-mono whitespace-nowrap">${escHtml(p.nextDueDate)}</td>
                 <td class="py-2.5 px-3 whitespace-nowrap"><span class="px-2 py-0.5 rounded ${stCls}">${escHtml(p.status)}</span></td>
                 <td class="py-2.5 px-3 text-right whitespace-nowrap space-x-1">
-                  ${canEdit ? `<button type="button" onclick="completeAsPmSchedule('${escHtml(p.id)}', '${escHtml(p.pmNo)}')" class="btn-primary h-7 px-2 rounded font-medium">점검완료</button>` : ''}
+                  ${canEdit ? `<button type="button" onclick="completeAsPmSchedule('${escHtml(p.id)}', '${escHtml(p.pmNo)}')" class="btn-primary h-7 px-2 rounded font-medium">점검완료</button><button type="button" onclick="openEditErpDocDrawer('PM', '${escHtml(p.id)}')" class="btn-secondary h-7 px-2 rounded">수정</button><button type="button" onclick="deleteErpDocNow('PM', '${escHtml(p.id)}', '${escHtml(p.pmNo)}')" class="btn-secondary h-7 px-2 rounded text-[var(--error)]">삭제</button>` : ''}
                   <button type="button" onclick="openSerialTimelineDrawer('${escHtml(p.serialNo)}')" class="btn-secondary h-7 px-2 rounded">생애주기</button>
                 </td>
               </tr>`;
@@ -9558,6 +9599,614 @@ async function loadSerialTimelineIntoDrawer(serialNo: string, bodyEl: HTMLElemen
     </div>`;
   } catch (err: any) {
     bodyEl.innerHTML = `<div class="p-4 text-xs text-[var(--error)]">${escHtml(err?.message || '시리얼 생애주기 조회 실패')}</div>`;
+  }
+}
+
+// ==================== Sprint 4-2 Helpers: Quick-Create, Doc Edit/Delete/Duplicate, Data Alerts Jump-to-Fix ====================
+let erpDataAlertsCache: any = { totalCount: 0, errorCount: 0, warningCount: 0, alerts: [] };
+let editDocState: { kind: string; id: string; partnerCode: string; dateVal: string; currency: string; note: string; lines: Array<{ itemCode: string; qty: number; unitPrice: number }>; qtyPlanned: number; faName: string; faCategory: string; faLocation: string; faLife: number; faMethod: string; pmTitle: string; pmCycle: number; pmTech: string; pmNote: string } | null = null;
+
+function autofillItemUnitPrice(itemCode: string, priceInputId: string, mode: 'SO' | 'QUOTE' | 'PO'): void {
+  const code = (itemCode || '').trim().toUpperCase();
+  const it = erpPickerCatalog.items.find((x) => x.itemCode === code);
+  const priceEl = document.getElementById(priceInputId) as HTMLInputElement | null;
+  if (!it || !priceEl) return;
+  const suggested = mode === 'PO' ? Number(it.standardCost || 0) : Math.round(Number(it.standardCost || 0) * 1.38);
+  if (suggested > 0) priceEl.value = String(suggested);
+}
+
+function openQuickCreatePartnerDrawer(targetSelectId: string, defaultType: string = 'CUSTOMER'): void {
+  openKpiDrawer(`QUICK_PARTNER:${targetSelectId}:${defaultType}`);
+}
+
+function renderQuickPartnerDrawer(
+  targetSelectId: string,
+  defaultType: string,
+  titleEl: HTMLElement,
+  subEl: HTMLElement,
+  badgeEl: HTMLElement,
+  bodyEl: HTMLElement
+): void {
+  titleEl.textContent = defaultType === 'SUPPLIER' ? '신규 공급사 즉시 등록' : '신규 고객사(거래처) 즉시 등록';
+  subEl.textContent = '거래처 코드를 비우면 자동 채번되며 저장 즉시 선택됩니다.';
+  badgeEl.textContent = 'Quick Partner';
+  bodyEl.innerHTML = `<div class="space-y-3 text-xs">
+    <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+      <label class="space-y-1"><span class="text-[var(--muted-foreground)] block">거래처명 *</span><input id="qp-name" type="text" placeholder="예: (주)미래테크" class="w-full px-2.5 py-2 rounded-lg bg-[var(--content)] border border-[var(--border)]" /></label>
+      <label class="space-y-1"><span class="text-[var(--muted-foreground)] block">거래처 코드 (비우면 자동채번)</span><input id="qp-code" type="text" placeholder="자동 생성" class="w-full px-2.5 py-2 rounded-lg bg-[var(--content)] border border-[var(--border)] uppercase" /></label>
+      <label class="space-y-1"><span class="text-[var(--muted-foreground)] block">구분</span>
+        <select id="qp-type" class="w-full px-2.5 py-2 rounded-lg bg-[var(--content)] border border-[var(--border)]">
+          <option value="CUSTOMER" ${defaultType === 'CUSTOMER' ? 'selected' : ''}>고객사</option>
+          <option value="SUPPLIER" ${defaultType === 'SUPPLIER' ? 'selected' : ''}>공급사</option>
+          <option value="BOTH" ${defaultType === 'BOTH' ? 'selected' : ''}>겸용(매출·매입)</option>
+        </select>
+      </label>
+      <label class="space-y-1"><span class="text-[var(--muted-foreground)] block">사업자번호</span><input id="qp-bizno" type="text" placeholder="123-45-67890" class="w-full px-2.5 py-2 rounded-lg bg-[var(--content)] border border-[var(--border)]" /></label>
+      <label class="space-y-1"><span class="text-[var(--muted-foreground)] block">기본 통화</span>
+        <select id="qp-currency" class="w-full px-2.5 py-2 rounded-lg bg-[var(--content)] border border-[var(--border)]"><option value="KRW">KRW</option><option value="USD">USD</option><option value="EUR">EUR</option><option value="JPY">JPY</option></select>
+      </label>
+      <label class="space-y-1"><span class="text-[var(--muted-foreground)] block">여신한도 (원)</span><input id="qp-credit" type="number" min="0" value="50000000" class="w-full px-2.5 py-2 rounded-lg bg-[var(--content)] border border-[var(--border)] text-right tabular-nums" /></label>
+      <label class="space-y-1"><span class="text-[var(--muted-foreground)] block">담당자</span><input id="qp-contact" type="text" placeholder="담당자 이름" class="w-full px-2.5 py-2 rounded-lg bg-[var(--content)] border border-[var(--border)]" /></label>
+      <label class="space-y-1"><span class="text-[var(--muted-foreground)] block">연락처 / 이메일</span><input id="qp-email" type="text" placeholder="contact@company.co.kr" class="w-full px-2.5 py-2 rounded-lg bg-[var(--content)] border border-[var(--border)]" /></label>
+    </div>
+    <div class="flex justify-end gap-2 pt-2">
+      <button type="button" onclick="closeKpiDrawer()" class="btn-secondary px-3.5 py-2 rounded-lg">취소</button>
+      <button type="button" onclick="submitQuickPartnerDrawer('${escHtml(targetSelectId)}')" class="btn-primary px-4 py-2 rounded-lg font-semibold">저장 후 바로 사용</button>
+    </div>
+  </div>`;
+  requestAnimationFrame(() => document.getElementById('qp-name')?.focus());
+}
+
+async function submitQuickPartnerDrawer(targetSelectId: string): Promise<void> {
+  const name = (document.getElementById('qp-name') as HTMLInputElement | null)?.value.trim() || '';
+  const partnerCode = (document.getElementById('qp-code') as HTMLInputElement | null)?.value.trim().toUpperCase() || '';
+  const partnerType = (document.getElementById('qp-type') as HTMLSelectElement | null)?.value || 'CUSTOMER';
+  const bizNo = (document.getElementById('qp-bizno') as HTMLInputElement | null)?.value.trim() || '';
+  const currency = (document.getElementById('qp-currency') as HTMLSelectElement | null)?.value || 'KRW';
+  const creditLimit = Number((document.getElementById('qp-credit') as HTMLInputElement | null)?.value || 0);
+  const contactName = (document.getElementById('qp-contact') as HTMLInputElement | null)?.value.trim() || '';
+  const contactEmail = (document.getElementById('qp-email') as HTMLInputElement | null)?.value.trim() || '';
+  if (!name) {
+    showToast('거래처명을 입력하세요');
+    return;
+  }
+  try {
+    const res = await apiPost<any>('/api/erp/quick-partner', {
+      partnerCode,
+      name,
+      partnerType,
+      bizNo,
+      currency,
+      creditLimit,
+      contactName,
+      contactEmail
+    });
+    const createdCode = res.partner?.partnerCode || '';
+    await loadPickerCatalog();
+    if (targetSelectId && createdCode) {
+      const sel = document.getElementById(targetSelectId) as HTMLSelectElement | null;
+      if (sel) sel.value = createdCode;
+    }
+    if (hasPerm('mdm_view')) void loadMdmSummary();
+    void loadErpDataAlerts();
+    closeKpiDrawer();
+    showToast(`거래처 ${res.partner?.name || ''} (${createdCode}) 등록 완료`);
+  } catch (err: any) {
+    showToast(err?.message || '거래처 등록 실패');
+  }
+}
+
+function openQuickCreateItemDrawer(targetInputId: string, targetPriceId: string = '', mode: string = 'SO'): void {
+  openKpiDrawer(`QUICK_ITEM:${targetInputId}:${targetPriceId}:${mode}`);
+}
+
+function renderQuickItemDrawer(
+  targetInputId: string,
+  targetPriceId: string,
+  mode: string,
+  titleEl: HTMLElement,
+  subEl: HTMLElement,
+  badgeEl: HTMLElement,
+  bodyEl: HTMLElement
+): void {
+  titleEl.textContent = '신규 품목(제품) 즉시 등록';
+  subEl.textContent = '품목코드를 비우면 자동 채번되며 저장 즉시 품목·단가가 채워집니다.';
+  badgeEl.textContent = 'Quick Item';
+  const defType = mode === 'PO' ? 'RAW' : 'FINISHED';
+  bodyEl.innerHTML = `<div class="space-y-3 text-xs">
+    <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+      <label class="space-y-1"><span class="text-[var(--muted-foreground)] block">제품/품목명 *</span><input id="qi-name" type="text" placeholder="예: AI 스마트 밸브 모듈" class="w-full px-2.5 py-2 rounded-lg bg-[var(--content)] border border-[var(--border)]" /></label>
+      <label class="space-y-1"><span class="text-[var(--muted-foreground)] block">품목코드 (비우면 자동채번)</span><input id="qi-code" type="text" placeholder="자동 생성" class="w-full px-2.5 py-2 rounded-lg bg-[var(--content)] border border-[var(--border)] uppercase" /></label>
+      <label class="space-y-1"><span class="text-[var(--muted-foreground)] block">품목 구분</span>
+        <select id="qi-type" class="w-full px-2.5 py-2 rounded-lg bg-[var(--content)] border border-[var(--border)]">
+          <option value="FINISHED" ${defType === 'FINISHED' ? 'selected' : ''}>완제품</option>
+          <option value="SEMI">반제품</option>
+          <option value="RAW" ${defType === 'RAW' ? 'selected' : ''}>원자재</option>
+          <option value="CONSUMABLE">소모품/포장</option>
+          <option value="SERVICE">AS/서비스</option>
+        </select>
+      </label>
+      <label class="space-y-1"><span class="text-[var(--muted-foreground)] block">규격 (Spec)</span><input id="qi-spec" type="text" placeholder="24V DC / IP65" class="w-full px-2.5 py-2 rounded-lg bg-[var(--content)] border border-[var(--border)]" /></label>
+      <label class="space-y-1"><span class="text-[var(--muted-foreground)] block">단위 (UOM)</span><input id="qi-uom" type="text" value="EA" class="w-full px-2.5 py-2 rounded-lg bg-[var(--content)] border border-[var(--border)] uppercase" /></label>
+      <label class="space-y-1"><span class="text-[var(--muted-foreground)] block">표준원가 (원)</span><input id="qi-cost" type="number" min="0" value="150000" class="w-full px-2.5 py-2 rounded-lg bg-[var(--content)] border border-[var(--border)] text-right tabular-nums" /></label>
+    </div>
+    <div class="flex justify-end gap-2 pt-2">
+      <button type="button" onclick="closeKpiDrawer()" class="btn-secondary px-3.5 py-2 rounded-lg">취소</button>
+      <button type="button" onclick="submitQuickItemDrawer('${escHtml(targetInputId)}', '${escHtml(targetPriceId)}', '${escHtml(mode)}')" class="btn-primary px-4 py-2 rounded-lg font-semibold">저장 후 바로 사용</button>
+    </div>
+  </div>`;
+  requestAnimationFrame(() => document.getElementById('qi-name')?.focus());
+}
+
+async function submitQuickItemDrawer(targetInputId: string, targetPriceId: string, mode: string): Promise<void> {
+  const name = (document.getElementById('qi-name') as HTMLInputElement | null)?.value.trim() || '';
+  const itemCode = (document.getElementById('qi-code') as HTMLInputElement | null)?.value.trim().toUpperCase() || '';
+  const itemType = (document.getElementById('qi-type') as HTMLSelectElement | null)?.value || 'FINISHED';
+  const spec = (document.getElementById('qi-spec') as HTMLInputElement | null)?.value.trim() || '';
+  const uom = (document.getElementById('qi-uom') as HTMLInputElement | null)?.value.trim().toUpperCase() || 'EA';
+  const standardCost = Number((document.getElementById('qi-cost') as HTMLInputElement | null)?.value || 0);
+  if (!name) {
+    showToast('품목명을 입력하세요');
+    return;
+  }
+  try {
+    const res = await apiPost<any>('/api/erp/quick-item', { itemCode, name, itemType, spec, uom, standardCost });
+    const createdCode = res.item?.itemCode || '';
+    await loadPickerCatalog();
+    if (targetInputId && createdCode) {
+      const inp = document.getElementById(targetInputId) as HTMLInputElement | null;
+      if (inp) inp.value = createdCode;
+    }
+    if (targetPriceId && createdCode) {
+      autofillItemUnitPrice(createdCode, targetPriceId, (mode as 'SO' | 'QUOTE' | 'PO') || 'SO');
+    }
+    if (hasPerm('mdm_view')) void loadMdmSummary();
+    void loadErpDataAlerts();
+    closeKpiDrawer();
+    showToast(`품목 ${res.item?.name || ''} (${createdCode}) 등록 완료`);
+  } catch (err: any) {
+    showToast(err?.message || '품목 등록 실패');
+  }
+}
+
+function openEditErpDocDrawer(kind: string, id: string, focusField: string = ''): void {
+  openKpiDrawer(`EDIT_ERP_DOC:${kind}:${id}:${focusField}`);
+}
+
+async function renderEditErpDocDrawer(
+  kind: string,
+  id: string,
+  focusField: string,
+  titleEl: HTMLElement,
+  subEl: HTMLElement,
+  badgeEl: HTMLElement,
+  bodyEl: HTMLElement
+): Promise<void> {
+  await ensurePickerCatalogLoaded();
+  if (kind === 'SO') {
+    if (!salesOverviewData) await loadSalesOverview();
+    const doc = (salesOverviewData?.orders || []).find((x: any) => x.id === id);
+    if (!doc) { bodyEl.innerHTML = `<div class="p-4 text-xs text-[var(--error)]">수주서를 찾을 수 없습니다.</div>`; return; }
+    editDocState = {
+      kind, id,
+      partnerCode: doc.partnerCode,
+      dateVal: doc.dueDate || '',
+      currency: doc.currency || 'KRW',
+      note: doc.note || '',
+      lines: (doc.lines || []).map((l: any) => ({ itemCode: l.itemCode, qty: Number(l.qtyOrdered || 1), unitPrice: Number(l.unitPrice || 0) })),
+      qtyPlanned: 1, faName: '', faCategory: '', faLocation: '', faLife: 5, faMethod: 'STRAIGHT_LINE', pmTitle: '', pmCycle: 180, pmTech: '', pmNote: ''
+    };
+    titleEl.textContent = `수주서 수정 (${doc.soNo})`;
+    subEl.textContent = '거래처, 납기일, 품목·수량·단가 및 비고를 수정합니다.';
+    badgeEl.textContent = 'SO 수정';
+    drawEditDocForm(bodyEl, focusField);
+  } else if (kind === 'QUOTE') {
+    if (!salesOverviewData) await loadSalesOverview();
+    const doc = (salesOverviewData?.quotes || []).find((x: any) => x.id === id);
+    if (!doc) { bodyEl.innerHTML = `<div class="p-4 text-xs text-[var(--error)]">견적서를 찾을 수 없습니다.</div>`; return; }
+    editDocState = {
+      kind, id,
+      partnerCode: doc.partnerCode,
+      dateVal: doc.validUntil || '',
+      currency: doc.currency || 'KRW',
+      note: doc.note || '',
+      lines: (doc.lines || []).map((l: any) => ({ itemCode: l.itemCode, qty: Number(l.qty || 1), unitPrice: Number(l.unitPrice || 0) })),
+      qtyPlanned: 1, faName: '', faCategory: '', faLocation: '', faLife: 5, faMethod: 'STRAIGHT_LINE', pmTitle: '', pmCycle: 180, pmTech: '', pmNote: ''
+    };
+    titleEl.textContent = `견적서 수정 (${doc.quoteNo})`;
+    subEl.textContent = '고객사, 유효일, 품목·단가를 수정합니다.';
+    badgeEl.textContent = 'Quote 수정';
+    drawEditDocForm(bodyEl, focusField);
+  } else if (kind === 'PO') {
+    if (!purchOverviewData) await loadPurchasingOverview();
+    const doc = (purchOverviewData?.pos || []).find((x: any) => x.id === id);
+    if (!doc) { bodyEl.innerHTML = `<div class="p-4 text-xs text-[var(--error)]">발주서를 찾을 수 없습니다.</div>`; return; }
+    editDocState = {
+      kind, id,
+      partnerCode: doc.partnerCode,
+      dateVal: doc.expectedDate || '',
+      currency: doc.currency || 'KRW',
+      note: doc.note || '',
+      lines: (doc.lines || []).map((l: any) => ({ itemCode: l.itemCode, qty: Number(l.qtyOrdered || 1), unitPrice: Number(l.unitPrice || 0) })),
+      qtyPlanned: 1, faName: '', faCategory: '', faLocation: '', faLife: 5, faMethod: 'STRAIGHT_LINE', pmTitle: '', pmCycle: 180, pmTech: '', pmNote: ''
+    };
+    titleEl.textContent = `발주서 수정 (${doc.poNo})`;
+    subEl.textContent = '공급사, 입고 예정일, 품목·수량·단가를 수정합니다.';
+    badgeEl.textContent = 'PO 수정';
+    drawEditDocForm(bodyEl, focusField);
+  } else if (kind === 'WO') {
+    if (!prodOverviewData) await loadProductionOverview();
+    const doc = (prodOverviewData?.workOrders || []).find((x: any) => x.id === id);
+    if (!doc) { bodyEl.innerHTML = `<div class="p-4 text-xs text-[var(--error)]">작업지시를 찾을 수 없습니다.</div>`; return; }
+    editDocState = {
+      kind, id, partnerCode: '', dateVal: doc.dueDate || '', currency: 'KRW', note: doc.note || '',
+      lines: [], qtyPlanned: Number(doc.qtyPlanned || 1),
+      faName: '', faCategory: '', faLocation: '', faLife: 5, faMethod: 'STRAIGHT_LINE', pmTitle: '', pmCycle: 180, pmTech: '', pmNote: ''
+    };
+    titleEl.textContent = `작업지시 수정 (${doc.woNo})`;
+    subEl.textContent = `${doc.productItemCode} ${doc.productName}`;
+    badgeEl.textContent = 'WO 수정';
+    bodyEl.innerHTML = `<div class="space-y-3 text-xs">
+      <div class="grid grid-cols-2 gap-2.5">
+        <label class="space-y-1"><span class="text-[var(--muted-foreground)] block">완료 납기일</span><input id="edit-doc-date" type="date" value="${escHtml(editDocState.dateVal)}" class="w-full px-2.5 py-2 rounded-lg bg-[var(--content)] border border-[var(--border)]" /></label>
+        <label class="space-y-1"><span class="text-[var(--muted-foreground)] block">계획 수량</span><input id="edit-wo-qty" type="number" min="1" value="${editDocState.qtyPlanned}" ${doc.materialsIssued ? 'disabled' : ''} class="w-full px-2.5 py-2 rounded-lg bg-[var(--content)] border border-[var(--border)] text-right tabular-nums" /></label>
+      </div>
+      <label class="space-y-1 block"><span class="text-[var(--muted-foreground)] block">지시 비고</span><input id="edit-doc-note" type="text" value="${escHtml(editDocState.note)}" class="w-full px-2.5 py-2 rounded-lg bg-[var(--content)] border border-[var(--border)]" /></label>
+      <div class="flex justify-end gap-2 pt-2">
+        <button type="button" onclick="closeKpiDrawer()" class="btn-secondary px-3.5 py-2 rounded-lg">취소</button>
+        <button type="button" onclick="submitEditErpDoc()" class="btn-primary px-4 py-2 rounded-lg font-semibold">저장</button>
+      </div>
+    </div>`;
+  } else if (kind === 'FIXED_ASSET') {
+    const res = await apiGet<any>('/api/finance/fixed-assets');
+    const fa = (res.assets || []).find((a: any) => a.id === id);
+    if (!fa) { bodyEl.innerHTML = `<div class="p-4 text-xs text-[var(--error)]">고정자산을 찾을 수 없습니다.</div>`; return; }
+    editDocState = {
+      kind, id, partnerCode: '', dateVal: '', currency: 'KRW', note: '', lines: [], qtyPlanned: 1,
+      faName: fa.name, faCategory: fa.category, faLocation: fa.location || '', faLife: fa.usefulLifeYears || 5, faMethod: fa.method || 'STRAIGHT_LINE',
+      pmTitle: '', pmCycle: 180, pmTech: '', pmNote: ''
+    };
+    titleEl.textContent = `고정자산 수정 (${fa.assetCode})`;
+    subEl.textContent = '자산명, 분류, 보관위치, 내용연수 및 상각방법을 수정합니다.';
+    badgeEl.textContent = '자산 수정';
+    bodyEl.innerHTML = `<div class="space-y-3 text-xs">
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+        <label class="sm:col-span-2 space-y-1"><span class="text-[var(--muted-foreground)] block">자산명</span><input id="edit-fa-name" type="text" value="${escHtml(editDocState.faName)}" class="w-full px-2.5 py-2 rounded-lg bg-[var(--content)] border border-[var(--border)]" /></label>
+        <label class="space-y-1"><span class="text-[var(--muted-foreground)] block">분류</span><input id="edit-fa-cat" type="text" value="${escHtml(editDocState.faCategory)}" class="w-full px-2.5 py-2 rounded-lg bg-[var(--content)] border border-[var(--border)]" /></label>
+        <label class="space-y-1"><span class="text-[var(--muted-foreground)] block">보관 위치</span><input id="edit-fa-loc" type="text" value="${escHtml(editDocState.faLocation)}" class="w-full px-2.5 py-2 rounded-lg bg-[var(--content)] border border-[var(--border)]" /></label>
+        <label class="space-y-1"><span class="text-[var(--muted-foreground)] block">내용연수(년)</span><input id="edit-fa-life" type="number" min="1" max="40" value="${editDocState.faLife}" class="w-full px-2.5 py-2 rounded-lg bg-[var(--content)] border border-[var(--border)] text-right" /></label>
+        <label class="space-y-1"><span class="text-[var(--muted-foreground)] block">상각방법</span>
+          <select id="edit-fa-method" class="w-full px-2.5 py-2 rounded-lg bg-[var(--content)] border border-[var(--border)]">
+            <option value="STRAIGHT_LINE" ${editDocState.faMethod === 'STRAIGHT_LINE' ? 'selected' : ''}>정액법</option>
+            <option value="DECLINING_BALANCE" ${editDocState.faMethod === 'DECLINING_BALANCE' ? 'selected' : ''}>정률법</option>
+          </select>
+        </label>
+      </div>
+      <div class="flex justify-end gap-2 pt-2">
+        <button type="button" onclick="closeKpiDrawer()" class="btn-secondary px-3.5 py-2 rounded-lg">취소</button>
+        <button type="button" onclick="submitEditErpDoc()" class="btn-primary px-4 py-2 rounded-lg font-semibold">저장</button>
+      </div>
+    </div>`;
+  } else if (kind === 'PM') {
+    const res = await apiGet<any>('/api/as/pm-schedules');
+    const pm = (res.schedules || []).find((p: any) => p.id === id);
+    if (!pm) { bodyEl.innerHTML = `<div class="p-4 text-xs text-[var(--error)]">정기점검 일정을 찾을 수 없습니다.</div>`; return; }
+    editDocState = {
+      kind, id, partnerCode: '', dateVal: pm.nextDueDate || '', currency: 'KRW', note: '', lines: [], qtyPlanned: 1,
+      faName: '', faCategory: '', faLocation: '', faLife: 5, faMethod: 'STRAIGHT_LINE',
+      pmTitle: pm.title, pmCycle: pm.cycleDays || 180, pmTech: pm.technician || '', pmNote: pm.checklistNote || ''
+    };
+    titleEl.textContent = `정기점검(PM) 수정 (${pm.pmNo})`;
+    subEl.textContent = `${pm.serialNo} · ${pm.partnerName}`;
+    badgeEl.textContent = 'PM 수정';
+    bodyEl.innerHTML = `<div class="space-y-3 text-xs">
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+        <label class="sm:col-span-2 space-y-1"><span class="text-[var(--muted-foreground)] block">점검 제목</span><input id="edit-pm-title" type="text" value="${escHtml(editDocState.pmTitle)}" class="w-full px-2.5 py-2 rounded-lg bg-[var(--content)] border border-[var(--border)]" /></label>
+        <label class="space-y-1"><span class="text-[var(--muted-foreground)] block">차기 예정일</span><input id="edit-pm-due" type="date" value="${escHtml(editDocState.dateVal)}" class="w-full px-2.5 py-2 rounded-lg bg-[var(--content)] border border-[var(--border)]" /></label>
+        <label class="space-y-1"><span class="text-[var(--muted-foreground)] block">주기(일)</span><input id="edit-pm-cycle" type="number" min="7" value="${editDocState.pmCycle}" class="w-full px-2.5 py-2 rounded-lg bg-[var(--content)] border border-[var(--border)] text-right" /></label>
+        <label class="space-y-1"><span class="text-[var(--muted-foreground)] block">담당자</span><input id="edit-pm-tech" type="text" value="${escHtml(editDocState.pmTech)}" class="w-full px-2.5 py-2 rounded-lg bg-[var(--content)] border border-[var(--border)]" /></label>
+        <label class="space-y-1"><span class="text-[var(--muted-foreground)] block">점검 체크리스트</span><input id="edit-pm-note" type="text" value="${escHtml(editDocState.pmNote)}" class="w-full px-2.5 py-2 rounded-lg bg-[var(--content)] border border-[var(--border)]" /></label>
+      </div>
+      <div class="flex justify-end gap-2 pt-2">
+        <button type="button" onclick="closeKpiDrawer()" class="btn-secondary px-3.5 py-2 rounded-lg">취소</button>
+        <button type="button" onclick="submitEditErpDoc()" class="btn-primary px-4 py-2 rounded-lg font-semibold">저장</button>
+      </div>
+    </div>`;
+  }
+
+  if (focusField) {
+    requestAnimationFrame(() => {
+      const fEl = document.getElementById(focusField) as HTMLElement | null;
+      if (fEl) {
+        fEl.focus();
+        fEl.style.boxShadow = '0 0 0 2px var(--warning)';
+        setTimeout(() => { fEl.style.boxShadow = ''; }, 1800);
+      }
+    });
+  }
+}
+
+function drawEditDocForm(bodyEl: HTMLElement, focusField: string = ''): void {
+  if (!editDocState) return;
+  const s = editDocState;
+  const isPo = s.kind === 'PO';
+  const partners = erpPickerCatalog.partners.filter((p) =>
+    isPo ? p.partnerType === 'SUPPLIER' || p.partnerType === 'BOTH' : p.partnerType === 'CUSTOMER' || p.partnerType === 'BOTH'
+  );
+  const partnerOpts = partners
+    .map((p) => `<option value="${escHtml(p.partnerCode)}" ${p.partnerCode === s.partnerCode ? 'selected' : ''}>${escHtml(p.name)} (${escHtml(p.partnerCode)})</option>`)
+    .join('');
+
+  const itemOpts = (selCode: string) =>
+    erpPickerCatalog.items
+      .map((it) => `<option value="${escHtml(it.itemCode)}" ${it.itemCode === selCode ? 'selected' : ''}>[${escHtml(it.itemCode)}] ${escHtml(it.name)}</option>`)
+      .join('');
+
+  const supplyTot = s.lines.reduce((acc, ln) => acc + Number(ln.qty || 0) * Number(ln.unitPrice || 0), 0);
+  const vatTot = s.currency === 'KRW' ? Math.round(supplyTot * 0.1) : 0;
+
+  bodyEl.innerHTML = `<div class="space-y-3 text-xs">
+    <div class="grid grid-cols-2 gap-2.5">
+      <label class="col-span-2 space-y-1"><span class="text-[var(--muted-foreground)] block">${isPo ? '공급사' : '고객사'}</span>
+        <select id="edit-doc-partner" onchange="updateEditDocLineField(-1, 'partnerCode', this.value)" class="w-full px-2.5 py-2 rounded-lg bg-[var(--content)] border border-[var(--border)]">${partnerOpts}</select>
+      </label>
+      <label class="space-y-1"><span class="text-[var(--muted-foreground)] block">${s.kind === 'QUOTE' ? '유효일' : '납기/입고예정일'}</span>
+        <input id="edit-doc-date" type="date" value="${escHtml(s.dateVal)}" onchange="updateEditDocLineField(-1, 'dateVal', this.value)" class="w-full px-2.5 py-2 rounded-lg bg-[var(--content)] border border-[var(--border)]" />
+      </label>
+      <label class="space-y-1"><span class="text-[var(--muted-foreground)] block">비고</span>
+        <input id="edit-doc-note" type="text" value="${escHtml(s.note)}" oninput="updateEditDocLineField(-1, 'note', this.value)" class="w-full px-2.5 py-2 rounded-lg bg-[var(--content)] border border-[var(--border)]" />
+      </label>
+    </div>
+    <div id="edit-doc-lines" class="space-y-2">
+      <div class="flex items-center justify-between">
+        <span class="font-semibold">품목 명세 (${s.lines.length}행)</span>
+        <button type="button" onclick="addEditDocLine()" class="btn-secondary h-7 px-2.5 rounded-lg">+ 행 추가</button>
+      </div>
+      ${s.lines
+        .map(
+          (ln, idx) => `<div class="p-2.5 rounded-lg bg-[var(--content)]/60 border border-[var(--border)] grid grid-cols-12 gap-2 items-end">
+            <label class="col-span-5 space-y-0.5"><span class="text-[10px] text-[var(--muted-foreground)] block">품목</span><select onchange="updateEditDocLineField(${idx}, 'itemCode', this.value)" class="w-full px-2 py-1.5 rounded bg-[var(--card)] border border-[var(--border)]">${itemOpts(ln.itemCode)}</select></label>
+            <label class="col-span-3 space-y-0.5"><span class="text-[10px] text-[var(--muted-foreground)] block">수량</span><input id="edit-doc-qty-${idx}" type="number" min="0.01" step="any" value="${ln.qty}" onchange="updateEditDocLineField(${idx}, 'qty', this.value)" class="w-full px-2 py-1.5 rounded bg-[var(--card)] border border-[var(--border)] text-right tabular-nums" /></label>
+            <label class="col-span-3 space-y-0.5"><span class="text-[10px] text-[var(--muted-foreground)] block">단가</span><input id="edit-doc-price-${idx}" type="number" min="0" step="any" value="${ln.unitPrice}" onchange="updateEditDocLineField(${idx}, 'unitPrice', this.value)" class="w-full px-2 py-1.5 rounded bg-[var(--card)] border border-[var(--border)] text-right tabular-nums" /></label>
+            <div class="col-span-1 text-right">${s.lines.length > 1 ? `<button type="button" onclick="removeEditDocLine(${idx})" class="btn-secondary h-8 w-full rounded text-[var(--error)]">✕</button>` : ''}</div>
+          </div>`
+        )
+        .join('')}
+    </div>
+    <div class="p-3 rounded-lg bg-[var(--content)] border border-[var(--border)] flex justify-between font-semibold tabular-nums">
+      <span>합계 (${escHtml(s.currency)})</span>
+      <span>${Math.round(supplyTot + vatTot).toLocaleString('ko-KR')} (공급 ${Math.round(supplyTot).toLocaleString('ko-KR')} + 세액 ${vatTot.toLocaleString('ko-KR')})</span>
+    </div>
+    <div class="flex justify-end gap-2 pt-1">
+      <button type="button" onclick="closeKpiDrawer()" class="btn-secondary px-3.5 py-2 rounded-lg">취소</button>
+      <button type="button" onclick="submitEditErpDoc()" class="btn-primary px-4 py-2 rounded-lg font-semibold">수정 저장</button>
+    </div>
+  </div>`;
+
+  if (focusField) {
+    requestAnimationFrame(() => {
+      const fEl = document.getElementById(focusField) as HTMLElement | null;
+      if (fEl) {
+        fEl.focus();
+        fEl.style.boxShadow = '0 0 0 2px var(--warning)';
+        setTimeout(() => { fEl.style.boxShadow = ''; }, 1800);
+      }
+    });
+  }
+}
+
+function addEditDocLine(): void {
+  if (!editDocState) return;
+  const it = erpPickerCatalog.items[0];
+  editDocState.lines.push({
+    itemCode: it?.itemCode || '',
+    qty: 1,
+    unitPrice: it ? (editDocState.kind === 'PO' ? it.standardCost : Math.round(it.standardCost * 1.38)) : 0
+  });
+  const bodyEl = document.getElementById('drawer-body');
+  if (bodyEl) drawEditDocForm(bodyEl);
+}
+
+function removeEditDocLine(idx: number): void {
+  if (!editDocState || editDocState.lines.length <= 1) return;
+  editDocState.lines.splice(idx, 1);
+  const bodyEl = document.getElementById('drawer-body');
+  if (bodyEl) drawEditDocForm(bodyEl);
+}
+
+function updateEditDocLineField(idx: number, field: string, value: string): void {
+  if (!editDocState) return;
+  if (idx < 0) {
+    if (field === 'partnerCode') editDocState.partnerCode = value;
+    else if (field === 'dateVal') editDocState.dateVal = value;
+    else if (field === 'note') editDocState.note = value;
+    return;
+  }
+  const ln = editDocState.lines[idx];
+  if (!ln) return;
+  if (field === 'itemCode') ln.itemCode = value;
+  else if (field === 'qty') ln.qty = Math.max(0.01, Number(value || 1));
+  else if (field === 'unitPrice') ln.unitPrice = Math.max(0, Number(value || 0));
+  const bodyEl = document.getElementById('drawer-body');
+  if (bodyEl && field !== 'note') drawEditDocForm(bodyEl);
+}
+
+async function submitEditErpDoc(): Promise<void> {
+  if (!editDocState) return;
+  const s = editDocState;
+  try {
+    if (s.kind === 'SO') {
+      await apiPatch(`/api/sales/orders/${encodeURIComponent(s.id)}`, {
+        partnerCode: s.partnerCode,
+        dueDate: s.dateVal,
+        note: s.note,
+        lines: s.lines
+      });
+      await loadSalesOverview();
+    } else if (s.kind === 'QUOTE') {
+      await apiPatch(`/api/sales/quotes/${encodeURIComponent(s.id)}`, {
+        partnerCode: s.partnerCode,
+        validUntil: s.dateVal,
+        note: s.note,
+        lines: s.lines
+      });
+      await loadSalesOverview();
+    } else if (s.kind === 'PO') {
+      await apiPatch(`/api/purchasing/pos/${encodeURIComponent(s.id)}`, {
+        partnerCode: s.partnerCode,
+        expectedDate: s.dateVal,
+        note: s.note,
+        lines: s.lines
+      });
+      await loadPurchasingOverview();
+    } else if (s.kind === 'WO') {
+      const dueDate = (document.getElementById('edit-doc-date') as HTMLInputElement | null)?.value || s.dateVal;
+      const qtyPlanned = Number((document.getElementById('edit-wo-qty') as HTMLInputElement | null)?.value || s.qtyPlanned);
+      const note = (document.getElementById('edit-doc-note') as HTMLInputElement | null)?.value || '';
+      await apiPatch(`/api/production/work-orders/${encodeURIComponent(s.id)}`, { dueDate, qtyPlanned, note });
+      await loadProductionOverview();
+    } else if (s.kind === 'FIXED_ASSET') {
+      const name = (document.getElementById('edit-fa-name') as HTMLInputElement | null)?.value.trim() || '';
+      const category = (document.getElementById('edit-fa-cat') as HTMLInputElement | null)?.value.trim() || '';
+      const location = (document.getElementById('edit-fa-loc') as HTMLInputElement | null)?.value.trim() || '';
+      const usefulLifeYears = Number((document.getElementById('edit-fa-life') as HTMLInputElement | null)?.value || 5);
+      const method = (document.getElementById('edit-fa-method') as HTMLSelectElement | null)?.value || 'STRAIGHT_LINE';
+      await apiPatch(`/api/finance/fixed-assets/${encodeURIComponent(s.id)}`, { name, category, location, usefulLifeYears, method });
+      await loadFixedAssets();
+    } else if (s.kind === 'PM') {
+      const title = (document.getElementById('edit-pm-title') as HTMLInputElement | null)?.value.trim() || '';
+      const nextDueDate = (document.getElementById('edit-pm-due') as HTMLInputElement | null)?.value || '';
+      const cycleDays = Number((document.getElementById('edit-pm-cycle') as HTMLInputElement | null)?.value || 180);
+      const technician = (document.getElementById('edit-pm-tech') as HTMLInputElement | null)?.value.trim() || '';
+      const checklistNote = (document.getElementById('edit-pm-note') as HTMLInputElement | null)?.value.trim() || '';
+      await apiPatch(`/api/as/pm-schedules/${encodeURIComponent(s.id)}`, { title, nextDueDate, cycleDays, technician, checklistNote });
+      await loadAsPmSchedules();
+    }
+    void loadErpDataAlerts();
+    closeKpiDrawer();
+    showToast('수정 내용이 저장되었습니다');
+  } catch (err: any) {
+    showToast(err?.message || '문서 수정 실패');
+  }
+}
+
+async function deleteErpDocNow(kind: string, id: string, label: string): Promise<void> {
+  if (!window.confirm(`${label} 문서를 완전히 삭제하시겠습니까? (출하/입고/원장전기가 없는 문서만 삭제 가능)`)) return;
+  const endpoint =
+    kind === 'SO'
+      ? `/api/sales/orders/${encodeURIComponent(id)}`
+      : kind === 'QUOTE'
+        ? `/api/sales/quotes/${encodeURIComponent(id)}`
+        : kind === 'PO'
+          ? `/api/purchasing/pos/${encodeURIComponent(id)}`
+          : kind === 'WO'
+            ? `/api/production/work-orders/${encodeURIComponent(id)}`
+            : kind === 'SUB'
+              ? `/api/production/subcontracts/${encodeURIComponent(id)}`
+              : kind === 'FIXED_ASSET'
+                ? `/api/finance/fixed-assets/${encodeURIComponent(id)}`
+                : `/api/as/pm-schedules/${encodeURIComponent(id)}`;
+  try {
+    await apiDelete(endpoint);
+    if (kind === 'PO') await loadPurchasingOverview();
+    else if (kind === 'WO') await loadProductionOverview();
+    else if (kind === 'SUB') await loadSubcontracts();
+    else if (kind === 'FIXED_ASSET') await loadFixedAssets();
+    else if (kind === 'PM') await loadAsPmSchedules();
+    else await loadSalesOverview();
+    void loadErpDataAlerts();
+    showToast(`${label} 삭제 완료`);
+  } catch (err: any) {
+    showToast(err?.message || '삭제할 수 없습니다');
+  }
+}
+
+async function duplicateErpDocNow(kind: 'SO' | 'PO', id: string): Promise<void> {
+  const endpoint = kind === 'PO' ? `/api/purchasing/pos/${encodeURIComponent(id)}/duplicate` : `/api/sales/orders/${encodeURIComponent(id)}/duplicate`;
+  try {
+    const res = await apiPost<any>(endpoint, {});
+    if (kind === 'PO') {
+      await loadPurchasingOverview();
+      showToast(`${res.po?.poNo || ''} 발주서 복제 등록 완료`);
+    } else {
+      await loadSalesOverview();
+      showToast(`${res.order?.soNo || ''} 수주서 복제 등록 완료`);
+    }
+    void loadErpDataAlerts();
+  } catch (err: any) {
+    showToast(err?.message || '문서 복제 실패');
+  }
+}
+
+async function loadErpDataAlerts(): Promise<void> {
+  try {
+    const res = await apiGet<any>('/api/erp/data-alerts');
+    erpDataAlertsCache = res;
+    const badge = document.getElementById('header-data-alerts-badge');
+    const dot = document.getElementById('header-data-alerts-dot');
+    const cnt = Number(res.totalCount || 0);
+    if (badge) badge.textContent = `${cnt}건`;
+    if (dot) {
+      dot.className = `w-2 h-2 rounded-full ${
+        Number(res.errorCount || 0) > 0 ? 'bg-[var(--error)]' : cnt > 0 ? 'bg-[var(--warning)]' : 'bg-[var(--success)]'
+      }`;
+    }
+  } catch {
+    // non-fatal
+  }
+}
+
+function openDataAlertsDrawer(): void {
+  void loadErpDataAlerts().then(() => openKpiDrawer('DATA_ALERTS'));
+}
+
+function renderDataAlertsDrawer(bodyEl: HTMLElement): void {
+  const alerts: any[] = erpDataAlertsCache?.alerts || [];
+  if (alerts.length === 0) {
+    bodyEl.innerHTML = `<div class="p-6 text-center space-y-2 text-xs">
+      <div class="text-sm font-semibold text-[var(--success)]">모든 입력 자료가 양식에 맞게 완성되어 있습니다.</div>
+      <div class="text-[var(--muted-foreground)]">미입력 항목이나 단가/일자 오류가 없습니다.</div>
+    </div>`;
+    return;
+  }
+  bodyEl.innerHTML = `<div class="space-y-2.5 text-xs">
+    <div class="p-3 rounded-lg bg-[var(--content)] border border-[var(--border)] flex items-center justify-between">
+      <span>보완이 필요한 항목 <strong class="text-[var(--warning)]">${alerts.length}건</strong></span>
+      <span class="text-[11px] text-[var(--muted-foreground)]">항목 클릭 시 수정 화면 즉시 진입</span>
+    </div>
+    ${alerts
+      .map(
+        (al, idx) => `<button type="button" onclick="jumpToDataAlert(${idx})" class="w-full text-left p-3 rounded-xl bg-[var(--card)] border border-[var(--border)] hover:border-[var(--primary)] transition-colors space-y-1">
+          <div class="flex items-center justify-between gap-2">
+            <span class="font-semibold">[${escHtml(al.domainLabel)}] <span class="font-mono">${escHtml(al.docCode)}</span></span>
+            <span class="px-1.5 py-0.5 rounded text-[10px] font-semibold ${al.severity === 'error' ? 'bg-[var(--error)]/15 text-[var(--error)]' : 'bg-[var(--warning)]/15 text-[var(--warning)]'}">${escHtml(al.missingField)}</span>
+          </div>
+          <div class="font-medium">${escHtml(al.title)}</div>
+          <div class="text-[11px] text-[var(--muted-foreground)]">${escHtml(al.detail)}</div>
+        </button>`
+      )
+      .join('')}
+  </div>`;
+}
+
+async function jumpToDataAlert(idx: number): Promise<void> {
+  const al = (erpDataAlertsCache?.alerts || [])[idx];
+  if (!al?.action) return;
+  const act = al.action;
+  closeKpiDrawer();
+  switchTab(act.tab);
+  if (act.tab === 'sales' && act.subTab) setSalesSubTab(act.subTab);
+  else if (act.tab === 'purchasing' && act.subTab) setPurchSubTab(act.subTab);
+  else if (act.tab === 'mdm' && act.subTab) setMdmSubTab(act.subTab);
+  else if (act.tab === 'as' && act.subTab) setAsSubTab(act.subTab);
+  else if (act.tab === 'workflow' && act.subTab) setWorkflowSubTab(act.subTab);
+
+  if (act.editKind === 'WF_BP') {
+    openWorkflowBlueprintInStudio(act.entityId);
+    return;
+  }
+  if (['SO', 'QUOTE', 'PO', 'WO', 'FIXED_ASSET', 'PM'].includes(act.editKind)) {
+    openEditErpDocDrawer(act.editKind, act.entityId, act.focusField || '');
   }
 }
 

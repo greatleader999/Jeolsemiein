@@ -181,6 +181,26 @@ from app.services.erp_mfg_ops_service import (
     list_subcontract_orders,
     update_bom_occurrence,
 )
+from app.services.erp_crud_service import (
+    build_erp_data_alerts,
+    delete_as_pm_schedule,
+    delete_fixed_asset,
+    delete_purchase_order,
+    delete_sales_order,
+    delete_sales_quote,
+    delete_subcontract_order,
+    delete_work_order,
+    duplicate_purchase_order,
+    duplicate_sales_order,
+    quick_create_item,
+    quick_create_partner,
+    update_as_pm_schedule,
+    update_fixed_asset,
+    update_purchase_order,
+    update_sales_order,
+    update_sales_quote,
+    update_work_order,
+)
 from app.services.auth_service import (
     ADMIN_ROLES,
     ASSIGNABLE_PERMISSIONS,
@@ -758,6 +778,14 @@ def _require_permission(db: Session, user: User, perm: str, feature_label: str =
         raise HTTPException(
             status_code=403,
             detail=f"접근 권한이 없습니다: '{label}' 기능은 관리자가 권한을 부여한 계정 또는 관리자만 사용할 수 있습니다.",
+        )
+
+
+def _require_any_permission(db: Session, user: User, perms: list[str], feature_label: str = "") -> None:
+    if not any(user_has_permission(db, user, p) for p in perms):
+        raise HTTPException(
+            status_code=403,
+            detail=f"접근 권한이 없습니다: '{feature_label or ', '.join(perms)}' 기능 권한이 필요합니다.",
         )
 
 
@@ -2951,6 +2979,323 @@ def get_mdm_picker_catalog(
     db: Session = Depends(get_db),
 ):
     return get_picker_catalog(db)
+
+
+# ==================== Sprint 4-2 Routes: Quick-Create, Document CRUD & Data Alerts ====================
+
+
+class QuickPartnerRequest(BaseModel):
+    partnerCode: str = ""
+    name: str
+    partnerType: Literal["CUSTOMER", "SUPPLIER", "BOTH"] = "CUSTOMER"
+    bizNo: str = ""
+    contactName: str = ""
+    contactEmail: str = ""
+    contactPhone: str = ""
+    paymentTerms: str = "NET30"
+    currency: str = "KRW"
+    creditLimit: float = Field(ge=0, default=0.0)
+
+
+class QuickItemRequest(BaseModel):
+    itemCode: str = ""
+    name: str
+    itemType: Literal["FINISHED", "SEMI", "RAW", "CONSUMABLE", "SERVICE"] = "FINISHED"
+    spec: str = ""
+    uom: str = "EA"
+    standardCost: float = Field(ge=0, default=0.0)
+    currency: str = "KRW"
+    safetyStock: float = Field(ge=0, default=10.0)
+    leadTimeDays: int = Field(ge=0, default=5)
+
+
+class OrderLinePatch(BaseModel):
+    itemCode: str
+    qty: float = Field(gt=0)
+    unitPrice: float = Field(ge=0)
+
+
+class SalesOrderPatchRequest(BaseModel):
+    partnerCode: str | None = None
+    dueDate: str | None = None
+    currency: str | None = None
+    note: str | None = None
+    lines: list[OrderLinePatch] | None = None
+
+
+class SalesQuotePatchRequest(BaseModel):
+    partnerCode: str | None = None
+    validUntil: str | None = None
+    note: str | None = None
+    lines: list[OrderLinePatch] | None = None
+
+
+class PurchaseOrderPatchRequest(BaseModel):
+    partnerCode: str | None = None
+    expectedDate: str | None = None
+    currency: str | None = None
+    note: str | None = None
+    lines: list[OrderLinePatch] | None = None
+
+
+class WorkOrderPatchRequest(BaseModel):
+    dueDate: str | None = None
+    qtyPlanned: float | None = Field(default=None, gt=0)
+    note: str | None = None
+
+
+class FixedAssetPatchRequest(BaseModel):
+    name: str | None = None
+    category: str | None = None
+    location: str | None = None
+    usefulLifeYears: int | None = Field(default=None, ge=1, le=40)
+    method: Literal["STRAIGHT_LINE", "DECLINING_BALANCE"] | None = None
+
+
+class AsPmPatchRequest(BaseModel):
+    title: str | None = None
+    cycleDays: int | None = Field(default=None, ge=7)
+    nextDueDate: str | None = None
+    technician: str | None = None
+    checklistNote: str | None = None
+
+
+@router.post("/erp/quick-partner")
+def post_erp_quick_partner(
+    req: QuickPartnerRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_any_permission(db, current_user, ["mdm_edit", "sales_edit", "purch_edit", "as_edit"], "거래처 즉시 등록")
+    try:
+        return quick_create_partner(db, req.model_dump())
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/erp/quick-item")
+def post_erp_quick_item(
+    req: QuickItemRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_any_permission(
+        db, current_user, ["mdm_edit", "sales_edit", "purch_edit", "eng_edit", "inv_edit"], "품목 즉시 등록"
+    )
+    try:
+        return quick_create_item(db, req.model_dump())
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/erp/data-alerts")
+def get_erp_data_alerts(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    allowed = _user_allowed_search_domains(db, current_user)
+    return build_erp_data_alerts(db, allowed)
+
+
+@router.patch("/sales/orders/{so_id}")
+def patch_sales_order(
+    so_id: str,
+    req: SalesOrderPatchRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "sales_edit", "수주서 수정")
+    try:
+        return update_sales_order(db, so_id, req.model_dump(exclude_none=True))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.delete("/sales/orders/{so_id}")
+def del_sales_order(
+    so_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "sales_edit", "수주서 삭제")
+    try:
+        return delete_sales_order(db, so_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/sales/orders/{so_id}/duplicate")
+def post_sales_order_duplicate(
+    so_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "sales_edit", "수주서 복제")
+    try:
+        return duplicate_sales_order(db, so_id, actor_email=current_user.email)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.patch("/sales/quotes/{quote_id}")
+def patch_sales_quote(
+    quote_id: str,
+    req: SalesQuotePatchRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "sales_edit", "견적서 수정")
+    try:
+        return update_sales_quote(db, quote_id, req.model_dump(exclude_none=True))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.delete("/sales/quotes/{quote_id}")
+def del_sales_quote(
+    quote_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "sales_edit", "견적서 삭제")
+    try:
+        return delete_sales_quote(db, quote_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.patch("/purchasing/pos/{po_id}")
+def patch_purchasing_po(
+    po_id: str,
+    req: PurchaseOrderPatchRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "purch_edit", "발주서 수정")
+    try:
+        return update_purchase_order(db, po_id, req.model_dump(exclude_none=True))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.delete("/purchasing/pos/{po_id}")
+def del_purchasing_po(
+    po_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "purch_edit", "발주서 삭제")
+    try:
+        return delete_purchase_order(db, po_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/purchasing/pos/{po_id}/duplicate")
+def post_purchasing_po_duplicate(
+    po_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "purch_edit", "발주서 복제")
+    try:
+        return duplicate_purchase_order(db, po_id, actor_email=current_user.email)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.patch("/production/work-orders/{wo_id}")
+def patch_prod_wo(
+    wo_id: str,
+    req: WorkOrderPatchRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "prod_edit", "작업지시 수정")
+    try:
+        return update_work_order(db, wo_id, req.model_dump(exclude_none=True))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.delete("/production/work-orders/{wo_id}")
+def del_prod_wo(
+    wo_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "prod_edit", "작업지시 삭제")
+    try:
+        return delete_work_order(db, wo_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.delete("/production/subcontracts/{sub_id}")
+def del_prod_subcontract(
+    sub_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "prod_edit", "외주 임가공 삭제")
+    try:
+        return delete_subcontract_order(db, sub_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.patch("/finance/fixed-assets/{asset_id}")
+def patch_fin_fixed_asset(
+    asset_id: str,
+    req: FixedAssetPatchRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "mdm_edit", "고정자산 수정")
+    try:
+        return update_fixed_asset(db, asset_id, req.model_dump(exclude_none=True))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.delete("/finance/fixed-assets/{asset_id}")
+def del_fin_fixed_asset(
+    asset_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "mdm_edit", "고정자산 삭제")
+    try:
+        return delete_fixed_asset(db, asset_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.patch("/as/pm-schedules/{pm_id}")
+def patch_as_pm(
+    pm_id: str,
+    req: AsPmPatchRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "as_edit", "정기점검 일정 수정")
+    try:
+        return update_as_pm_schedule(db, pm_id, req.model_dump(exclude_none=True))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.delete("/as/pm-schedules/{pm_id}")
+def del_as_pm(
+    pm_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "as_edit", "정기점검 일정 삭제")
+    try:
+        return delete_as_pm_schedule(db, pm_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.get("/erp/document-flow/{doc_type}/{doc_id}")

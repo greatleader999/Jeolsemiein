@@ -47,6 +47,8 @@ export interface MultiDocHost {
   showToast: (msg: string) => void;
   closeDrawer: () => void;
   onCreated: (kind: MultiDocKind) => Promise<void>;
+  onQuickCreatePartner?: (kind: MultiDocKind) => void;
+  onQuickCreateItem?: (kind: MultiDocKind) => void;
 }
 
 function escAttr(v: string): string {
@@ -236,9 +238,13 @@ export class MultiLineDocEditor {
       </div>
 
       <div class="grid grid-cols-2 gap-2.5">
-        <label class="col-span-2 block"><span class="text-[var(--muted-foreground)]">${this.kind === 'PO' ? '공급사' : '고객사'}</span>
+        <div class="col-span-2 block">
+          <div class="flex items-center justify-between">
+            <span class="text-[var(--muted-foreground)]">${this.kind === 'PO' ? '공급사' : '고객사'}</span>
+            ${this.host.onQuickCreatePartner ? `<button type="button" id="ml-quick-partner" class="text-[11px] text-[var(--primary)] font-medium hover:underline">+ 신규 거래처 등록</button>` : ''}
+          </div>
           <select id="ml-partner" class="mt-1 w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]">${partnerOpts}</select>
-        </label>
+        </div>
         <label class="block"><span class="text-[var(--muted-foreground)]">통화</span>
           <select id="ml-currency" class="mt-1 w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]">
             <option value="KRW" ${this.currency === 'KRW' ? 'selected' : ''}>KRW</option>
@@ -252,9 +258,12 @@ export class MultiLineDocEditor {
       </div>
 
       <div class="space-y-2">
-        <div class="flex items-center justify-between">
+        <div class="flex items-center justify-between gap-2">
           <span class="font-semibold">품목 명세 (${this.lines.length}행)</span>
-          <button type="button" id="ml-add-line" class="btn-secondary h-7 px-2.5 rounded-lg font-medium">+ 품목 행 추가</button>
+          <div class="flex items-center gap-1.5">
+            ${this.host.onQuickCreateItem ? `<button type="button" id="ml-quick-item" class="btn-secondary h-7 px-2 rounded-lg text-[11px]">+ 신규 품목</button>` : ''}
+            <button type="button" id="ml-add-line" class="btn-secondary h-7 px-2.5 rounded-lg font-medium">+ 품목 행 추가</button>
+          </div>
         </div>
         <div class="space-y-2">${linesHtml}</div>
       </div>
@@ -292,6 +301,14 @@ export class MultiLineDocEditor {
         if (found?.currency) this.currency = found.currency;
         this.renderDrawerContent(container);
       };
+    }
+    const qpBtn = document.getElementById('ml-quick-partner');
+    if (qpBtn && this.host.onQuickCreatePartner) {
+      qpBtn.onclick = () => this.host.onQuickCreatePartner!(this.kind);
+    }
+    const qiBtn = document.getElementById('ml-quick-item');
+    if (qiBtn && this.host.onQuickCreateItem) {
+      qiBtn.onclick = () => this.host.onQuickCreateItem!(this.kind);
     }
     const currSel = document.getElementById('ml-currency') as HTMLSelectElement | null;
     if (currSel) currSel.onchange = () => { this.currency = currSel.value; };

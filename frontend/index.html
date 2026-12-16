@@ -366,6 +366,12 @@
           <span id="page-meta" class="hidden sm:inline-block text-xs text-[var(--muted-foreground)] truncate">2026년 12월 누적 가결산</span>
         </div>
         <div class="flex items-center gap-2 flex-wrap">
+          <button type="button" id="header-data-alerts-btn" onclick="openDataAlertsDrawer()" data-tip-title="누락 · 오류 입력 알림" data-tip="미입력 항목이나 수정이 필요한 자료를 확인하고 클릭 즉시 해당 수정 화면으로 이동합니다."
+            class="h-8 sm:h-9 px-2.5 sm:px-3 rounded-lg bg-[var(--content)] border border-[var(--border)] hover:border-[var(--warning)] inline-flex items-center gap-1.5 text-xs text-[var(--muted-foreground)] hover:text-[var(--foreground)] transition-colors focus-ring">
+            <span class="w-2 h-2 rounded-full bg-[var(--success)]" id="header-data-alerts-dot"></span>
+            <span class="font-medium">입력점검</span>
+            <span id="header-data-alerts-badge" class="px-1.5 py-0.5 rounded bg-[var(--card)] border border-[var(--card-border)] text-[10px] font-semibold tabular-nums">0건</span>
+          </button>
           <button type="button" onclick="openCommandPalette()" data-tip-title="전사 ERP 통합 검색 (Ctrl+K)" data-tip="수주·발주·작업지시·ECO·NCR·RMA·Lot·시리얼·거래처·품목·전표를 즉시 검색합니다."
             class="h-8 sm:h-9 px-2.5 sm:px-3 rounded-lg bg-[var(--content)] border border-[var(--border)] hover:border-[var(--primary)] inline-flex items-center gap-2 text-xs text-[var(--muted-foreground)] hover:text-[var(--foreground)] transition-colors focus-ring">
             <span class="font-medium">통합 검색</span>
@@ -1086,7 +1092,7 @@
                 <thead class="bg-[var(--content)] text-[var(--muted-foreground)]">
                   <tr>
                     <th class="py-2 px-3 font-medium">자산코드 · 분류</th><th class="py-2 px-3 font-medium">자산명 · 위치</th><th class="py-2 px-3 text-right font-medium">취득가액</th>
-                    <th class="py-2 px-3 text-right font-medium">상각누계 / 장부가</th><th class="py-2 px-3 text-right font-medium">월 상각액</th><th class="py-2 px-3 font-medium">상각법 · 세무점검</th>
+                    <th class="py-2 px-3 text-right font-medium">상각누계 / 장부가</th><th class="py-2 px-3 text-right font-medium">월 상각액</th><th class="py-2 px-3 font-medium">상각법 · 세무점검</th><th class="py-2 px-3 text-right font-medium">관리</th>
                   </tr>
                 </thead>
                 <tbody id="fa-assets-tbody" class="divide-y divide-[var(--card-border)]"></tbody>
@@ -1298,7 +1304,11 @@
             <div id="purch-po-form-card" class="p-4 rounded-xl bg-[var(--card)] border border-[var(--border)] space-y-3">
               <div class="flex flex-wrap items-center justify-between gap-2">
                 <div class="font-semibold">신규 발주서 (PO) 발행 (500만원 이상 시 PUR-01 결재 워크플로우 자동 기안)</div>
-                <button type="button" onclick="openMultiLineDocDrawer('PO')" class="btn-secondary h-7 px-2.5 rounded-lg font-medium">+ 다품목 작성</button>
+                <div class="flex flex-wrap items-center gap-1.5">
+                  <button type="button" onclick="openQuickCreatePartnerDrawer('purch-po-partner', 'SUPPLIER')" class="btn-secondary h-7 px-2.5 rounded-lg text-[11px]">+ 신규 공급사</button>
+                  <button type="button" onclick="openQuickCreateItemDrawer('purch-po-item', 'purch-po-price', 'PO')" class="btn-secondary h-7 px-2.5 rounded-lg text-[11px]">+ 신규 품목</button>
+                  <button type="button" onclick="openMultiLineDocDrawer('PO')" class="btn-secondary h-7 px-2.5 rounded-lg font-medium">+ 다품목 작성</button>
+                </div>
               </div>
               <div class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2.5 items-end">
                 <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">공급사</span>
@@ -1306,7 +1316,7 @@
                     <option value="SUP-001">(주)정밀반도체</option><option value="SUP-002">서울정공 CNC</option>
                   </select>
                 </label>
-                <label class="sm:col-span-2 space-y-1 block"><span class="text-[var(--muted-foreground)]">발주 품목코드</span><input id="purch-po-item" list="erp-dl-items" type="text" value="RAW-MCU-03" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] uppercase" /></label>
+                <label class="sm:col-span-2 space-y-1 block"><span class="text-[var(--muted-foreground)]">발주 품목코드</span><input id="purch-po-item" list="erp-dl-items" onchange="autofillItemUnitPrice(this.value, 'purch-po-price', 'PO')" type="text" value="RAW-MCU-03" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] uppercase" /></label>
                 <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">수량</span><input id="purch-po-qty" type="number" min="1" value="100" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] tabular-nums text-right" /></label>
                 <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">단가</span><input id="purch-po-price" type="number" min="0" value="18500" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] tabular-nums text-right" /></label>
                 <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">통화</span>
@@ -1571,7 +1581,11 @@
             <div id="sal-so-form-card" class="p-4 rounded-xl bg-[var(--card)] border border-[var(--border)] space-y-3">
               <div class="flex flex-wrap items-center justify-between gap-2">
                 <div class="font-semibold">신규 수주서 (SO) 등록 (고객 여신한도 초과 시 SAL-01 결재 워크플로우 자동 기안)</div>
-                <button type="button" onclick="openMultiLineDocDrawer('SO')" class="btn-secondary h-7 px-2.5 rounded-lg font-medium">+ 다품목 작성</button>
+                <div class="flex flex-wrap items-center gap-1.5">
+                  <button type="button" onclick="openQuickCreatePartnerDrawer('sal-so-partner', 'CUSTOMER')" class="btn-secondary h-7 px-2.5 rounded-lg text-[11px]">+ 신규 고객사</button>
+                  <button type="button" onclick="openQuickCreateItemDrawer('sal-so-item', 'sal-so-price', 'SO')" class="btn-secondary h-7 px-2.5 rounded-lg text-[11px]">+ 신규 품목</button>
+                  <button type="button" onclick="openMultiLineDocDrawer('SO')" class="btn-secondary h-7 px-2.5 rounded-lg font-medium">+ 다품목 작성</button>
+                </div>
               </div>
               <div class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2.5 items-end">
                 <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">고객사</span>
@@ -1579,7 +1593,7 @@
                     <option value="CUS-001">(주)한빛솔루션</option><option value="CUS-002">K-Robotics GmbH</option>
                   </select>
                 </label>
-                <label class="sm:col-span-2 space-y-1 block"><span class="text-[var(--muted-foreground)]">품목코드</span><input id="sal-so-item" list="erp-dl-items" type="text" value="PRD-CTRL-01" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] uppercase" /></label>
+                <label class="sm:col-span-2 space-y-1 block"><span class="text-[var(--muted-foreground)]">품목코드</span><input id="sal-so-item" list="erp-dl-items" onchange="autofillItemUnitPrice(this.value, 'sal-so-price', 'SO')" type="text" value="PRD-CTRL-01" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] uppercase" /></label>
                 <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">수주수량</span><input id="sal-so-qty" type="number" min="1" value="10" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] tabular-nums text-right" /></label>
                 <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">단가</span><input id="sal-so-price" type="number" min="0" value="480000" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] tabular-nums text-right" /></label>
                 <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">통화</span>
@@ -1611,7 +1625,11 @@
               <div id="sal-quote-form-card" class="p-4 rounded-xl bg-[var(--card)] border border-[var(--border)] space-y-3">
                 <div class="flex flex-wrap items-center justify-between gap-2">
                   <div class="font-semibold">신규 견적서 (Quote) 등록 (목표 마진 15% 미만 시 SAL-01 특수가 승인 기안)</div>
-                  <button type="button" onclick="openMultiLineDocDrawer('QUOTE')" class="btn-secondary h-7 px-2.5 rounded-lg font-medium">+ 다품목 작성</button>
+                  <div class="flex flex-wrap items-center gap-1.5">
+                    <button type="button" onclick="openQuickCreatePartnerDrawer('sal-qt-partner', 'CUSTOMER')" class="btn-secondary h-7 px-2.5 rounded-lg text-[11px]">+ 신규 고객사</button>
+                    <button type="button" onclick="openQuickCreateItemDrawer('sal-qt-item', 'sal-qt-price', 'QUOTE')" class="btn-secondary h-7 px-2.5 rounded-lg text-[11px]">+ 신규 품목</button>
+                    <button type="button" onclick="openMultiLineDocDrawer('QUOTE')" class="btn-secondary h-7 px-2.5 rounded-lg font-medium">+ 다품목 작성</button>
+                  </div>
                 </div>
                 <div class="grid grid-cols-2 sm:grid-cols-6 gap-2.5 items-end">
                   <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">고객사</span>
@@ -1619,7 +1637,7 @@
                       <option value="CUS-001">(주)한빛솔루션</option><option value="CUS-002">K-Robotics GmbH</option>
                     </select>
                   </label>
-                  <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">품목코드</span><input id="sal-qt-item" list="erp-dl-items" type="text" value="PRD-CTRL-01" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] uppercase" /></label>
+                  <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">품목코드</span><input id="sal-qt-item" list="erp-dl-items" onchange="autofillItemUnitPrice(this.value, 'sal-qt-price', 'QUOTE')" type="text" value="PRD-CTRL-01" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] uppercase" /></label>
                   <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">수량</span><input id="sal-qt-qty" type="number" min="1" value="20" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] tabular-nums text-right" /></label>
                   <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">견적단가(원)</span><input id="sal-qt-price" type="number" min="0" value="470000" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] tabular-nums text-right" /></label>
                   <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">유효일</span><input id="sal-qt-valid" type="date" value="2026-12-31" class="w-full px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" /></label>
@@ -2004,7 +2022,10 @@
 
           <div id="as-view-ASSETS" class="hidden space-y-4">
             <div id="as-asset-form-card" class="p-4 rounded-xl bg-[var(--card)] border border-[var(--border)] space-y-3">
-              <div class="font-semibold">신규 고객 시리얼 자산 등록</div>
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="font-semibold">신규 고객 시리얼 자산 등록</div>
+                <button type="button" onclick="openQuickCreatePartnerDrawer('as-ast-partner', 'CUSTOMER')" class="btn-secondary h-7 px-2.5 rounded-lg text-[11px]">+ 신규 고객사</button>
+              </div>
               <div class="grid grid-cols-2 sm:grid-cols-6 gap-2.5 items-end">
                 <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">시리얼 번호</span><input id="as-ast-serial" type="text" placeholder="SN-2001" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] uppercase" /></label>
                 <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">제품코드</span><input id="as-ast-item" list="erp-dl-items" type="text" value="PRD-CTRL-01" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] uppercase" /></label>

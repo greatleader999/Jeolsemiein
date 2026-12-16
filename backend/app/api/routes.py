@@ -137,6 +137,14 @@ from app.services.erp_ai_search_service import (
     build_erp_ai_intelligence,
     global_erp_search,
 )
+from app.services.erp_doc_service import (
+    cancel_purchase_order,
+    cancel_sales_order,
+    cancel_sales_quote,
+    cancel_work_order,
+    get_document_flow,
+    get_picker_catalog,
+)
 from app.services.auth_service import (
     ADMIN_ROLES,
     ASSIGNABLE_PERMISSIONS,
@@ -2373,6 +2381,27 @@ def workflow_case_resubmit(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
+@router.get("/mdm/picker-catalog")
+def get_mdm_picker_catalog(
+    _user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    return get_picker_catalog(db)
+
+
+@router.get("/erp/document-flow/{doc_type}/{doc_id}")
+def get_erp_doc_flow(
+    doc_type: str,
+    doc_id: str,
+    _user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    try:
+        return get_document_flow(db, doc_type, doc_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
 @router.get("/mdm/summary")
 def get_mdm_summary(
     _user: User = Depends(get_current_user),
@@ -3098,6 +3127,19 @@ def post_purch_match_invoice(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
+@router.post("/purchasing/pos/{po_id}/cancel")
+def post_purch_po_cancel(
+    po_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "purch_edit", "발주서(PO) 취소")
+    try:
+        return cancel_purchase_order(db, po_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
 # ==================== Phase 3: Sales (SD) & Production / MES (PP) ====================
 
 
@@ -3194,6 +3236,19 @@ def post_sal_quote(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
+@router.post("/sales/quotes/{quote_id}/cancel")
+def post_sal_quote_cancel(
+    quote_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "sales_edit", "견적서 취소")
+    try:
+        return cancel_sales_quote(db, quote_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
 @router.post("/sales/orders")
 def post_sal_order(
     req: SalesOrderCreateRequest,
@@ -3203,6 +3258,19 @@ def post_sal_order(
     _require_permission(db, current_user, "sales_edit", "수주 등록")
     try:
         return create_sales_order(db, req.model_dump(), actor=current_user)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/sales/orders/{so_id}/cancel")
+def post_sal_order_cancel(
+    so_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "sales_edit", "수주서 취소")
+    try:
+        return cancel_sales_order(db, so_id)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -3366,6 +3434,19 @@ def post_prod_complete(
             warehouse_code=req.warehouseCode,
             actor_name=current_user.email,
         )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/production/work-orders/{wo_id}/cancel")
+def post_prod_wo_cancel(
+    wo_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "prod_edit", "작업지시(WO) 취소")
+    try:
+        return cancel_work_order(db, wo_id)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 

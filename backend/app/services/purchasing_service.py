@@ -175,7 +175,7 @@ def create_purchase_order(db: Session, payload: dict[str, Any], actor: User) -> 
         it = item_map.get(c_code)
         if not it:
             raise ValueError(f"품목코드 '{c_code}' 를 기준정보에서 찾을 수 없습니다.")
-        qty = float(raw.get("qtyOrdered") or 0.0)
+        qty = float(raw.get("qtyOrdered") if raw.get("qtyOrdered") is not None else (raw.get("qty") or 0.0))
         if qty <= 0:
             raise ValueError(f"{c_code} 발주 수량은 0보다 커야 합니다.")
         unit_price = float(raw.get("unitPrice") if raw.get("unitPrice") is not None else it.standard_cost)

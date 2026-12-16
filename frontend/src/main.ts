@@ -5,6 +5,15 @@ import { renderNavIconSlot } from './components/navIcons3d';
 import { renderWorkflowDagSvg, WorkflowCaseDetail, WorkflowNodeItem } from './components/workflowGraph';
 import { DirectoryUser, WorkflowStudioController } from './components/workflowStudio';
 import { CommandPaletteController, ErpDeepLinkAction } from './components/commandPalette';
+import { MultiDocKind, MultiLineDocEditor, PickerCatalog, syncSmartPickerDatalists } from './components/erpSmartPicker';
+import { OfficialPrintKind, printOfficialErpDocument } from './components/erpPrintPdf';
+import {
+  exportRowsToCsv,
+  filterAndSortRows,
+  getDefaultTableState,
+  renderTableToolbarHtml,
+  TableFilterState
+} from './components/erpTableEnhancer';
 
 // ==================== 1. 통일된 18px Lucide 라인 아이콘 (stroke 1.5) ====================
 const ICONS: Record<string, string> = {
@@ -3978,7 +3987,34 @@ function renderKpiDrawerContent(type: string): void {
   const periodRows = stats.periodRows;
 
   let html = '';
-  if (type.startsWith('WF_NODE:')) {
+  if (type.startsWith('MULTI_DOC:')) {
+    const kind = (type.slice(10) as MultiDocKind) || 'SO';
+    const labels: Record<MultiDocKind, string> = {
+      QUOTE: '다품목 견적서(Quote) 작성',
+      SO: '다품목 수주(SO) 작성',
+      PO: '다품목 구매발주(PO) 작성'
+    };
+    titleEl.textContent = labels[kind];
+    subEl.textContent = '품목·현재고 자동조회 및 다중 행 일괄 등록';
+    document.getElementById('drawer-period-badge')!.textContent = '다품목 빠른 작성';
+    void ensurePickerCatalogLoaded().then(() => {
+      const ed = getMultiLineDocEditor();
+      ed.init(kind, erpPickerCatalog);
+      ed.renderDrawerContent(bodyEl);
+    });
+    return;
+  } else if (type.startsWith('DOC_FLOW:')) {
+    const rest = type.slice(9);
+    const colonIdx = rest.indexOf(':');
+    const docType = colonIdx >= 0 ? rest.slice(0, colonIdx) : 'SO';
+    const docId = colonIdx >= 0 ? rest.slice(colonIdx + 1) : rest;
+    titleEl.textContent = `문서 연결 흐름 (${docType})`;
+    subEl.textContent = '견적 → 수주 → 생산 → 출하/입고 → 원장전표 → 정산/품질 추적';
+    document.getElementById('drawer-period-badge')!.textContent = 'Document Flow';
+    bodyEl.innerHTML = `<div class="p-4 text-xs text-[var(--muted-foreground)]">문서 연결 이력을 조회 중입니다...</div>`;
+    void loadDocumentFlowIntoDrawer(docType, docId, bodyEl, titleEl);
+    return;
+  } else if (type.startsWith('WF_NODE:')) {
     const parts = type.slice(8).split(':');
     html = renderWorkflowNodeDrawerContent(parts[0] || '', parts[1] || '');
   } else if (type.startsWith('TAX_CHECK:')) {
@@ -5929,6 +5965,7 @@ async function loadMdmSummary(): Promise<void> {
   try {
     mdmData = await apiGet<any>('/api/mdm/summary');
     renderMdmSummary();
+    void loadPickerCatalog();
   } catch (err: any) {
     showToast(err?.message || '기준정보 조회 실패');
   }
@@ -6263,6 +6300,7 @@ async function loadAuthenticatedApp(): Promise<void> {
   setEngSubTab('BOM');
   setPurchSubTab('PO');
   setInvSubTab('SUMMARY');
+  void loadPickerCatalog();
   setSalesSubTab('SO');
   setProdSubTab('WO');
   setQcSubTab('NCR');
@@ -6627,12 +6665,26 @@ function renderPurchasingOverview(): void {
   document.getElementById('purch-kpi-matched')!.textContent = fmt(k.matchedAmountKrw || 0);
 
   const canEdit = hasPerm('purch_edit');
+  const poFilter = getTableFilter('purch_po');
+  mountErpToolbar(
+    'purch-po-toolbar',
+    'purch_po',
+    poFilter,
+    ['ISSUED', 'PARTIAL_RECEIVED', 'RECEIVED', 'MATCHED', 'CANCELLED'],
+    '발주번호·공급사·품목 검색...'
+  );
   const poTbody = document.getElementById('purch-po-tbody');
   if (poTbody) {
-    const pos: any[] = purchOverviewData.pos || [];
+    const pos: any[] = filterAndSortRows(
+      purchOverviewData.pos || [],
+      poFilter,
+      (po) => `${po.poNo} ${po.partnerName} ${po.partnerCode} ${(po.lines || []).map((l: any) => l.itemCode).join(' ')}`,
+      (po) => po.state,
+      (po) => `${po.orderDate || ''}_${po.poNo || ''}`
+    );
     poTbody.innerHTML =
       pos.length === 0
-        ? `<tr><td colspan="6" class="py-6 text-center text-[var(--muted-foreground)]">등록된 발주서(PO)가 없습니다.</td></tr>`
+        ? `<tr><td colspan="6" class="py-6 text-center text-[var(--muted-foreground)]">표시할 발주서(PO)가 없습니다.</td></tr>`
         : pos
             .map((po) => {
               const lineSummary = (po.lines || [])
@@ -6640,13 +6692,16 @@ function renderPurchasingOverview(): void {
                 .join(', ');
               const hasHold = (po.lines || []).some((ln: any) => ln.matchState === 'VARIANCE_HOLD');
               const stateBadge =
-                po.state === 'MATCHED'
-                  ? `<span class="px-2 py-0.5 rounded bg-[var(--success)]/15 text-[var(--success)] font-medium">매입확정(${escHtml(po.linkedTxId)})</span>`
-                  : hasHold
-                    ? `<span class="px-2 py-0.5 rounded bg-[var(--error)]/15 text-[var(--error)] font-semibold">차이 보류 (HOLD)</span>`
-                    : `<span class="px-2 py-0.5 rounded bg-[var(--primary)]/15 text-[var(--primary)] font-medium">${escHtml(po.state)}</span>`;
+                po.state === 'CANCELLED'
+                  ? `<span class="px-2 py-0.5 rounded bg-[var(--muted)] text-[var(--muted-foreground)] font-medium">취소됨</span>`
+                  : po.state === 'MATCHED'
+                    ? `<span class="px-2 py-0.5 rounded bg-[var(--success)]/15 text-[var(--success)] font-medium">매입확정(${escHtml(po.linkedTxId)})</span>`
+                    : hasHold
+                      ? `<span class="px-2 py-0.5 rounded bg-[var(--error)]/15 text-[var(--error)] font-semibold">차이 보류 (HOLD)</span>`
+                      : `<span class="px-2 py-0.5 rounded bg-[var(--primary)]/15 text-[var(--primary)] font-medium">${escHtml(po.state)}</span>`;
               const canReceive = (canEdit || hasPerm('inv_edit')) && (po.state === 'ISSUED' || po.state === 'PARTIAL_RECEIVED');
               const canMatch = canEdit && (po.state === 'PARTIAL_RECEIVED' || po.state === 'RECEIVED');
+              const canCancel = canEdit && po.state === 'ISSUED' && !po.linkedTxId && !(po.lines || []).some((ln: any) => ln.qtyReceived > 0);
               return `<tr class="hover:bg-[var(--content)]/50">
                 <td class="py-2.5 px-3 whitespace-nowrap"><div class="font-mono font-semibold">${escHtml(po.poNo)}</div><div class="text-[11px] text-[var(--muted-foreground)]">${escHtml(po.orderDate)} (납기 ${escHtml(po.expectedDate)})</div></td>
                 <td class="py-2.5 px-3 whitespace-nowrap"><div class="font-medium">${escHtml(po.partnerName)}</div><div class="text-[11px] text-[var(--muted-foreground)]">${escHtml(po.partnerCode)} · ${escHtml(po.currency)}</div></td>
@@ -6656,7 +6711,10 @@ function renderPurchasingOverview(): void {
                 <td class="py-2.5 px-3 text-right whitespace-nowrap space-x-1">
                   ${canReceive ? `<button type="button" onclick="openPoReceivePanel('${escHtml(po.id)}')" class="btn-secondary h-7 px-2 rounded font-medium">입고(GR)</button>` : ''}
                   ${canMatch ? `<button type="button" onclick="openPoMatchPanel('${escHtml(po.id)}')" class="btn-primary h-7 px-2 rounded font-medium">3-Way 매칭</button>` : ''}
-                  ${po.workflowCaseId ? `<button type="button" onclick="openEcoWorkflowGraph('${escHtml(po.workflowCaseId)}')" class="btn-secondary h-7 px-2 rounded font-medium">결재그래프</button>` : ''}
+                  ${po.workflowCaseId ? `<button type="button" onclick="openEcoWorkflowGraph('${escHtml(po.workflowCaseId)}')" class="btn-secondary h-7 px-2 rounded font-medium">결재</button>` : ''}
+                  <button type="button" onclick="openDocumentFlowDrawer('PO', '${escHtml(po.id)}')" class="btn-secondary h-7 px-2 rounded">흐름</button>
+                  <button type="button" onclick="printErpDocById('PO', '${escHtml(po.id)}')" class="btn-secondary h-7 px-2 rounded">PDF</button>
+                  ${canCancel ? `<button type="button" onclick="cancelErpDocument('PO', '${escHtml(po.id)}')" class="btn-secondary h-7 px-2 rounded text-[var(--error)]">취소</button>` : ''}
                 </td>
               </tr>`;
             })
@@ -6878,9 +6936,23 @@ function renderInventoryOverview(): void {
   document.getElementById('inv-kpi-lots')!.textContent = `${k.lotCount || 0}개`;
   document.getElementById('inv-kpi-txns')!.textContent = `${k.txnCount || 0}건`;
 
+  const invFilter = getTableFilter('inv_sum');
+  mountErpToolbar(
+    'inv-sum-toolbar',
+    'inv_sum',
+    invFilter,
+    ['RED', 'YELLOW', 'GREEN'],
+    '품목코드·품명 검색...'
+  );
   const sumTbody = document.getElementById('inv-summary-tbody');
   if (sumTbody) {
-    const rows: any[] = invOverviewData.itemSummary || [];
+    const rows: any[] = filterAndSortRows(
+      invOverviewData.itemSummary || [],
+      invFilter,
+      (r) => `${r.itemCode} ${r.itemName} ${r.ddmrpStatus}`,
+      (r) => r.ddmrpStatus,
+      (r) => Number(r.valuationKrw || 0)
+    );
     sumTbody.innerHTML = rows
       .map((r) => {
         const badge =
@@ -7033,28 +7105,45 @@ function renderSalesOverview(): void {
   document.getElementById('sal-kpi-margin')!.textContent = `${k.avgMarginPct || 0}%`;
 
   const canEdit = hasPerm('sales_edit');
+  const soFilter = getTableFilter('sales_so');
+  mountErpToolbar(
+    'sal-so-toolbar',
+    'sales_so',
+    soFilter,
+    ['HOLD_CREDIT', 'CONFIRMED', 'PARTIAL_SHIPPED', 'SHIPPED', 'BILLED', 'CLOSED', 'CANCELLED'],
+    '수주번호·고객사·품목 검색...'
+  );
   const soTbody = document.getElementById('sal-so-tbody');
-  const orders: any[] = salesOverviewData.orders || [];
+  const orders: any[] = filterAndSortRows(
+    salesOverviewData.orders || [],
+    soFilter,
+    (so) => `${so.soNo} ${so.partnerName} ${so.partnerCode} ${(so.lines || []).map((l: any) => l.itemCode).join(' ')}`,
+    (so) => so.state,
+    (so) => `${so.orderDate || ''}_${so.soNo || ''}`
+  );
   if (soTbody) {
     soTbody.innerHTML =
       orders.length === 0
-        ? `<tr><td colspan="6" class="py-6 text-center text-[var(--muted-foreground)]">등록된 수주서(SO)가 없습니다.</td></tr>`
+        ? `<tr><td colspan="6" class="py-6 text-center text-[var(--muted-foreground)]">표시할 수주서(SO)가 없습니다.</td></tr>`
         : orders
             .map((so) => {
               const lineStr = (so.lines || [])
                 .map((ln: any) => `${escHtml(ln.itemCode)} (${ln.qtyShipped}/${ln.qtyOrdered} ${escHtml(ln.uom)})`)
                 .join(', ');
               const stBadge =
-                so.state === 'HOLD_CREDIT'
-                  ? `<span class="px-2 py-0.5 rounded bg-[var(--error)]/15 text-[var(--error)] font-semibold">여신보류</span>`
-                  : so.state === 'CLOSED'
-                    ? `<span class="px-2 py-0.5 rounded bg-[var(--success)]/15 text-[var(--success)] font-medium">수금완료</span>`
-                    : so.linkedTxId
-                      ? `<span class="px-2 py-0.5 rounded bg-[var(--success)]/15 text-[var(--success)] font-medium">${escHtml(so.state)} (${escHtml(so.linkedTxId)})</span>`
-                      : `<span class="px-2 py-0.5 rounded bg-[var(--primary)]/15 text-[var(--primary)] font-medium">${escHtml(so.state)}</span>`;
+                so.state === 'CANCELLED'
+                  ? `<span class="px-2 py-0.5 rounded bg-[var(--muted)] text-[var(--muted-foreground)] font-medium">취소됨</span>`
+                  : so.state === 'HOLD_CREDIT'
+                    ? `<span class="px-2 py-0.5 rounded bg-[var(--error)]/15 text-[var(--error)] font-semibold">여신보류</span>`
+                    : so.state === 'CLOSED'
+                      ? `<span class="px-2 py-0.5 rounded bg-[var(--success)]/15 text-[var(--success)] font-medium">수금완료</span>`
+                      : so.linkedTxId
+                        ? `<span class="px-2 py-0.5 rounded bg-[var(--success)]/15 text-[var(--success)] font-medium">${escHtml(so.state)} (${escHtml(so.linkedTxId)})</span>`
+                        : `<span class="px-2 py-0.5 rounded bg-[var(--primary)]/15 text-[var(--primary)] font-medium">${escHtml(so.state)}</span>`;
               const canShip = (canEdit || hasPerm('inv_edit')) && (so.state === 'CONFIRMED' || so.state === 'PARTIAL_SHIPPED');
               const canBill = canEdit && (so.state === 'PARTIAL_SHIPPED' || so.state === 'SHIPPED') && !so.linkedTxId;
-              const canPay = canEdit && so.arBalanceKrw > 0 && so.state !== 'HOLD_CREDIT';
+              const canPay = canEdit && so.arBalanceKrw > 0 && so.state !== 'HOLD_CREDIT' && so.state !== 'CANCELLED';
+              const canCancel = canEdit && (so.state === 'HOLD_CREDIT' || so.state === 'CONFIRMED') && !so.linkedTxId && Number(so.paidKrw || 0) <= 0 && !(so.lines || []).some((l: any) => l.qtyShipped > 0);
               return `<tr class="hover:bg-[var(--content)]/50">
                 <td class="py-2.5 px-3 whitespace-nowrap"><div class="font-mono font-semibold">${escHtml(so.soNo)}</div><div class="text-[11px] text-[var(--muted-foreground)]">${escHtml(so.orderDate)} (납기 ${escHtml(so.dueDate)})</div></td>
                 <td class="py-2.5 px-3 whitespace-nowrap"><div class="font-medium">${escHtml(so.partnerName)}</div><div class="text-[11px] text-[var(--muted-foreground)]">${escHtml(so.partnerCode)} · ${escHtml(so.currency)}</div></td>
@@ -7067,14 +7156,31 @@ function renderSalesOverview(): void {
                   ${canBill ? `<button type="button" onclick="openSalesBillPanel('${escHtml(so.id)}')" class="btn-primary h-7 px-2 rounded font-medium">매출확정</button>` : ''}
                   ${canPay ? `<button type="button" onclick="openSalesPayPanel('${escHtml(so.id)}')" class="btn-secondary h-7 px-2 rounded font-medium">수금</button>` : ''}
                   ${so.workflowCaseId ? `<button type="button" onclick="openEcoWorkflowGraph('${escHtml(so.workflowCaseId)}')" class="btn-secondary h-7 px-2 rounded font-medium">결재</button>` : ''}
+                  <button type="button" onclick="openDocumentFlowDrawer('SO', '${escHtml(so.id)}')" class="btn-secondary h-7 px-2 rounded">흐름</button>
+                  <button type="button" onclick="printErpDocById('SO', '${escHtml(so.id)}')" class="btn-secondary h-7 px-2 rounded">PDF</button>
+                  ${canCancel ? `<button type="button" onclick="cancelErpDocument('SO', '${escHtml(so.id)}')" class="btn-secondary h-7 px-2 rounded text-[var(--error)]">취소</button>` : ''}
                 </td>
               </tr>`;
             })
             .join('');
   }
 
+  const qtFilter = getTableFilter('sales_qt');
+  mountErpToolbar(
+    'sal-qt-toolbar',
+    'sales_qt',
+    qtFilter,
+    ['OPEN', 'CONVERTED', 'CANCELLED'],
+    '견적번호·고객사 검색...'
+  );
   const qtTbody = document.getElementById('sal-qt-tbody');
-  const quotes: any[] = salesOverviewData.quotes || [];
+  const quotes: any[] = filterAndSortRows(
+    salesOverviewData.quotes || [],
+    qtFilter,
+    (q) => `${q.quoteNo} ${q.partnerName} ${q.partnerCode}`,
+    (q) => q.state,
+    (q) => `${q.quoteDate || ''}_${q.quoteNo || ''}`
+  );
   if (qtTbody) {
     qtTbody.innerHTML = quotes
       .map(
@@ -7087,6 +7193,9 @@ function renderSalesOverview(): void {
           <td class="py-2.5 px-3 text-right whitespace-nowrap space-x-1">
             ${canEdit && q.state === 'OPEN' ? `<button type="button" onclick="convertQuoteToSo('${escHtml(q.id)}')" class="btn-primary h-7 px-2 rounded font-medium">SO 전환</button>` : ''}
             ${q.workflowCaseId ? `<button type="button" onclick="openEcoWorkflowGraph('${escHtml(q.workflowCaseId)}')" class="btn-secondary h-7 px-2 rounded font-medium">결재</button>` : ''}
+            <button type="button" onclick="openDocumentFlowDrawer('QUOTE', '${escHtml(q.id)}')" class="btn-secondary h-7 px-2 rounded">흐름</button>
+            <button type="button" onclick="printErpDocById('QUOTE', '${escHtml(q.id)}')" class="btn-secondary h-7 px-2 rounded">PDF</button>
+            ${canEdit && q.state === 'OPEN' ? `<button type="button" onclick="cancelErpDocument('QUOTE', '${escHtml(q.id)}')" class="btn-secondary h-7 px-2 rounded text-[var(--error)]">취소</button>` : ''}
           </td>
         </tr>`
       )
@@ -7323,14 +7432,30 @@ function renderProductionOverview(): void {
   varEl.className = `text-2xl font-semibold tabular-nums mt-1 ${vKrw > 0 ? 'text-[var(--warning)]' : 'text-[var(--success)]'}`;
 
   const canEdit = hasPerm('prod_edit');
+  const woFilter = getTableFilter('prod_wo');
+  mountErpToolbar(
+    'prd-wo-toolbar',
+    'prod_wo',
+    woFilter,
+    ['PLANNED', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED'],
+    '작업지시번호·품목·수주 검색...'
+  );
   const woTbody = document.getElementById('prd-wo-tbody');
-  const wos: any[] = prodOverviewData.workOrders || [];
+  const wos: any[] = filterAndSortRows(
+    prodOverviewData.workOrders || [],
+    woFilter,
+    (wo) => `${wo.woNo} ${wo.productItemCode} ${wo.productName} ${wo.soNo || ''}`,
+    (wo) => wo.state,
+    (wo) => `${wo.startDate || ''}_${wo.woNo || ''}`
+  );
   if (woTbody) {
     woTbody.innerHTML = wos
       .map((wo) => {
-        const canIssue = (canEdit || hasPerm('inv_edit')) && !wo.materialsIssued && wo.state !== 'COMPLETED';
-        const canAct = canEdit && wo.state !== 'COMPLETED';
-        const stColor = wo.state === 'COMPLETED' ? 'var(--success)' : wo.state === 'IN_PROGRESS' ? 'var(--primary)' : 'var(--warning)';
+        const closed = wo.state === 'COMPLETED' || wo.state === 'CANCELLED';
+        const canIssue = (canEdit || hasPerm('inv_edit')) && !wo.materialsIssued && !closed;
+        const canAct = canEdit && !closed;
+        const canCancel = canEdit && !wo.materialsIssued && !closed;
+        const stColor = wo.state === 'COMPLETED' ? 'var(--success)' : wo.state === 'CANCELLED' ? 'var(--muted-foreground)' : wo.state === 'IN_PROGRESS' ? 'var(--primary)' : 'var(--warning)';
         return `<tr class="hover:bg-[var(--content)]/50">
           <td class="py-2.5 px-3 whitespace-nowrap"><div class="font-mono font-semibold">${escHtml(wo.woNo)}</div><div class="text-[11px] text-[var(--muted-foreground)]">${escHtml(wo.startDate)} ~ ${escHtml(wo.dueDate)}</div></td>
           <td class="py-2.5 px-3"><span class="font-mono font-medium">${escHtml(wo.productItemCode)}</span> ${escHtml(wo.productName)}${wo.soNo ? `<div class="text-[11px] text-[var(--muted-foreground)]">수주 ${escHtml(wo.soNo)}</div>` : ''}</td>
@@ -7341,6 +7466,9 @@ function renderProductionOverview(): void {
             ${canIssue ? `<button type="button" onclick="issueWorkOrderMaterials('${escHtml(wo.id)}')" class="btn-secondary h-7 px-2 rounded font-medium">자재불출</button>` : ''}
             ${canAct ? `<button type="button" onclick="openWoMesPanel('${escHtml(wo.id)}')" class="btn-secondary h-7 px-2 rounded font-medium">MES실적</button>` : ''}
             ${canAct ? `<button type="button" onclick="openWoCompletePanel('${escHtml(wo.id)}')" class="btn-primary h-7 px-2 rounded font-medium">완료입고</button>` : ''}
+            <button type="button" onclick="openDocumentFlowDrawer('WO', '${escHtml(wo.id)}')" class="btn-secondary h-7 px-2 rounded">흐름</button>
+            <button type="button" onclick="printErpDocById('WO', '${escHtml(wo.id)}')" class="btn-secondary h-7 px-2 rounded">PDF</button>
+            ${canCancel ? `<button type="button" onclick="cancelErpDocument('WO', '${escHtml(wo.id)}')" class="btn-secondary h-7 px-2 rounded text-[var(--error)]">취소</button>` : ''}
           </td>
         </tr>`;
       })
@@ -7539,9 +7667,24 @@ function renderQualityOverview(): void {
   document.getElementById('qc-kpi-gauge')!.textContent = `${k.overdueGaugeCount || 0}대`;
 
   const canEdit = hasPerm('qc_edit');
+  const ncrFilter = getTableFilter('qc_ncr');
+  mountErpToolbar(
+    'qc-ncr-toolbar',
+    'qc_ncr',
+    ncrFilter,
+    ['OPEN', 'DISPOSED', 'CLOSED'],
+    'NCR 번호·품목·불량내용 검색...'
+  );
   const ncrTbody = document.getElementById('qc-ncr-tbody');
   if (ncrTbody) {
-    ncrTbody.innerHTML = (qcOverviewData.ncrs || [])
+    const ncrRows = filterAndSortRows(
+      qcOverviewData.ncrs || [],
+      ncrFilter,
+      (n: any) => `${n.ncrNo} ${n.itemCode} ${n.itemName} ${n.defectDesc} ${n.lotNo}`,
+      (n: any) => n.state,
+      (n: any) => n.ncrNo || ''
+    );
+    ncrTbody.innerHTML = ncrRows
       .map(
         (n: any) => `<tr class="hover:bg-[var(--content)]/50">
           <td class="py-2.5 px-3 whitespace-nowrap"><div class="font-mono font-semibold">${escHtml(n.ncrNo)}</div><div class="text-[11px] text-[var(--muted-foreground)]">${escHtml(n.sourceType)} ${escHtml(n.sourceRef)}</div></td>
@@ -7553,6 +7696,7 @@ function renderQualityOverview(): void {
             ${canEdit && !n.capaId ? `<button type="button" onclick="createCapaFromNcr('${escHtml(n.id)}')" class="btn-secondary h-7 px-2 rounded font-medium">CAPA</button>` : ''}
             ${(canEdit || hasPerm('eng_edit')) && !n.ecrId ? `<button type="button" onclick="escalateNcrToEcr('${escHtml(n.id)}')" class="btn-primary h-7 px-2 rounded font-medium">ECR승격</button>` : ''}
             ${n.workflowCaseId ? `<button type="button" onclick="openEcoWorkflowGraph('${escHtml(n.workflowCaseId)}')" class="btn-secondary h-7 px-2 rounded font-medium">결재</button>` : ''}
+            <button type="button" onclick="openDocumentFlowDrawer('NCR', '${escHtml(n.id)}')" class="btn-secondary h-7 px-2 rounded">흐름</button>
           </td>
         </tr>`
       )
@@ -7577,9 +7721,24 @@ function renderQualityOverview(): void {
       .join('');
   }
 
+  const inspFilter = getTableFilter('qc_insp');
+  mountErpToolbar(
+    'qc-insp-toolbar',
+    'qc_insp',
+    inspFilter,
+    ['PASS', 'FAIL'],
+    '검사번호·품목·Lot 검색...'
+  );
   const inspTbody = document.getElementById('qc-insp-tbody');
   if (inspTbody) {
-    inspTbody.innerHTML = (qcOverviewData.inspections || [])
+    const inspRows = filterAndSortRows(
+      qcOverviewData.inspections || [],
+      inspFilter,
+      (i: any) => `${i.inspNo} ${i.inspType} ${i.itemCode} ${i.lotNo} ${i.notes}`,
+      (i: any) => i.result,
+      (i: any) => `${i.inspDate || ''}_${i.inspNo || ''}`
+    );
+    inspTbody.innerHTML = inspRows
       .map(
         (i: any) => `<tr class="hover:bg-[var(--content)]/50">
           <td class="py-2.5 px-3 whitespace-nowrap"><span class="font-mono font-semibold">${escHtml(i.inspNo)}</span> <span class="text-[11px] text-[var(--muted-foreground)]">${escHtml(i.inspDate)}</span></td>
@@ -7587,7 +7746,7 @@ function renderQualityOverview(): void {
           <td class="py-2.5 px-3"><span class="font-mono">${escHtml(i.itemCode)}</span> · ${escHtml(i.lotNo)}</td>
           <td class="py-2.5 px-3 text-right tabular-nums">${i.sampleQty} / <span class="${i.defectQty > 0 ? 'text-[var(--error)] font-semibold' : ''}">${i.defectQty}</span></td>
           <td class="py-2.5 px-3 whitespace-nowrap"><span class="px-2 py-0.5 rounded font-medium ${i.result === 'PASS' ? 'bg-[var(--success)]/15 text-[var(--success)]' : 'bg-[var(--error)]/15 text-[var(--error)]'}">${escHtml(i.result)}</span></td>
-          <td class="py-2.5 px-3">${escHtml(i.inspectorName)} · <span class="text-[var(--muted-foreground)]">${escHtml(i.notes)}</span></td>
+          <td class="py-2.5 px-3 flex items-center justify-between gap-2"><span>${escHtml(i.inspectorName)} · <span class="text-[var(--muted-foreground)]">${escHtml(i.notes)}</span></span><button type="button" onclick="printErpDocById('INSP', '${escHtml(i.id)}')" class="btn-secondary h-7 px-2 rounded shrink-0">PDF</button></td>
         </tr>`
       )
       .join('');
@@ -7728,9 +7887,24 @@ function renderAsOverview(): void {
   document.getElementById('as-kpi-rev')!.textContent = fmt(k.paidRevenueKrw || 0);
 
   const canEdit = hasPerm('as_edit');
+  const rmaFilter = getTableFilter('as_rma');
+  mountErpToolbar(
+    'as-rma-toolbar',
+    'as_rma',
+    rmaFilter,
+    ['RECEIVED', 'REPAIRED', 'BILLED', 'CLOSED'],
+    'RMA 번호·시리얼·고객·증상 검색...'
+  );
   const tktTbody = document.getElementById('as-ticket-tbody');
   if (tktTbody) {
-    tktTbody.innerHTML = (asOverviewData.tickets || [])
+    const tickets = filterAndSortRows(
+      asOverviewData.tickets || [],
+      rmaFilter,
+      (t: any) => `${t.ticketNo} ${t.serialNo} ${t.partnerName} ${t.symptom} ${t.diagnosis}`,
+      (t: any) => t.state,
+      (t: any) => `${t.receivedDate || ''}_${t.ticketNo || ''}`
+    );
+    tktTbody.innerHTML = tickets
       .map(
         (t: any) => `<tr class="hover:bg-[var(--content)]/50">
           <td class="py-2.5 px-3 whitespace-nowrap"><div class="font-mono font-semibold">${escHtml(t.ticketNo)}</div><div class="text-[11px] text-[var(--muted-foreground)]">${escHtml(t.receivedDate)}</div></td>
@@ -7744,6 +7918,8 @@ function renderAsOverview(): void {
             ${canEdit && t.warrantyType === 'PAID' && t.totalChargeKrw > 0 && !t.linkedTxId ? `<button type="button" onclick="billAsTicketNow('${escHtml(t.id)}')" class="btn-primary h-7 px-2 rounded font-medium">유상매출확정</button>` : ''}
             ${(canEdit || hasPerm('qc_edit')) && !t.ncrId ? `<button type="button" onclick="escalateAsToNcr('${escHtml(t.id)}')" class="btn-secondary h-7 px-2 rounded font-medium">NCR연계</button>` : ''}
             ${t.workflowCaseId ? `<button type="button" onclick="openEcoWorkflowGraph('${escHtml(t.workflowCaseId)}')" class="btn-secondary h-7 px-2 rounded font-medium">결재</button>` : ''}
+            <button type="button" onclick="openDocumentFlowDrawer('RMA', '${escHtml(t.id)}')" class="btn-secondary h-7 px-2 rounded">흐름</button>
+            <button type="button" onclick="printErpDocById('RMA', '${escHtml(t.id)}')" class="btn-secondary h-7 px-2 rounded">PDF</button>
           </td>
         </tr>`
       )
@@ -8153,8 +8329,234 @@ Object.assign(window, {
   closeCommandPalette,
   navigateToErpDeepLink,
   executeAiDeepLink,
+  openMultiLineDocDrawer,
+  openDocumentFlowDrawer,
+  printErpDocById,
+  cancelErpDocument,
+  setErpTableSearch,
+  setErpTableStateFilter,
+  toggleErpTableSort,
+  exportErpTableCsv,
   showToast
 });
+
+// ==================== Sprint 3-3 Helpers: Smart Picker, Multi-Line, Document Flow, PDF, Unified Tables ====================
+let erpPickerCatalog: PickerCatalog = { items: [], partners: [] };
+let multiLineEditor: MultiLineDocEditor | null = null;
+const erpTableFilters: Record<string, TableFilterState> = {};
+
+function getTableFilter(key: string): TableFilterState {
+  if (!erpTableFilters[key]) erpTableFilters[key] = getDefaultTableState();
+  return erpTableFilters[key];
+}
+
+const TOOLBAR_EL_BY_KEY: Record<string, string> = {
+  purch_po: 'purch-po-toolbar',
+  inv_sum: 'inv-sum-toolbar',
+  sales_so: 'sal-so-toolbar',
+  sales_qt: 'sal-qt-toolbar',
+  prod_wo: 'prd-wo-toolbar',
+  qc_ncr: 'qc-ncr-toolbar',
+  qc_insp: 'qc-insp-toolbar',
+  as_rma: 'as-rma-toolbar'
+};
+
+function mountErpToolbar(elId: string, key: string, filter: TableFilterState, states: string[], placeholder: string): void {
+  const el = document.getElementById(elId);
+  if (!el || el.dataset.rendered === '1') return;
+  el.innerHTML = renderTableToolbarHtml(key, filter, states, placeholder);
+  el.dataset.rendered = '1';
+}
+
+function rerenderErpTable(key: string): void {
+  if (key === 'purch_po') renderPurchasingOverview();
+  else if (key === 'inv_sum') renderInventoryOverview();
+  else if (key === 'sales_so' || key === 'sales_qt') renderSalesOverview();
+  else if (key === 'prod_wo') renderProductionOverview();
+  else if (key === 'qc_ncr' || key === 'qc_insp') renderQualityOverview();
+  else if (key === 'as_rma') renderAsOverview();
+}
+
+function setErpTableSearch(key: string, val: string): void {
+  const f = getTableFilter(key);
+  f.search = val;
+  rerenderErpTable(key);
+}
+
+function setErpTableStateFilter(key: string, val: string): void {
+  const f = getTableFilter(key);
+  f.state = val;
+  rerenderErpTable(key);
+}
+
+function toggleErpTableSort(key: string): void {
+  const f = getTableFilter(key);
+  f.sortDir = f.sortDir === 'desc' ? 'asc' : 'desc';
+  const tbEl = document.getElementById(TOOLBAR_EL_BY_KEY[key] || '');
+  if (tbEl) tbEl.dataset.rendered = '';
+  rerenderErpTable(key);
+}
+
+function exportErpTableCsv(key: string): void {
+  const f = getTableFilter(key);
+  if (key === 'purch_po' && purchOverviewData) {
+    const rows = filterAndSortRows(purchOverviewData.pos || [], f, (p: any) => `${p.poNo} ${p.partnerName}`, (p: any) => p.state, (p: any) => p.orderDate || '');
+    exportRowsToCsv('구매발주_목록.csv', ['발주번호', '발주일', '공급사', '통화', '원화합계', '상태', '연계전표'], rows.map((p: any) => [p.poNo, p.orderDate, p.partnerName, p.currency, p.totalKrw, p.state, p.linkedTxId || '']));
+  } else if (key === 'inv_sum' && invOverviewData) {
+    const rows = filterAndSortRows(invOverviewData.itemSummary || [], f, (r: any) => `${r.itemCode} ${r.itemName}`, (r: any) => r.ddmrpStatus, (r: any) => r.valuationKrw || 0);
+    exportRowsToCsv('자재재고_현황.csv', ['품목코드', '품명', '현재고', '예약', '가용재고', '안전재고', '이동평균단가', '평가액', '신호'], rows.map((r: any) => [r.itemCode, r.itemName, r.qtyOnHand, r.qtyReserved, r.availableQty, r.safetyStock, r.avgUnitCost, r.valuationKrw, r.ddmrpStatus]));
+  } else if (key === 'sales_so' && salesOverviewData) {
+    const rows = filterAndSortRows(salesOverviewData.orders || [], f, (s: any) => `${s.soNo} ${s.partnerName}`, (s: any) => s.state, (s: any) => s.orderDate || '');
+    exportRowsToCsv('영업수주_목록.csv', ['수주번호', '수주일', '납기일', '고객사', '원화합계', '수금액', '상태'], rows.map((s: any) => [s.soNo, s.orderDate, s.dueDate, s.partnerName, s.totalKrw, s.paidKrw, s.state]));
+  } else if (key === 'sales_qt' && salesOverviewData) {
+    const rows = filterAndSortRows(salesOverviewData.quotes || [], f, (q: any) => `${q.quoteNo} ${q.partnerName}`, (q: any) => q.state, (q: any) => q.quoteDate || '');
+    exportRowsToCsv('영업견적_목록.csv', ['견적번호', '견적일', '고객사', '합계', '마진율(%)', '상태'], rows.map((q: any) => [q.quoteNo, q.quoteDate, q.partnerName, q.totalKrw, q.marginPct, q.state]));
+  } else if (key === 'prod_wo' && prodOverviewData) {
+    const rows = filterAndSortRows(prodOverviewData.workOrders || [], f, (w: any) => `${w.woNo} ${w.productName}`, (w: any) => w.state, (w: any) => w.startDate || '');
+    exportRowsToCsv('생산작업지시_목록.csv', ['지시번호', '품목', '계획', '양품', '불량', '표준원가', '실제원가', '상태'], rows.map((w: any) => [w.woNo, w.productName, w.qtyPlanned, w.qtyGood, w.qtyScrap, w.stdTotalCost, w.actualTotalCost, w.state]));
+  } else if (key === 'qc_ncr' && qcOverviewData) {
+    const rows = filterAndSortRows(qcOverviewData.ncrs || [], f, (n: any) => `${n.ncrNo} ${n.itemName} ${n.defectDesc}`, (n: any) => n.state, (n: any) => n.ncrNo || '');
+    exportRowsToCsv('품질_NCR_목록.csv', ['NCR번호', '품목', 'Lot', '심각도', '처분', '상태', '설명'], rows.map((n: any) => [n.ncrNo, n.itemName, n.lotNo, n.severity, n.disposition, n.state, n.defectDesc]));
+  } else if (key === 'qc_insp' && qcOverviewData) {
+    const rows = filterAndSortRows(qcOverviewData.inspections || [], f, (i: any) => `${i.inspNo} ${i.itemCode}`, (i: any) => i.result, (i: any) => i.inspDate || '');
+    exportRowsToCsv('품질검사_성적서목록.csv', ['검사번호', '일자', '유형', '품목', '시료', '불량', '판정', '검사자'], rows.map((i: any) => [i.inspNo, i.inspDate, i.inspType, i.itemCode, i.sampleQty, i.defectQty, i.result, i.inspectorName]));
+  } else if (key === 'as_rma' && asOverviewData) {
+    const rows = filterAndSortRows(asOverviewData.tickets || [], f, (t: any) => `${t.ticketNo} ${t.serialNo} ${t.partnerName}`, (t: any) => t.state, (t: any) => t.receivedDate || '');
+    exportRowsToCsv('AS_RMA_목록.csv', ['접수번호', '일자', '시리얼', '고객사', '보증', '청구액', '상태'], rows.map((t: any) => [t.ticketNo, t.receivedDate, t.serialNo, t.partnerName, t.warrantyType, t.totalChargeKrw, t.state]));
+  }
+  showToast('CSV 파일을 내보냈습니다');
+}
+
+async function loadPickerCatalog(): Promise<void> {
+  try {
+    erpPickerCatalog = await apiGet<PickerCatalog>('/api/mdm/picker-catalog');
+    syncSmartPickerDatalists(erpPickerCatalog);
+  } catch {
+    // non-fatal
+  }
+}
+
+async function ensurePickerCatalogLoaded(): Promise<void> {
+  if (erpPickerCatalog.items.length > 0 && erpPickerCatalog.partners.length > 0) return;
+  await loadPickerCatalog();
+}
+
+function getMultiLineDocEditor(): MultiLineDocEditor {
+  if (!multiLineEditor) {
+    multiLineEditor = new MultiLineDocEditor({
+      apiPost,
+      escHtml,
+      showToast,
+      closeDrawer: closeKpiDrawer,
+      onCreated: async (kind) => {
+        if (kind === 'PO') await loadPurchasingOverview();
+        else await loadSalesOverview();
+        await loadPickerCatalog();
+      }
+    });
+  }
+  return multiLineEditor;
+}
+
+function openMultiLineDocDrawer(kind: MultiDocKind): void {
+  openKpiDrawer(`MULTI_DOC:${kind}`);
+}
+
+function openDocumentFlowDrawer(docType: string, docId: string): void {
+  openKpiDrawer(`DOC_FLOW:${docType}:${docId}`);
+}
+
+async function loadDocumentFlowIntoDrawer(docType: string, docId: string, bodyEl: HTMLElement, titleEl: HTMLElement): Promise<void> {
+  try {
+    const flow = await apiGet<any>(`/api/erp/document-flow/${encodeURIComponent(docType)}/${encodeURIComponent(docId)}`);
+    titleEl.textContent = flow.title || `${flow.code} 문서 연결 흐름`;
+    const steps: any[] = flow.steps || [];
+    const nexts: any[] = flow.nextActions || [];
+    const toneColor = (t: string) => (t === 'success' ? 'var(--success)' : t === 'error' ? 'var(--error)' : t === 'warning' ? 'var(--warning)' : 'var(--primary)');
+
+    bodyEl.innerHTML = `<div class="space-y-4 text-xs">
+      <div class="p-3.5 rounded-xl bg-[var(--content)] border border-[var(--card-border)] flex items-center justify-between gap-2">
+        <div>
+          <div class="text-[var(--muted-foreground)]">${escHtml(flow.docType)} 전체 수명주기 추적</div>
+          <div class="text-sm font-semibold mt-0.5">${escHtml(flow.code)}</div>
+        </div>
+        <span class="px-2 py-0.5 rounded bg-[var(--card)] border border-[var(--border)] font-medium">${steps.length}단계 연결</span>
+      </div>
+      <div class="space-y-2">
+        ${steps
+          .map(
+            (s, idx) => `<div class="p-3 rounded-xl bg-[var(--card)] border border-[var(--card-border)] flex items-center justify-between gap-2">
+              <div class="min-w-0">
+                <div class="flex items-center gap-2">
+                  <span class="w-5 h-5 rounded-full bg-[var(--content)] border border-[var(--border)] text-[10px] font-bold flex items-center justify-center shrink-0">${idx + 1}</span>
+                  <span class="font-semibold">${escHtml(s.stage)}</span>
+                  <span class="font-mono text-[11px]" style="color:${toneColor(s.tone)}">${escHtml(s.code)}</span>
+                </div>
+                <div class="text-[11px] text-[var(--muted-foreground)] mt-1 pl-7">${escHtml(s.title)}${s.date ? ` · ${escHtml(s.date)}` : ''}${s.amountKrw ? ` · ${fmt(s.amountKrw)}` : ''}</div>
+              </div>
+              <div class="flex items-center gap-1.5 shrink-0">
+                <span class="px-2 py-0.5 rounded text-[10px] font-semibold bg-[var(--content)]" style="color:${toneColor(s.tone)}">${escHtml(s.state)}</span>
+                ${s.tab ? `<button type="button" onclick="navigateToErpDeepLink({tab:'${escHtml(s.tab)}',subTab:'${escHtml(s.subTab || '')}',entityId:'${escHtml(s.entityId || '')}',label:'${escHtml(s.code)}'})" class="btn-secondary h-7 px-2 rounded">이동 ›</button>` : ''}
+              </div>
+            </div>`
+          )
+          .join('')}
+      </div>
+      ${
+        nexts.length > 0
+          ? `<div class="p-3.5 rounded-xl bg-[var(--content)]/60 border border-[var(--card-border)] space-y-2">
+              <div class="font-semibold">권장 다음 업무</div>
+              ${nexts
+                .map(
+                  (nx) => `<button type="button" onclick="closeKpiDrawer(); navigateToErpDeepLink({tab:'${escHtml(nx.tab)}',subTab:'${escHtml(nx.subTab || '')}',label:'${escHtml(nx.label)}'})" class="w-full text-left p-2.5 rounded-lg bg-[var(--card)] border border-[var(--border)] hover:border-[var(--primary)] flex items-center justify-between">
+                    <div><div class="font-semibold text-[var(--primary)]">${escHtml(nx.label)}</div><div class="text-[11px] text-[var(--muted-foreground)]">${escHtml(nx.hint)}</div></div>
+                    <span class="text-[var(--primary)]">실행 ›</span>
+                  </button>`
+                )
+                .join('')}
+            </div>`
+          : ''
+      }
+    </div>`;
+  } catch (err: any) {
+    bodyEl.innerHTML = `<div class="p-4 text-xs text-[var(--error)]">${escHtml(err?.message || '문서 연결 이력을 불러오지 못했습니다.')}</div>`;
+  }
+}
+
+function printErpDocById(kind: OfficialPrintKind, id: string): void {
+  let doc: any = null;
+  if (kind === 'QUOTE') doc = (salesOverviewData?.quotes || []).find((x: any) => x.id === id);
+  else if (kind === 'SO') doc = (salesOverviewData?.orders || []).find((x: any) => x.id === id);
+  else if (kind === 'PO') doc = (purchOverviewData?.pos || []).find((x: any) => x.id === id);
+  else if (kind === 'WO') doc = (prodOverviewData?.workOrders || []).find((x: any) => x.id === id);
+  else if (kind === 'INSP') doc = (qcOverviewData?.inspections || []).find((x: any) => x.id === id);
+  else if (kind === 'RMA') doc = (asOverviewData?.tickets || []).find((x: any) => x.id === id);
+  if (!doc) {
+    showToast('출력할 문서 정보를 찾을 수 없습니다');
+    return;
+  }
+  printOfficialErpDocument(kind, doc, companyProfile);
+}
+
+async function cancelErpDocument(kind: 'QUOTE' | 'SO' | 'PO' | 'WO', id: string): Promise<void> {
+  const endpoint =
+    kind === 'QUOTE'
+      ? `/api/sales/quotes/${encodeURIComponent(id)}/cancel`
+      : kind === 'SO'
+        ? `/api/sales/orders/${encodeURIComponent(id)}/cancel`
+        : kind === 'PO'
+          ? `/api/purchasing/pos/${encodeURIComponent(id)}/cancel`
+          : `/api/production/work-orders/${encodeURIComponent(id)}/cancel`;
+  try {
+    await apiPost(endpoint, {});
+    showToast('문서를 안전하게 취소 처리했습니다');
+    if (kind === 'PO') await loadPurchasingOverview();
+    else if (kind === 'WO') await loadProductionOverview();
+    else await loadSalesOverview();
+  } catch (err: any) {
+    showToast(err?.message || '문서 취소 불가');
+  }
+}
 
 function syncViewportHeight(): void {
   const vh = Math.floor(window.visualViewport?.height || window.innerHeight || 0);

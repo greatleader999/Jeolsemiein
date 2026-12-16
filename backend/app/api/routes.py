@@ -201,6 +201,11 @@ from app.services.erp_crud_service import (
     update_sales_quote,
     update_work_order,
 )
+from app.services.erp_doc_import_service import (
+    build_sample_csv,
+    commit_erp_doc_import,
+    preview_erp_doc_import,
+)
 from app.services.auth_service import (
     ADMIN_ROLES,
     ASSIGNABLE_PERMISSIONS,
@@ -3095,6 +3100,79 @@ def get_erp_data_alerts(
 ):
     allowed = _user_allowed_search_domains(db, current_user)
     return build_erp_data_alerts(db, allowed)
+
+
+class ErpDocImportCommitRequest(BaseModel):
+    docKind: Literal["SO", "QUOTE", "PO"] = "SO"
+    autoCreateMissing: bool = True
+    allowIncompleteWarnings: bool = True
+    rows: list[dict[str, Any]] = Field(default_factory=list)
+
+
+@router.post("/erp/import/preview")
+async def post_erp_import_preview(
+    docKind: str = Form("SO"),
+    file: UploadFile = File(...),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    kind = (docKind or "SO").strip().upper()
+    if kind == "PO":
+        _require_permission(db, current_user, "purch_edit", "구매 발주 파일 일괄 업로드")
+    else:
+        _require_permission(db, current_user, "sales_edit", "영업 수주·견적 파일 일괄 업로드")
+
+    content = await file.read()
+    if not content:
+        raise HTTPException(status_code=400, detail="빈 파일입니다. 내용을 확인해 주세요.")
+    if len(content) > 15 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="파일 크기는 15MB를 초과할 수 없습니다.")
+    try:
+        return preview_erp_doc_import(db, kind, file.filename or "upload", content)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/erp/import/commit")
+def post_erp_import_commit(
+    req: ErpDocImportCommitRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    if req.docKind == "PO":
+        _require_permission(db, current_user, "purch_edit", "구매 발주 파일 일괄 등록")
+    else:
+        _require_permission(db, current_user, "sales_edit", "영업 수주·견적 파일 일괄 등록")
+    try:
+        return commit_erp_doc_import(
+            db,
+            req.docKind,
+            req.rows,
+            req.autoCreateMissing,
+            req.allowIncompleteWarnings,
+            current_user,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/erp/import/sample-csv")
+def get_erp_import_sample_csv(
+    docKind: str = Query(default="SO"),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    kind = (docKind or "SO").strip().upper()
+    if kind == "PO":
+        _require_permission(db, current_user, "purch_view", "발주 예시 양식 다운로드")
+    else:
+        _require_permission(db, current_user, "sales_view", "수주·견적 예시 양식 다운로드")
+    csv_text = build_sample_csv(kind)
+    return Response(
+        content=csv_text.encode("utf-8-sig"),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="jeolsemiein_{kind.lower()}_sample.csv"'},
+    )
 
 
 @router.patch("/sales/orders/{so_id}")

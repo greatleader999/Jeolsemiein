@@ -6,6 +6,7 @@ import { renderWorkflowDagSvg, WorkflowCaseDetail, WorkflowNodeItem } from './co
 import { DirectoryUser, WorkflowStudioController } from './components/workflowStudio';
 import { CommandPaletteController, ErpDeepLinkAction } from './components/commandPalette';
 import { MultiDocKind, MultiLineDocEditor, PickerCatalog, syncSmartPickerDatalists } from './components/erpSmartPicker';
+import { ErpDocImportDrawerController, ImportDocKind } from './components/erpDocImport';
 import { OfficialPrintKind, printOfficialErpDocument } from './components/erpPrintPdf';
 import { printLotBarcodeLabel } from './components/erpBarcodeLabel';
 import {
@@ -4003,6 +4004,20 @@ function renderKpiDrawerContent(type: string): void {
       ed.init(kind, erpPickerCatalog);
       ed.renderDrawerContent(bodyEl);
     });
+    return;
+  } else if (type.startsWith('IMPORT_DOC:')) {
+    const kind = (type.slice(11) as ImportDocKind) || 'SO';
+    const labels: Record<ImportDocKind, string> = {
+      SO: '수주 (SO) 파일 일괄 입력',
+      QUOTE: '견적 (Quote) 파일 일괄 입력',
+      PO: '구매발주 (PO) 파일 일괄 입력'
+    };
+    titleEl.textContent = labels[kind];
+    subEl.textContent = '엑셀·CSV·워드(DOCX)·한글(HWPX/HWP)·PDF 양식을 자동 분석해 일괄 등록합니다.';
+    document.getElementById('drawer-period-badge')!.textContent = '스마트 파일 입력';
+    const ctrl = getErpDocImportController();
+    ctrl.init(kind);
+    ctrl.renderDrawerContent(bodyEl);
     return;
   } else if (type.startsWith('QUICK_PARTNER:')) {
     const parts = type.slice(14).split(':');
@@ -8449,12 +8464,14 @@ Object.assign(window, {
   openDataAlertsDrawer,
   jumpToDataAlert,
   loadErpDataAlerts,
+  openErpDocImportDrawer,
   showToast
 });
 
 // ==================== Sprint 3-3 Helpers: Smart Picker, Multi-Line, Document Flow, PDF, Unified Tables ====================
 let erpPickerCatalog: PickerCatalog = { items: [], partners: [] };
 let multiLineEditor: MultiLineDocEditor | null = null;
+let erpDocImportController: ErpDocImportDrawerController | null = null;
 const erpTableFilters: Record<string, TableFilterState> = {};
 
 function getTableFilter(key: string): TableFilterState {
@@ -8548,9 +8565,42 @@ async function loadPickerCatalog(): Promise<void> {
   }
 }
 
-async function ensurePickerCatalogLoaded(): Promise<void> {
-  if (erpPickerCatalog.items.length > 0 && erpPickerCatalog.partners.length > 0) return;
+async function ensurePickerCatalogLoaded(force: boolean = false): Promise<void> {
+  if (!force && erpPickerCatalog.items.length > 0 && erpPickerCatalog.partners.length > 0) return;
   await loadPickerCatalog();
+}
+
+function getErpDocImportController(): ErpDocImportDrawerController {
+  if (!erpDocImportController) {
+    erpDocImportController = new ErpDocImportDrawerController({
+      apiPostForm,
+      apiPost,
+      escHtml,
+      showToast,
+      onCommitted: async (kind, result) => {
+        await ensurePickerCatalogLoaded(true);
+        if (kind === 'PO') await loadPurchasingOverview();
+        else await loadSalesOverview();
+        if (hasPerm('mdm_view')) void loadMdmSummary();
+        void loadErpDataAlerts();
+        closeKpiDrawer();
+        const docsCnt = Number(result?.createdCount || 0);
+        const pCnt = Array.isArray(result?.autoCreatedPartners) ? result.autoCreatedPartners.length : 0;
+        const iCnt = Array.isArray(result?.autoCreatedItems) ? result.autoCreatedItems.length : 0;
+        const alCnt = Number(result?.incompleteAlertsCount || 0);
+        showToast(
+          `문서 ${docsCnt}건 일괄 등록 완료` +
+            (pCnt + iCnt > 0 ? ` · 신규 거래처 ${pCnt} / 품목 ${iCnt} 자동생성` : '') +
+            (alCnt > 0 ? ` · 상단 입력점검 ${alCnt}건 확인` : '')
+        );
+      }
+    });
+  }
+  return erpDocImportController;
+}
+
+function openErpDocImportDrawer(kind: ImportDocKind): void {
+  openKpiDrawer(`IMPORT_DOC:${kind}`);
 }
 
 function getMultiLineDocEditor(): MultiLineDocEditor {
@@ -9604,7 +9654,7 @@ async function loadSerialTimelineIntoDrawer(serialNo: string, bodyEl: HTMLElemen
 
 // ==================== Sprint 4-2 Helpers: Quick-Create, Doc Edit/Delete/Duplicate, Data Alerts Jump-to-Fix ====================
 let erpDataAlertsCache: any = { totalCount: 0, errorCount: 0, warningCount: 0, alerts: [] };
-let editDocState: { kind: string; id: string; partnerCode: string; dateVal: string; currency: string; note: string; lines: Array<{ itemCode: string; qty: number; unitPrice: number }>; qtyPlanned: number; faName: string; faCategory: string; faLocation: string; faLife: number; faMethod: string; pmTitle: string; pmCycle: number; pmTech: string; pmNote: string } | null = null;
+let editDocState: { kind: string; id: string; partnerCode: string; dateVal: string; currency: string; note: string; lines: Array<{ itemCode: string; qty: number; unitPrice: number }>; qtyPlanned: number; faName: string; faCategory: string; faLocation: string; faLife: number; faMethod: string; pmTitle: string; pmCycle: number; pmTech: string; pmNote: string; mdmRaw?: any } | null = null;
 
 function autofillItemUnitPrice(itemCode: string, priceInputId: string, mode: 'SO' | 'QUOTE' | 'PO'): void {
   const code = (itemCode || '').trim().toUpperCase();
@@ -9912,6 +9962,57 @@ async function renderEditErpDocDrawer(
         <button type="button" onclick="submitEditErpDoc()" class="btn-primary px-4 py-2 rounded-lg font-semibold">저장</button>
       </div>
     </div>`;
+  } else if (kind === 'PARTNER') {
+    const res = await apiGet<any>('/api/mdm/summary');
+    const p = (res.partners || []).find((x: any) => String(x.id) === String(id));
+    if (!p) { bodyEl.innerHTML = `<div class="p-4 text-xs text-[var(--error)]">거래처 기준정보를 찾을 수 없습니다.</div>`; return; }
+    editDocState = {
+      kind, id: String(p.id), partnerCode: p.partnerCode, dateVal: '', currency: p.currency || 'KRW', note: '', lines: [],
+      qtyPlanned: 1, faName: '', faCategory: '', faLocation: '', faLife: 5, faMethod: 'STRAIGHT_LINE',
+      pmTitle: '', pmCycle: 180, pmTech: '', pmNote: '', mdmRaw: p
+    };
+    titleEl.textContent = `거래처 보완 수정 (${p.partnerCode})`;
+    subEl.textContent = '사업자번호·담당자·결제조건 등 미입력 기준정보를 보완합니다.';
+    badgeEl.textContent = '거래처 수정';
+    bodyEl.innerHTML = `<div class="space-y-3 text-xs">
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+        <label class="space-y-1"><span class="text-[var(--muted-foreground)] block">거래처명</span><input id="edit-ptn-name" type="text" value="${escHtml(p.name)}" class="w-full px-2.5 py-2 rounded-lg bg-[var(--content)] border border-[var(--border)]" /></label>
+        <label class="space-y-1"><span class="text-[var(--muted-foreground)] block">사업자번호</span><input id="edit-ptn-bizno" type="text" value="${escHtml(p.bizNo || '')}" placeholder="123-45-67890" class="w-full px-2.5 py-2 rounded-lg bg-[var(--content)] border border-[var(--border)]" /></label>
+        <label class="space-y-1"><span class="text-[var(--muted-foreground)] block">담당자명</span><input id="edit-ptn-contact" type="text" value="${escHtml(p.contactName || '')}" class="w-full px-2.5 py-2 rounded-lg bg-[var(--content)] border border-[var(--border)]" /></label>
+        <label class="space-y-1"><span class="text-[var(--muted-foreground)] block">연락처</span><input id="edit-ptn-phone" type="text" value="${escHtml(p.contactPhone || '')}" class="w-full px-2.5 py-2 rounded-lg bg-[var(--content)] border border-[var(--border)]" /></label>
+        <label class="space-y-1"><span class="text-[var(--muted-foreground)] block">결제조건</span><input id="edit-ptn-terms" type="text" value="${escHtml(p.paymentTerms || 'NET30')}" class="w-full px-2.5 py-2 rounded-lg bg-[var(--content)] border border-[var(--border)] uppercase" /></label>
+        <label class="space-y-1"><span class="text-[var(--muted-foreground)] block">여신한도 (원)</span><input id="edit-ptn-credit" type="number" min="0" value="${Number(p.creditLimit || 0)}" class="w-full px-2.5 py-2 rounded-lg bg-[var(--content)] border border-[var(--border)] text-right tabular-nums" /></label>
+      </div>
+      <div class="flex justify-end gap-2 pt-2">
+        <button type="button" onclick="closeKpiDrawer()" class="btn-secondary px-3.5 py-2 rounded-lg">취소</button>
+        <button type="button" onclick="submitEditErpDoc()" class="btn-primary px-4 py-2 rounded-lg font-semibold">저장</button>
+      </div>
+    </div>`;
+  } else if (kind === 'ITEM') {
+    const res = await apiGet<any>('/api/mdm/summary');
+    const it = (res.items || []).find((x: any) => String(x.id) === String(id));
+    if (!it) { bodyEl.innerHTML = `<div class="p-4 text-xs text-[var(--error)]">품목 기준정보를 찾을 수 없습니다.</div>`; return; }
+    editDocState = {
+      kind, id: String(it.id), partnerCode: '', dateVal: '', currency: it.currency || 'KRW', note: '', lines: [],
+      qtyPlanned: 1, faName: '', faCategory: '', faLocation: '', faLife: 5, faMethod: 'STRAIGHT_LINE',
+      pmTitle: '', pmCycle: 180, pmTech: '', pmNote: '', mdmRaw: it
+    };
+    titleEl.textContent = `품목 보완 수정 (${it.itemCode})`;
+    subEl.textContent = '표준원가·규격·안전재고 등 미입력 기준정보를 보완합니다.';
+    badgeEl.textContent = '품목 수정';
+    bodyEl.innerHTML = `<div class="space-y-3 text-xs">
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+        <label class="sm:col-span-2 space-y-1"><span class="text-[var(--muted-foreground)] block">품목명</span><input id="edit-itm-name" type="text" value="${escHtml(it.name)}" class="w-full px-2.5 py-2 rounded-lg bg-[var(--content)] border border-[var(--border)]" /></label>
+        <label class="space-y-1"><span class="text-[var(--muted-foreground)] block">표준원가</span><input id="edit-itm-cost" type="number" min="0" value="${Number(it.standardCost || 0)}" class="w-full px-2.5 py-2 rounded-lg bg-[var(--content)] border border-[var(--border)] text-right tabular-nums" /></label>
+        <label class="space-y-1"><span class="text-[var(--muted-foreground)] block">규격</span><input id="edit-itm-spec" type="text" value="${escHtml(it.spec || '')}" class="w-full px-2.5 py-2 rounded-lg bg-[var(--content)] border border-[var(--border)]" /></label>
+        <label class="space-y-1"><span class="text-[var(--muted-foreground)] block">안전재고</span><input id="edit-itm-safety" type="number" min="0" value="${Number(it.safetyStock || 0)}" class="w-full px-2.5 py-2 rounded-lg bg-[var(--content)] border border-[var(--border)] text-right tabular-nums" /></label>
+        <label class="space-y-1"><span class="text-[var(--muted-foreground)] block">리드타임(일)</span><input id="edit-itm-lead" type="number" min="0" value="${Number(it.leadTimeDays || 5)}" class="w-full px-2.5 py-2 rounded-lg bg-[var(--content)] border border-[var(--border)] text-right tabular-nums" /></label>
+      </div>
+      <div class="flex justify-end gap-2 pt-2">
+        <button type="button" onclick="closeKpiDrawer()" class="btn-secondary px-3.5 py-2 rounded-lg">취소</button>
+        <button type="button" onclick="submitEditErpDoc()" class="btn-primary px-4 py-2 rounded-lg font-semibold">저장</button>
+      </div>
+    </div>`;
   }
 
   if (focusField) {
@@ -10081,6 +10182,50 @@ async function submitEditErpDoc(): Promise<void> {
       const checklistNote = (document.getElementById('edit-pm-note') as HTMLInputElement | null)?.value.trim() || '';
       await apiPatch(`/api/as/pm-schedules/${encodeURIComponent(s.id)}`, { title, nextDueDate, cycleDays, technician, checklistNote });
       await loadAsPmSchedules();
+    } else if (s.kind === 'PARTNER' && s.mdmRaw) {
+      const raw = s.mdmRaw;
+      const name = (document.getElementById('edit-ptn-name') as HTMLInputElement | null)?.value.trim() || raw.name;
+      const bizNo = (document.getElementById('edit-ptn-bizno') as HTMLInputElement | null)?.value.trim() || '';
+      const contactName = (document.getElementById('edit-ptn-contact') as HTMLInputElement | null)?.value.trim() || '';
+      const contactPhone = (document.getElementById('edit-ptn-phone') as HTMLInputElement | null)?.value.trim() || '';
+      const paymentTerms = (document.getElementById('edit-ptn-terms') as HTMLInputElement | null)?.value.trim() || raw.paymentTerms || 'NET30';
+      const creditLimit = Number((document.getElementById('edit-ptn-credit') as HTMLInputElement | null)?.value || 0);
+      await apiPut(`/api/mdm/partners/${encodeURIComponent(s.id)}`, {
+        partnerCode: raw.partnerCode,
+        name,
+        bizNo,
+        partnerType: raw.partnerType,
+        contactName,
+        contactEmail: raw.contactEmail || '',
+        contactPhone,
+        paymentTerms,
+        currency: raw.currency || 'KRW',
+        creditLimit
+      });
+      if (hasPerm('mdm_view')) await loadMdmSummary();
+      await ensurePickerCatalogLoaded(true);
+    } else if (s.kind === 'ITEM' && s.mdmRaw) {
+      const raw = s.mdmRaw;
+      const name = (document.getElementById('edit-itm-name') as HTMLInputElement | null)?.value.trim() || raw.name;
+      const standardCost = Number((document.getElementById('edit-itm-cost') as HTMLInputElement | null)?.value || 0);
+      const spec = (document.getElementById('edit-itm-spec') as HTMLInputElement | null)?.value.trim() || '';
+      const safetyStock = Number((document.getElementById('edit-itm-safety') as HTMLInputElement | null)?.value || 0);
+      const leadTimeDays = Number((document.getElementById('edit-itm-lead') as HTMLInputElement | null)?.value || 5);
+      await apiPut(`/api/mdm/items/${encodeURIComponent(s.id)}`, {
+        itemCode: raw.itemCode,
+        name,
+        itemType: raw.itemType,
+        spec,
+        uom: raw.uom || 'EA',
+        standardCost,
+        currency: raw.currency || 'KRW',
+        leadTimeDays,
+        safetyStock,
+        techmentorPartId: raw.techmentorPartId || '',
+        revLabel: raw.revLabel || 'Rev.A'
+      });
+      if (hasPerm('mdm_view')) await loadMdmSummary();
+      await ensurePickerCatalogLoaded(true);
     }
     void loadErpDataAlerts();
     closeKpiDrawer();
@@ -10205,7 +10350,7 @@ async function jumpToDataAlert(idx: number): Promise<void> {
     openWorkflowBlueprintInStudio(act.entityId);
     return;
   }
-  if (['SO', 'QUOTE', 'PO', 'WO', 'FIXED_ASSET', 'PM'].includes(act.editKind)) {
+  if (['SO', 'QUOTE', 'PO', 'WO', 'FIXED_ASSET', 'PM', 'PARTNER', 'ITEM'].includes(act.editKind)) {
     openEditErpDocDrawer(act.editKind, act.entityId, act.focusField || '');
   }
 }

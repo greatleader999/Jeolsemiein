@@ -806,8 +806,11 @@ def build_erp_ai_intelligence(
     want_serial = any(k in ql for k in ("sn-", "시리얼", "rma", "보증", "as이력", "as 이력")) or any(
         c.startswith("SN-") for c in doc_codes
     )
-    want_cash = any(k in ql for k in ("자금수지", "자금 부족", "현금흐름", "유동성", "미수금", "미지급", "캐시플로"))
+    want_cash = any(k in ql for k in ("자금수지", "자금 부족", "현금흐름", "유동성", "미수금", "미지급", "캐시플로", "13주"))
     want_bn = any(k in ql for k in ("병목", "지연", "워크플로우", "결재"))
+    want_fa = any(k in ql for k in ("고정자산", "감가상각", "장부가액"))
+    want_ap = any(k in ql for k in ("매입채무", "ap", "외상매입", "지급대금"))
+    want_vendor = any(k in ql for k in ("공급사 평가", "벤더", "scorecard", "협력사 평가"))
 
     product_codes = [c for c in doc_codes if c.startswith(("PRD-", "SEMI-"))]
     profitability = _compute_product_profitability(db, allowed_domains, product_codes) if (want_margin or product_codes) else []
@@ -967,11 +970,45 @@ def build_erp_ai_intelligence(
             lines.append(f"• **[{r['domainLabel']}] `{r['code']}` {r['title']}** ({r['badge']}) — {r['subtitle']}")
         answer_sections.append("\n".join(lines))
 
+    fa_summary = None
+    ap_summary = None
+    vendor_summary = None
+    if want_fa and "mdm" in allowed_domains:
+        from app.services.erp_finance_ops_service import list_fixed_assets
+        fa_ov = list_fixed_assets(db)
+        fa_summary = fa_ov["kpis"]
+        lines = [
+            f"**고정자산 · 감가상각 현황 ({fa_ov['kpis']['assetCount']}건)**",
+            f"• **총 취득가액**: {fa_ov['kpis']['totalAcqCostKrw']:,}원 · **총 장부가액**: {fa_ov['kpis']['totalBookValueKrw']:,}원 · **월 감가상각비**: {fa_ov['kpis']['monthlyDeprTotalKrw']:,}원",
+        ]
+        for a in fa_ov["assets"][:4]:
+            cap_warn = f" · 세법상 승용차 800만 한도초과 +{a['vehicleAnnualExcessKrw']:,}원" if a["vehicleTaxCapExceeded"] else ""
+            lines.append(f"• `{a['assetCode']}` **{a['name']}** ({a['method']}) — 장부가 {a['bookValueKrw']:,}원 / 월상각 {a['estMonthlyDeprKrw']:,}원{cap_warn}")
+        answer_sections.append("\n".join(lines))
+    if want_ap and "purchasing" in allowed_domains:
+        from app.services.erp_finance_ops_service import get_ap_overview
+        ap_ov = get_ap_overview(db)
+        ap_summary = ap_ov["kpis"]
+        answer_sections.append(
+            f"**매입채무(AP) 미지급 현황**\n• **총 미지급 잔액**: {ap_ov['kpis']['apOutstandingKrw']:,}원 ({ap_ov['kpis']['openBillsCount']}건) · **30일 초과**: {ap_ov['kpis']['overdueOver30Krw']:,}원"
+        )
+    if want_vendor and "purchasing" in allowed_domains:
+        from app.services.erp_finance_ops_service import get_vendor_scorecard
+        sc_ov = get_vendor_scorecard(db)
+        vendor_summary = sc_ov["scorecards"][:5]
+        lines = ["**공급사 평가표 (품질40 · 납기35 · 단가25)**"]
+        for s in vendor_summary:
+            lines.append(f"• **{s['partnerName']}** ({s['partnerCode']}): **{s['totalScore']}점 ({s['grade']}등급)** — 품질 {s['qualityScore']} / 납기 {s['deliveryScore']} / 단가 {s['priceScore']}")
+        answer_sections.append("\n".join(lines))
+
     return {
         "matchedRecords": matched_records[:10],
         "productProfitability": profitability[:8],
         "serialTimelines": serial_timelines,
         "cashFlowForecast": cash_forecast,
+        "fixedAssetsSummary": fa_summary,
+        "apSummary": ap_summary,
+        "vendorScorecard": vendor_summary,
         "bottleneckImpact": bottleneck_summary,
         "actions": actions,
         "deterministicAnswer": "\n\n".join(answer_sections),

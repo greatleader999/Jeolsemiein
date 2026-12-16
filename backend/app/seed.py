@@ -17,6 +17,7 @@ from app.models import (
     ErpCapaAction,
     ErpCurrencyRate,
     ErpEcoChangeOrder,
+    ErpFixedAsset,
     ErpInvTxn,
     ErpItem,
     ErpNcrReport,
@@ -30,6 +31,7 @@ from app.models import (
     ErpSalesOrderLine,
     ErpSalesQuote,
     ErpStockLot,
+    ErpVendorPriceList,
     ErpWarehouse,
     ErpWorkCenter,
     ErpWorkflowCase,
@@ -253,6 +255,7 @@ def seed_initial_data(db: Session) -> None:
     seed_phase2_erp_data(db)
     seed_phase3_erp_data(db)
     seed_phase4_erp_data(db)
+    seed_sprint34_erp_data(db)
 
     db.commit()
 
@@ -788,6 +791,107 @@ def seed_phase4_erp_data(db: Session) -> None:
                     total_charge_krw=255_000,
                     state="REPAIRED",
                     technician="이서비스",
+                ),
+            ]
+        )
+        db.flush()
+
+
+def seed_sprint34_erp_data(db: Session) -> None:
+    """Seed Fixed Assets and Vendor Price Lists (no TxLedger modifications)."""
+    if db.query(ErpFixedAsset).count() == 0:
+        db.add_all(
+            [
+                ErpFixedAsset(
+                    id=str(uuid4()),
+                    asset_code="FA-2026-001",
+                    name="고속 SMT 실장 설비 라인 #1",
+                    category="기계장치",
+                    acquired_date="2026-01-15",
+                    acquisition_cost_krw=120_000_000,
+                    salvage_value_krw=1000,
+                    useful_life_years=5,
+                    method="STRAIGHT_LINE",
+                    accumulated_depr_krw=22_000_000,
+                    last_posted_ym="2026-11",
+                    location="1공장 SMT실",
+                    status="ACTIVE",
+                ),
+                ErpFixedAsset(
+                    id=str(uuid4()),
+                    asset_code="FA-2026-002",
+                    name="법인 임원 업무용 승용차 (제네시스 G80)",
+                    category="차량운반구",
+                    acquired_date="2026-02-01",
+                    acquisition_cost_krw=62_000_000,
+                    salvage_value_krw=1000,
+                    useful_life_years=5,
+                    method="STRAIGHT_LINE",
+                    accumulated_depr_krw=10_333_330,
+                    last_posted_ym="2026-11",
+                    location="본사 주차장",
+                    status="ACTIVE",
+                ),
+                ErpFixedAsset(
+                    id=str(uuid4()),
+                    asset_code="FA-2026-003",
+                    name="R&D 설계 · 시뮬레이션 워크스테이션 4식",
+                    category="비품·전산장비",
+                    acquired_date="2026-03-10",
+                    acquisition_cost_krw=18_000_000,
+                    salvage_value_krw=1000,
+                    useful_life_years=4,
+                    method="DECLINING_BALANCE",
+                    accumulated_depr_krw=6_075_000,
+                    last_posted_ym="2026-11",
+                    location="기업부설연구소",
+                    status="ACTIVE",
+                ),
+            ]
+        )
+        db.flush()
+
+    if db.query(ErpVendorPriceList).count() == 0:
+        db.add_all(
+            [
+                ErpVendorPriceList(
+                    id=str(uuid4()),
+                    partner_code="SUP-001",
+                    partner_name="(주)정밀반도체",
+                    item_code="RAW-MCU-03",
+                    item_name="산업용 ARM Cortex-M7 MCU",
+                    unit_price=18_200,
+                    currency="KRW",
+                    moq=100,
+                    lead_time_days=14,
+                    valid_until="2027-06-30",
+                    note="100개 이상 연간 계약 단가",
+                ),
+                ErpVendorPriceList(
+                    id=str(uuid4()),
+                    partner_code="SUP-002",
+                    partner_name="서울정공 CNC",
+                    item_code="RAW-HSG-04",
+                    item_name="아노다이징 알루미늄 하우징",
+                    unit_price=33_500,
+                    currency="KRW",
+                    moq=50,
+                    lead_time_days=10,
+                    valid_until="2027-06-30",
+                    note="지그 포함 가공 단가",
+                ),
+                ErpVendorPriceList(
+                    id=str(uuid4()),
+                    partner_code="SUP-001",
+                    partner_name="(주)정밀반도체",
+                    item_code="SVC-KIT-06",
+                    item_name="현장 전원부 교체 서비스 키트",
+                    unit_price=102_000,
+                    currency="KRW",
+                    moq=10,
+                    lead_time_days=7,
+                    valid_until="2027-12-31",
+                    note="AS 전용 부품 장기 공급가",
                 ),
             ]
         )

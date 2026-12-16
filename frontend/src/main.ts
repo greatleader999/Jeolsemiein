@@ -7,6 +7,7 @@ import { DirectoryUser, WorkflowStudioController } from './components/workflowSt
 import { CommandPaletteController, ErpDeepLinkAction } from './components/commandPalette';
 import { MultiDocKind, MultiLineDocEditor, PickerCatalog, syncSmartPickerDatalists } from './components/erpSmartPicker';
 import { OfficialPrintKind, printOfficialErpDocument } from './components/erpPrintPdf';
+import { printLotBarcodeLabel } from './components/erpBarcodeLabel';
 import {
   exportRowsToCsv,
   filterAndSortRows,
@@ -4003,6 +4004,13 @@ function renderKpiDrawerContent(type: string): void {
       ed.renderDrawerContent(bodyEl);
     });
     return;
+  } else if (type.startsWith('ERP_RETURN:')) {
+    const rest = type.slice(11);
+    const sep = rest.indexOf(':');
+    const kind = (sep >= 0 ? rest.slice(0, sep) : 'SALES_RETURN') as 'SALES_RETURN' | 'PURCHASE_RETURN';
+    const docId = sep >= 0 ? rest.slice(sep + 1) : '';
+    renderErpReturnDrawer(kind, docId, titleEl, subEl, document.getElementById('drawer-period-badge')!, bodyEl);
+    return;
   } else if (type.startsWith('DOC_FLOW:')) {
     const rest = type.slice(9);
     const colonIdx = rest.indexOf(':');
@@ -5947,8 +5955,8 @@ function openWorkflowResubmitModal(): void {
 // ---------- MDM · 기준정보 · 월마감 잠금 ----------
 let mdmData: any = { items: [], partners: [], currencies: [], periodLocks: [] };
 
-function setMdmSubTab(tab: 'ITEMS' | 'PARTNERS' | 'PERIOD'): void {
-  (['ITEMS', 'PARTNERS', 'PERIOD'] as const).forEach((t) => {
+function setMdmSubTab(tab: 'ITEMS' | 'PARTNERS' | 'PERIOD' | 'ASSETS' | 'CASHFLOW'): void {
+  (['ITEMS', 'PARTNERS', 'PERIOD', 'ASSETS', 'CASHFLOW'] as const).forEach((t) => {
     const btn = document.getElementById('mdm-sub-' + t);
     const view = document.getElementById('mdm-view-' + t);
     const on = t === tab;
@@ -5958,6 +5966,8 @@ function setMdmSubTab(tab: 'ITEMS' | 'PARTNERS' | 'PERIOD'): void {
     }
     view?.classList.toggle('hidden', !on);
   });
+  if (tab === 'ASSETS') void loadFixedAssets();
+  else if (tab === 'CASHFLOW') void loadCashflow13w();
 }
 
 async function loadMdmSummary(): Promise<void> {
@@ -6636,14 +6646,17 @@ function openEcoWorkflowGraph(caseId: string): void {
 }
 
 // ==================== 구매 · 발주 · 3-Way Matching ====================
-function setPurchSubTab(sub: 'PO' | 'PR'): void {
+function setPurchSubTab(sub: 'PO' | 'PR' | 'AP' | 'VENDOR'): void {
   document.querySelectorAll<HTMLElement>('.purch-sub-btn').forEach((btn) => {
     const active = btn.id === `purch-sub-${sub}`;
     btn.style.background = active ? 'var(--primary)' : 'var(--content)';
     btn.style.color = active ? 'var(--primary-foreground)' : 'var(--muted-foreground)';
   });
-  document.getElementById('purch-view-PO')?.classList.toggle('hidden', sub !== 'PO');
-  document.getElementById('purch-view-PR')?.classList.toggle('hidden', sub !== 'PR');
+  (['PO', 'PR', 'AP', 'VENDOR'] as const).forEach((k) => {
+    document.getElementById(`purch-view-${k}`)?.classList.toggle('hidden', k !== sub);
+  });
+  if (sub === 'AP') void loadApOverview();
+  else if (sub === 'VENDOR') void loadVendorScorecard();
 }
 
 async function loadPurchasingOverview(): Promise<void> {
@@ -6712,6 +6725,7 @@ function renderPurchasingOverview(): void {
                   ${canReceive ? `<button type="button" onclick="openPoReceivePanel('${escHtml(po.id)}')" class="btn-secondary h-7 px-2 rounded font-medium">입고(GR)</button>` : ''}
                   ${canMatch ? `<button type="button" onclick="openPoMatchPanel('${escHtml(po.id)}')" class="btn-primary h-7 px-2 rounded font-medium">3-Way 매칭</button>` : ''}
                   ${po.workflowCaseId ? `<button type="button" onclick="openEcoWorkflowGraph('${escHtml(po.workflowCaseId)}')" class="btn-secondary h-7 px-2 rounded font-medium">결재</button>` : ''}
+                  ${canEdit && (po.state === 'RECEIVED' || po.state === 'PARTIAL_RECEIVED' || po.state === 'MATCHED') ? `<button type="button" onclick="openErpReturnDrawer('PURCHASE_RETURN', '${escHtml(po.id)}')" class="btn-secondary h-7 px-2 rounded font-medium">반품</button>` : ''}
                   <button type="button" onclick="openDocumentFlowDrawer('PO', '${escHtml(po.id)}')" class="btn-secondary h-7 px-2 rounded">흐름</button>
                   <button type="button" onclick="printErpDocById('PO', '${escHtml(po.id)}')" class="btn-secondary h-7 px-2 rounded">PDF</button>
                   ${canCancel ? `<button type="button" onclick="cancelErpDocument('PO', '${escHtml(po.id)}')" class="btn-secondary h-7 px-2 rounded text-[var(--error)]">취소</button>` : ''}
@@ -6907,15 +6921,17 @@ async function loadAuthenticatedAppDataRefreshLedger(): Promise<void> {
 }
 
 // ==================== 자재 · 재고 · DDMRP ====================
-function setInvSubTab(sub: 'SUMMARY' | 'LOTS' | 'TXNS'): void {
+function setInvSubTab(sub: 'SUMMARY' | 'LOTS' | 'TXNS' | 'COUNT' | 'LEDGER'): void {
   document.querySelectorAll<HTMLElement>('.inv-sub-btn').forEach((btn) => {
     const active = btn.id === `inv-sub-${sub}`;
     btn.style.background = active ? 'var(--primary)' : 'var(--content)';
     btn.style.color = active ? 'var(--primary-foreground)' : 'var(--muted-foreground)';
   });
-  (['SUMMARY', 'LOTS', 'TXNS'] as const).forEach((k) => {
+  (['SUMMARY', 'LOTS', 'TXNS', 'COUNT', 'LEDGER'] as const).forEach((k) => {
     document.getElementById(`inv-view-${k}`)?.classList.toggle('hidden', k !== sub);
   });
+  if (sub === 'COUNT') void loadStockCounts();
+  else if (sub === 'LEDGER') void loadMonthlyStockLedger();
 }
 
 async function loadInventoryOverview(): Promise<void> {
@@ -6987,6 +7003,7 @@ function renderInventoryOverview(): void {
           <td class="py-2.5 px-3 text-right tabular-nums">${fmt(l.unitCost)}</td>
           <td class="py-2.5 px-3 text-right tabular-nums font-medium">${fmt(l.valuationKrw)}</td>
           <td class="py-2.5 px-3 text-[var(--muted-foreground)] whitespace-nowrap">${escHtml(l.receivedDate)}</td>
+          <td class="py-2.5 px-3 text-right whitespace-nowrap"><button type="button" onclick="printInventoryLotQr('${escHtml(l.lotNo)}')" class="btn-secondary h-7 px-2 rounded text-[11px]">QR라벨</button></td>
         </tr>`
       )
       .join('');
@@ -7091,6 +7108,7 @@ async function loadSalesOverview(): Promise<void> {
   try {
     salesOverviewData = await apiGet<any>('/api/sales/overview');
     renderSalesOverview();
+    void loadErpReturns();
   } catch (err: any) {
     showToast(err?.message || '영업·수주 데이터를 불러오지 못했습니다');
   }
@@ -7156,6 +7174,7 @@ function renderSalesOverview(): void {
                   ${canBill ? `<button type="button" onclick="openSalesBillPanel('${escHtml(so.id)}')" class="btn-primary h-7 px-2 rounded font-medium">매출확정</button>` : ''}
                   ${canPay ? `<button type="button" onclick="openSalesPayPanel('${escHtml(so.id)}')" class="btn-secondary h-7 px-2 rounded font-medium">수금</button>` : ''}
                   ${so.workflowCaseId ? `<button type="button" onclick="openEcoWorkflowGraph('${escHtml(so.workflowCaseId)}')" class="btn-secondary h-7 px-2 rounded font-medium">결재</button>` : ''}
+                  ${canEdit && ['PARTIAL_SHIPPED', 'SHIPPED', 'BILLED', 'CLOSED'].includes(so.state) ? `<button type="button" onclick="openErpReturnDrawer('SALES_RETURN', '${escHtml(so.id)}')" class="btn-secondary h-7 px-2 rounded font-medium">반품</button>` : ''}
                   <button type="button" onclick="openDocumentFlowDrawer('SO', '${escHtml(so.id)}')" class="btn-secondary h-7 px-2 rounded">흐름</button>
                   <button type="button" onclick="printErpDocById('SO', '${escHtml(so.id)}')" class="btn-secondary h-7 px-2 rounded">PDF</button>
                   ${canCancel ? `<button type="button" onclick="cancelErpDocument('SO', '${escHtml(so.id)}')" class="btn-secondary h-7 px-2 rounded text-[var(--error)]">취소</button>` : ''}
@@ -8337,6 +8356,22 @@ Object.assign(window, {
   setErpTableStateFilter,
   toggleErpTableSort,
   exportErpTableCsv,
+  loadFixedAssets,
+  createFixedAsset,
+  postMonthlyDepreciationNow,
+  loadCashflow13w,
+  loadApOverview,
+  submitApPayment,
+  loadVendorScorecard,
+  saveVendorPrice,
+  loadStockCounts,
+  submitStockCount,
+  loadMonthlyStockLedger,
+  exportMonthlyStockLedgerCsv,
+  printInventoryLotQr,
+  openErpReturnDrawer,
+  submitErpReturn,
+  loadErpReturns,
   showToast
 });
 
@@ -8556,6 +8591,481 @@ async function cancelErpDocument(kind: 'QUOTE' | 'SO' | 'PO' | 'WO', id: string)
   } catch (err: any) {
     showToast(err?.message || '문서 취소 불가');
   }
+}
+
+// ==================== Sprint 3-4 Helpers: Fixed Assets, 13W Cashflow, AP, Vendors, Returns, Stock Count, Monthly Ledger, QR Labels ====================
+let monthlyLedgerCache: any = null;
+
+async function loadFixedAssets(): Promise<void> {
+  if (!hasPerm('mdm_view')) return;
+  try {
+    const res = await apiGet<any>('/api/finance/fixed-assets');
+    const k = res.kpis || {};
+    const cntEl = document.getElementById('fa-kpi-cnt');
+    const acqEl = document.getElementById('fa-kpi-acq');
+    const bookEl = document.getElementById('fa-kpi-book');
+    const monEl = document.getElementById('fa-kpi-mon');
+    if (cntEl) cntEl.textContent = `${k.assetCount || 0}건`;
+    if (acqEl) acqEl.textContent = fmt(k.totalAcqCostKrw || 0);
+    if (bookEl) bookEl.textContent = fmt(k.totalBookValueKrw || 0);
+    if (monEl) monEl.textContent = fmt(k.monthlyDeprTotalKrw || 0);
+
+    const tbody = document.getElementById('fa-assets-tbody');
+    if (!tbody) return;
+    const assets: any[] = res.assets || [];
+    tbody.innerHTML =
+      assets.length === 0
+        ? `<tr><td colspan="6" class="py-6 text-center text-[var(--muted-foreground)]">등록된 고정자산이 없습니다.</td></tr>`
+        : assets
+            .map((a) => {
+              const methodLbl = a.method === 'DECLINING_BALANCE' ? '정률법' : '정액법';
+              const taxNote = a.vehicleTaxCapExceeded
+                ? `<span class="px-1.5 py-0.5 rounded bg-[var(--warning)]/15 text-[var(--warning)] font-medium">업무차량 800만 초과 (+${fmt(a.vehicleAnnualExcessKrw || 0)})</span>`
+                : `<span class="text-[var(--success)]">손금한도 적정</span>`;
+              return `<tr class="hover:bg-[var(--content)]/50">
+                <td class="py-2.5 px-3 whitespace-nowrap"><div class="font-mono font-semibold">${escHtml(a.assetCode)}</div><div class="text-[11px] text-[var(--muted-foreground)]">${escHtml(a.category)}</div></td>
+                <td class="py-2.5 px-3"><div class="font-medium">${escHtml(a.name)}</div><div class="text-[11px] text-[var(--muted-foreground)]">${escHtml(a.location)} · 취득 ${escHtml(a.acquiredDate)}</div></td>
+                <td class="py-2.5 px-3 text-right tabular-nums whitespace-nowrap">${fmt(a.acquisitionCostKrw)}</td>
+                <td class="py-2.5 px-3 text-right tabular-nums whitespace-nowrap"><div>누계 ${fmt(a.accumulatedDeprKrw)}</div><div class="text-[11px] text-[var(--primary)] font-semibold">장부 ${fmt(a.bookValueKrw)}</div></td>
+                <td class="py-2.5 px-3 text-right tabular-nums font-semibold whitespace-nowrap">${fmt(a.estMonthlyDeprKrw)}</td>
+                <td class="py-2.5 px-3 text-[11px] whitespace-nowrap"><div>${methodLbl} (${a.usefulLifeYears}년) ${a.lastPostedYm ? `· 전기 ${escHtml(a.lastPostedYm)}` : ''}</div><div>${taxNote}</div></td>
+              </tr>`;
+            })
+            .join('');
+  } catch (err: any) {
+    showToast(err?.message || '고정자산 대장을 불러오지 못했습니다');
+  }
+}
+
+async function createFixedAsset(): Promise<void> {
+  const code = (document.getElementById('fa-code') as HTMLInputElement | null)?.value.trim().toUpperCase() || '';
+  const name = (document.getElementById('fa-name') as HTMLInputElement | null)?.value.trim() || '';
+  const category = (document.getElementById('fa-cat') as HTMLSelectElement | null)?.value || '기계장치';
+  const cost = Number((document.getElementById('fa-cost') as HTMLInputElement | null)?.value || 0);
+  if (!code || !name || cost <= 0) {
+    showToast('자산코드, 자산명, 취득가액(>0)을 입력하세요');
+    return;
+  }
+  try {
+    await apiPost('/api/finance/fixed-assets', {
+      assetCode: code,
+      name,
+      category,
+      acquisitionCostKrw: cost,
+      method: category === '기계장치' ? 'DECLINING_BALANCE' : 'STRAIGHT_LINE',
+      usefulLifeYears: 5
+    });
+    const codeEl = document.getElementById('fa-code') as HTMLInputElement | null;
+    const nameEl = document.getElementById('fa-name') as HTMLInputElement | null;
+    if (codeEl) codeEl.value = '';
+    if (nameEl) nameEl.value = '';
+    await loadFixedAssets();
+    showToast(`고정자산 ${code} 등록 완료`);
+  } catch (err: any) {
+    showToast(err?.message || '고정자산 등록 실패');
+  }
+}
+
+async function postMonthlyDepreciationNow(): Promise<void> {
+  const ym = (document.getElementById('fa-depr-ym') as HTMLInputElement | null)?.value.trim() || '2026-12';
+  try {
+    const res = await apiPost<any>('/api/finance/fixed-assets/depreciate', { periodYm: ym });
+    await loadFixedAssets();
+    await loadAuthenticatedAppDataRefreshLedger();
+    if (res.alreadyPosted) {
+      showToast(`${ym} 감가상각 전표(${res.txId})가 이미 전기되어 있습니다`);
+    } else {
+      showToast(`${ym} 감가상각비 ${fmt(res.postedAmountKrw)} (${res.txId}) 원장 전기 완료`);
+    }
+  } catch (err: any) {
+    showToast(err?.message || '월간 감가상각 전기 실패');
+  }
+}
+
+async function loadCashflow13w(): Promise<void> {
+  if (!hasPerm('mdm_view')) return;
+  try {
+    const res = await apiGet<any>('/api/finance/cashflow-13w');
+    const k = res.kpis || {};
+    const openEl = document.getElementById('cf-kpi-open');
+    const endEl = document.getElementById('cf-kpi-end');
+    const minEl = document.getElementById('cf-kpi-min');
+    const riskEl = document.getElementById('cf-kpi-risk');
+    if (openEl) openEl.textContent = fmt(k.openingCashKrw || 0);
+    if (endEl) endEl.textContent = fmt(k.projectedEnd13wKrw || 0);
+    if (minEl) minEl.textContent = `${k.minBalanceWeek || 'W1'} (${fmt(k.minBalanceKrw || 0)})`;
+    if (riskEl) {
+      const risk = String(k.liquidityRisk || '안정');
+      riskEl.textContent = risk;
+      riskEl.className = `text-xl font-semibold mt-1 ${
+        risk === '위험' ? 'text-[var(--error)]' : risk === '주의' ? 'text-[var(--warning)]' : 'text-[var(--success)]'
+      }`;
+    }
+
+    const tbody = document.getElementById('cf-13w-tbody');
+    if (!tbody) return;
+    const weeks: any[] = res.weeks || [];
+    tbody.innerHTML = weeks
+      .map(
+        (w) => `<tr class="hover:bg-[var(--content)]/50">
+          <td class="py-2 px-3 font-mono font-semibold whitespace-nowrap">${escHtml(w.week)}</td>
+          <td class="py-2 px-3 text-[var(--muted-foreground)] whitespace-nowrap">${escHtml(w.startDate)} ~ ${escHtml(w.endDate)}</td>
+          <td class="py-2 px-3 text-right tabular-nums text-[var(--success)] whitespace-nowrap">+${fmt(w.arInflowKrw)}</td>
+          <td class="py-2 px-3 text-right tabular-nums text-[var(--error)] whitespace-nowrap">-${fmt(w.apOutflowKrw)}</td>
+          <td class="py-2 px-3 text-right tabular-nums text-[var(--warning)] whitespace-nowrap">${w.payrollOutflowKrw > 0 ? '-' + fmt(w.payrollOutflowKrw) : '0원'}</td>
+          <td class="py-2 px-3 text-right tabular-nums font-medium whitespace-nowrap ${w.netCashflowKrw >= 0 ? 'text-[var(--success)]' : 'text-[var(--error)]'}">${w.netCashflowKrw >= 0 ? '+' : ''}${fmt(w.netCashflowKrw)}</td>
+          <td class="py-2 px-3 text-right tabular-nums font-semibold whitespace-nowrap ${w.endingCashKrw < 0 ? 'text-[var(--error)]' : ''}">${fmt(w.endingCashKrw)}</td>
+        </tr>`
+      )
+      .join('');
+  } catch (err: any) {
+    showToast(err?.message || '13주 현금흐름 예측을 불러오지 못했습니다');
+  }
+}
+
+async function loadApOverview(): Promise<void> {
+  if (!hasPerm('purch_view')) return;
+  try {
+    const res = await apiGet<any>('/api/purchasing/ap');
+    const k = res.kpis || {};
+    const ag = res.aging || {};
+    const balEl = document.getElementById('ap-kpi-bal');
+    const b0El = document.getElementById('ap-kpi-0-30');
+    const ovEl = document.getElementById('ap-kpi-over30');
+    if (balEl) balEl.textContent = fmt(k.apOutstandingKrw || 0);
+    if (b0El) b0El.textContent = fmt(ag.bucket0_30 || 0);
+    if (ovEl) ovEl.textContent = fmt(k.overdueOver30Krw || 0);
+
+    const tbody = document.getElementById('purch-ap-tbody');
+    if (!tbody) return;
+    const bills: any[] = res.openBills || [];
+    const canEdit = hasPerm('purch_edit');
+    tbody.innerHTML =
+      bills.length === 0
+        ? `<tr><td colspan="6" class="py-6 text-center text-[var(--muted-foreground)]">미지급 매입채무가 없습니다.</td></tr>`
+        : bills
+            .map(
+              (b) => `<tr class="hover:bg-[var(--content)]/50">
+                <td class="py-2.5 px-3 font-mono font-semibold whitespace-nowrap">${escHtml(b.poNo)}</td>
+                <td class="py-2.5 px-3 whitespace-nowrap"><div class="font-medium">${escHtml(b.partnerName)}</div><div class="text-[11px] text-[var(--muted-foreground)]">${escHtml(b.partnerCode)}</div></td>
+                <td class="py-2.5 px-3 whitespace-nowrap"><div>만기 ${escHtml(b.dueDate)}</div><div class="text-[11px] ${b.overdueDays > 30 ? 'text-[var(--error)] font-semibold' : 'text-[var(--muted-foreground)]'}">경과 ${b.overdueDays}일</div></td>
+                <td class="py-2.5 px-3 text-right tabular-nums whitespace-nowrap">${fmt(b.totalKrw)}</td>
+                <td class="py-2.5 px-3 text-right tabular-nums font-semibold text-[var(--warning)] whitespace-nowrap">${fmt(b.balanceKrw)}</td>
+                <td class="py-2.5 px-3 text-right whitespace-nowrap">${
+                  canEdit
+                    ? `<button type="button" onclick="submitApPayment('${escHtml(b.poId)}', ${Math.round(Number(b.balanceKrw || 0))}, '${escHtml(b.poNo)}')" class="btn-primary h-7 px-2.5 rounded font-medium">전액 지급</button>`
+                    : `<span class="text-[var(--muted-foreground)]">${escHtml(b.state)}</span>`
+                }</td>
+              </tr>`
+            )
+            .join('');
+  } catch (err: any) {
+    showToast(err?.message || '매입채무(AP) 현황을 불러오지 못했습니다');
+  }
+}
+
+async function submitApPayment(poId: string, defaultAmount: number, poNo: string): Promise<void> {
+  const input = window.prompt(`${poNo} 지급 금액(원)을 입력하세요`, String(defaultAmount));
+  if (input === null) return;
+  const amount = Number(input.replace(/,/g, '').trim());
+  if (!Number.isFinite(amount) || amount <= 0) {
+    showToast('유효한 지급 금액(>0)을 입력하세요');
+    return;
+  }
+  try {
+    const res = await apiPost<any>('/api/purchasing/ap/payments', { poId, amountKrw: amount });
+    await loadApOverview();
+    showToast(`${res.poNo} ${fmt(amount)} 지급 완료 (잔액 ${fmt(res.remainingKrw)})`);
+  } catch (err: any) {
+    showToast(err?.message || 'AP 대금 지급 실패');
+  }
+}
+
+async function loadVendorScorecard(): Promise<void> {
+  if (!hasPerm('purch_view')) return;
+  try {
+    const res = await apiGet<any>('/api/purchasing/vendors/scorecard');
+    const scoreBody = document.getElementById('purch-vendor-score-tbody');
+    if (scoreBody) {
+      const cards: any[] = res.scorecards || [];
+      scoreBody.innerHTML =
+        cards.length === 0
+          ? `<tr><td colspan="6" class="py-6 text-center text-[var(--muted-foreground)]">등록된 공급사가 없습니다.</td></tr>`
+          : cards
+              .map((s) => {
+                const badgeCls =
+                  s.grade === 'A'
+                    ? 'bg-[var(--success)]/15 text-[var(--success)]'
+                    : s.grade === 'B'
+                      ? 'bg-[var(--primary)]/15 text-[var(--primary)]'
+                      : 'bg-[var(--warning)]/15 text-[var(--warning)]';
+                return `<tr class="hover:bg-[var(--content)]/50">
+                  <td class="py-2.5 px-3 whitespace-nowrap"><div class="font-medium">${escHtml(s.partnerName)}</div><div class="text-[11px] font-mono text-[var(--muted-foreground)]">${escHtml(s.partnerCode)}</div></td>
+                  <td class="py-2.5 px-3 text-right tabular-nums whitespace-nowrap">${s.poCount}건 / ${fmt(s.totalSpendKrw)}</td>
+                  <td class="py-2.5 px-3 text-right tabular-nums">${s.qualityScore}</td>
+                  <td class="py-2.5 px-3 text-right tabular-nums">${s.deliveryScore}</td>
+                  <td class="py-2.5 px-3 text-right tabular-nums">${s.priceScore}</td>
+                  <td class="py-2.5 px-3 text-right whitespace-nowrap"><span class="font-semibold tabular-nums mr-1.5">${s.totalScore}점</span><span class="px-2 py-0.5 rounded font-semibold ${badgeCls}">${escHtml(s.grade)}등급</span></td>
+                </tr>`;
+              })
+              .join('');
+    }
+    const priceBody = document.getElementById('purch-vendor-price-tbody');
+    if (priceBody) {
+      const prices: any[] = res.priceList || [];
+      priceBody.innerHTML =
+        prices.length === 0
+          ? `<tr><td colspan="5" class="py-6 text-center text-[var(--muted-foreground)]">등록된 계약 단가가 없습니다.</td></tr>`
+          : prices
+              .map(
+                (p) => `<tr class="hover:bg-[var(--content)]/50">
+                  <td class="py-2 px-3 whitespace-nowrap"><span class="font-mono font-semibold">${escHtml(p.partnerCode)}</span> ${escHtml(p.partnerName)}</td>
+                  <td class="py-2 px-3 whitespace-nowrap"><span class="font-mono">${escHtml(p.itemCode)}</span> ${escHtml(p.itemName)}</td>
+                  <td class="py-2 px-3 text-right tabular-nums font-semibold whitespace-nowrap">${fmt(p.unitPrice)}</td>
+                  <td class="py-2 px-3 text-right tabular-nums whitespace-nowrap">${p.moq} / ${p.leadTimeDays}일</td>
+                  <td class="py-2 px-3 text-[var(--muted-foreground)]">${escHtml(p.validUntil)} ${escHtml(p.note)}</td>
+                </tr>`
+              )
+              .join('');
+    }
+  } catch (err: any) {
+    showToast(err?.message || '공급사 평가표 조회 실패');
+  }
+}
+
+async function saveVendorPrice(): Promise<void> {
+  const partnerCode = (document.getElementById('vp-partner') as HTMLInputElement | null)?.value.trim().toUpperCase() || '';
+  const itemCode = (document.getElementById('vp-item') as HTMLInputElement | null)?.value.trim().toUpperCase() || '';
+  const unitPrice = Number((document.getElementById('vp-price') as HTMLInputElement | null)?.value || 0);
+  const moq = Number((document.getElementById('vp-moq') as HTMLInputElement | null)?.value || 1);
+  const leadTimeDays = Number((document.getElementById('vp-lt') as HTMLInputElement | null)?.value || 7);
+  if (!partnerCode || !itemCode || unitPrice <= 0) {
+    showToast('공급사 코드, 품목코드, 계약단가(>0)를 입력하세요');
+    return;
+  }
+  try {
+    await apiPost('/api/purchasing/vendors/prices', { partnerCode, itemCode, unitPrice, moq, leadTimeDays });
+    await loadVendorScorecard();
+    showToast(`${partnerCode} · ${itemCode} 계약 단가 저장 완료`);
+  } catch (err: any) {
+    showToast(err?.message || '계약 단가 저장 실패');
+  }
+}
+
+async function loadErpReturns(): Promise<void> {
+  const tbody = document.getElementById('erp-returns-tbody');
+  if (!tbody) return;
+  try {
+    const res = await apiGet<any>('/api/erp/returns');
+    const rows: any[] = res.returns || [];
+    tbody.innerHTML =
+      rows.length === 0
+        ? `<tr><td colspan="6" class="py-5 text-center text-[var(--muted-foreground)]">등록된 매출·매입 반품 이력이 없습니다.</td></tr>`
+        : rows
+            .map((r) => {
+              const kindBadge =
+                r.returnKind === 'SALES_RETURN'
+                  ? `<span class="px-1.5 py-0.5 rounded bg-[var(--primary)]/15 text-[var(--primary)] font-medium">매출반품</span>`
+                  : `<span class="px-1.5 py-0.5 rounded bg-[var(--warning)]/15 text-[var(--warning)] font-medium">매입반품</span>`;
+              return `<tr class="hover:bg-[var(--content)]/50">
+                <td class="py-2 px-3 whitespace-nowrap"><span class="font-mono font-semibold">${escHtml(r.returnNo)}</span> ${kindBadge} <span class="text-[11px] text-[var(--muted-foreground)]">${escHtml(r.refDocNo)}</span></td>
+                <td class="py-2 px-3 whitespace-nowrap">${escHtml(r.partnerName || r.partnerCode)}</td>
+                <td class="py-2 px-3"><span class="font-mono">${escHtml(r.itemCode)}</span> ${escHtml(r.itemName)}</td>
+                <td class="py-2 px-3 text-right tabular-nums whitespace-nowrap">${r.qty}</td>
+                <td class="py-2 px-3 text-right tabular-nums font-medium text-[var(--error)] whitespace-nowrap">-${fmt((r.supplyAmt || 0) + (r.vatAmt || 0))}</td>
+                <td class="py-2 px-3 whitespace-nowrap"><span class="font-mono text-[var(--success)]">${escHtml(r.linkedTxId)}</span> <span class="text-[11px] text-[var(--muted-foreground)]">${escHtml(r.reason)}</span></td>
+              </tr>`;
+            })
+            .join('');
+  } catch {
+    // non-fatal
+  }
+}
+
+function openErpReturnDrawer(kind: 'SALES_RETURN' | 'PURCHASE_RETURN', docId: string): void {
+  openKpiDrawer(`ERP_RETURN:${kind}:${docId}`);
+}
+
+function renderErpReturnDrawer(
+  kind: 'SALES_RETURN' | 'PURCHASE_RETURN',
+  docId: string,
+  titleEl: HTMLElement,
+  subEl: HTMLElement,
+  badgeEl: HTMLElement,
+  bodyEl: HTMLElement
+): void {
+  const isSales = kind === 'SALES_RETURN';
+  titleEl.textContent = isSales ? '매출 반품 등록 (수정세금계산서 연동)' : '매입 반품 등록 (수정세금계산서 연동)';
+  subEl.textContent = '창고 Lot 재고 자동 반영 및 음수(-) 원장 전표 생성';
+  badgeEl.textContent = isSales ? 'Sales Return' : 'Purchase Return';
+
+  const doc = isSales
+    ? (salesOverviewData?.orders || []).find((x: any) => x.id === docId)
+    : (purchOverviewData?.pos || []).find((x: any) => x.id === docId);
+  const firstLine = (doc?.lines || [])[0] || {};
+  const docNo = isSales ? doc?.soNo || '' : doc?.poNo || '';
+  const defaultQty = Math.max(1, Number(isSales ? firstLine.qtyShipped || firstLine.qtyOrdered || 1 : firstLine.qtyReceived || firstLine.qtyOrdered || 1));
+
+  bodyEl.innerHTML = `<div class="space-y-4 text-xs">
+    <div class="p-3 rounded-lg bg-[var(--content)] border border-[var(--border)] space-y-1">
+      <div class="font-semibold">${isSales ? '기준 수주서(SO)' : '기준 발주서(PO)'}: <span class="font-mono">${escHtml(docNo || docId)}</span></div>
+      <div class="text-[var(--muted-foreground)]">거래처: ${escHtml(doc?.partnerName || '-')} (${escHtml(doc?.partnerCode || '')})</div>
+    </div>
+    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+      <label class="space-y-1"><span class="text-[var(--muted-foreground)] block">반품 품목코드</span><input id="ret-item" type="text" value="${escHtml(firstLine.itemCode || '')}" class="w-full px-2.5 py-2 rounded-lg bg-[var(--content)] border border-[var(--border)] uppercase" /></label>
+      <label class="space-y-1"><span class="text-[var(--muted-foreground)] block">반품 수량</span><input id="ret-qty" type="number" min="0.01" step="any" value="${defaultQty}" class="w-full px-2.5 py-2 rounded-lg bg-[var(--content)] border border-[var(--border)] text-right tabular-nums" /></label>
+      <label class="space-y-1"><span class="text-[var(--muted-foreground)] block">창고</span><input id="ret-wh" type="text" value="${isSales ? 'WH-FG' : 'WH-RAW'}" class="w-full px-2.5 py-2 rounded-lg bg-[var(--content)] border border-[var(--border)] uppercase" /></label>
+      <label class="space-y-1"><span class="text-[var(--muted-foreground)] block">반품 사유</span><input id="ret-reason" type="text" value="${isSales ? '고객 변심·사양 불일치 반품' : '자재 불량 반품 출고'}" class="w-full px-2.5 py-2 rounded-lg bg-[var(--content)] border border-[var(--border)]" /></label>
+    </div>
+    <div class="flex justify-end gap-2 pt-2">
+      <button type="button" onclick="closeKpiDrawer()" class="btn-secondary px-3.5 py-2 rounded-lg">취소</button>
+      <button type="button" onclick="submitErpReturn('${escHtml(kind)}', '${escHtml(docId)}', '${escHtml(docNo)}', '${escHtml(doc?.partnerCode || '')}')" class="btn-primary px-4 py-2 rounded-lg font-semibold">반품 확정 및 원장 전표 반영</button>
+    </div>
+  </div>`;
+}
+
+async function submitErpReturn(
+  returnKind: 'SALES_RETURN' | 'PURCHASE_RETURN',
+  refDocId: string,
+  refDocNo: string,
+  partnerCode: string
+): Promise<void> {
+  const itemCode = (document.getElementById('ret-item') as HTMLInputElement | null)?.value.trim().toUpperCase() || '';
+  const qty = Number((document.getElementById('ret-qty') as HTMLInputElement | null)?.value || 0);
+  const warehouseCode = (document.getElementById('ret-wh') as HTMLInputElement | null)?.value.trim().toUpperCase() || '';
+  const reason = (document.getElementById('ret-reason') as HTMLInputElement | null)?.value.trim() || '';
+  if (!itemCode || qty <= 0) {
+    showToast('반품 품목과 0보다 큰 수량을 입력하세요');
+    return;
+  }
+  try {
+    const res = await apiPost<any>('/api/erp/returns', {
+      returnKind,
+      refDocId,
+      refDocNo,
+      partnerCode,
+      itemCode,
+      qty,
+      warehouseCode,
+      reason
+    });
+    closeKpiDrawer();
+    await Promise.all([loadErpReturns(), loadInventoryOverview(), loadAuthenticatedAppDataRefreshLedger()]);
+    if (returnKind === 'PURCHASE_RETURN') await loadPurchasingOverview();
+    else await loadSalesOverview();
+    showToast(`반품 ${res.returnOrder?.returnNo || ''} 확정 (${res.returnOrder?.linkedTxId || ''})`);
+  } catch (err: any) {
+    showToast(err?.message || '반품 등록 실패');
+  }
+}
+
+async function loadStockCounts(): Promise<void> {
+  if (!hasPerm('inv_view')) return;
+  try {
+    const res = await apiGet<any>('/api/inventory/stock-counts');
+    const tbody = document.getElementById('inv-counts-tbody');
+    if (!tbody) return;
+    const rows: any[] = res.counts || [];
+    tbody.innerHTML =
+      rows.length === 0
+        ? `<tr><td colspan="5" class="py-6 text-center text-[var(--muted-foreground)]">등록된 재고 실사 이력이 없습니다.</td></tr>`
+        : rows
+            .map(
+              (c) => `<tr class="hover:bg-[var(--content)]/50">
+                <td class="py-2.5 px-3 whitespace-nowrap"><div class="font-mono font-semibold">${escHtml(c.countNo)}</div><div class="text-[11px] text-[var(--muted-foreground)]">${escHtml(c.countDate)}</div></td>
+                <td class="py-2.5 px-3"><span class="font-mono">${escHtml(c.warehouseCode)}</span> · <span class="font-mono font-semibold">${escHtml(c.itemCode)}</span> ${escHtml(c.itemName)} ${c.lotNo ? `(${escHtml(c.lotNo)})` : ''}</td>
+                <td class="py-2.5 px-3 text-right tabular-nums whitespace-nowrap">${c.bookQty} / <span class="font-semibold">${c.countedQty}</span></td>
+                <td class="py-2.5 px-3 text-right tabular-nums whitespace-nowrap ${c.diffQty === 0 ? 'text-[var(--success)]' : 'text-[var(--warning)] font-semibold'}">${c.diffQty >= 0 ? '+' : ''}${c.diffQty} (${fmt(c.diffValueKrw)})</td>
+                <td class="py-2.5 px-3 whitespace-nowrap">
+                  <span class="px-2 py-0.5 rounded bg-[var(--content)] border border-[var(--border)]">${escHtml(c.state)}</span>
+                  ${c.workflowCaseId ? `<button type="button" onclick="openEcoWorkflowGraph('${escHtml(c.workflowCaseId)}')" class="btn-secondary h-7 px-2 rounded ml-1">INV-01 결재</button>` : ''}
+                </td>
+              </tr>`
+            )
+            .join('');
+  } catch (err: any) {
+    showToast(err?.message || '재고 실사 이력 조회 실패');
+  }
+}
+
+async function submitStockCount(): Promise<void> {
+  const warehouseCode = (document.getElementById('cnt-wh') as HTMLSelectElement | null)?.value || 'WH-RAW';
+  const itemCode = (document.getElementById('cnt-item') as HTMLInputElement | null)?.value.trim().toUpperCase() || '';
+  const lotNo = (document.getElementById('cnt-lot') as HTMLInputElement | null)?.value.trim() || '';
+  const countedQty = Number((document.getElementById('cnt-qty') as HTMLInputElement | null)?.value || 0);
+  const note = (document.getElementById('cnt-note') as HTMLInputElement | null)?.value.trim() || '정기 재고 실사';
+  if (!itemCode || countedQty < 0) {
+    showToast('품목코드와 0 이상의 실사 수량을 입력하세요');
+    return;
+  }
+  try {
+    const res = await apiPost<any>('/api/inventory/stock-counts', { warehouseCode, itemCode, lotNo, countedQty, note });
+    await Promise.all([loadStockCounts(), loadInventoryOverview()]);
+    const cnt = res.count || {};
+    showToast(
+      cnt.workflowCaseId
+        ? `실사 ${cnt.countNo} 확정 (차이 ${cnt.diffQty}, INV-01 승인 워크플로우 기안)`
+        : `실사 ${cnt.countNo} 완료 (장부·실사 일치)`
+    );
+  } catch (err: any) {
+    showToast(err?.message || '재고 실사 등록 실패');
+  }
+}
+
+async function loadMonthlyStockLedger(): Promise<void> {
+  if (!hasPerm('inv_view')) return;
+  const ym = (document.getElementById('inv-ledger-ym') as HTMLInputElement | null)?.value.trim() || '2026-12';
+  try {
+    const res = await apiGet<any>(`/api/inventory/monthly-ledger?periodYm=${encodeURIComponent(ym)}`);
+    monthlyLedgerCache = res;
+    const totEl = document.getElementById('inv-ledger-total-val');
+    if (totEl) totEl.textContent = `기말 평가액 ${fmt(res.totalClosingValueKrw || 0)}`;
+    const tbody = document.getElementById('inv-monthly-ledger-tbody');
+    if (!tbody) return;
+    const rows: any[] = res.rows || [];
+    tbody.innerHTML =
+      rows.length === 0
+        ? `<tr><td colspan="7" class="py-6 text-center text-[var(--muted-foreground)]">수불 내역이 없습니다.</td></tr>`
+        : rows
+            .map(
+              (r) => `<tr class="hover:bg-[var(--content)]/50">
+                <td class="py-2 px-3 whitespace-nowrap"><span class="font-mono font-semibold">${escHtml(r.itemCode)}</span> ${escHtml(r.itemName)} <span class="text-[11px] text-[var(--muted-foreground)]">(${escHtml(r.uom)})</span></td>
+                <td class="py-2 px-3 text-right tabular-nums">${r.openingQty}</td>
+                <td class="py-2 px-3 text-right tabular-nums text-[var(--success)]">+${r.inQty}</td>
+                <td class="py-2 px-3 text-right tabular-nums text-[var(--error)]">-${r.outQty}</td>
+                <td class="py-2 px-3 text-right tabular-nums font-semibold">${r.closingQty}</td>
+                <td class="py-2 px-3 text-right tabular-nums">${fmt(r.unitCost)}</td>
+                <td class="py-2 px-3 text-right tabular-nums font-semibold">${fmt(r.closingValueKrw)}</td>
+              </tr>`
+            )
+            .join('');
+  } catch (err: any) {
+    showToast(err?.message || '월별 재고 수불부 조회 실패');
+  }
+}
+
+function exportMonthlyStockLedgerCsv(): void {
+  const rows: any[] = monthlyLedgerCache?.rows || [];
+  const ym = monthlyLedgerCache?.periodYm || '2026-12';
+  if (rows.length === 0) {
+    showToast('내보낼 수불부 데이터가 없습니다. 먼저 조회를 실행하세요');
+    return;
+  }
+  exportRowsToCsv(
+    `월별재고수불부_${ym}.csv`,
+    ['품목코드', '품명', '단위', '기초재고', '당월입고', '당월출고', '기말재고', '이동평균단가', '기말평가액'],
+    rows.map((r) => [r.itemCode, r.itemName, r.uom, r.openingQty, r.inQty, r.outQty, r.closingQty, r.unitCost, r.closingValueKrw])
+  );
+  showToast('월별 재고 수불부 CSV를 내보냈습니다');
+}
+
+function printInventoryLotQr(lotNo: string): void {
+  const lot = (invOverviewData?.lots || []).find((l: any) => l.lotNo === lotNo);
+  if (!lot) {
+    showToast('Lot 정보를 찾을 수 없습니다');
+    return;
+  }
+  printLotBarcodeLabel(lot, companyProfile?.name || '아인엑스(주)');
 }
 
 function syncViewportHeight(): void {

@@ -145,6 +145,21 @@ from app.services.erp_doc_service import (
     get_document_flow,
     get_picker_catalog,
 )
+from app.services.erp_finance_ops_service import (
+    create_fixed_asset,
+    create_return_order,
+    get_13week_cashflow,
+    get_ap_overview,
+    get_monthly_stock_ledger,
+    get_vendor_scorecard,
+    list_fixed_assets,
+    list_return_orders,
+    list_stock_counts,
+    post_monthly_depreciation,
+    record_ap_payment,
+    record_stock_count,
+    upsert_vendor_price_list,
+)
 from app.services.auth_service import (
     ADMIN_ROLES,
     ASSIGNABLE_PERMISSIONS,
@@ -2379,6 +2394,210 @@ def workflow_case_resubmit(
         return {"case": evaluate_case_detail(db, case)}
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+class ApPaymentRequest(BaseModel):
+    poId: str
+    payDate: str = ""
+    amountKrw: float = Field(gt=0)
+    method: str = "BANK_TRANSFER"
+    note: str = ""
+
+
+class VendorPriceUpsertRequest(BaseModel):
+    partnerCode: str
+    itemCode: str
+    unitPrice: float = Field(gt=0)
+    currency: str = "KRW"
+    moq: float = Field(gt=0, default=1.0)
+    leadTimeDays: int = Field(ge=0, default=7)
+    validUntil: str = "2027-12-31"
+    note: str = ""
+
+
+class ReturnOrderCreateRequest(BaseModel):
+    returnKind: Literal["SALES_RETURN", "PURCHASE_RETURN"] = "SALES_RETURN"
+    refDocId: str = ""
+    refDocNo: str = ""
+    partnerCode: str = ""
+    itemCode: str
+    qty: float = Field(gt=0)
+    unitPrice: float | None = None
+    warehouseCode: str = ""
+    lotNo: str = ""
+    returnDate: str = ""
+    reason: str = ""
+
+
+class FixedAssetCreateRequest(BaseModel):
+    assetCode: str
+    name: str
+    category: str = "기계장치"
+    acquiredDate: str = ""
+    acquisitionCostKrw: float = Field(gt=0)
+    salvageValueKrw: float = Field(ge=0, default=1000)
+    usefulLifeYears: int = Field(ge=1, le=40, default=5)
+    method: Literal["STRAIGHT_LINE", "DECLINING_BALANCE"] = "STRAIGHT_LINE"
+    location: str = "본사"
+
+
+class FixedAssetDepreciateRequest(BaseModel):
+    periodYm: str
+
+
+class StockCountCreateRequest(BaseModel):
+    countDate: str = ""
+    warehouseCode: str = "WH-RAW"
+    itemCode: str
+    lotNo: str = ""
+    countedQty: float = Field(ge=0)
+    note: str = ""
+
+
+@router.get("/purchasing/ap")
+def get_purch_ap(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "purch_view", "매입채무(AP)·에이징 조회")
+    return get_ap_overview(db)
+
+
+@router.post("/purchasing/ap/payments")
+def post_purch_ap_payment(
+    req: ApPaymentRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "purch_edit", "매입채무 대금 지급")
+    try:
+        return record_ap_payment(db, req.model_dump(), actor_email=current_user.email)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/purchasing/vendors/scorecard")
+def get_purch_vendor_scorecard(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "purch_view", "공급사 평가·단가표 조회")
+    return get_vendor_scorecard(db)
+
+
+@router.post("/purchasing/vendors/prices")
+def post_purch_vendor_price(
+    req: VendorPriceUpsertRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "purch_edit", "공급사 계약 단가 등록")
+    try:
+        return upsert_vendor_price_list(db, req.model_dump())
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/erp/returns")
+def get_erp_returns(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    if not (_is_admin_user(db, current_user) or user_has_permission(db, current_user, "sales_view") or user_has_permission(db, current_user, "purch_view")):
+        _require_permission(db, current_user, "sales_view", "반품 내역 조회")
+    return list_return_orders(db)
+
+
+@router.post("/erp/returns")
+def post_erp_return(
+    req: ReturnOrderCreateRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    if req.returnKind == "SALES_RETURN":
+        _require_permission(db, current_user, "sales_edit", "매출 반품 처리")
+    else:
+        _require_permission(db, current_user, "purch_edit", "매입 반품 처리")
+    try:
+        return create_return_order(db, req.model_dump(), actor_email=current_user.email)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/finance/cashflow-13w")
+def get_fin_cashflow_13w(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "mdm_view", "13주 통합 현금흐름 조회")
+    return get_13week_cashflow(db)
+
+
+@router.get("/finance/fixed-assets")
+def get_fin_fixed_assets(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "mdm_view", "고정자산·감가상각 대장 조회")
+    return list_fixed_assets(db)
+
+
+@router.post("/finance/fixed-assets")
+def post_fin_fixed_asset(
+    req: FixedAssetCreateRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "mdm_edit", "고정자산 등록")
+    try:
+        return create_fixed_asset(db, req.model_dump())
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/finance/fixed-assets/depreciate")
+def post_fin_fixed_asset_depr(
+    req: FixedAssetDepreciateRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "mdm_edit", "월간 감가상각 전표 반영")
+    try:
+        return post_monthly_depreciation(db, req.periodYm, actor_email=current_user.email)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/inventory/stock-counts")
+def get_inv_stock_counts(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "inv_view", "재고 실사 이력 조회")
+    return list_stock_counts(db)
+
+
+@router.post("/inventory/stock-counts")
+def post_inv_stock_count(
+    req: StockCountCreateRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "inv_edit", "재고 실사 차이 조정")
+    try:
+        return record_stock_count(db, req.model_dump(), actor=current_user)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/inventory/monthly-ledger")
+def get_inv_monthly_ledger(
+    periodYm: str = Query(default="2026-12"),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "inv_view", "월별 재고 수불부 조회")
+    return get_monthly_stock_ledger(db, periodYm)
 
 
 @router.get("/mdm/picker-catalog")

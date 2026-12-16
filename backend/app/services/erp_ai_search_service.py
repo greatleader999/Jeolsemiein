@@ -811,6 +811,9 @@ def build_erp_ai_intelligence(
     want_fa = any(k in ql for k in ("고정자산", "감가상각", "장부가액"))
     want_ap = any(k in ql for k in ("매입채무", "ap", "외상매입", "지급대금"))
     want_vendor = any(k in ql for k in ("공급사 평가", "벤더", "scorecard", "협력사 평가"))
+    want_crp = any(k in ql for k in ("설비부하", "간트", "crp", "외주", "임가공"))
+    want_cpk = any(k in ql for k in ("cpk", "공정능력", "파레토", "검사기준", "lsl", "usl"))
+    want_pm = any(k in ql for k in ("정기점검", "예방보전", "pm", "점검일정"))
 
     product_codes = [c for c in doc_codes if c.startswith(("PRD-", "SEMI-"))]
     profitability = _compute_product_profitability(db, allowed_domains, product_codes) if (want_margin or product_codes) else []
@@ -912,6 +915,74 @@ def build_erp_ai_intelligence(
             )
         )
 
+    crp_summary = None
+    cpk_summary = None
+    pm_summary = None
+    if want_crp and "production" in allowed_domains:
+        from app.services.erp_mfg_ops_service import get_production_schedule_crp, list_subcontract_orders
+
+        crp_ov = get_production_schedule_crp(db)
+        sub_ov = list_subcontract_orders(db)
+        crp_summary = {"kpis": crp_ov["kpis"], "workCenters": crp_ov["workCenters"], "subcontracts": len(sub_ov["subcontracts"])}
+        action_candidates.append(
+            _make_item(
+                rec_id="PROD-GANTT",
+                domain="production",
+                domain_label="생산 간트·CRP",
+                code="CRP",
+                title="설비부하(CRP) · 생산 간트",
+                subtitle=f"평균 부하율 {crp_ov['kpis']['avgCrpLoadPct']}% · 과부하 {crp_ov['kpis']['overloadWorkCenters']}개소",
+                badge=f"외주 {len(sub_ov['subcontracts'])}건",
+                badge_tone="warning" if crp_ov["kpis"]["overloadWorkCenters"] > 0 else "primary",
+                tab="production",
+                sub_tab="GANTT",
+                entity_id="GANTT",
+                action_label="생산 간트·CRP 열기",
+            )
+        )
+    if want_cpk and "quality" in allowed_domains:
+        from app.services.erp_mfg_ops_service import get_quality_analytics
+
+        qc_an = get_quality_analytics(db)
+        cpk_summary = qc_an["kpis"]
+        action_candidates.append(
+            _make_item(
+                rec_id="QC-SPC",
+                domain="quality",
+                domain_label="품질 SPC·Cpk",
+                code="SPC",
+                title="검사기준(LSL/USL) · Cpk",
+                subtitle=f"평균 Cpk {qc_an['kpis']['avgCpk']} · 관리미달 {qc_an['kpis']['lowCpkCount']}건",
+                badge=f"{qc_an['kpis']['specCount']}개 규격",
+                badge_tone="error" if qc_an["kpis"]["lowCpkCount"] > 0 else "success",
+                tab="quality",
+                sub_tab="SPC",
+                entity_id="SPC",
+                action_label="품질 Cpk·파레토 열기",
+            )
+        )
+    if want_pm and "as" in allowed_domains:
+        from app.services.erp_mfg_ops_service import list_as_pm_schedules
+
+        pm_ov = list_as_pm_schedules(db)
+        pm_summary = pm_ov["kpis"]
+        action_candidates.append(
+            _make_item(
+                rec_id="AS-PM",
+                domain="as",
+                domain_label="AS 정기점검(PM)",
+                code="PM",
+                title="예방보전(PM) 점검 일정",
+                subtitle=f"지연 {pm_ov['kpis']['overdueCount']}건 · 14일내 도래 {pm_ov['kpis']['dueSoonCount']}건",
+                badge=f"총 {pm_ov['kpis']['totalCount']}건",
+                badge_tone="warning" if pm_ov["kpis"]["overdueCount"] > 0 else "primary",
+                tab="as",
+                sub_tab="PM",
+                entity_id="PM",
+                action_label="AS 정기점검(PM) 열기",
+            )
+        )
+
     actions = _dedupe_actions(action_candidates)
 
     # Compose deterministic SQL-grounded Markdown answer for offline / fallback accuracy
@@ -1000,6 +1071,33 @@ def build_erp_ai_intelligence(
         for s in vendor_summary:
             lines.append(f"• **{s['partnerName']}** ({s['partnerCode']}): **{s['totalScore']}점 ({s['grade']}등급)** — 품질 {s['qualityScore']} / 납기 {s['deliveryScore']} / 단가 {s['priceScore']}")
         answer_sections.append("\n".join(lines))
+    if crp_summary:
+        lines = [
+            f"**설비부하(CRP) · 생산 간트 및 외주 현황** (평균 부하율 {crp_summary['kpis']['avgCrpLoadPct']}% · 외주 {crp_summary['subcontracts']}건)",
+        ]
+        for w in crp_summary["workCenters"][:4]:
+            lines.append(f"• `{w['code']}` **{w['name']}**: 배정 {w['scheduledHours']}h / 가용 {w['horizonCapacityHrs']}h (**{w['loadPct']}% · {w['status']}**)")
+        answer_sections.append("\n".join(lines))
+    if cpk_summary:
+        from app.services.erp_mfg_ops_service import get_quality_analytics
+
+        qc_det = get_quality_analytics(db)
+        lines = [
+            f"**품질 공정능력(Cpk) · 불량 파레토 분석** (평균 Cpk **{cpk_summary['avgCpk']}** · Cpk<1.0 개선필요 {cpk_summary['lowCpkCount']}건)",
+        ]
+        for sp in qc_det["specs"][:4]:
+            lines.append(f"• `{sp['specCode']}` **{sp['checkItem']}** ({sp['itemCode']}): LSL {sp['lsl']} ~ USL {sp['usl']} {sp['unit']} → **Cpk {sp['cpk']} ({sp['grade']})**")
+        answer_sections.append("\n".join(lines))
+    if pm_summary:
+        from app.services.erp_mfg_ops_service import list_as_pm_schedules
+
+        pm_det = list_as_pm_schedules(db)
+        lines = [
+            f"**AS 정기점검(PM) 현황** (총 {pm_summary['totalCount']}건 · 지연 {pm_summary['overdueCount']}건 · 임박 {pm_summary['dueSoonCount']}건)",
+        ]
+        for pm in pm_det["schedules"][:4]:
+            lines.append(f"• `{pm['pmNo']}` **{pm['serialNo']}** ({pm['partnerName']}): {pm['title']} · 예정일 {pm['nextDueDate']} ({pm['status']})")
+        answer_sections.append("\n".join(lines))
 
     return {
         "matchedRecords": matched_records[:10],
@@ -1009,6 +1107,9 @@ def build_erp_ai_intelligence(
         "fixedAssetsSummary": fa_summary,
         "apSummary": ap_summary,
         "vendorScorecard": vendor_summary,
+        "crpSummary": crp_summary,
+        "cpkSummary": cpk_summary,
+        "pmSummary": pm_summary,
         "bottleneckImpact": bottleneck_summary,
         "actions": actions,
         "deterministicAnswer": "\n\n".join(answer_sections),

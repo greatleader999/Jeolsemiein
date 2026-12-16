@@ -1150,9 +1150,24 @@
 
             <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
               <div class="lg:col-span-8 rounded-xl bg-[var(--card)] border border-[var(--border)] overflow-x-auto">
-                <div class="px-4 py-3 border-b border-[var(--card-border)] flex items-center justify-between">
+                <div class="px-4 py-3 border-b border-[var(--card-border)] flex flex-wrap items-center justify-between gap-2">
                   <h2 class="text-sm font-semibold">다단계 BOM 구조 (EBOM 설계원본 불변 · MBOM/SBOM 파생 뷰)</h2>
-                  <span id="eng-bom-hash-badge" class="font-mono text-[11px] text-[var(--muted-foreground)]"></span>
+                  <div class="flex flex-wrap items-center gap-1.5">
+                    <span id="eng-bom-hash-badge" class="font-mono text-[11px] text-[var(--muted-foreground)] mr-1"></span>
+                    <button type="button" onclick="cloneBomBaselineToDraft()" class="btn-secondary h-7 px-2.5 rounded text-[11px] font-medium">DRAFT 복제</button>
+                    <button type="button" onclick="exportBomCsvDownload()" class="btn-secondary h-7 px-2.5 rounded text-[11px]">BOM CSV</button>
+                    <label class="btn-secondary h-7 px-2.5 rounded text-[11px] cursor-pointer inline-flex items-center">
+                      <span>CSV/엑셀 업로드</span>
+                      <input id="bom-import-file" type="file" accept=".csv,.xlsx,.xlsm" onchange="importBomFromFileInput(this)" class="hidden" />
+                    </label>
+                  </div>
+                </div>
+                <div id="bom-inline-add-bar" class="hidden px-4 py-2.5 border-b border-[var(--card-border)] bg-[var(--content)]/60 flex flex-wrap items-end gap-2">
+                  <label class="space-y-0.5"><span class="text-[10px] text-[var(--muted-foreground)] block">하위품목</span><input id="bom-add-item" list="erp-dl-items" type="text" value="PKG-BOX-05" class="px-2 py-1 rounded bg-[var(--card)] border border-[var(--border)] uppercase w-32" /></label>
+                  <label class="space-y-0.5"><span class="text-[10px] text-[var(--muted-foreground)] block">소요수량</span><input id="bom-add-qty" type="number" min="0.01" step="any" value="1" class="px-2 py-1 rounded bg-[var(--card)] border border-[var(--border)] text-right tabular-nums w-20" /></label>
+                  <label class="space-y-0.5"><span class="text-[10px] text-[var(--muted-foreground)] block">순번</span><input id="bom-add-pos" type="number" min="1" value="50" class="px-2 py-1 rounded bg-[var(--card)] border border-[var(--border)] text-right tabular-nums w-16" /></label>
+                  <label class="space-y-0.5"><span class="text-[10px] text-[var(--muted-foreground)] block">상위키(선택)</span><input id="bom-add-parent" type="text" placeholder="루트(비움)" class="px-2 py-1 rounded bg-[var(--card)] border border-[var(--border)] w-28" /></label>
+                  <button type="button" onclick="addBomInlineLine()" class="btn-primary h-7 px-3 rounded text-[11px] font-medium">행 추가</button>
                 </div>
                 <table class="w-full text-left border-collapse">
                   <thead class="bg-[var(--content)] text-[var(--muted-foreground)]">
@@ -1162,6 +1177,7 @@
                       <th class="py-2 px-3 text-right font-medium">소요수량 (분할비)</th>
                       <th class="py-2 px-3 text-right font-medium">단위 표준원가</th>
                       <th class="py-2 px-3 text-right font-medium">확장원가</th>
+                      <th class="py-2 px-3 text-right font-medium">편집</th>
                     </tr>
                   </thead>
                   <tbody id="eng-bom-tree-tbody" class="divide-y divide-[var(--card-border)]"></tbody>
@@ -1673,6 +1689,8 @@
               <button type="button" id="prd-sub-WO" onclick="setProdSubTab('WO')" class="prd-sub-btn px-3 py-1.5 rounded-lg font-medium transition-colors">작업지시 (WO) · MES · 완료입고</button>
               <button type="button" id="prd-sub-MRP" onclick="setProdSubTab('MRP')" class="prd-sub-btn px-3 py-1.5 rounded-lg font-medium transition-colors">MRP 자재소요 전개 · PR 일괄발행</button>
               <button type="button" id="prd-sub-ROUTING" onclick="setProdSubTab('ROUTING')" class="prd-sub-btn px-3 py-1.5 rounded-lg font-medium transition-colors">작업장 (WC) · 표준 공정표(Routing)</button>
+              <button type="button" id="prd-sub-GANTT" onclick="setProdSubTab('GANTT')" class="prd-sub-btn px-3 py-1.5 rounded-lg font-medium transition-colors">간트 · 설비부하(CRP)</button>
+              <button type="button" id="prd-sub-SUB" onclick="setProdSubTab('SUB')" class="prd-sub-btn px-3 py-1.5 rounded-lg font-medium transition-colors">외주 임가공</button>
             </div>
             <button type="button" onclick="loadProductionOverview()" class="btn-secondary h-8 px-3 rounded-lg inline-flex items-center gap-1.5 font-medium"><span data-icon="refresh"></span><span>새로고침</span></button>
           </div>
@@ -1758,6 +1776,50 @@
               </table>
             </div>
           </div>
+
+          <div id="prd-view-GANTT" class="hidden space-y-4">
+            <div class="p-4 rounded-xl bg-[var(--card)] border border-[var(--border)] space-y-3">
+              <div class="flex items-center justify-between">
+                <div class="font-semibold text-sm">작업장별 10일 설비부하율 (CRP Capacity Load)</div>
+                <button type="button" onclick="loadProductionCrp()" class="btn-secondary h-7 px-2.5 rounded">재계산</button>
+              </div>
+              <div id="crp-wc-list" class="grid grid-cols-1 md:grid-cols-3 gap-3"></div>
+            </div>
+            <div class="rounded-xl bg-[var(--card)] border border-[var(--border)] overflow-x-auto">
+              <div class="px-4 py-2.5 border-b border-[var(--card-border)] flex items-center justify-between">
+                <span class="font-semibold">작업지시(WO) 생산 일정 간트차트</span>
+                <span id="crp-window-label" class="text-[11px] text-[var(--muted-foreground)] font-mono"></span>
+              </div>
+              <table class="w-full text-left border-collapse">
+                <thead class="bg-[var(--content)] text-[var(--muted-foreground)]">
+                  <tr><th class="py-2 px-3 font-medium">WO · 품목</th><th class="py-2 px-3 font-medium">작업장</th><th class="py-2 px-3 font-medium">일정 · 공수</th><th class="py-2 px-3 font-medium w-[42%]">생산 타임라인 바 (진척률)</th></tr>
+                </thead>
+                <tbody id="crp-gantt-tbody" class="divide-y divide-[var(--card-border)]"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div id="prd-view-SUB" class="hidden space-y-4">
+            <div class="p-4 rounded-xl bg-[var(--card)] border border-[var(--border)] space-y-3">
+              <div class="font-semibold">신규 외주 임가공 발주 등록 (사급자재 WH-RAW 출고 → 완료입고 및 외주가공비 전표 연동)</div>
+              <div class="grid grid-cols-2 sm:grid-cols-6 gap-2 items-end">
+                <label class="space-y-1"><span class="text-[var(--muted-foreground)] block">외주처 코드</span><input id="sub-partner" list="erp-dl-suppliers" type="text" value="SUP-002" class="w-full px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] uppercase" /></label>
+                <label class="space-y-1"><span class="text-[var(--muted-foreground)] block">가공품목</span><input id="sub-item" list="erp-dl-items" type="text" value="ASM-PWR-02" class="w-full px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] uppercase" /></label>
+                <label class="space-y-1"><span class="text-[var(--muted-foreground)] block">수량</span><input id="sub-qty" type="number" min="1" value="10" class="w-full px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] text-right tabular-nums" /></label>
+                <label class="space-y-1"><span class="text-[var(--muted-foreground)] block">임가공 단가(원)</span><input id="sub-fee" type="number" min="1" value="18000" class="w-full px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] text-right tabular-nums" /></label>
+                <label class="space-y-1"><span class="text-[var(--muted-foreground)] block">입고 납기일</span><input id="sub-due" type="date" value="2026-12-26" class="w-full px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" /></label>
+                <button type="button" onclick="createSubcontractOrder()" class="btn-primary h-8 px-3 rounded-lg font-medium">외주 등록</button>
+              </div>
+            </div>
+            <div class="rounded-xl bg-[var(--card)] border border-[var(--border)] overflow-x-auto">
+              <table class="w-full text-left border-collapse">
+                <thead class="bg-[var(--content)] text-[var(--muted-foreground)]">
+                  <tr><th class="py-2 px-3 font-medium">외주번호 · 납기</th><th class="py-2 px-3 font-medium">외주처 · 가공품목</th><th class="py-2 px-3 text-right font-medium">수량 / 입고</th><th class="py-2 px-3 text-right font-medium">임가공비</th><th class="py-2 px-3 font-medium">상태 · 원장</th><th class="py-2 px-3 text-right font-medium">사급출고 · 입고</th></tr>
+                </thead>
+                <tbody id="prd-sub-tbody" class="divide-y divide-[var(--card-border)]"></tbody>
+              </table>
+            </div>
+          </div>
         </section>
 
         <!-- ==================== ERP Phase 4-A. 품질 관리 · 검사 · NCR · CAPA (QM) ==================== -->
@@ -1774,6 +1836,7 @@
               <button type="button" id="qc-sub-NCR" onclick="setQcSubTab('NCR')" class="qc-sub-btn px-3 py-1.5 rounded-lg font-medium transition-colors">부적합 (NCR) · CAPA 8D · ECR 연계</button>
               <button type="button" id="qc-sub-INSP" onclick="setQcSubTab('INSP')" class="qc-sub-btn px-3 py-1.5 rounded-lg font-medium transition-colors">수입·공정·출하 검사 (IQC·IPQC·OQC)</button>
               <button type="button" id="qc-sub-GAUGE" onclick="setQcSubTab('GAUGE')" class="qc-sub-btn px-3 py-1.5 rounded-lg font-medium transition-colors">계측기 교정 관리</button>
+              <button type="button" id="qc-sub-SPC" onclick="setQcSubTab('SPC')" class="qc-sub-btn px-3 py-1.5 rounded-lg font-medium transition-colors">검사기준(LSL/USL) · 파레토 · Cpk</button>
             </div>
             <button type="button" onclick="loadQualityOverview()" class="btn-secondary h-8 px-3 rounded-lg inline-flex items-center gap-1.5 font-medium"><span data-icon="refresh"></span><span>새로고침</span></button>
           </div>
@@ -1846,6 +1909,49 @@
               <tbody id="qc-gauge-tbody" class="divide-y divide-[var(--card-border)]"></tbody>
             </table>
           </div>
+
+          <div id="qc-view-SPC" class="hidden space-y-4">
+            <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
+              <div class="p-4 rounded-xl bg-[var(--card)] border border-[var(--border)]"><div class="text-[var(--muted-foreground)]">등록 검사기준서</div><div id="spc-kpi-cnt" class="text-xl font-semibold tabular-nums mt-1">0건</div></div>
+              <div class="p-4 rounded-xl bg-[var(--card)] border border-[var(--border)]"><div class="text-[var(--muted-foreground)]">평균 공정능력 (Cpk)</div><div id="spc-kpi-cpk" class="text-xl font-semibold tabular-nums mt-1 text-[var(--primary)]">0.00</div></div>
+              <div class="p-4 rounded-xl bg-[var(--card)] border border-[var(--border)]"><div class="text-[var(--muted-foreground)]">관리 미달 (Cpk &lt; 1.0)</div><div id="spc-kpi-low" class="text-xl font-semibold tabular-nums mt-1 text-[var(--error)]">0건</div></div>
+              <div class="p-4 rounded-xl bg-[var(--card)] border border-[var(--border)]"><div class="text-[var(--muted-foreground)]">파레토 불량 유형</div><div id="spc-kpi-def" class="text-xl font-semibold tabular-nums mt-1 text-[var(--warning)]">0건</div></div>
+            </div>
+            <div class="p-4 rounded-xl bg-[var(--card)] border border-[var(--border)] space-y-3">
+              <div class="font-semibold">신규 검사기준서 (LSL ~ USL) 등록</div>
+              <div class="grid grid-cols-2 sm:grid-cols-7 gap-2 items-end">
+                <label class="space-y-1"><span class="text-[var(--muted-foreground)] block">규격코드</span><input id="spec-code" type="text" placeholder="SPEC-004" class="w-full px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] uppercase" /></label>
+                <label class="space-y-1"><span class="text-[var(--muted-foreground)] block">품목코드</span><input id="spec-item" list="erp-dl-items" type="text" value="PRD-CTRL-01" class="w-full px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] uppercase" /></label>
+                <label class="sm:col-span-2 space-y-1"><span class="text-[var(--muted-foreground)] block">검사항목</span><input id="spec-check" type="text" placeholder="절연 저항" class="w-full px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" /></label>
+                <label class="space-y-1"><span class="text-[var(--muted-foreground)] block">LSL (하한)</span><input id="spec-lsl" type="number" step="any" value="9.5" class="w-full px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] text-right tabular-nums" /></label>
+                <label class="space-y-1"><span class="text-[var(--muted-foreground)] block">USL (상한)</span><input id="spec-usl" type="number" step="any" value="10.5" class="w-full px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] text-right tabular-nums" /></label>
+                <div class="flex gap-1.5 items-end">
+                  <label class="space-y-1 w-16"><span class="text-[var(--muted-foreground)] block">단위</span><input id="spec-unit" type="text" value="MΩ" class="w-full px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" /></label>
+                  <button type="button" onclick="createQcSpec()" class="btn-primary h-8 px-3 rounded-lg font-medium shrink-0">기준 등록</button>
+                </div>
+              </div>
+            </div>
+            <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
+              <div class="lg:col-span-7 rounded-xl bg-[var(--card)] border border-[var(--border)] overflow-x-auto">
+                <div class="px-4 py-2.5 border-b border-[var(--card-border)] font-semibold">표준 검사기준 및 Cp/Cpk 공정능력 분석</div>
+                <table class="w-full text-left border-collapse">
+                  <thead class="bg-[var(--content)] text-[var(--muted-foreground)]">
+                    <tr><th class="py-2 px-3 font-medium">규격 · 검사항목</th><th class="py-2 px-3 text-right font-medium">LSL ~ USL</th><th class="py-2 px-3 text-right font-medium">평균 ± σ</th><th class="py-2 px-3 text-right font-medium">Cpk · 판정</th><th class="py-2 px-3 text-right font-medium">측정 · 삭제</th></tr>
+                  </thead>
+                  <tbody id="qc-spec-tbody" class="divide-y divide-[var(--card-border)]"></tbody>
+                </table>
+              </div>
+              <div class="lg:col-span-5 rounded-xl bg-[var(--card)] border border-[var(--border)] overflow-x-auto">
+                <div class="px-4 py-2.5 border-b border-[var(--card-border)] font-semibold">불량 원인 파레토 분석 (NCR · 불합격 누적 비중)</div>
+                <table class="w-full text-left border-collapse">
+                  <thead class="bg-[var(--content)] text-[var(--muted-foreground)]">
+                    <tr><th class="py-2 px-3 font-medium">불량유형</th><th class="py-2 px-3 text-right font-medium">수량(건)</th><th class="py-2 px-3 text-right font-medium">점유 / 누적%</th></tr>
+                  </thead>
+                  <tbody id="qc-pareto-tbody" class="divide-y divide-[var(--card-border)]"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
         </section>
 
         <!-- ==================== ERP Phase 4-B. AS 서비스 관리 · 시리얼 · S-BOM (CS) ==================== -->
@@ -1862,6 +1968,7 @@
               <button type="button" id="as-sub-RMA" onclick="setAsSubTab('RMA')" class="as-sub-btn px-3 py-1.5 rounded-lg font-medium transition-colors">RMA 접수 · S-BOM 수리 · 유상정산</button>
               <button type="button" id="as-sub-ASSETS" onclick="setAsSubTab('ASSETS')" class="as-sub-btn px-3 py-1.5 rounded-lg font-medium transition-colors">시리얼 · 보증 이력 (Installed Base)</button>
               <button type="button" id="as-sub-SBOM" onclick="setAsSubTab('SBOM')" class="as-sub-btn px-3 py-1.5 rounded-lg font-medium transition-colors">S-BOM 서비스 부품 · WH-AS 재고</button>
+              <button type="button" id="as-sub-PM" onclick="setAsSubTab('PM')" class="as-sub-btn px-3 py-1.5 rounded-lg font-medium transition-colors">정기점검 (PM) · 생애주기</button>
             </div>
             <button type="button" onclick="loadAsOverview()" class="btn-secondary h-8 px-3 rounded-lg inline-flex items-center gap-1.5 font-medium"><span data-icon="refresh"></span><span>새로고침</span></button>
           </div>
@@ -1912,7 +2019,7 @@
             <div class="rounded-xl bg-[var(--card)] border border-[var(--border)] overflow-x-auto">
               <table class="w-full text-left border-collapse">
                 <thead class="bg-[var(--content)] text-[var(--muted-foreground)]">
-                  <tr><th class="py-2 px-3 font-medium">시리얼</th><th class="py-2 px-3 font-medium">제품 · S-BOM</th><th class="py-2 px-3 font-medium">고객사 · 현장</th><th class="py-2 px-3 font-medium">출하일 / 보증만료</th><th class="py-2 px-3 font-medium">보증 상태</th></tr>
+                  <tr><th class="py-2 px-3 font-medium">시리얼</th><th class="py-2 px-3 font-medium">제품 · S-BOM</th><th class="py-2 px-3 font-medium">고객사 · 현장</th><th class="py-2 px-3 font-medium">출하일 / 보증만료</th><th class="py-2 px-3 font-medium">보증 상태</th><th class="py-2 px-3 text-right font-medium">타임라인</th></tr>
                 </thead>
                 <tbody id="as-asset-tbody" class="divide-y divide-[var(--card-border)]"></tbody>
               </table>
@@ -1927,6 +2034,29 @@
               </thead>
               <tbody id="as-sbom-tbody" class="divide-y divide-[var(--card-border)]"></tbody>
             </table>
+          </div>
+
+          <div id="as-view-PM" class="hidden space-y-4">
+            <div class="p-4 rounded-xl bg-[var(--card)] border border-[var(--border)] space-y-3">
+              <div class="font-semibold">신규 AS 정기점검 (PM Preventive Maintenance) 일정 등록</div>
+              <div class="grid grid-cols-2 sm:grid-cols-6 gap-2 items-end">
+                <label class="space-y-1"><span class="text-[var(--muted-foreground)] block">시리얼 번호</span><input id="pm-serial" type="text" value="SN-1001" class="w-full px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] uppercase" /></label>
+                <label class="sm:col-span-2 space-y-1"><span class="text-[var(--muted-foreground)] block">점검 항목 · 제목</span><input id="pm-title" type="text" placeholder="정기 절연저항 · 팬 청소 점검" class="w-full px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" /></label>
+                <label class="space-y-1"><span class="text-[var(--muted-foreground)] block">주기(일)</span><input id="pm-cycle" type="number" min="7" value="180" class="w-full px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] text-right tabular-nums" /></label>
+                <label class="space-y-1"><span class="text-[var(--muted-foreground)] block">예정일 / 담당자</span>
+                  <div class="flex gap-1"><input id="pm-due" type="date" value="2026-12-28" class="w-full px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" /><input id="pm-tech" type="text" value="이서비스" class="w-20 px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" /></div>
+                </label>
+                <button type="button" onclick="createAsPmSchedule()" class="btn-primary h-8 px-3 rounded-lg font-medium">일정 등록</button>
+              </div>
+            </div>
+            <div class="rounded-xl bg-[var(--card)] border border-[var(--border)] overflow-x-auto">
+              <table class="w-full text-left border-collapse">
+                <thead class="bg-[var(--content)] text-[var(--muted-foreground)]">
+                  <tr><th class="py-2 px-3 font-medium">PM 번호 · 시리얼</th><th class="py-2 px-3 font-medium">점검 항목 · 고객사</th><th class="py-2 px-3 text-right font-medium">주기 / 완료횟수</th><th class="py-2 px-3 font-medium">차기 예정일</th><th class="py-2 px-3 font-medium">상태</th><th class="py-2 px-3 text-right font-medium">점검 · 생애주기</th></tr>
+                </thead>
+                <tbody id="as-pm-tbody" class="divide-y divide-[var(--card-border)]"></tbody>
+              </table>
+            </div>
           </div>
         </section>
 

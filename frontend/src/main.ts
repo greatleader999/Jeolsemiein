@@ -4004,6 +4004,14 @@ function renderKpiDrawerContent(type: string): void {
       ed.renderDrawerContent(bodyEl);
     });
     return;
+  } else if (type.startsWith('SERIAL_TIMELINE:')) {
+    const serialNo = type.slice(16).trim();
+    titleEl.textContent = `시리얼 생애주기 타임라인 (${serialNo})`;
+    subEl.textContent = '생산(WO) → 품질검사 → 수주/출하 → 정기점검(PM) → AS/RMA · NCR 전 과정 추적';
+    document.getElementById('drawer-period-badge')!.textContent = 'Lifecycle';
+    bodyEl.innerHTML = `<div class="p-4 text-xs text-[var(--muted-foreground)]">생애주기 이력을 조회 중입니다...</div>`;
+    void loadSerialTimelineIntoDrawer(serialNo, bodyEl);
+    return;
   } else if (type.startsWith('ERP_RETURN:')) {
     const rest = type.slice(11);
     const sep = rest.indexOf(':');
@@ -6391,12 +6399,16 @@ function renderSelectedBomTree(): void {
   const hashEl = document.getElementById('eng-bom-hash-badge');
   if (hashEl) hashEl.textContent = bl.sourceHash ? `SHA-256 ${String(bl.sourceHash).slice(0, 12)}` : '';
 
+  const isEditable = hasPerm('eng_edit') && bl.state !== 'RELEASED';
+  const addBarEl = document.getElementById('bom-inline-add-bar');
+  if (addBarEl) addBarEl.classList.toggle('hidden', !isEditable);
+
   const tbody = document.getElementById('eng-bom-tree-tbody');
   if (tbody) {
     const rows: any[] = bundle.tree || [];
     tbody.innerHTML =
       rows.length === 0
-        ? `<tr><td colspan="5" class="py-6 text-center text-[var(--muted-foreground)]">등록된 BOM 구성 품목이 없습니다.</td></tr>`
+        ? `<tr><td colspan="6" class="py-6 text-center text-[var(--muted-foreground)]">등록된 BOM 구성 품목이 없습니다.</td></tr>`
         : rows
             .map((r) => {
               const indent = Number(r.depth || 0) * 18;
@@ -6408,6 +6420,10 @@ function renderSelectedBomTree(): void {
               const voBadge = r.isViewOnly
                 ? `<span class="px-1.5 py-0.5 rounded bg-[var(--warning)]/15 text-[var(--warning)] text-[10px] font-medium" title="${escHtml(r.viewOnlyReason)}">뷰 전용</span>`
                 : `<span class="px-1.5 py-0.5 rounded bg-[var(--content)] text-[var(--muted-foreground)] text-[10px]">설계연계</span>`;
+              const editBtns = isEditable
+                ? `<button type="button" onclick="editBomInlineQty('${escHtml(bl.id)}', '${escHtml(r.id)}', ${Number(r.quantity || 1)}, '${escHtml(r.childItemCode)}')" class="btn-secondary h-6 px-2 rounded text-[11px]">수량</button>
+                   <button type="button" onclick="deleteBomInlineLine('${escHtml(bl.id)}', '${escHtml(r.id)}', '${escHtml(r.childItemCode)}')" class="btn-secondary h-6 px-2 rounded text-[11px] text-[var(--error)]">삭제</button>`
+                : `<span class="text-[11px] text-[var(--muted-foreground)]">잠금(DRAFT복제)</span>`;
               return `<tr class="hover:bg-[var(--content)]/50">
                 <td class="py-2 px-3">
                   <div style="padding-left:${indent}px" class="flex items-center gap-1.5">
@@ -6420,6 +6436,7 @@ function renderSelectedBomTree(): void {
                 <td class="py-2 px-3 text-right tabular-nums whitespace-nowrap">${r.cumulativeQty} ${escHtml(r.unit)} ${shareTag}</td>
                 <td class="py-2 px-3 text-right tabular-nums whitespace-nowrap">${fmt(r.unitCost)}</td>
                 <td class="py-2 px-3 text-right tabular-nums font-medium whitespace-nowrap">${r.hasChildren ? '<span class="text-[var(--muted-foreground)]">(하위합산)</span>' : fmt(r.rollupCost)}</td>
+                <td class="py-2 px-3 text-right whitespace-nowrap space-x-1">${editBtns}</td>
               </tr>`;
             })
             .join('');
@@ -7417,16 +7434,18 @@ async function submitSalesPay(soId: string): Promise<void> {
 }
 
 // ==================== 생산 · MRP · 작업지시 · MES (PP) ====================
-function setProdSubTab(sub: 'WO' | 'MRP' | 'ROUTING'): void {
+function setProdSubTab(sub: 'WO' | 'MRP' | 'ROUTING' | 'GANTT' | 'SUB'): void {
   document.querySelectorAll<HTMLElement>('.prd-sub-btn').forEach((btn) => {
     const active = btn.id === `prd-sub-${sub}`;
     btn.style.background = active ? 'var(--primary)' : 'var(--content)';
     btn.style.color = active ? 'var(--primary-foreground)' : 'var(--muted-foreground)';
   });
-  (['WO', 'MRP', 'ROUTING'] as const).forEach((k) => {
+  (['WO', 'MRP', 'ROUTING', 'GANTT', 'SUB'] as const).forEach((k) => {
     document.getElementById(`prd-view-${k}`)?.classList.toggle('hidden', k !== sub);
   });
   if (sub === 'MRP') loadMrpExplosion();
+  else if (sub === 'GANTT') void loadProductionCrp();
+  else if (sub === 'SUB') void loadSubcontracts();
 }
 
 async function loadProductionOverview(): Promise<void> {
@@ -7656,15 +7675,16 @@ async function submitWoComplete(woId: string): Promise<void> {
 let qcOverviewData: any = null;
 let asOverviewData: any = null;
 
-function setQcSubTab(sub: 'NCR' | 'INSP' | 'GAUGE'): void {
+function setQcSubTab(sub: 'NCR' | 'INSP' | 'GAUGE' | 'SPC'): void {
   document.querySelectorAll<HTMLElement>('.qc-sub-btn').forEach((btn) => {
     const active = btn.id === `qc-sub-${sub}`;
     btn.style.background = active ? 'var(--primary)' : 'var(--content)';
     btn.style.color = active ? 'var(--primary-foreground)' : 'var(--muted-foreground)';
   });
-  (['NCR', 'INSP', 'GAUGE'] as const).forEach((k) => {
+  (['NCR', 'INSP', 'GAUGE', 'SPC'] as const).forEach((k) => {
     document.getElementById(`qc-view-${k}`)?.classList.toggle('hidden', k !== sub);
   });
+  if (sub === 'SPC') void loadQualityAnalytics();
 }
 
 async function loadQualityOverview(): Promise<void> {
@@ -7876,15 +7896,16 @@ async function calibrateGaugeNow(gaugeId: string): Promise<void> {
 }
 
 // ==================== AS 서비스 관리 (CS) ====================
-function setAsSubTab(sub: 'RMA' | 'ASSETS' | 'SBOM'): void {
+function setAsSubTab(sub: 'RMA' | 'ASSETS' | 'SBOM' | 'PM'): void {
   document.querySelectorAll<HTMLElement>('.as-sub-btn').forEach((btn) => {
     const active = btn.id === `as-sub-${sub}`;
     btn.style.background = active ? 'var(--primary)' : 'var(--content)';
     btn.style.color = active ? 'var(--primary-foreground)' : 'var(--muted-foreground)';
   });
-  (['RMA', 'ASSETS', 'SBOM'] as const).forEach((k) => {
+  (['RMA', 'ASSETS', 'SBOM', 'PM'] as const).forEach((k) => {
     document.getElementById(`as-view-${k}`)?.classList.toggle('hidden', k !== sub);
   });
+  if (sub === 'PM') void loadAsPmSchedules();
 }
 
 async function loadAsOverview(): Promise<void> {
@@ -7955,6 +7976,7 @@ function renderAsOverview(): void {
           <td class="py-2.5 px-3">${escHtml(a.partnerName)} · <span class="text-[var(--muted-foreground)]">${escHtml(a.installSite)}</span></td>
           <td class="py-2.5 px-3 tabular-nums whitespace-nowrap">${escHtml(a.shippedDate)} ~ ${escHtml(a.warrantyUntil)}</td>
           <td class="py-2.5 px-3 whitespace-nowrap"><span class="px-2 py-0.5 rounded font-medium ${a.warrantyStatus === 'IN_WARRANTY' ? 'bg-[var(--success)]/15 text-[var(--success)]' : 'bg-[var(--warning)]/15 text-[var(--warning)]'}">${escHtml(a.warrantyStatus)}</span></td>
+          <td class="py-2.5 px-3 text-right whitespace-nowrap"><button type="button" onclick="openSerialTimelineDrawer('${escHtml(a.serialNo)}')" class="btn-secondary h-7 px-2 rounded text-[11px]">생애주기</button></td>
         </tr>`
       )
       .join('');
@@ -8372,6 +8394,25 @@ Object.assign(window, {
   openErpReturnDrawer,
   submitErpReturn,
   loadErpReturns,
+  cloneBomBaselineToDraft,
+  addBomInlineLine,
+  editBomInlineQty,
+  deleteBomInlineLine,
+  exportBomCsvDownload,
+  importBomFromFileInput,
+  loadProductionCrp,
+  loadSubcontracts,
+  createSubcontractOrder,
+  issueSubcontractMaterials,
+  completeSubcontractOrder,
+  loadQualityAnalytics,
+  createQcSpec,
+  addQcSpecMeasurementPrompt,
+  deleteQcSpec,
+  loadAsPmSchedules,
+  createAsPmSchedule,
+  completeAsPmSchedule,
+  openSerialTimelineDrawer,
   showToast
 });
 
@@ -9066,6 +9107,458 @@ function printInventoryLotQr(lotNo: string): void {
     return;
   }
   printLotBarcodeLabel(lot, companyProfile?.name || '아인엑스(주)');
+}
+
+// ==================== Sprint 3-5 Helpers: BOM Inline/Import, Prod CRP & Subcontract, QC SPC/Pareto, AS PM & Serial Timeline ====================
+async function cloneBomBaselineToDraft(): Promise<void> {
+  if (!selectedBomBaselineId) {
+    showToast('복제할 BOM 베이스라인을 먼저 선택하세요');
+    return;
+  }
+  try {
+    const res = await apiPost<any>(`/api/bom/baselines/${encodeURIComponent(selectedBomBaselineId)}/clone-draft`, {});
+    if (res.baseline?.id) selectedBomBaselineId = res.baseline.id;
+    await loadEngineeringOverview();
+    showToast(`편집 가능한 DRAFT(${res.baseline?.baselineLabel || ''})가 생성되었습니다`);
+  } catch (err: any) {
+    showToast(err?.message || 'BOM DRAFT 복제 실패');
+  }
+}
+
+async function addBomInlineLine(): Promise<void> {
+  if (!selectedBomBaselineId) return;
+  const childItemCode = (document.getElementById('bom-add-item') as HTMLInputElement | null)?.value.trim().toUpperCase() || '';
+  const quantity = Number((document.getElementById('bom-add-qty') as HTMLInputElement | null)?.value || 0);
+  const positionNo = Number((document.getElementById('bom-add-pos') as HTMLInputElement | null)?.value || 10);
+  const parentKey = (document.getElementById('bom-add-parent') as HTMLInputElement | null)?.value.trim() || '';
+  if (!childItemCode || quantity <= 0) {
+    showToast('하위 품목코드와 0보다 큰 수량을 입력하세요');
+    return;
+  }
+  try {
+    await apiPost(`/api/bom/baselines/${encodeURIComponent(selectedBomBaselineId)}/lines`, {
+      childItemCode,
+      quantity,
+      positionNo,
+      parentKey
+    });
+    await loadEngineeringOverview();
+    showToast(`${childItemCode} 행 추가 및 원가 롤업 완료`);
+  } catch (err: any) {
+    showToast(err?.message || 'BOM 행 추가 실패');
+  }
+}
+
+async function editBomInlineQty(baselineId: string, occId: string, curQty: number, itemCode: string): Promise<void> {
+  const val = window.prompt(`${itemCode} 소요수량을 입력하세요`, String(curQty));
+  if (val === null) return;
+  const qty = Number(val.trim());
+  if (!Number.isFinite(qty) || qty <= 0) {
+    showToast('0보다 큰 유효한 수량을 입력하세요');
+    return;
+  }
+  try {
+    await apiPatch(`/api/bom/baselines/${encodeURIComponent(baselineId)}/lines/${encodeURIComponent(occId)}`, { quantity: qty });
+    await loadEngineeringOverview();
+    showToast(`${itemCode} 소요수량 수정 완료`);
+  } catch (err: any) {
+    showToast(err?.message || 'BOM 행 수정 실패');
+  }
+}
+
+async function deleteBomInlineLine(baselineId: string, occId: string, itemCode: string): Promise<void> {
+  if (!window.confirm(`${itemCode} 구성 행을 삭제하시겠습니까?`)) return;
+  try {
+    await apiDelete(`/api/bom/baselines/${encodeURIComponent(baselineId)}/lines/${encodeURIComponent(occId)}`);
+    await loadEngineeringOverview();
+    showToast(`${itemCode} 행이 삭제되었습니다`);
+  } catch (err: any) {
+    showToast(err?.message || 'BOM 행 삭제 실패');
+  }
+}
+
+function exportBomCsvDownload(): void {
+  if (!selectedBomBaselineId) {
+    showToast('내보낼 BOM을 먼저 선택하세요');
+    return;
+  }
+  window.open(`/api/bom/baselines/${encodeURIComponent(selectedBomBaselineId)}/export-csv`, '_blank');
+}
+
+async function importBomFromFileInput(inputEl: HTMLInputElement): Promise<void> {
+  const file = inputEl.files?.[0];
+  if (!file || !selectedBomBaselineId) return;
+  try {
+    const fd = new FormData();
+    fd.append('file', file);
+    const res = await apiPostForm<any>(`/api/bom/baselines/${encodeURIComponent(selectedBomBaselineId)}/import`, fd);
+    await loadEngineeringOverview();
+    showToast(`BOM ${res.importedCount || 0}행 가져오기 완료`);
+  } catch (err: any) {
+    showToast(err?.message || 'BOM 파일 업로드 실패 (DRAFT 복제 후 시도하세요)');
+  } finally {
+    inputEl.value = '';
+  }
+}
+
+async function loadProductionCrp(): Promise<void> {
+  if (!hasPerm('prod_view')) return;
+  try {
+    const res = await apiGet<any>('/api/production/schedule-crp');
+    const winEl = document.getElementById('crp-window-label');
+    if (winEl) winEl.textContent = `${res.windowStart || ''} ~ ${res.windowEnd || ''}`;
+
+    const wcEl = document.getElementById('crp-wc-list');
+    if (wcEl) {
+      const wcs: any[] = res.workCenters || [];
+      wcEl.innerHTML = wcs
+        .map((w) => {
+          const barColor =
+            w.status === 'OVERLOAD' ? 'var(--error)' : w.status === 'HIGH' ? 'var(--warning)' : 'var(--primary)';
+          const fillW = Math.min(100, Number(w.loadPct || 0));
+          return `<div class="p-3 rounded-lg bg-[var(--content)] border border-[var(--border)] space-y-1.5">
+            <div class="flex items-center justify-between">
+              <span class="font-semibold">${escHtml(w.name)} <span class="font-mono text-[11px] text-[var(--muted-foreground)]">(${escHtml(w.code)})</span></span>
+              <span class="font-semibold tabular-nums" style="color:${barColor}">${w.loadPct}%</span>
+            </div>
+            <div class="h-2 w-full rounded-full bg-[var(--card)] overflow-hidden">
+              <div class="h-full rounded-full" style="width:${fillW}%;background:${barColor}"></div>
+            </div>
+            <div class="text-[11px] text-[var(--muted-foreground)] flex justify-between">
+              <span>배정 ${w.scheduledHours}h / 가용 ${w.horizonCapacityHrs}h</span>
+              <span>WO ${w.activeWoCount}건 (${escHtml(w.status)})</span>
+            </div>
+          </div>`;
+        })
+        .join('');
+    }
+
+    const gBody = document.getElementById('crp-gantt-tbody');
+    if (gBody) {
+      const bars: any[] = res.ganttBars || [];
+      gBody.innerHTML =
+        bars.length === 0
+          ? `<tr><td colspan="4" class="py-6 text-center text-[var(--muted-foreground)]">표시할 작업지시 일정이 없습니다.</td></tr>`
+          : bars
+              .map((b) => {
+                const bg =
+                  b.state === 'COMPLETED' ? 'var(--success)' : b.state === 'IN_PROGRESS' ? 'var(--primary)' : 'var(--warning)';
+                return `<tr class="hover:bg-[var(--content)]/50">
+                  <td class="py-2 px-3 whitespace-nowrap"><div class="font-mono font-semibold">${escHtml(b.woNo)}</div><div class="text-[11px] text-[var(--muted-foreground)]">${escHtml(b.productItemCode)} · ${escHtml(b.productName)}</div></td>
+                  <td class="py-2 px-3 font-mono whitespace-nowrap">${escHtml(b.workCenterCode)}</td>
+                  <td class="py-2 px-3 whitespace-nowrap text-[11px]"><div>${escHtml(b.startDate)} ~ ${escHtml(b.dueDate)}</div><div class="text-[var(--muted-foreground)]">${b.estHours}h · ${b.qtyGood}/${b.qtyPlanned}</div></td>
+                  <td class="py-2 px-3">
+                    <div class="relative h-6 w-full rounded bg-[var(--content)] border border-[var(--border)] overflow-hidden">
+                      <div class="absolute top-0.5 bottom-0.5 rounded flex items-center px-1.5 text-[10px] font-semibold text-white whitespace-nowrap" style="left:${b.offsetPct}%;width:${b.widthPct}%;background:${bg};min-width:44px">
+                        ${b.progressPct}%
+                      </div>
+                    </div>
+                  </td>
+                </tr>`;
+              })
+              .join('');
+    }
+  } catch (err: any) {
+    showToast(err?.message || '생산 간트·설비부하 조회 실패');
+  }
+}
+
+async function loadSubcontracts(): Promise<void> {
+  if (!hasPerm('prod_view')) return;
+  try {
+    const res = await apiGet<any>('/api/production/subcontracts');
+    const tbody = document.getElementById('prd-sub-tbody');
+    if (!tbody) return;
+    const rows: any[] = res.subcontracts || [];
+    const canEdit = hasPerm('prod_edit');
+    tbody.innerHTML =
+      rows.length === 0
+        ? `<tr><td colspan="6" class="py-6 text-center text-[var(--muted-foreground)]">등록된 외주 임가공 오더가 없습니다.</td></tr>`
+        : rows
+            .map(
+              (s) => `<tr class="hover:bg-[var(--content)]/50">
+                <td class="py-2.5 px-3 whitespace-nowrap"><div class="font-mono font-semibold">${escHtml(s.subNo)}</div><div class="text-[11px] text-[var(--muted-foreground)]">납기 ${escHtml(s.dueDate)}</div></td>
+                <td class="py-2.5 px-3"><div class="font-medium">${escHtml(s.partnerName)} (${escHtml(s.partnerCode)})</div><div class="text-[11px] text-[var(--muted-foreground)]"><span class="font-mono">${escHtml(s.productItemCode)}</span> ${escHtml(s.productName)}</div></td>
+                <td class="py-2.5 px-3 text-right tabular-nums whitespace-nowrap">${s.qtyOrdered} / <span class="font-semibold">${s.qtyReceived}</span></td>
+                <td class="py-2.5 px-3 text-right tabular-nums font-medium whitespace-nowrap">${fmt(s.totalFeeKrw)}</td>
+                <td class="py-2.5 px-3 whitespace-nowrap"><span class="px-2 py-0.5 rounded bg-[var(--content)] border border-[var(--border)]">${escHtml(s.state)}</span> ${s.linkedTxId ? `<span class="font-mono text-[var(--success)]">${escHtml(s.linkedTxId)}</span>` : ''}</td>
+                <td class="py-2.5 px-3 text-right whitespace-nowrap space-x-1">
+                  ${canEdit && s.state === 'OPEN' ? `<button type="button" onclick="issueSubcontractMaterials('${escHtml(s.id)}')" class="btn-secondary h-7 px-2 rounded">사급출고</button>` : ''}
+                  ${canEdit && s.state !== 'COMPLETED' ? `<button type="button" onclick="completeSubcontractOrder('${escHtml(s.id)}', ${Number(s.qtyOrdered)})" class="btn-primary h-7 px-2 rounded font-medium">완료입고</button>` : ''}
+                </td>
+              </tr>`
+            )
+            .join('');
+  } catch (err: any) {
+    showToast(err?.message || '외주 임가공 목록 조회 실패');
+  }
+}
+
+async function createSubcontractOrder(): Promise<void> {
+  const partnerCode = (document.getElementById('sub-partner') as HTMLInputElement | null)?.value.trim().toUpperCase() || '';
+  const productItemCode = (document.getElementById('sub-item') as HTMLInputElement | null)?.value.trim().toUpperCase() || '';
+  const qtyOrdered = Number((document.getElementById('sub-qty') as HTMLInputElement | null)?.value || 0);
+  const unitFeeKrw = Number((document.getElementById('sub-fee') as HTMLInputElement | null)?.value || 0);
+  const dueDate = (document.getElementById('sub-due') as HTMLInputElement | null)?.value || '';
+  if (!partnerCode || !productItemCode || qtyOrdered <= 0 || unitFeeKrw <= 0) {
+    showToast('외주처, 가공품목, 수량, 단가를 모두 입력하세요');
+    return;
+  }
+  try {
+    await apiPost('/api/production/subcontracts', { partnerCode, productItemCode, qtyOrdered, unitFeeKrw, dueDate });
+    await loadSubcontracts();
+    showToast(`${productItemCode} 외주 임가공 등록 완료`);
+  } catch (err: any) {
+    showToast(err?.message || '외주 임가공 등록 실패');
+  }
+}
+
+async function issueSubcontractMaterials(subId: string): Promise<void> {
+  try {
+    await apiPost(`/api/production/subcontracts/${encodeURIComponent(subId)}/issue-materials`, {});
+    await Promise.all([loadSubcontracts(), loadInventoryOverview()]);
+    showToast('외주 사급자재 불출 완료');
+  } catch (err: any) {
+    showToast(err?.message || '사급자재 출고 실패');
+  }
+}
+
+async function completeSubcontractOrder(subId: string, qtyOrdered: number): Promise<void> {
+  try {
+    const res = await apiPost<any>(`/api/production/subcontracts/${encodeURIComponent(subId)}/complete`, { qtyReceived: qtyOrdered });
+    await Promise.all([loadSubcontracts(), loadInventoryOverview(), loadAuthenticatedAppDataRefreshLedger()]);
+    showToast(`외주 완료 입고 및 외주가공비 전표(${res.subcontract?.linkedTxId || ''}) 반영 완료`);
+  } catch (err: any) {
+    showToast(err?.message || '외주 완료 입고 실패');
+  }
+}
+
+async function loadQualityAnalytics(): Promise<void> {
+  if (!hasPerm('qc_view')) return;
+  try {
+    const res = await apiGet<any>('/api/quality/analytics');
+    const k = res.kpis || {};
+    const cEl = document.getElementById('spc-kpi-cnt');
+    const cpkEl = document.getElementById('spc-kpi-cpk');
+    const lowEl = document.getElementById('spc-kpi-low');
+    const defEl = document.getElementById('spc-kpi-def');
+    if (cEl) cEl.textContent = `${k.specCount || 0}건`;
+    if (cpkEl) cpkEl.textContent = String(k.avgCpk ?? 0);
+    if (lowEl) lowEl.textContent = `${k.lowCpkCount || 0}건`;
+    if (defEl) defEl.textContent = `${k.totalDefectEvents || 0}건`;
+
+    const canEdit = hasPerm('qc_edit');
+    const specBody = document.getElementById('qc-spec-tbody');
+    if (specBody) {
+      const specs: any[] = res.specs || [];
+      specBody.innerHTML =
+        specs.length === 0
+          ? `<tr><td colspan="5" class="py-6 text-center text-[var(--muted-foreground)]">등록된 검사기준서가 없습니다.</td></tr>`
+          : specs
+              .map((s) => {
+                const badgeCls =
+                  s.grade === '우수'
+                    ? 'bg-[var(--success)]/15 text-[var(--success)]'
+                    : s.grade === '적정'
+                      ? 'bg-[var(--primary)]/15 text-[var(--primary)]'
+                      : 'bg-[var(--error)]/15 text-[var(--error)]';
+                return `<tr class="hover:bg-[var(--content)]/50">
+                  <td class="py-2 px-3"><div class="font-mono font-semibold">${escHtml(s.specCode)} · ${escHtml(s.itemCode)}</div><div class="text-[11px] text-[var(--muted-foreground)]">${escHtml(s.checkItem)} (n=${s.measurementCount})</div></td>
+                  <td class="py-2 px-3 text-right tabular-nums whitespace-nowrap">${s.lsl} ~ ${s.usl} ${escHtml(s.unit)}</td>
+                  <td class="py-2 px-3 text-right tabular-nums whitespace-nowrap">${s.mean} ± ${s.stdDev}</td>
+                  <td class="py-2 px-3 text-right whitespace-nowrap"><span class="font-semibold tabular-nums mr-1">${s.cpk}</span><span class="px-1.5 py-0.5 rounded font-medium ${badgeCls}">${escHtml(s.grade)}</span></td>
+                  <td class="py-2 px-3 text-right whitespace-nowrap space-x-1">
+                    ${canEdit ? `<button type="button" onclick="addQcSpecMeasurementPrompt('${escHtml(s.id)}', '${escHtml(s.checkItem)}')" class="btn-secondary h-6 px-2 rounded text-[11px]">+측정</button><button type="button" onclick="deleteQcSpec('${escHtml(s.id)}')" class="btn-secondary h-6 px-2 rounded text-[11px] text-[var(--error)]">삭제</button>` : ''}
+                  </td>
+                </tr>`;
+              })
+              .join('');
+    }
+
+    const parBody = document.getElementById('qc-pareto-tbody');
+    if (parBody) {
+      const pRows: any[] = res.pareto || [];
+      parBody.innerHTML =
+        pRows.length === 0
+          ? `<tr><td colspan="3" class="py-6 text-center text-[var(--muted-foreground)]">집계할 불량 데이터가 없습니다.</td></tr>`
+          : pRows
+              .map(
+                (p) => `<tr class="hover:bg-[var(--content)]/50">
+                  <td class="py-2 px-3"><div>${escHtml(p.category)}</div><div class="h-1.5 w-full rounded-full bg-[var(--content)] mt-1 overflow-hidden"><div class="h-full rounded-full bg-[var(--warning)]" style="width:${p.pct}%"></div></div></td>
+                  <td class="py-2 px-3 text-right tabular-nums whitespace-nowrap">${p.defectQty} (${p.count}건)</td>
+                  <td class="py-2 px-3 text-right tabular-nums whitespace-nowrap">${p.pct}% / <span class="font-semibold">${p.cumulativePct}%</span></td>
+                </tr>`
+              )
+              .join('');
+    }
+  } catch (err: any) {
+    showToast(err?.message || '품질 SPC·파레토 조회 실패');
+  }
+}
+
+async function createQcSpec(): Promise<void> {
+  const specCode = (document.getElementById('spec-code') as HTMLInputElement | null)?.value.trim().toUpperCase() || '';
+  const itemCode = (document.getElementById('spec-item') as HTMLInputElement | null)?.value.trim().toUpperCase() || '';
+  const checkItem = (document.getElementById('spec-check') as HTMLInputElement | null)?.value.trim() || '';
+  const lsl = Number((document.getElementById('spec-lsl') as HTMLInputElement | null)?.value || 0);
+  const usl = Number((document.getElementById('spec-usl') as HTMLInputElement | null)?.value || 1);
+  const unit = (document.getElementById('spec-unit') as HTMLInputElement | null)?.value.trim() || 'mm';
+  if (!specCode || !itemCode || !checkItem || usl <= lsl) {
+    showToast('규격코드, 품목, 검사항목 및 USL > LSL 범위를 입력하세요');
+    return;
+  }
+  try {
+    await apiPost('/api/quality/specs', { specCode, itemCode, checkItem, lsl, usl, unit });
+    const codeEl = document.getElementById('spec-code') as HTMLInputElement | null;
+    const chkEl = document.getElementById('spec-check') as HTMLInputElement | null;
+    if (codeEl) codeEl.value = '';
+    if (chkEl) chkEl.value = '';
+    await loadQualityAnalytics();
+    showToast(`검사기준 ${specCode} 등록 완료`);
+  } catch (err: any) {
+    showToast(err?.message || '검사기준 등록 실패');
+  }
+}
+
+async function addQcSpecMeasurementPrompt(specId: string, label: string): Promise<void> {
+  const raw = window.prompt(`${label} 실측값들을 쉼표(,)로 구분하여 입력하세요 (예: 10.01, 9.98, 10.02)`, '');
+  if (!raw) return;
+  const values = raw
+    .split(',')
+    .map((x) => Number(x.trim()))
+    .filter((n) => Number.isFinite(n));
+  if (values.length === 0) {
+    showToast('유효한 숫자를 입력하세요');
+    return;
+  }
+  try {
+    await apiPost(`/api/quality/specs/${encodeURIComponent(specId)}/measurements`, { values });
+    await loadQualityAnalytics();
+    showToast(`${values.length}개 실측치 반영 및 Cpk 재계산 완료`);
+  } catch (err: any) {
+    showToast(err?.message || '실측치 반영 실패');
+  }
+}
+
+async function deleteQcSpec(specId: string): Promise<void> {
+  if (!window.confirm('이 검사기준서를 삭제하시겠습니까?')) return;
+  try {
+    await apiDelete(`/api/quality/specs/${encodeURIComponent(specId)}`);
+    await loadQualityAnalytics();
+    showToast('검사기준서가 삭제되었습니다');
+  } catch (err: any) {
+    showToast(err?.message || '삭제 실패');
+  }
+}
+
+async function loadAsPmSchedules(): Promise<void> {
+  if (!hasPerm('as_view')) return;
+  try {
+    const res = await apiGet<any>('/api/as/pm-schedules');
+    const tbody = document.getElementById('as-pm-tbody');
+    if (!tbody) return;
+    const rows: any[] = res.schedules || [];
+    const canEdit = hasPerm('as_edit');
+    tbody.innerHTML =
+      rows.length === 0
+        ? `<tr><td colspan="6" class="py-6 text-center text-[var(--muted-foreground)]">등록된 정기점검(PM) 일정이 없습니다.</td></tr>`
+        : rows
+            .map((p) => {
+              const stCls =
+                p.status === 'OVERDUE'
+                  ? 'bg-[var(--error)]/15 text-[var(--error)] font-semibold'
+                  : p.status === 'DUE_SOON'
+                    ? 'bg-[var(--warning)]/15 text-[var(--warning)] font-medium'
+                    : 'bg-[var(--success)]/15 text-[var(--success)]';
+              return `<tr class="hover:bg-[var(--content)]/50">
+                <td class="py-2.5 px-3 whitespace-nowrap"><div class="font-mono font-semibold">${escHtml(p.pmNo)}</div><div class="text-[11px] font-mono text-[var(--muted-foreground)]">${escHtml(p.serialNo)}</div></td>
+                <td class="py-2.5 px-3"><div class="font-medium">${escHtml(p.title)}</div><div class="text-[11px] text-[var(--muted-foreground)]">${escHtml(p.partnerName)} · 담당 ${escHtml(p.technician)}</div></td>
+                <td class="py-2.5 px-3 text-right tabular-nums whitespace-nowrap">${p.cycleDays}일 / ${p.completedCount}회</td>
+                <td class="py-2.5 px-3 font-mono whitespace-nowrap">${escHtml(p.nextDueDate)}</td>
+                <td class="py-2.5 px-3 whitespace-nowrap"><span class="px-2 py-0.5 rounded ${stCls}">${escHtml(p.status)}</span></td>
+                <td class="py-2.5 px-3 text-right whitespace-nowrap space-x-1">
+                  ${canEdit ? `<button type="button" onclick="completeAsPmSchedule('${escHtml(p.id)}', '${escHtml(p.pmNo)}')" class="btn-primary h-7 px-2 rounded font-medium">점검완료</button>` : ''}
+                  <button type="button" onclick="openSerialTimelineDrawer('${escHtml(p.serialNo)}')" class="btn-secondary h-7 px-2 rounded">생애주기</button>
+                </td>
+              </tr>`;
+            })
+            .join('');
+  } catch (err: any) {
+    showToast(err?.message || '정기점검(PM) 목록 조회 실패');
+  }
+}
+
+async function createAsPmSchedule(): Promise<void> {
+  const serialNo = (document.getElementById('pm-serial') as HTMLInputElement | null)?.value.trim().toUpperCase() || '';
+  const title = (document.getElementById('pm-title') as HTMLInputElement | null)?.value.trim() || '';
+  const cycleDays = Number((document.getElementById('pm-cycle') as HTMLInputElement | null)?.value || 180);
+  const nextDueDate = (document.getElementById('pm-due') as HTMLInputElement | null)?.value || '';
+  const technician = (document.getElementById('pm-tech') as HTMLInputElement | null)?.value.trim() || '이서비스';
+  if (!serialNo || !title) {
+    showToast('시리얼 번호와 점검 제목을 입력하세요');
+    return;
+  }
+  try {
+    await apiPost('/api/as/pm-schedules', { serialNo, title, cycleDays, nextDueDate, technician });
+    const tEl = document.getElementById('pm-title') as HTMLInputElement | null;
+    if (tEl) tEl.value = '';
+    await loadAsPmSchedules();
+    showToast(`${serialNo} 정기점검 일정 등록 완료`);
+  } catch (err: any) {
+    showToast(err?.message || '정기점검 일정 등록 실패');
+  }
+}
+
+async function completeAsPmSchedule(pmId: string, pmNo: string): Promise<void> {
+  try {
+    const res = await apiPost<any>(`/api/as/pm-schedules/${encodeURIComponent(pmId)}/complete`, {});
+    await loadAsPmSchedules();
+    showToast(`${pmNo} 점검 완료 (차기 예정일 ${res.schedule?.nextDueDate || ''})`);
+  } catch (err: any) {
+    showToast(err?.message || '정기점검 완료 처리 실패');
+  }
+}
+
+function openSerialTimelineDrawer(serialNo: string): void {
+  openKpiDrawer(`SERIAL_TIMELINE:${serialNo}`);
+}
+
+async function loadSerialTimelineIntoDrawer(serialNo: string, bodyEl: HTMLElement): Promise<void> {
+  try {
+    const res = await apiGet<any>(`/api/as/serials/${encodeURIComponent(serialNo)}/timeline`);
+    const a = res.asset || {};
+    const events: any[] = res.events || [];
+    bodyEl.innerHTML = `<div class="space-y-4 text-xs">
+      <div class="p-3 rounded-lg bg-[var(--content)] border border-[var(--border)] space-y-1">
+        <div class="font-semibold">${escHtml(a.serialNo)} · ${escHtml(a.productName)} (${escHtml(a.productItemCode)})</div>
+        <div class="text-[var(--muted-foreground)]">고객: ${escHtml(a.partnerName)} · 현장: ${escHtml(a.installSite)} · 보증: ${escHtml(a.shippedDate)} ~ ${escHtml(a.warrantyUntil)}</div>
+      </div>
+      <div class="space-y-2 border-l-2 border-[var(--border)] pl-3 ml-1">
+        ${events
+          .map((e) => {
+            const c =
+              e.tone === 'error'
+                ? 'var(--error)'
+                : e.tone === 'warning'
+                  ? 'var(--warning)'
+                  : e.tone === 'success'
+                    ? 'var(--success)'
+                    : 'var(--primary)';
+            return `<div class="p-2.5 rounded-lg bg-[var(--card)] border border-[var(--border)] space-y-1">
+              <div class="flex items-center justify-between gap-2">
+                <span class="font-semibold" style="color:${c}">[${escHtml(e.stageLabel)}] ${escHtml(e.code)}</span>
+                <span class="font-mono text-[11px] text-[var(--muted-foreground)]">${escHtml(e.date)}</span>
+              </div>
+              <div class="font-medium">${escHtml(e.title)}</div>
+              <div class="text-[11px] text-[var(--muted-foreground)]">${escHtml(e.detail)}</div>
+            </div>`;
+          })
+          .join('')}
+      </div>
+    </div>`;
+  } catch (err: any) {
+    bodyEl.innerHTML = `<div class="p-4 text-xs text-[var(--error)]">${escHtml(err?.message || '시리얼 생애주기 조회 실패')}</div>`;
+  }
 }
 
 function syncViewportHeight(): void {

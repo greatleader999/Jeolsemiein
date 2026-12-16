@@ -10,6 +10,7 @@ from app.models import (
     CompanyConfig,
     ConfigTaxRate,
     ErpAsAsset,
+    ErpAsPmSchedule,
     ErpAsTicket,
     ErpBomBaseline,
     ErpBomOccurrence,
@@ -26,11 +27,13 @@ from app.models import (
     ErpPurchaseOrderLine,
     ErpPurchaseRequest,
     ErpQcInspection,
+    ErpQcSpec,
     ErpRoutingStep,
     ErpSalesOrder,
     ErpSalesOrderLine,
     ErpSalesQuote,
     ErpStockLot,
+    ErpSubcontractOrder,
     ErpVendorPriceList,
     ErpWarehouse,
     ErpWorkCenter,
@@ -256,6 +259,7 @@ def seed_initial_data(db: Session) -> None:
     seed_phase3_erp_data(db)
     seed_phase4_erp_data(db)
     seed_sprint34_erp_data(db)
+    seed_sprint35_erp_data(db)
 
     db.commit()
 
@@ -892,6 +896,125 @@ def seed_sprint34_erp_data(db: Session) -> None:
                     lead_time_days=7,
                     valid_until="2027-12-31",
                     note="AS 전용 부품 장기 공급가",
+                ),
+            ]
+        )
+        db.flush()
+
+
+def seed_sprint35_erp_data(db: Session) -> None:
+    """Seed Subcontracting, QC Specs (LSL/USL + measurements), and AS Preventive Maintenance schedules."""
+    from datetime import date, timedelta
+
+    if db.query(ErpSubcontractOrder).count() == 0:
+        db.add(
+            ErpSubcontractOrder(
+                id=str(uuid4()),
+                sub_no="SUB-2026-001",
+                partner_code="SUP-002",
+                partner_name="서울정공 CNC",
+                product_item_code="ASM-PWR-02",
+                product_name="고신뢰성 SMPS 전원모듈",
+                qty_ordered=10.0,
+                qty_received=0.0,
+                unit_fee_krw=18_000.0,
+                total_fee_krw=180_000.0,
+                materials_json=[{"itemCode": "RAW-MCU-03", "qtyPerUnit": 1.0, "issuedQty": 0.0}],
+                order_date="2026-12-10",
+                due_date="2026-12-24",
+                state="OPEN",
+                note="정밀 CNC 외주 조립·도장 임가공",
+                created_by="admin@jeolsemiein.local",
+            )
+        )
+        db.flush()
+
+    if db.query(ErpQcSpec).count() == 0:
+        db.add_all(
+            [
+                ErpQcSpec(
+                    id=str(uuid4()),
+                    spec_code="SPEC-001",
+                    item_code="PRD-CTRL-01",
+                    item_name="차세대 스마트 제어기 본체",
+                    check_item="MCU 공급전압",
+                    nominal_value=3.30,
+                    lsl=3.15,
+                    usl=3.45,
+                    unit="V",
+                    sample_size=12,
+                    method="디지털 오실로스코프 실측",
+                    measurements_json=[3.29, 3.31, 3.30, 3.32, 3.28, 3.30, 3.31, 3.29, 3.30, 3.31, 3.30, 3.29],
+                ),
+                ErpQcSpec(
+                    id=str(uuid4()),
+                    spec_code="SPEC-002",
+                    item_code="PRD-CTRL-01",
+                    item_name="차세대 스마트 제어기 본체",
+                    check_item="하우징 평탄도",
+                    nominal_value=0.00,
+                    lsl=-0.15,
+                    usl=0.15,
+                    unit="mm",
+                    sample_size=10,
+                    method="3차원 측정기(CMM)",
+                    measurements_json=[0.01, -0.02, 0.03, 0.00, -0.04, 0.02, 0.05, -0.03, 0.04, 0.01],
+                ),
+                ErpQcSpec(
+                    id=str(uuid4()),
+                    spec_code="SPEC-003",
+                    item_code="RAW-MCU-03",
+                    item_name="산업용 ARM Cortex-M7 MCU",
+                    check_item="출력 리플전압",
+                    nominal_value=20.0,
+                    lsl=0.0,
+                    usl=40.0,
+                    unit="mV",
+                    sample_size=10,
+                    method="부하 리플 스펙트럼 측정",
+                    measurements_json=[18.0, 29.0, 34.0, 22.0, 41.0, 26.0, 31.0, 17.0, 36.0, 28.0],
+                ),
+            ]
+        )
+        db.flush()
+
+    if db.query(ErpAsPmSchedule).count() == 0:
+        today = date.today()
+        db.add_all(
+            [
+                ErpAsPmSchedule(
+                    id=str(uuid4()),
+                    pm_no="PM-2026-001",
+                    serial_no="SN-1001",
+                    product_item_code="PRD-CTRL-01",
+                    product_name="차세대 스마트 제어기 본체",
+                    partner_code="CUS-001",
+                    partner_name="(주)한빛솔루션",
+                    title="반년 정기 절연저항 · 펌웨어 안전점검",
+                    cycle_days=180,
+                    last_done_date=(today - timedelta(days=173)).isoformat(),
+                    next_due_date=(today + timedelta(days=7)).isoformat(),
+                    technician="이서비스",
+                    checklist_note="전원부 커넥터 토크, 방열팬 먼지 제거, 로그 백업",
+                    completed_count=1,
+                    is_active=True,
+                ),
+                ErpAsPmSchedule(
+                    id=str(uuid4()),
+                    pm_no="PM-2026-002",
+                    serial_no="SN-1002",
+                    product_item_code="PRD-CTRL-01",
+                    product_name="차세대 스마트 제어기 본체",
+                    partner_code="CUS-002",
+                    partner_name="K-Robotics GmbH",
+                    title="분기별 고부하 냉각 · 출력전압 예방보전",
+                    cycle_days=90,
+                    last_done_date=(today - timedelta(days=95)).isoformat(),
+                    next_due_date=(today - timedelta(days=5)).isoformat(),
+                    technician="김현장",
+                    checklist_note="SMPS 리플 측정, 팬 베어링 소음 점검",
+                    completed_count=2,
+                    is_active=True,
                 ),
             ]
         )

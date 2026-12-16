@@ -14,7 +14,7 @@ from typing import Any, Literal
 from urllib.parse import quote
 
 from fastapi import APIRouter, Cookie, Depends, File, Form, Header, HTTPException, Query, Request, Response, UploadFile, status
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -159,6 +159,27 @@ from app.services.erp_finance_ops_service import (
     record_ap_payment,
     record_stock_count,
     upsert_vendor_price_list,
+)
+from app.services.erp_mfg_ops_service import (
+    add_bom_occurrence,
+    add_qc_spec_measurements,
+    clone_baseline_to_draft,
+    complete_as_pm_schedule,
+    complete_subcontract_order,
+    create_as_pm_schedule,
+    create_qc_spec,
+    create_subcontract_order,
+    delete_bom_occurrence,
+    delete_qc_spec,
+    export_bom_csv,
+    get_production_schedule_crp,
+    get_quality_analytics,
+    get_serial_lifecycle_timeline,
+    import_bom_from_bytes,
+    issue_subcontract_materials,
+    list_as_pm_schedules,
+    list_subcontract_orders,
+    update_bom_occurrence,
 )
 from app.services.auth_service import (
     ADMIN_ROLES,
@@ -2598,6 +2619,330 @@ def get_inv_monthly_ledger(
 ):
     _require_permission(db, current_user, "inv_view", "월별 재고 수불부 조회")
     return get_monthly_stock_ledger(db, periodYm)
+
+
+# ==================== Sprint 3-5 Routes: BOM Inline/Import, Prod CRP/Subcontract, QC SPC, AS PM/Timeline ====================
+
+
+class BomCloneDraftRequest(BaseModel):
+    label: str = ""
+
+
+class BomLineAddRequest(BaseModel):
+    childItemCode: str
+    quantity: float = Field(gt=0)
+    parentKey: str = ""
+    positionNo: int = 10
+    unit: str = ""
+    shareNumerator: int = Field(ge=1, default=1)
+    shareDenominator: int = Field(ge=1, default=1)
+    occurrenceKey: str = ""
+
+
+class BomLineUpdateRequest(BaseModel):
+    quantity: float | None = Field(default=None, gt=0)
+    positionNo: int | None = None
+    unit: str | None = None
+    shareNumerator: int | None = Field(default=None, ge=1)
+    shareDenominator: int | None = Field(default=None, ge=1)
+
+
+class SubcontractCreateRequest(BaseModel):
+    partnerCode: str
+    productItemCode: str
+    qtyOrdered: float = Field(gt=0)
+    unitFeeKrw: float = Field(gt=0)
+    dueDate: str = ""
+    orderDate: str = ""
+    materials: list[dict[str, Any]] | None = None
+    note: str = ""
+
+
+class SubcontractIssueRequest(BaseModel):
+    issueDate: str = ""
+
+
+class SubcontractCompleteRequest(BaseModel):
+    receivedDate: str = ""
+    qtyReceived: float | None = Field(default=None, gt=0)
+
+
+class QcSpecCreateRequest(BaseModel):
+    specCode: str
+    itemCode: str
+    checkItem: str
+    nominalValue: float | None = None
+    lsl: float
+    usl: float
+    unit: str = "mm"
+    sampleSize: int = Field(ge=1, default=5)
+    method: str = "정밀 계측 측정"
+    measurements: list[float] = Field(default_factory=list)
+
+
+class QcSpecMeasurementsRequest(BaseModel):
+    values: list[float] = Field(min_length=1)
+
+
+class AsPmCreateRequest(BaseModel):
+    serialNo: str
+    title: str
+    cycleDays: int = Field(ge=7, default=180)
+    nextDueDate: str = ""
+    technician: str = "이서비스"
+    checklistNote: str = ""
+
+
+class AsPmCompleteRequest(BaseModel):
+    doneDate: str = ""
+    checklistNote: str = ""
+
+
+@router.post("/bom/baselines/{baseline_id}/clone-draft")
+def post_bom_clone_draft(
+    baseline_id: str,
+    req: BomCloneDraftRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "eng_edit", "BOM DRAFT 복제")
+    try:
+        return clone_baseline_to_draft(db, baseline_id, req.label)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/bom/baselines/{baseline_id}/lines")
+def post_bom_add_line(
+    baseline_id: str,
+    req: BomLineAddRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "eng_edit", "BOM 구성 행 추가")
+    try:
+        return add_bom_occurrence(db, baseline_id, req.model_dump())
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.patch("/bom/baselines/{baseline_id}/lines/{occ_id}")
+def patch_bom_update_line(
+    baseline_id: str,
+    occ_id: str,
+    req: BomLineUpdateRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "eng_edit", "BOM 구성 행 수정")
+    try:
+        return update_bom_occurrence(db, baseline_id, occ_id, req.model_dump(exclude_none=True))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.delete("/bom/baselines/{baseline_id}/lines/{occ_id}")
+def del_bom_delete_line(
+    baseline_id: str,
+    occ_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "eng_edit", "BOM 구성 행 삭제")
+    try:
+        return delete_bom_occurrence(db, baseline_id, occ_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/bom/baselines/{baseline_id}/export-csv")
+def get_bom_export_csv(
+    baseline_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "eng_view", "BOM CSV 내보내기")
+    try:
+        filename, csv_text = export_bom_csv(db, baseline_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return PlainTextResponse(
+        content=csv_text,
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}"},
+    )
+
+
+@router.post("/bom/baselines/{baseline_id}/import")
+async def post_bom_import_file(
+    baseline_id: str,
+    file: UploadFile = File(...),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "eng_edit", "BOM CSV/엑셀 업로드")
+    content = await file.read()
+    try:
+        return import_bom_from_bytes(db, baseline_id, file.filename or "bom.csv", content)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/production/schedule-crp")
+def get_prod_schedule_crp(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "prod_view", "생산 간트·설비부하(CRP) 조회")
+    return get_production_schedule_crp(db)
+
+
+@router.get("/production/subcontracts")
+def get_prod_subcontracts(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "prod_view", "외주 임가공 목록 조회")
+    return list_subcontract_orders(db)
+
+
+@router.post("/production/subcontracts")
+def post_prod_subcontract(
+    req: SubcontractCreateRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "prod_edit", "외주 임가공 등록")
+    try:
+        return create_subcontract_order(db, req.model_dump(), actor_email=current_user.email)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/production/subcontracts/{sub_id}/issue-materials")
+def post_prod_subcontract_issue(
+    sub_id: str,
+    req: SubcontractIssueRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "prod_edit", "외주 사급자재 불출")
+    try:
+        return issue_subcontract_materials(db, sub_id, req.issueDate, actor_email=current_user.email)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/production/subcontracts/{sub_id}/complete")
+def post_prod_subcontract_complete(
+    sub_id: str,
+    req: SubcontractCompleteRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "prod_edit", "외주 임가공 완료입고·원장반영")
+    try:
+        return complete_subcontract_order(db, sub_id, req.model_dump(), actor_email=current_user.email)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/quality/analytics")
+def get_qc_analytics_route(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "qc_view", "품질 검사기준·파레토·Cpk 분석")
+    return get_quality_analytics(db)
+
+
+@router.post("/quality/specs")
+def post_qc_spec(
+    req: QcSpecCreateRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "qc_edit", "품질 검사기준서 등록")
+    try:
+        return create_qc_spec(db, req.model_dump())
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/quality/specs/{spec_id}/measurements")
+def post_qc_spec_measurements(
+    spec_id: str,
+    req: QcSpecMeasurementsRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "qc_edit", "검사기준 실측치 입력")
+    try:
+        return add_qc_spec_measurements(db, spec_id, req.values)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.delete("/quality/specs/{spec_id}")
+def del_qc_spec(
+    spec_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "qc_edit", "품질 검사기준서 삭제")
+    try:
+        return delete_qc_spec(db, spec_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/as/pm-schedules")
+def get_as_pm_schedules_route(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "as_view", "AS 정기점검(PM) 일정 조회")
+    return list_as_pm_schedules(db)
+
+
+@router.post("/as/pm-schedules")
+def post_as_pm_schedule(
+    req: AsPmCreateRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "as_edit", "AS 정기점검(PM) 일정 등록")
+    try:
+        return create_as_pm_schedule(db, req.model_dump())
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/as/pm-schedules/{pm_id}/complete")
+def post_as_pm_complete(
+    pm_id: str,
+    req: AsPmCompleteRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "as_edit", "AS 정기점검(PM) 완료 처리")
+    try:
+        return complete_as_pm_schedule(db, pm_id, req.model_dump())
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/as/serials/{serial_no}/timeline")
+def get_as_serial_timeline_route(
+    serial_no: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "as_view", "시리얼 생애주기 타임라인 조회")
+    try:
+        return get_serial_lifecycle_timeline(db, serial_no)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
 @router.get("/mdm/picker-catalog")

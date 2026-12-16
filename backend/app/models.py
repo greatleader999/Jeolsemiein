@@ -886,3 +886,65 @@ class ErpStockCount(Base):
     note: Mapped[str] = mapped_column(String(200), nullable=False, default="")
     created_by: Mapped[str] = mapped_column(String(100), nullable=False, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class ErpSubcontractOrder(Base):
+    __tablename__ = "erp_subcontract_orders"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    sub_no: Mapped[str] = mapped_column(String(40), unique=True, nullable=False, index=True)
+    partner_code: Mapped[str] = mapped_column(String(40), nullable=False, index=True)
+    partner_name: Mapped[str] = mapped_column(String(160), nullable=False, default="")
+    product_item_code: Mapped[str] = mapped_column(String(40), nullable=False, index=True)
+    product_name: Mapped[str] = mapped_column(String(160), nullable=False, default="")
+    qty_ordered: Mapped[float] = mapped_column(Float, nullable=False, default=1.0)
+    qty_received: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    unit_fee_krw: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    total_fee_krw: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    materials_json: Mapped[list] = mapped_column(PortableJSON, nullable=False, default=list)
+    order_date: Mapped[str] = mapped_column(String(10), nullable=False, default="")
+    due_date: Mapped[str] = mapped_column(String(10), nullable=False, default="")
+    state: Mapped[str] = mapped_column(String(20), nullable=False, default="OPEN")  # OPEN / ISSUED / COMPLETED
+    linked_tx_id: Mapped[str] = mapped_column(String(40), nullable=False, default="")
+    note: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    created_by: Mapped[str] = mapped_column(String(100), nullable=False, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class ErpQcSpec(Base):
+    __tablename__ = "erp_qc_specs"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    spec_code: Mapped[str] = mapped_column(String(40), unique=True, nullable=False, index=True)
+    item_code: Mapped[str] = mapped_column(String(40), nullable=False, index=True)
+    item_name: Mapped[str] = mapped_column(String(160), nullable=False, default="")
+    check_item: Mapped[str] = mapped_column(String(120), nullable=False)
+    nominal_value: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    lsl: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    usl: Mapped[float] = mapped_column(Float, nullable=False, default=1.0)
+    unit: Mapped[str] = mapped_column(String(24), nullable=False, default="EA")
+    sample_size: Mapped[int] = mapped_column(Integer, nullable=False, default=5)
+    method: Mapped[str] = mapped_column(String(80), nullable=False, default="계측 측정")
+    measurements_json: Mapped[list] = mapped_column(PortableJSON, nullable=False, default=list)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class ErpAsPmSchedule(Base):
+    __tablename__ = "erp_as_pm_schedules"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    pm_no: Mapped[str] = mapped_column(String(40), unique=True, nullable=False, index=True)
+    serial_no: Mapped[str] = mapped_column(String(48), nullable=False, index=True)
+    product_item_code: Mapped[str] = mapped_column(String(40), nullable=False, default="")
+    product_name: Mapped[str] = mapped_column(String(160), nullable=False, default="")
+    partner_code: Mapped[str] = mapped_column(String(40), nullable=False, default="")
+    partner_name: Mapped[str] = mapped_column(String(160), nullable=False, default="")
+    title: Mapped[str] = mapped_column(String(160), nullable=False)
+    cycle_days: Mapped[int] = mapped_column(Integer, nullable=False, default=180)
+    last_done_date: Mapped[str] = mapped_column(String(10), nullable=False, default="")
+    next_due_date: Mapped[str] = mapped_column(String(10), nullable=False, default="")
+    technician: Mapped[str] = mapped_column(String(80), nullable=False, default="")
+    checklist_note: Mapped[str] = mapped_column(String(240), nullable=False, default="")
+    completed_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

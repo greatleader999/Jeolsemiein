@@ -1,8 +1,9 @@
 /**
- * TechMentor-grade Interactive Visual Workflow Studio (Vanilla TS + SVG).
- * Supports palette drag-and-drop onto canvas or edges (splice), box dragging
- * with localStorage persistence + topological auto-layout, port-to-node linking,
- * edge endpoint rewiring, Delete-key removal, Dual List view, and PeoplePicker.
+ * Interactive Visual Workflow Editor (TechMentor-grade Vanilla TS + SVG).
+ * Supports full-viewport responsive layout, wheel zoom & drag pan, fit-to-view,
+ * 20px grid snap, palette & canvas double-click node creation, edge '+' splice,
+ * floating quick-action toolbar, forward & rework port linking, edge rewiring,
+ * Undo/Redo, Dual List view, PeoplePicker, and jump-to-fix validation alerts.
  */
 
 export type StudioNodeType = 'REVIEW' | 'APPROVE' | 'CONSENSUS' | 'CC';
@@ -480,17 +481,33 @@ export interface StudioHostBridge {
 }
 
 interface PointerInteraction {
-  mode: 'move' | 'link' | 'rewire';
+  mode: 'move' | 'link' | 'rewire' | 'rework' | 'pan';
   nodeKey?: string;
   offsetX?: number;
   offsetY?: number;
   startPt?: Pos;
+  startClientX?: number;
+  startClientY?: number;
+  startCamX?: number;
+  startCamY?: number;
   moved?: boolean;
   fromKey?: string;
   rewireEnd?: 'from' | 'to';
   oldEdge?: Edge;
   curPt: Pos;
   hoverNodeKey: string | null;
+}
+
+interface HistorySnapshot {
+  steps: StudioStep[];
+  layout: LayoutMap;
+}
+
+interface ValidationIssue {
+  nodeKey?: string;
+  fieldId: string;
+  label: string;
+  detail: string;
 }
 
 export class WorkflowStudioController {
@@ -511,16 +528,27 @@ export class WorkflowStudioController {
   private dragHoverEdge: Edge | null = null;
   private paletteDragKind: StudioNodeType | null = null;
   private peopleFilter = '';
+  private bpFilter = '';
   private showNewModal = false;
+  private inspectorOpen = true;
+  private snapToGrid = true;
+  private zoom = 1;
+  private camX = 0;
+  private camY = 0;
+  private lastCanvasW = 860;
+  private lastCanvasH = 540;
+  private undoStack: HistorySnapshot[] = [];
+  private redoStack: HistorySnapshot[] = [];
   private pointerOp: PointerInteraction | null = null;
   private keyListenerBound = false;
+  private resizeObserverBound = false;
 
   constructor(host: StudioHostBridge) {
     this.host = host;
   }
 
   public async mount(preferredBpIdOrCode?: string): Promise<void> {
-    this.bindKeyboardDelete();
+    this.bindKeyboardShortcuts();
     try {
       const [bpRes, dirRes] = await Promise.all([
         this.host.apiFetch<{ blueprints: StudioBlueprint[] }>('/workflow/blueprints'),
@@ -529,21 +557,111 @@ export class WorkflowStudioController {
       this.blueprints = bpRes.blueprints || [];
       this.directory = dirRes.users || [];
 
+      let loadedFresh = false;
       if (preferredBpIdOrCode) {
         const hit = this.blueprints.find(
           (b) => b.id === preferredBpIdOrCode || b.code === preferredBpIdOrCode
         );
-        if (hit) this.loadBlueprint(hit);
+        if (hit) {
+          this.loadBlueprint(hit);
+          loadedFresh = true;
+        }
       } else if (!this.activeId && this.blueprints.length > 0) {
         this.loadBlueprint(this.blueprints[0]);
+        loadedFresh = true;
       } else if (this.activeId) {
         const current = this.blueprints.find((b) => b.id === this.activeId);
-        if (current && !this.dirty) this.loadBlueprint(current);
+        if (current && !this.dirty) {
+          this.loadBlueprint(current);
+          loadedFresh = true;
+        }
       }
       this.render();
+      if (loadedFresh) {
+        requestAnimationFrame(() => this.fitToView());
+      }
     } catch (err: any) {
-      this.host.showToast(err?.message || '워크플로우 스튜디오 데이터를 불러오지 못했습니다.', true);
+      this.host.showToast(err?.message || 'Workflow 편집기 데이터를 불러오지 못했습니다.', true);
     }
+  }
+
+  private cloneSnapshot(): HistorySnapshot {
+    return {
+      steps: JSON.parse(JSON.stringify(this.steps)),
+      layout: JSON.parse(JSON.stringify(this.layout)),
+    };
+  }
+
+  private pushHistory(): void {
+    this.undoStack.push(this.cloneSnapshot());
+    if (this.undoStack.length > 30) this.undoStack.shift();
+    this.redoStack = [];
+  }
+
+  private undo(): void {
+    const prev = this.undoStack.pop();
+    if (!prev) return;
+    this.redoStack.push(this.cloneSnapshot());
+    this.steps = prev.steps;
+    this.layout = prev.layout;
+    if (this.activeId) this.persistLayout(this.activeId, this.layout);
+    this.dirty = true;
+    this.render();
+  }
+
+  private redo(): void {
+    const nxt = this.redoStack.pop();
+    if (!nxt) return;
+    this.undoStack.push(this.cloneSnapshot());
+    this.steps = nxt.steps;
+    this.layout = nxt.layout;
+    if (this.activeId) this.persistLayout(this.activeId, this.layout);
+    this.dirty = true;
+    this.render();
+  }
+
+  private snapCoord(v: number): number {
+    return this.snapToGrid ? Math.round(v / 20) * 20 : Math.round(v);
+  }
+
+  private getCanvasDims(): { cw: number; ch: number } {
+    const wrap = document.getElementById('wf-studio-canvas-wrap');
+    if (wrap && wrap.clientWidth > 120 && wrap.clientHeight > 120) {
+      this.lastCanvasW = wrap.clientWidth;
+      this.lastCanvasH = wrap.clientHeight;
+    }
+    return { cw: this.lastCanvasW, ch: this.lastCanvasH };
+  }
+
+  public fitToView(): void {
+    if (this.viewMode !== 'diagram' || !this.steps.length) return;
+    const { cw, ch } = this.getCanvasDims();
+    const { w, h } = placed(this.steps, this.layout);
+    const pad = 28;
+    const targetZoom = Math.max(0.45, Math.min(1.25, Math.min((cw - pad) / w, (ch - pad) / h)));
+    this.zoom = Math.round(targetZoom * 100) / 100;
+    const vbW = cw / this.zoom;
+    const vbH = ch / this.zoom;
+    this.camX = Math.round((w - vbW) / 2);
+    this.camY = Math.round((h - vbH) / 2);
+    this.render();
+  }
+
+  private setZoom(nextZoom: number, focalSvg?: Pos): void {
+    const { cw, ch } = this.getCanvasDims();
+    const clamped = Math.max(0.45, Math.min(1.85, Math.round(nextZoom * 100) / 100));
+    if (clamped === this.zoom) return;
+    const oldVbW = cw / this.zoom;
+    const oldVbH = ch / this.zoom;
+    const newVbW = cw / clamped;
+    const newVbH = ch / clamped;
+    const anchor = focalSvg || { x: this.camX + oldVbW / 2, y: this.camY + oldVbH / 2 };
+    const ratioX = (anchor.x - this.camX) / Math.max(1, oldVbW);
+    const ratioY = (anchor.y - this.camY) / Math.max(1, oldVbH);
+    this.zoom = clamped;
+    this.camX = anchor.x - ratioX * newVbW;
+    this.camY = anchor.y - ratioY * newVbH;
+    this.render();
   }
 
   private layoutStorageKey(wfId: string): string {
@@ -583,6 +701,8 @@ export class WorkflowStudioController {
     this.selectedKey = this.steps[0]?.key || null;
     this.selectedEdge = null;
     this.dirty = false;
+    this.undoStack = [];
+    this.redoStack = [];
   }
 
   private activeBlueprint(): StudioBlueprint | undefined {
@@ -593,7 +713,76 @@ export class WorkflowStudioController {
     return this.activeBlueprint()?.state === 'RETIRED';
   }
 
-  private bindKeyboardDelete(): void {
+  private computeValidationIssues(): ValidationIssue[] {
+    const issues: ValidationIssue[] = [];
+    if (!this.bpName.trim()) {
+      issues.push({
+        fieldId: 'wf-studio-bp-name',
+        label: '프로세스 명칭 미입력',
+        detail: '워크플로우 명칭을 입력하세요',
+      });
+    }
+    for (const s of this.steps) {
+      if (!s.title.trim()) {
+        issues.push({
+          nodeKey: s.key,
+          fieldId: 'wf-insp-title',
+          label: `${s.key} 제목 누락`,
+          detail: '단계 제목 입력 필요',
+        });
+      }
+      if ((!s.assignee_ids || s.assignee_ids.length === 0) && !s.role.trim()) {
+        issues.push({
+          nodeKey: s.key,
+          fieldId: 'wf-insp-people-filter',
+          label: `${s.title || s.key} 담당자 누락`,
+          detail: '담당자 또는 역할 라벨 지정 필요',
+        });
+      }
+      if (
+        s.completion === 'QUORUM' &&
+        (s.assignee_ids?.length || 0) > 0 &&
+        (s.quorum || 1) > (s.assignee_ids?.length || 0)
+      ) {
+        issues.push({
+          nodeKey: s.key,
+          fieldId: 'wf-insp-quorum',
+          label: `${s.title || s.key} 정족수 초과`,
+          detail: '최소 승인 인원이 배정 인원보다 큽니다',
+        });
+      }
+    }
+    return issues;
+  }
+
+  private jumpToValidationIssue(issue: ValidationIssue): void {
+    if (issue.nodeKey) {
+      this.selectedKey = issue.nodeKey;
+      this.selectedEdge = null;
+      this.inspectorOpen = true;
+      const { pos } = placed(this.steps, this.layout);
+      const p = pos[issue.nodeKey];
+      if (p) {
+        const { cw, ch } = this.getCanvasDims();
+        this.camX = p.x + BOX.width / 2 - cw / (2 * this.zoom);
+        this.camY = p.y + BOX.height / 2 - ch / (2 * this.zoom);
+      }
+    }
+    this.render();
+    requestAnimationFrame(() => {
+      const target = document.getElementById(issue.fieldId) as HTMLInputElement | null;
+      if (target) {
+        target.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        target.focus();
+        target.style.boxShadow = '0 0 0 2px var(--warning)';
+        setTimeout(() => {
+          target.style.boxShadow = '';
+        }, 1800);
+      }
+    });
+  }
+
+  private bindKeyboardShortcuts(): void {
     if (this.keyListenerBound) return;
     this.keyListenerBound = true;
     window.addEventListener('keydown', (e: KeyboardEvent) => {
@@ -602,10 +791,24 @@ export class WorkflowStudioController {
       if (this.isReadOnly()) return;
       const tag = (e.target as HTMLElement | null)?.tagName || '';
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+        e.preventDefault();
+        if (e.shiftKey) this.redo();
+        else this.undo();
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') {
+        e.preventDefault();
+        this.redo();
+        return;
+      }
+
       if (e.key !== 'Delete' && e.key !== 'Backspace') return;
 
       if (this.selectedEdge) {
         e.preventDefault();
+        this.pushHistory();
         this.steps = disconnect(this.steps, this.selectedEdge.from, this.selectedEdge.to);
         this.selectedEdge = null;
         this.dirty = true;
@@ -618,8 +821,10 @@ export class WorkflowStudioController {
   }
 
   private deleteStepByKey(key: string): void {
+    this.pushHistory();
     const res = removeStep(this.steps, this.layout, key);
     if (res.error) {
+      this.undoStack.pop();
       this.host.showToast(res.error, true);
       return;
     }
@@ -631,14 +836,97 @@ export class WorkflowStudioController {
     this.render();
   }
 
+  private addSuccessorToSelected(kind: StudioNodeType = 'REVIEW'): void {
+    if (!this.selectedKey || this.isReadOnly()) return;
+    this.pushHistory();
+    const cur = placed(this.steps, this.layout).pos;
+    const p = cur[this.selectedKey];
+    const added = newStep(this.steps, kind);
+    added.after = [this.selectedKey];
+    const dropPos = p
+      ? { x: this.snapCoord(p.x + BOX.width + BOX.columnGap), y: this.snapCoord(p.y) }
+      : undefined;
+    const res = insertStep(this.steps, this.layout, added, null, dropPos);
+    this.steps = res.steps;
+    this.layout = res.layout;
+    this.selectedKey = added.key;
+    this.selectedEdge = null;
+    if (this.activeId) this.persistLayout(this.activeId, this.layout);
+    this.dirty = true;
+    this.render();
+  }
+
+  private addParallelBranchToSelected(): void {
+    if (!this.selectedKey || this.isReadOnly()) return;
+    const base = this.steps.find((s) => s.key === this.selectedKey);
+    if (!base) return;
+    this.pushHistory();
+    const cur = placed(this.steps, this.layout).pos;
+    const p = cur[base.key];
+    const added = newStep(this.steps, base.type);
+    added.after = [...base.after];
+    added.dept = base.dept;
+    const dropPos = p
+      ? { x: this.snapCoord(p.x), y: this.snapCoord(p.y + BOX.height + BOX.rowGap) }
+      : undefined;
+    const nextLayout = { ...this.layout };
+    if (dropPos) nextLayout[added.key] = dropPos;
+    // Also attach any child that depends on `base` only if user wants via drag; keep sibling parallel
+    this.steps = [...this.steps, added];
+    this.layout = nextLayout;
+    this.selectedKey = added.key;
+    if (this.activeId) this.persistLayout(this.activeId, this.layout);
+    this.dirty = true;
+    this.render();
+  }
+
+  private duplicateSelected(): void {
+    if (!this.selectedKey || this.isReadOnly()) return;
+    const src = this.steps.find((s) => s.key === this.selectedKey);
+    if (!src) return;
+    this.pushHistory();
+    const cur = placed(this.steps, this.layout).pos;
+    const p = cur[src.key];
+    const copy = newStep(this.steps, src.type);
+    copy.title = `${src.title} (사본)`;
+    copy.role = src.role;
+    copy.dept = src.dept;
+    copy.sla_hours = src.sla_hours;
+    copy.system = src.system;
+    copy.completion = src.completion;
+    copy.quorum = src.quorum;
+    copy.assignee_ids = [...(src.assignee_ids || [])];
+    copy.after = [src.key];
+    const dropPos = p
+      ? { x: this.snapCoord(p.x + BOX.width + 48), y: this.snapCoord(p.y + 32) }
+      : undefined;
+    const res = insertStep(this.steps, this.layout, copy, null, dropPos);
+    this.steps = res.steps;
+    this.layout = res.layout;
+    this.selectedKey = copy.key;
+    if (this.activeId) this.persistLayout(this.activeId, this.layout);
+    this.dirty = true;
+    this.render();
+  }
+
   public render(): void {
     const root = document.getElementById('wf-studio-root');
     if (!root) return;
     const e = this.host.escHtml;
     const bp = this.activeBlueprint();
     const ro = this.isReadOnly();
+    const issues = bp ? this.computeValidationIssues() : [];
 
-    const catalogHtml = this.blueprints
+    const bpQ = this.bpFilter.trim().toLowerCase();
+    const filteredBps = this.blueprints.filter(
+      (b) =>
+        !bpQ ||
+        b.code.toLowerCase().includes(bpQ) ||
+        b.name.toLowerCase().includes(bpQ) ||
+        b.category.toLowerCase().includes(bpQ)
+    );
+
+    const catalogHtml = filteredBps
       .map((item) => {
         const active = item.id === this.activeId;
         const badgeCls =
@@ -663,7 +951,7 @@ export class WorkflowStudioController {
       .join('');
 
     const newBpModalHtml = this.showNewModal
-      ? `<div class="p-3.5 rounded-xl bg-[var(--card)] border border-[var(--primary)] space-y-2.5 text-xs mb-3">
+      ? `<div class="shrink-0 p-3.5 rounded-xl bg-[var(--card)] border border-[var(--primary)] space-y-2.5 text-xs">
           <div class="flex items-center justify-between">
             <span class="font-semibold">새 워크플로우 블루프린트 생성</span>
             <button type="button" id="wf-studio-new-cancel" class="text-[var(--muted-foreground)] hover:text-[var(--foreground)]">닫기</button>
@@ -680,11 +968,11 @@ export class WorkflowStudioController {
       : '';
 
     const topBarHtml = bp
-      ? `<div class="p-3.5 rounded-xl bg-[var(--card)] border border-[var(--card-border)] space-y-3">
+      ? `<div class="shrink-0 p-3 rounded-xl bg-[var(--card)] border border-[var(--card-border)] space-y-2">
           <div class="flex flex-wrap items-center justify-between gap-2">
             <div class="flex flex-wrap items-center gap-2 min-w-0 flex-1">
               <span class="font-mono text-xs font-bold px-2 py-1 rounded bg-[var(--content)] border border-[var(--border)]">${e(bp.code)}</span>
-              <input id="wf-studio-bp-name" type="text" value="${e(this.bpName)}" ${ro ? 'disabled' : ''} class="flex-1 min-w-[200px] px-2.5 py-1 rounded-lg bg-[var(--content)] border border-[var(--border)] text-sm font-semibold" />
+              <input id="wf-studio-bp-name" type="text" value="${e(this.bpName)}" ${ro ? 'disabled' : ''} class="flex-1 min-w-[180px] px-2.5 py-1 rounded-lg bg-[var(--content)] border border-[var(--border)] text-sm font-semibold" />
               <span class="px-2 py-0.5 rounded text-[11px] font-semibold ${
                 bp.state === 'PUBLISHED'
                   ? 'bg-[var(--success)]/15 text-[var(--success)]'
@@ -709,61 +997,101 @@ export class WorkflowStudioController {
               <button type="button" id="wf-studio-delete" class="btn-secondary h-7 px-2.5 rounded-lg text-[var(--error)]">삭제</button>
             </div>
           </div>
-          <input id="wf-studio-bp-desc" type="text" value="${e(this.bpDesc)}" placeholder="프로세스 설명 입력..." ${ro ? 'disabled' : ''} class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] text-xs text-[var(--muted-foreground)]" />
+          <input id="wf-studio-bp-desc" type="text" value="${e(this.bpDesc)}" placeholder="프로세스 설명 입력..." ${ro ? 'disabled' : ''} class="w-full px-2.5 py-1 rounded-lg bg-[var(--content)] border border-[var(--border)] text-xs text-[var(--muted-foreground)]" />
         </div>`
       : '';
 
     const paletteHtml = !ro
-      ? `<div class="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[var(--content)]/60 border border-[var(--card-border)] text-xs">
+      ? `<div class="shrink-0 flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[var(--content)]/60 border border-[var(--card-border)] text-xs">
           <div class="flex flex-wrap items-center gap-1.5">
-            <span class="font-semibold text-[var(--muted-foreground)] mr-1">노드 팔레트 (드래그 또는 클릭):</span>
+            <span class="font-semibold text-[var(--muted-foreground)] mr-1">노드 추가:</span>
             ${(['REVIEW', 'APPROVE', 'CONSENSUS', 'CC'] as StudioNodeType[])
               .map((kind) => {
-                const m = NODE_TYPE_META[kind];
-                return `<button type="button" draggable="true" data-palette-kind="${kind}" class="wf-studio-palette-chip px-2.5 py-1 rounded-lg border border-[var(--border)] bg-[var(--card)] hover:border-[var(--primary)] font-medium cursor-grab active:cursor-grabbing flex items-center gap-1.5" style="color:${m.badgeText}">
-                  <span class="w-2 h-2 rounded-full" style="background:${m.accent}"></span>${m.label}
+                const meta = NODE_TYPE_META[kind];
+                return `<button type="button" draggable="true" data-palette-kind="${kind}" title="캔버스·선 위로 드래그하거나 클릭하여 추가"
+                  class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[var(--card)] border border-[var(--border)] hover:border-[var(--primary)] cursor-grab active:cursor-grabbing font-medium">
+                  <span class="w-2 h-2 rounded-full" style="background:${meta.accent}"></span>
+                  <span>${meta.label}</span>
                 </button>`;
               })
               .join('')}
+            <span class="hidden 2xl:inline text-[11px] text-[var(--muted-foreground)] ml-1">빈곳 더블클릭=추가 · 우측●=연결 · 하단●=회송 · 선+=삽입</span>
           </div>
-          <span class="text-[11px] text-[var(--muted-foreground)]">선(화살표) 위 드롭=중간삽입 · 우측 원(●) 드래그=연결 · 선 클릭 후 끝점 드래그=재배선 · Delete=삭제</span>
+          <div class="flex flex-wrap items-center gap-1">
+            <button type="button" id="wf-studio-undo" class="btn-secondary h-7 px-2 rounded" title="실행취소 (Ctrl+Z)" ${this.undoStack.length === 0 ? 'disabled' : ''}>↶</button>
+            <button type="button" id="wf-studio-redo" class="btn-secondary h-7 px-2 rounded" title="다시실행 (Ctrl+Y)" ${this.redoStack.length === 0 ? 'disabled' : ''}>↷</button>
+            <button type="button" id="wf-studio-snap" class="btn-secondary h-7 px-2 rounded text-[11px] ${this.snapToGrid ? 'text-[var(--primary)] font-semibold' : ''}">스냅 ${this.snapToGrid ? 'ON' : 'OFF'}</button>
+            <button type="button" id="wf-studio-zoom-out" class="btn-secondary h-7 w-7 rounded" title="축소">−</button>
+            <button type="button" id="wf-studio-zoom-fit" class="btn-secondary h-7 px-2 rounded tabular-nums text-[11px]" title="화면 맞춤">${Math.round(this.zoom * 100)}% 맞춤</button>
+            <button type="button" id="wf-studio-zoom-in" class="btn-secondary h-7 w-7 rounded" title="확대">+</button>
+            <button type="button" id="wf-studio-toggle-insp" class="btn-secondary h-7 px-2.5 rounded text-[11px] font-medium">${this.inspectorOpen ? '속성 접기' : '속성 열기'}</button>
+          </div>
         </div>`
-      : `<div class="px-3 py-2 rounded-xl bg-[var(--warning)]/10 border border-[var(--warning)]/30 text-xs text-[var(--warning)]">이 블루프린트는 종료(RETIRED) 상태라 읽기 전용으로 표시됩니다.</div>`;
+      : `<div class="shrink-0 flex items-center justify-between px-3 py-2 rounded-xl bg-[var(--warning)]/10 border border-[var(--warning)]/30 text-xs text-[var(--warning)]">
+          <span>이 블루프린트는 종료(RETIRED) 상태라 읽기 전용으로 표시됩니다.</span>
+          <button type="button" id="wf-studio-toggle-insp" class="btn-secondary h-7 px-2.5 rounded text-[11px]">${this.inspectorOpen ? '속성 접기' : '속성 열기'}</button>
+        </div>`;
+
+    const validationStripHtml =
+      issues.length > 0
+        ? `<div class="shrink-0 px-3 py-2 rounded-xl bg-[var(--warning)]/10 border border-[var(--warning)]/40 flex flex-wrap items-center gap-1.5 text-[11px]">
+            <span class="font-semibold text-[var(--warning)]">미입력/확인 필요 (${issues.length}건):</span>
+            ${issues
+              .slice(0, 5)
+              .map(
+                (iss, idx) =>
+                  `<button type="button" data-issue-jump="${idx}" class="px-2 py-0.5 rounded bg-[var(--card)] border border-[var(--warning)]/50 hover:border-[var(--primary)] text-[var(--foreground)] font-medium">${e(iss.label)} → 수정</button>`
+              )
+              .join('')}
+          </div>`
+        : '';
 
     const canvasAreaHtml =
       this.viewMode === 'diagram' ? this.renderDiagramHtml() : this.renderListViewHtml();
 
-    const inspectorHtml = this.renderInspectorHtml();
+    const inspectorHtml = this.inspectorOpen ? this.renderInspectorHtml() : '';
 
-    root.innerHTML = `<div class="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
-      <aside class="xl:col-span-3 space-y-2.5 p-3 rounded-xl bg-[var(--card)] border border-[var(--card-border)]">
-        <div class="flex items-center justify-between gap-2">
-          <div class="text-xs font-semibold">워크플로우 블루프린트</div>
+    root.innerHTML = `<div class="grid grid-cols-1 lg:grid-cols-12 gap-3 items-stretch lg:h-[calc(var(--app-dvh,100vh)-192px)] min-h-[600px]">
+      <aside class="lg:col-span-3 flex flex-col min-h-0 max-h-[300px] lg:max-h-none lg:h-full p-3 rounded-xl bg-[var(--card)] border border-[var(--card-border)] space-y-2.5">
+        <div class="shrink-0 flex items-center justify-between gap-2">
+          <div class="text-xs font-semibold">워크플로우 블루프린트 <span class="text-[var(--muted-foreground)] font-normal">(${filteredBps.length})</span></div>
           <button type="button" id="wf-studio-open-new" class="btn-primary h-7 px-2.5 rounded-lg text-xs font-medium">+ 신규 작성</button>
         </div>
-        <div class="space-y-1.5 max-h-[560px] overflow-y-auto pr-1">${catalogHtml || '<div class="text-xs text-[var(--muted-foreground)] py-4 text-center">등록된 블루프린트가 없습니다.</div>'}</div>
+        <input id="wf-studio-bp-filter" type="search" value="${e(this.bpFilter)}" placeholder="코드·프로세스명 검색..." class="shrink-0 w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] text-xs" />
+        <div class="flex-1 min-h-0 overflow-y-auto space-y-1.5 pr-1">${catalogHtml || '<div class="text-xs text-[var(--muted-foreground)] py-4 text-center">검색된 블루프린트가 없습니다.</div>'}</div>
       </aside>
-      <div class="xl:col-span-9 space-y-3">
+      <div class="lg:col-span-9 flex flex-col min-h-0 lg:h-full gap-2.5">
         ${newBpModalHtml}
         ${topBarHtml}
         ${bp ? paletteHtml : ''}
+        ${validationStripHtml}
         ${
           bp
-            ? `<div class="grid grid-cols-1 lg:grid-cols-12 gap-3 items-start">
-                <div class="lg:col-span-8 min-w-0">${canvasAreaHtml}</div>
-                <div class="lg:col-span-4 min-w-0">${inspectorHtml}</div>
+            ? `<div class="flex-1 min-h-0 flex flex-col lg:flex-row gap-3 items-stretch">
+                <div class="flex-1 min-w-0 min-h-[420px] lg:min-h-0 h-full flex flex-col">${canvasAreaHtml}</div>
+                ${
+                  this.inspectorOpen
+                    ? `<div class="w-full lg:w-[300px] xl:w-[330px] shrink-0 lg:h-full flex flex-col min-h-0">${inspectorHtml}</div>`
+                    : ''
+                }
               </div>`
             : ''
         }
       </div>
     </div>`;
 
-    this.wireDomEvents();
+    this.wireDomEvents(issues);
   }
 
   private renderDiagramHtml(): string {
     const e = this.host.escHtml;
-    const { pos, w, h, start, end } = placed(this.steps, this.layout);
+    const { cw, ch } = this.getCanvasDims();
+    const vbW = cw / this.zoom;
+    const vbH = ch / this.zoom;
+    const vbX = Math.round(this.camX);
+    const vbY = Math.round(this.camY);
+
+    const { pos, start, end } = placed(this.steps, this.layout);
     const edges = edgesOf(this.steps);
     const ro = this.isReadOnly();
     const roots = this.steps.filter((s) => s.after.length === 0);
@@ -777,7 +1105,7 @@ export class WorkflowStudioController {
         const p = pos[s.key];
         if (!p) return '';
         const d = bezierPath({ x: start.x + START_WIDTH, y: start.y + 18 }, { x: p.x, y: p.y + BOX.height / 2 });
-        return `<path d="${d}" fill="none" stroke="var(--muted-foreground)" stroke-width="1.5" stroke-dasharray="4 3" opacity="0.55" marker-end="url(#wf-st-arrow)" />`;
+        return `<path d="${d}" fill="none" stroke="var(--muted-foreground)" stroke-width="1.5" stroke-dasharray="4 3" opacity="0.55" marker-end="url(#wf-st-arrow)" pointer-events="none" />`;
       })
       .join('');
 
@@ -786,7 +1114,7 @@ export class WorkflowStudioController {
         const p = pos[s.key];
         if (!p) return '';
         const d = bezierPath({ x: p.x + BOX.width, y: p.y + BOX.height / 2 }, { x: end.x, y: end.y + 18 });
-        return `<path d="${d}" fill="none" stroke="var(--muted-foreground)" stroke-width="1.5" stroke-dasharray="4 3" opacity="0.55" marker-end="url(#wf-st-arrow)" />`;
+        return `<path d="${d}" fill="none" stroke="var(--muted-foreground)" stroke-width="1.5" stroke-dasharray="4 3" opacity="0.55" marker-end="url(#wf-st-arrow)" pointer-events="none" />`;
       })
       .join('');
 
@@ -798,6 +1126,8 @@ export class WorkflowStudioController {
         const a = { x: p1.x + BOX.width, y: p1.y + BOX.height / 2 };
         const b = { x: p2.x, y: p2.y + BOX.height / 2 };
         const d = bezierPath(a, b);
+        const mx = Math.round((a.x + b.x) / 2);
+        const my = Math.round((a.y + b.y) / 2);
         const isSelected =
           this.selectedEdge &&
           this.selectedEdge.from === edge.from &&
@@ -818,10 +1148,17 @@ export class WorkflowStudioController {
             ? `<circle data-rewire-end="from" data-edge-from="${e(edge.from)}" data-edge-to="${e(edge.to)}" cx="${a.x}" cy="${a.y}" r="6.5" fill="var(--warning)" stroke="var(--card)" stroke-width="2" class="cursor-grab" />
                <circle data-rewire-end="to" data-edge-from="${e(edge.from)}" data-edge-to="${e(edge.to)}" cx="${b.x}" cy="${b.y}" r="6.5" fill="var(--warning)" stroke="var(--card)" stroke-width="2" class="cursor-grab" />`
             : '';
+        const spliceBtn = !ro
+          ? `<g data-edge-insert-from="${e(edge.from)}" data-edge-insert-to="${e(edge.to)}" transform="translate(${mx}, ${my})" class="cursor-pointer opacity-75 hover:opacity-100">
+              <circle r="9" fill="var(--card)" stroke="${isDragHover ? 'var(--primary)' : 'var(--border)'}" stroke-width="1.3" />
+              <text y="3.5" text-anchor="middle" font-size="12" font-weight="700" fill="var(--primary)">+</text>
+            </g>`
+          : '';
 
         return `<g class="wf-st-edge">
           <path d="${d}" fill="none" stroke="transparent" stroke-width="16" data-edge-from="${e(edge.from)}" data-edge-to="${e(edge.to)}" class="cursor-pointer" />
           <path d="${d}" fill="none" stroke="${stroke}" stroke-width="${width}" ${isDragHover ? 'stroke-dasharray="5 3"' : ''} marker-end="url(#${isSelected ? 'wf-st-arrow-warn' : isDragHover ? 'wf-st-arrow-prim' : 'wf-st-arrow'})" pointer-events="none" />
+          ${spliceBtn}
           ${handles}
         </g>`;
       })
@@ -829,7 +1166,7 @@ export class WorkflowStudioController {
 
     const reworkPaths = this.steps
       .flatMap((s) =>
-        (s.rework || []).map((r) => {
+        (s.rework || []).map((r, rIdx) => {
           const pFrom = pos[s.key];
           const pTo = pos[r.after_node_key];
           if (!pFrom || !pTo) return '';
@@ -837,11 +1174,11 @@ export class WorkflowStudioController {
           const sy = pFrom.y + BOX.height;
           const tx = pTo.x + BOX.width / 2;
           const ty = pTo.y + BOX.height;
-          const dip = Math.max(sy, ty) + 40;
+          const dip = Math.max(sy, ty) + 42;
           const d = `M ${sx} ${sy} Q ${(sx + tx) / 2} ${dip} ${tx} ${ty}`;
-          return `<g pointer-events="none">
-            <path d="${d}" fill="none" stroke="var(--error)" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#wf-st-arrow-err)" />
-            <text x="${(sx + tx) / 2}" y="${dip - 8}" text-anchor="middle" fill="var(--error)" font-size="10" font-weight="600">${e(r.label)}</text>
+          return `<g ${!ro ? `data-rework-del-key="${e(s.key)}" data-rework-del-idx="${rIdx}" class="cursor-pointer"` : 'pointer-events="none"'}>
+            <path d="${d}" fill="none" stroke="var(--error)" stroke-width="1.6" stroke-dasharray="4 3" marker-end="url(#wf-st-arrow-err)" />
+            <text x="${(sx + tx) / 2}" y="${dip - 8}" text-anchor="middle" fill="var(--error)" font-size="10" font-weight="600">${e(r.label)}${!ro ? ' ✕' : ''}</text>
           </g>`;
         })
       )
@@ -888,7 +1225,8 @@ export class WorkflowStudioController {
           }
           ${
             !ro
-              ? `<circle data-port-from="${e(s.key)}" cx="${BOX.width}" cy="${BOX.height / 2}" r="6" fill="var(--card)" stroke="var(--primary)" stroke-width="2" class="cursor-crosshair" />`
+              ? `<circle data-port-from="${e(s.key)}" cx="${BOX.width}" cy="${BOX.height / 2}" r="6" fill="var(--card)" stroke="var(--primary)" stroke-width="2" class="cursor-crosshair"><title>드래그하여 다음 단계 연결</title></circle>
+                 <circle data-rework-from="${e(s.key)}" cx="${BOX.width / 2}" cy="${BOX.height}" r="5.5" fill="var(--card)" stroke="var(--warning)" stroke-width="1.8" class="cursor-crosshair"><title>드래그하여 반려 회송(Rework) 경로 연결</title></circle>`
               : ''
           }
         </g>`;
@@ -896,9 +1234,15 @@ export class WorkflowStudioController {
       .join('');
 
     const draftWire = (() => {
-      if (this.pointerOp && (this.pointerOp.mode === 'link' || this.pointerOp.mode === 'rewire')) {
+      if (
+        this.pointerOp &&
+        (this.pointerOp.mode === 'link' ||
+          this.pointerOp.mode === 'rewire' ||
+          this.pointerOp.mode === 'rework')
+      ) {
+        const isRework = this.pointerOp.mode === 'rework';
         const pFrom =
-          this.pointerOp.mode === 'link'
+          this.pointerOp.mode === 'link' || isRework
             ? pos[this.pointerOp.fromKey || '']
             : this.pointerOp.rewireEnd === 'from'
               ? undefined
@@ -907,15 +1251,39 @@ export class WorkflowStudioController {
           this.pointerOp.mode === 'rewire' && this.pointerOp.rewireEnd === 'from'
             ? pos[this.pointerOp.oldEdge?.to || '']
             : undefined;
-        const a = pFrom ? { x: pFrom.x + BOX.width, y: pFrom.y + BOX.height / 2 } : this.pointerOp.curPt;
+        const a = pFrom
+          ? isRework
+            ? { x: pFrom.x + BOX.width / 2, y: pFrom.y + BOX.height }
+            : { x: pFrom.x + BOX.width, y: pFrom.y + BOX.height / 2 }
+          : this.pointerOp.curPt;
         const b = pTo ? { x: pTo.x, y: pTo.y + BOX.height / 2 } : this.pointerOp.curPt;
-        return `<path id="wf-st-temp-wire" d="${bezierPath(a, b)}" fill="none" stroke="var(--primary)" stroke-width="2" stroke-dasharray="5 3" pointer-events="none" />`;
+        return `<path id="wf-st-temp-wire" d="${bezierPath(a, b)}" fill="none" stroke="${isRework ? 'var(--error)' : 'var(--primary)'}" stroke-width="2" stroke-dasharray="5 3" pointer-events="none" />`;
       }
       return `<path id="wf-st-temp-wire" d="" fill="none" stroke="var(--primary)" stroke-width="2" stroke-dasharray="5 3" pointer-events="none" style="display:none" />`;
     })();
 
-    return `<div id="wf-studio-canvas-wrap" class="rounded-xl bg-[var(--content)]/50 border border-[var(--card-border)] overflow-auto relative">
-      <svg id="wf-studio-svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" class="block select-none" style="min-width:${w}px">
+    const selectedStep = this.steps.find((s) => s.key === this.selectedKey);
+    const floatingBar =
+      selectedStep && !ro
+        ? `<div class="absolute top-2.5 left-1/2 -translate-x-1/2 z-10 flex flex-wrap items-center gap-1 px-2.5 py-1.5 rounded-xl bg-[var(--card)]/95 backdrop-blur border border-[var(--border)] shadow-md text-[11px]">
+            <span class="font-semibold text-[var(--primary)] mr-1 truncate max-w-[110px]">${e(selectedStep.title)}</span>
+            ${(['REVIEW', 'APPROVE', 'CONSENSUS', 'CC'] as StudioNodeType[])
+              .map(
+                (t) =>
+                  `<button type="button" data-quick-type="${t}" class="px-1.5 py-0.5 rounded ${selectedStep.type === t ? 'bg-[var(--primary)] text-white font-semibold' : 'bg-[var(--content)] text-[var(--muted-foreground)] hover:text-[var(--foreground)]'}">${NODE_TYPE_META[t].short}</button>`
+              )
+              .join('')}
+            <span class="w-px h-4 bg-[var(--border)] mx-0.5"></span>
+            <button type="button" id="wf-qbar-next" class="px-2 py-0.5 rounded bg-[var(--content)] hover:border-[var(--primary)] border border-[var(--border)] font-medium">+ 다음단계</button>
+            <button type="button" id="wf-qbar-branch" class="px-2 py-0.5 rounded bg-[var(--content)] hover:border-[var(--primary)] border border-[var(--border)] font-medium">+ 병렬분기</button>
+            <button type="button" id="wf-qbar-dup" class="px-2 py-0.5 rounded bg-[var(--content)] hover:border-[var(--primary)] border border-[var(--border)]">복제</button>
+            <button type="button" id="wf-qbar-del" class="px-2 py-0.5 rounded bg-[var(--content)] border border-[var(--border)] text-[var(--error)]">삭제</button>
+          </div>`
+        : '';
+
+    return `<div id="wf-studio-canvas-wrap" class="flex-1 min-h-0 h-full rounded-xl bg-[var(--content)]/50 border border-[var(--card-border)] overflow-hidden relative cursor-grab">
+      ${floatingBar}
+      <svg id="wf-studio-svg" viewBox="${vbX} ${vbY} ${vbW} ${vbH}" class="w-full h-full block select-none">
         <defs>
           <pattern id="wf-st-grid" width="20" height="20" patternUnits="userSpaceOnUse">
             <circle cx="2" cy="2" r="1" fill="var(--border)" opacity="0.55" />
@@ -933,7 +1301,7 @@ export class WorkflowStudioController {
             <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--error)" />
           </marker>
         </defs>
-        <rect width="${w}" height="${h}" fill="url(#wf-st-grid)" />
+        <rect x="${vbX}" y="${vbY}" width="${vbW}" height="${vbH}" fill="url(#wf-st-grid)" />
         <g transform="translate(${start.x}, ${start.y})">
           <rect width="${START_WIDTH}" height="36" rx="18" fill="var(--card)" stroke="var(--primary)" stroke-width="1.5" />
           <text x="${START_WIDTH / 2}" y="22" text-anchor="middle" font-size="11" font-weight="700" fill="var(--primary)">시작</text>
@@ -956,7 +1324,7 @@ export class WorkflowStudioController {
     const e = this.host.escHtml;
     const ro = this.isReadOnly();
     const dirMap = new Map(this.directory.map((u) => [u.id, u]));
-    return `<div class="rounded-xl bg-[var(--card)] border border-[var(--card-border)] divide-y divide-[var(--card-border)]">
+    return `<div class="flex-1 min-h-0 h-full overflow-y-auto rounded-xl bg-[var(--card)] border border-[var(--card-border)] divide-y divide-[var(--card-border)]">
       ${this.steps
         .map((s, idx) => {
           const meta = NODE_TYPE_META[s.type];
@@ -999,7 +1367,7 @@ export class WorkflowStudioController {
     const ro = this.isReadOnly();
     const step = this.steps.find((s) => s.key === this.selectedKey);
     if (!step) {
-      return `<div class="p-4 rounded-xl bg-[var(--card)] border border-[var(--card-border)] text-xs text-[var(--muted-foreground)]">
+      return `<div class="h-full p-4 rounded-xl bg-[var(--card)] border border-[var(--card-border)] text-xs text-[var(--muted-foreground)]">
         노드를 클릭하면 단계 속성, 선행 연결, 담당자 지정(PeoplePicker) 및 회송 규칙을 편집할 수 있습니다.
       </div>`;
     }
@@ -1059,7 +1427,7 @@ export class WorkflowStudioController {
       )
       .join('');
 
-    return `<div class="p-3.5 rounded-xl bg-[var(--card)] border border-[var(--card-border)] space-y-3 text-xs">
+    return `<div class="flex-1 min-h-0 h-full overflow-y-auto p-3.5 rounded-xl bg-[var(--card)] border border-[var(--card-border)] space-y-3 text-xs">
       <div class="flex items-center justify-between border-b border-[var(--card-border)] pb-2">
         <div>
           <div class="font-semibold">노드 속성 인스펙터</div>
@@ -1146,7 +1514,7 @@ export class WorkflowStudioController {
           <span class="text-[10px] text-[var(--primary)]">${assignedSet.size}명 선택</span>
         </div>
         <input id="wf-insp-people-filter" type="text" value="${e(this.peopleFilter)}" placeholder="이름·역할 검색..." class="w-full px-2 py-1 rounded bg-[var(--content)] border border-[var(--border)]" />
-        <div class="max-h-32 overflow-y-auto space-y-0.5 border border-[var(--border)] rounded-lg p-1 bg-[var(--content)]/40">${peopleHtml || '<div class="text-[11px] text-[var(--muted-foreground)] p-2">사용자 없음</div>'}</div>
+        <div class="max-h-36 overflow-y-auto space-y-0.5 border border-[var(--border)] rounded-lg p-1 bg-[var(--content)]/40">${peopleHtml || '<div class="text-[11px] text-[var(--muted-foreground)] p-2">사용자 없음</div>'}</div>
       </div>
 
       <div class="pt-2 border-t border-[var(--card-border)] space-y-1.5">
@@ -1178,8 +1546,8 @@ export class WorkflowStudioController {
     const scaleX = (vb?.width || rect.width) / Math.max(1, rect.width);
     const scaleY = (vb?.height || rect.height) / Math.max(1, rect.height);
     return {
-      x: (clientX - rect.left) * scaleX,
-      y: (clientY - rect.top) * scaleY,
+      x: (vb?.x || 0) + (clientX - rect.left) * scaleX,
+      y: (vb?.y || 0) + (clientY - rect.top) * scaleY,
     };
   }
 
@@ -1194,11 +1562,41 @@ export class WorkflowStudioController {
     return null;
   }
 
-  private wireDomEvents(): void {
+  private wireDomEvents(issues: ValidationIssue[]): void {
     const root = document.getElementById('wf-studio-root');
     if (!root) return;
 
-    // Blueprint switcher
+    if (!this.resizeObserverBound) {
+      this.resizeObserverBound = true;
+      window.addEventListener('resize', () => {
+        const st = document.getElementById('wf-view-STUDIO');
+        if (st && !st.classList.contains('hidden')) {
+          this.render();
+        }
+      });
+    }
+
+    const bpFilterIn = document.getElementById('wf-studio-bp-filter') as HTMLInputElement | null;
+    if (bpFilterIn) {
+      bpFilterIn.oninput = () => {
+        const caret = bpFilterIn.selectionStart || bpFilterIn.value.length;
+        this.bpFilter = bpFilterIn.value;
+        this.render();
+        const nextEl = document.getElementById('wf-studio-bp-filter') as HTMLInputElement | null;
+        if (nextEl) {
+          nextEl.focus();
+          nextEl.setSelectionRange(caret, caret);
+        }
+      };
+    }
+
+    root.querySelectorAll<HTMLElement>('[data-issue-jump]').forEach((btn) => {
+      btn.onclick = () => {
+        const idx = Number(btn.dataset.issueJump);
+        if (issues[idx]) this.jumpToValidationIssue(issues[idx]);
+      };
+    });
+
     root.querySelectorAll<HTMLElement>('[data-studio-select]').forEach((btn) => {
       btn.onclick = () => {
         const id = btn.dataset.studioSelect || '';
@@ -1206,11 +1604,11 @@ export class WorkflowStudioController {
         if (target) {
           this.loadBlueprint(target);
           this.render();
+          requestAnimationFrame(() => this.fitToView());
         }
       };
     });
 
-    // New blueprint modal
     const openNew = document.getElementById('wf-studio-open-new');
     if (openNew) {
       openNew.onclick = () => {
@@ -1226,34 +1624,37 @@ export class WorkflowStudioController {
       };
     }
     const newSubmit = document.getElementById('wf-studio-new-submit');
-    if (newSubmit) {
-      newSubmit.onclick = () => void this.createNewBlueprint();
-    }
+    if (newSubmit) newSubmit.onclick = () => void this.createNewBlueprint();
 
-    // View mode switch
     const mDiag = document.getElementById('wf-studio-mode-diagram');
     const mList = document.getElementById('wf-studio-mode-list');
-    if (mDiag) mDiag.onclick = () => { this.viewMode = 'diagram'; this.render(); };
-    if (mList) mList.onclick = () => { this.viewMode = 'list'; this.render(); };
+    if (mDiag) {
+      mDiag.onclick = () => {
+        this.viewMode = 'diagram';
+        this.render();
+        requestAnimationFrame(() => this.fitToView());
+      };
+    }
+    if (mList) {
+      mList.onclick = () => {
+        this.viewMode = 'list';
+        this.render();
+      };
+    }
 
-    // Name / desc inline state
     const nameIn = document.getElementById('wf-studio-bp-name') as HTMLInputElement | null;
-    if (nameIn) {
-      nameIn.oninput = () => { this.bpName = nameIn.value; this.dirty = true; };
-    }
+    if (nameIn) nameIn.oninput = () => { this.bpName = nameIn.value; this.dirty = true; };
     const descIn = document.getElementById('wf-studio-bp-desc') as HTMLInputElement | null;
-    if (descIn) {
-      descIn.oninput = () => { this.bpDesc = descIn.value; this.dirty = true; };
-    }
+    if (descIn) descIn.oninput = () => { this.bpDesc = descIn.value; this.dirty = true; };
 
-    // Top bar actions
     const autoBtn = document.getElementById('wf-studio-auto-layout');
     if (autoBtn) {
       autoBtn.onclick = () => {
+        this.pushHistory();
         this.layout = autoLayout(this.steps);
         if (this.activeId) this.persistLayout(this.activeId, this.layout);
         this.dirty = true;
-        this.render();
+        this.fitToView();
       };
     }
     const saveBtn = document.getElementById('wf-studio-save-draft');
@@ -1264,6 +1665,41 @@ export class WorkflowStudioController {
     if (retBtn) retBtn.onclick = () => void this.retireCurrent();
     const delBtn = document.getElementById('wf-studio-delete');
     if (delBtn) delBtn.onclick = () => void this.deleteCurrent();
+
+    const undoBtn = document.getElementById('wf-studio-undo');
+    const redoBtn = document.getElementById('wf-studio-redo');
+    const snapBtn = document.getElementById('wf-studio-snap');
+    const zOutBtn = document.getElementById('wf-studio-zoom-out');
+    const zFitBtn = document.getElementById('wf-studio-zoom-fit');
+    const zInBtn = document.getElementById('wf-studio-zoom-in');
+    const inspBtn = document.getElementById('wf-studio-toggle-insp');
+    if (undoBtn) undoBtn.onclick = () => this.undo();
+    if (redoBtn) redoBtn.onclick = () => this.redo();
+    if (snapBtn) snapBtn.onclick = () => { this.snapToGrid = !this.snapToGrid; this.render(); };
+    if (zOutBtn) zOutBtn.onclick = () => this.setZoom(this.zoom - 0.15);
+    if (zFitBtn) zFitBtn.onclick = () => this.fitToView();
+    if (zInBtn) zInBtn.onclick = () => this.setZoom(this.zoom + 0.15);
+    if (inspBtn) inspBtn.onclick = () => { this.inspectorOpen = !this.inspectorOpen; this.render(); };
+
+    // Floating node quick-action toolbar
+    root.querySelectorAll<HTMLButtonElement>('[data-quick-type]').forEach((btn) => {
+      btn.onclick = () => {
+        if (!this.selectedKey) return;
+        this.pushHistory();
+        const t = btn.dataset.quickType as StudioNodeType;
+        this.steps = this.steps.map((s) => (s.key === this.selectedKey ? { ...s, type: t } : s));
+        this.dirty = true;
+        this.render();
+      };
+    });
+    const qNext = document.getElementById('wf-qbar-next');
+    const qBranch = document.getElementById('wf-qbar-branch');
+    const qDup = document.getElementById('wf-qbar-dup');
+    const qDel = document.getElementById('wf-qbar-del');
+    if (qNext) qNext.onclick = () => this.addSuccessorToSelected('REVIEW');
+    if (qBranch) qBranch.onclick = () => this.addParallelBranchToSelected();
+    if (qDup) qDup.onclick = () => this.duplicateSelected();
+    if (qDel && this.selectedKey) qDel.onclick = () => this.deleteStepByKey(this.selectedKey!);
 
     // Palette drag + click add
     root.querySelectorAll<HTMLElement>('[data-palette-kind]').forEach((chip) => {
@@ -1281,6 +1717,7 @@ export class WorkflowStudioController {
         }
       };
       chip.onclick = () => {
+        this.pushHistory();
         const added = newStep(this.steps, kind);
         const res = insertStep(this.steps, this.layout, added, null);
         this.steps = res.steps;
@@ -1293,7 +1730,6 @@ export class WorkflowStudioController {
       };
     });
 
-    // SVG interactive diagram events
     this.wireSvgEvents();
 
     // List view controls
@@ -1319,10 +1755,59 @@ export class WorkflowStudioController {
 
   private wireSvgEvents(): void {
     const svg = document.getElementById('wf-studio-svg') as SVGSVGElement | null;
+    const wrap = document.getElementById('wf-studio-canvas-wrap');
     if (!svg) return;
     const ro = this.isReadOnly();
     const { pos } = placed(this.steps, this.layout);
     const edges = edgesOf(this.steps);
+
+    // Wheel zoom centered at cursor
+    if (wrap) {
+      wrap.onwheel = (ev: WheelEvent) => {
+        ev.preventDefault();
+        const factor = ev.deltaY < 0 ? 0.1 : -0.1;
+        const pt = this.toSvgPoint(svg, ev.clientX, ev.clientY);
+        this.setZoom(this.zoom + factor, pt);
+      };
+    }
+
+    // Edge midpoint '+' one-click splice
+    if (!ro) {
+      svg.querySelectorAll<SVGGElement>('[data-edge-insert-from][data-edge-insert-to]').forEach((g) => {
+        g.onclick = (ev) => {
+          ev.stopPropagation();
+          const from = g.dataset.edgeInsertFrom || '';
+          const to = g.dataset.edgeInsertTo || '';
+          this.pushHistory();
+          const created = newStep(this.steps, 'REVIEW');
+          const res = insertStep(this.steps, this.layout, created, { from, to });
+          this.steps = res.steps;
+          this.layout = res.layout;
+          this.selectedKey = created.key;
+          this.selectedEdge = null;
+          if (this.activeId) this.persistLayout(this.activeId, this.layout);
+          this.dirty = true;
+          this.render();
+        };
+      });
+
+      svg.querySelectorAll<SVGElement>('[data-rework-del-key]').forEach((g) => {
+        g.onclick = (ev) => {
+          ev.stopPropagation();
+          const key = g.dataset.reworkDelKey || '';
+          const idx = Number(g.dataset.reworkDelIdx);
+          this.pushHistory();
+          this.steps = this.steps.map((s) => {
+            if (s.key !== key) return s;
+            const nxt = [...(s.rework || [])];
+            nxt.splice(idx, 1);
+            return { ...s, rework: nxt.length ? nxt : undefined };
+          });
+          this.dirty = true;
+          this.render();
+        };
+      });
+    }
 
     // Click edge to select for Delete / endpoint rewiring
     svg.querySelectorAll<SVGElement>('[data-edge-from][data-edge-to]').forEach((el) => {
@@ -1337,7 +1822,6 @@ export class WorkflowStudioController {
       };
     });
 
-    // Edge endpoint drag handles -> rewire
     if (!ro) {
       svg.querySelectorAll<SVGElement>('[data-rewire-end]').forEach((handle) => {
         handle.onpointerdown = (ev: PointerEvent) => {
@@ -1359,7 +1843,6 @@ export class WorkflowStudioController {
         };
       });
 
-      // Output port drag -> connect link
       svg.querySelectorAll<SVGElement>('[data-port-from]').forEach((port) => {
         port.onpointerdown = (ev: PointerEvent) => {
           ev.stopPropagation();
@@ -1374,12 +1857,42 @@ export class WorkflowStudioController {
           };
         };
       });
+
+      svg.querySelectorAll<SVGElement>('[data-rework-from]').forEach((port) => {
+        port.onpointerdown = (ev: PointerEvent) => {
+          ev.stopPropagation();
+          const fromKey = port.dataset.reworkFrom || '';
+          const pt = this.toSvgPoint(svg, ev.clientX, ev.clientY);
+          svg.setPointerCapture(ev.pointerId);
+          this.pointerOp = {
+            mode: 'rework',
+            fromKey,
+            curPt: pt,
+            hoverNodeKey: null,
+          };
+        };
+      });
     }
 
-    // Node box click + drag
+    // Node box click, double-click rename + drag
     svg.querySelectorAll<SVGGElement>('[data-node-key]').forEach((g) => {
+      g.ondblclick = (ev: MouseEvent) => {
+        if (ro) return;
+        ev.stopPropagation();
+        const key = g.dataset.nodeKey || '';
+        const step = this.steps.find((s) => s.key === key);
+        if (!step) return;
+        const renamed = window.prompt('단계 제목 수정', step.title);
+        if (renamed !== null && renamed.trim()) {
+          this.pushHistory();
+          this.steps = this.steps.map((s) => (s.key === key ? { ...s, title: renamed.trim() } : s));
+          this.dirty = true;
+          this.render();
+        }
+      };
       g.onpointerdown = (ev: PointerEvent) => {
-        if ((ev.target as HTMLElement).hasAttribute('data-port-from')) return;
+        const tgt = ev.target as HTMLElement;
+        if (tgt.hasAttribute('data-port-from') || tgt.hasAttribute('data-rework-from')) return;
         ev.stopPropagation();
         const key = g.dataset.nodeKey || '';
         this.selectedKey = key;
@@ -1404,8 +1917,58 @@ export class WorkflowStudioController {
       };
     });
 
+    // Background drag -> pan
+    svg.onpointerdown = (ev: PointerEvent) => {
+      if (ev.button !== 0) return;
+      svg.setPointerCapture(ev.pointerId);
+      this.pointerOp = {
+        mode: 'pan',
+        startClientX: ev.clientX,
+        startClientY: ev.clientY,
+        startCamX: this.camX,
+        startCamY: this.camY,
+        moved: false,
+        curPt: { x: 0, y: 0 },
+        hoverNodeKey: null,
+      };
+    };
+
+    // Double-click empty canvas -> add node right there
+    svg.ondblclick = (ev: MouseEvent) => {
+      if (ro) return;
+      const pt = this.toSvgPoint(svg, ev.clientX, ev.clientY);
+      if (this.nodeAtPoint(pos, pt)) return;
+      this.pushHistory();
+      const created = newStep(this.steps, 'REVIEW');
+      const res = insertStep(this.steps, this.layout, created, null, {
+        x: Math.max(88, this.snapCoord(pt.x - BOX.width / 2)),
+        y: Math.max(28, this.snapCoord(pt.y - BOX.height / 2)),
+      });
+      this.steps = res.steps;
+      this.layout = res.layout;
+      this.selectedKey = created.key;
+      this.selectedEdge = null;
+      this.inspectorOpen = true;
+      if (this.activeId) this.persistLayout(this.activeId, this.layout);
+      this.dirty = true;
+      this.render();
+      requestAnimationFrame(() => document.getElementById('wf-insp-title')?.focus());
+    };
+
     svg.onpointermove = (ev: PointerEvent) => {
       if (!this.pointerOp) return;
+      if (this.pointerOp.mode === 'pan') {
+        const dxClient = ev.clientX - (this.pointerOp.startClientX || 0);
+        const dyClient = ev.clientY - (this.pointerOp.startClientY || 0);
+        if (!this.pointerOp.moved && Math.hypot(dxClient, dyClient) < 3) return;
+        this.pointerOp.moved = true;
+        this.camX = (this.pointerOp.startCamX || 0) - dxClient / this.zoom;
+        this.camY = (this.pointerOp.startCamY || 0) - dyClient / this.zoom;
+        const { cw, ch } = this.getCanvasDims();
+        svg.setAttribute('viewBox', `${Math.round(this.camX)} ${Math.round(this.camY)} ${cw / this.zoom} ${ch / this.zoom}`);
+        return;
+      }
+
       const pt = this.toSvgPoint(svg, ev.clientX, ev.clientY);
       this.pointerOp.curPt = pt;
       if (this.pointerOp.mode === 'move' && this.pointerOp.nodeKey) {
@@ -1413,9 +1976,12 @@ export class WorkflowStudioController {
         if (!this.pointerOp.moved && Math.hypot(pt.x - sp.x, pt.y - sp.y) < 3) {
           return;
         }
+        if (!this.pointerOp.moved) {
+          this.pushHistory();
+        }
         this.pointerOp.moved = true;
-        const nx = Math.max(88, Math.round(pt.x - (this.pointerOp.offsetX || 0)));
-        const ny = Math.max(28, Math.round(pt.y - (this.pointerOp.offsetY || 0)));
+        const nx = Math.max(88, this.snapCoord(pt.x - (this.pointerOp.offsetX || 0)));
+        const ny = Math.max(28, this.snapCoord(pt.y - (this.pointerOp.offsetY || 0)));
         this.layout[this.pointerOp.nodeKey] = { x: nx, y: ny };
         const box = svg.querySelector<SVGGElement>(`[data-node-key="${this.pointerOp.nodeKey}"]`);
         if (box) box.setAttribute('transform', `translate(${nx}, ${ny})`);
@@ -1453,8 +2019,9 @@ export class WorkflowStudioController {
         const tempWire = document.getElementById('wf-st-temp-wire') as SVGPathElement | null;
         if (tempWire) {
           const op = this.pointerOp;
+          const isRw = op.mode === 'rework';
           const pFrom =
-            op.mode === 'link'
+            op.mode === 'link' || isRw
               ? pos[op.fromKey || '']
               : op.rewireEnd === 'from'
                 ? undefined
@@ -1463,9 +2030,14 @@ export class WorkflowStudioController {
             op.mode === 'rewire' && op.rewireEnd === 'from'
               ? pos[op.oldEdge?.to || '']
               : undefined;
-          const a = pFrom ? { x: pFrom.x + BOX.width, y: pFrom.y + BOX.height / 2 } : pt;
+          const a = pFrom
+            ? isRw
+              ? { x: pFrom.x + BOX.width / 2, y: pFrom.y + BOX.height }
+              : { x: pFrom.x + BOX.width, y: pFrom.y + BOX.height / 2 }
+            : pt;
           const b = pTo ? { x: pTo.x, y: pTo.y + BOX.height / 2 } : pt;
           tempWire.style.display = '';
+          tempWire.setAttribute('stroke', isRw ? 'var(--error)' : 'var(--primary)');
           tempWire.setAttribute('d', bezierPath(a, b));
         }
       }
@@ -1482,6 +2054,16 @@ export class WorkflowStudioController {
         // ignore if not captured
       }
 
+      if (op.mode === 'pan') {
+        if (!op.moved && this.selectedEdge) {
+          this.selectedEdge = null;
+          this.render();
+        } else if (op.moved) {
+          this.render();
+        }
+        return;
+      }
+
       if (op.mode === 'move' && op.nodeKey) {
         if (op.moved) {
           if (this.activeId) this.persistLayout(this.activeId, this.layout);
@@ -1494,9 +2076,12 @@ export class WorkflowStudioController {
       const targetKey = this.nodeAtPoint(pos, pt);
       if (op.mode === 'link' && op.fromKey) {
         if (targetKey && targetKey !== op.fromKey) {
+          this.pushHistory();
           const res = connect(this.steps, op.fromKey, targetKey);
-          if (res.error) this.host.showToast(res.error, true);
-          else {
+          if (res.error) {
+            this.undoStack.pop();
+            this.host.showToast(res.error, true);
+          } else {
             this.steps = res.steps;
             this.dirty = true;
           }
@@ -1505,13 +2090,32 @@ export class WorkflowStudioController {
         return;
       }
 
+      if (op.mode === 'rework' && op.fromKey) {
+        if (targetKey && targetKey !== op.fromKey) {
+          this.pushHistory();
+          this.steps = this.steps.map((s) => {
+            if (s.key !== op.fromKey) return s;
+            const existing = s.rework || [];
+            if (existing.some((r) => r.after_node_key === targetKey)) return s;
+            return { ...s, rework: [...existing, { after_node_key: targetKey, label: '반려 회송' }] };
+          });
+          this.dirty = true;
+          this.host.showToast('반려 회송 경로가 추가되었습니다.');
+        }
+        this.render();
+        return;
+      }
+
       if (op.mode === 'rewire' && op.oldEdge) {
         if (targetKey) {
+          this.pushHistory();
           const nextFrom = op.rewireEnd === 'from' ? targetKey : op.oldEdge.from;
           const nextTo = op.rewireEnd === 'to' ? targetKey : op.oldEdge.to;
           const res = reconnect(this.steps, op.oldEdge, nextFrom, nextTo);
-          if (res.error) this.host.showToast(res.error, true);
-          else {
+          if (res.error) {
+            this.undoStack.pop();
+            this.host.showToast(res.error, true);
+          } else {
             this.steps = res.steps;
             this.selectedEdge = { from: nextFrom, to: nextTo };
             this.dirty = true;
@@ -1521,14 +2125,6 @@ export class WorkflowStudioController {
       }
     };
 
-    svg.onclick = () => {
-      if (this.selectedEdge) {
-        this.selectedEdge = null;
-        this.render();
-      }
-    };
-
-    // HTML5 Palette Drag/Drop onto canvas or existing edges
     if (!ro) {
       svg.ondragover = (ev: DragEvent) => {
         ev.preventDefault();
@@ -1559,10 +2155,11 @@ export class WorkflowStudioController {
         this.dragHoverEdge = null;
         this.paletteDragKind = null;
 
+        this.pushHistory();
         const created = newStep(this.steps, kind);
         const res = insertStep(this.steps, this.layout, created, hit, {
-          x: Math.max(88, Math.round(pt.x - BOX.width / 2)),
-          y: Math.max(28, Math.round(pt.y - BOX.height / 2)),
+          x: Math.max(88, this.snapCoord(pt.x - BOX.width / 2)),
+          y: Math.max(28, this.snapCoord(pt.y - BOX.height / 2)),
         });
         this.steps = res.steps;
         this.layout = res.layout;
@@ -1578,6 +2175,7 @@ export class WorkflowStudioController {
   private swapListOrder(index: number, delta: number): void {
     const nextIdx = index + delta;
     if (nextIdx < 0 || nextIdx >= this.steps.length) return;
+    this.pushHistory();
     const copy = [...this.steps];
     const [item] = copy.splice(index, 1);
     copy.splice(nextIdx, 0, item);
@@ -1605,35 +2203,36 @@ export class WorkflowStudioController {
       titleIn.onblur = () => this.render();
     }
     const typeSel = document.getElementById('wf-insp-type') as HTMLSelectElement | null;
-    if (typeSel) typeSel.onchange = () => patchStep({ type: typeSel.value as StudioNodeType });
+    if (typeSel) typeSel.onchange = () => { this.pushHistory(); patchStep({ type: typeSel.value as StudioNodeType }); };
     const deptSel = document.getElementById('wf-insp-dept') as HTMLSelectElement | null;
-    if (deptSel) deptSel.onchange = () => patchStep({ dept: deptSel.value });
+    if (deptSel) deptSel.onchange = () => { this.pushHistory(); patchStep({ dept: deptSel.value }); };
     const roleIn = document.getElementById('wf-insp-role') as HTMLInputElement | null;
     if (roleIn) {
       roleIn.oninput = () => patchStep({ role: roleIn.value }, false);
       roleIn.onblur = () => this.render();
     }
     const slaIn = document.getElementById('wf-insp-sla') as HTMLInputElement | null;
-    if (slaIn) slaIn.onchange = () => patchStep({ sla_hours: Math.max(1, Number(slaIn.value || 24)) });
+    if (slaIn) slaIn.onchange = () => { this.pushHistory(); patchStep({ sla_hours: Math.max(1, Number(slaIn.value || 24)) }); };
     const sysSel = document.getElementById('wf-insp-system') as HTMLSelectElement | null;
-    if (sysSel) sysSel.onchange = () => patchStep({ system: sysSel.value as 'JEOLSEMIEIN' | 'TECHMENTOR' });
+    if (sysSel) sysSel.onchange = () => { this.pushHistory(); patchStep({ system: sysSel.value as 'JEOLSEMIEIN' | 'TECHMENTOR' }); };
     const compSel = document.getElementById('wf-insp-completion') as HTMLSelectElement | null;
-    if (compSel) compSel.onchange = () => patchStep({ completion: compSel.value as StudioCompletion });
+    if (compSel) compSel.onchange = () => { this.pushHistory(); patchStep({ completion: compSel.value as StudioCompletion }); };
     const qIn = document.getElementById('wf-insp-quorum') as HTMLInputElement | null;
-    if (qIn) qIn.onchange = () => patchStep({ quorum: Math.max(1, Number(qIn.value || 1)) });
+    if (qIn) qIn.onchange = () => { this.pushHistory(); patchStep({ quorum: Math.max(1, Number(qIn.value || 1)) }); };
     const whenIn = document.getElementById('wf-insp-when') as HTMLInputElement | null;
     if (whenIn) {
       whenIn.oninput = () => patchStep({ when: whenIn.value }, false);
       whenIn.onblur = () => this.render();
     }
 
-    // After checkboxes
     document.querySelectorAll<HTMLInputElement>('[data-insp-after]').forEach((cb) => {
       cb.onchange = () => {
         const dep = cb.dataset.inspAfter || '';
+        this.pushHistory();
         if (cb.checked) {
           const res = connect(this.steps, dep, step.key);
           if (res.error) {
+            this.undoStack.pop();
             cb.checked = false;
             this.host.showToast(res.error, true);
             return;
@@ -1647,7 +2246,6 @@ export class WorkflowStudioController {
       };
     });
 
-    // PeoplePicker filter & toggle
     const pFilter = document.getElementById('wf-insp-people-filter') as HTMLInputElement | null;
     if (pFilter) {
       pFilter.oninput = () => {
@@ -1663,6 +2261,7 @@ export class WorkflowStudioController {
     }
     document.querySelectorAll<HTMLInputElement>('[data-insp-assignee]').forEach((cb) => {
       cb.onchange = () => {
+        this.pushHistory();
         const uid = Number(cb.dataset.inspAssignee);
         const cur = new Set(step.assignee_ids || []);
         if (cb.checked) cur.add(uid);
@@ -1671,12 +2270,12 @@ export class WorkflowStudioController {
       };
     });
 
-    // Rework rules
     const addRw = document.getElementById('wf-insp-rework-add');
     if (addRw) {
       addRw.onclick = () => {
         const firstTarget = this.steps.find((s) => s.key !== step.key)?.key;
         if (!firstTarget) return;
+        this.pushHistory();
         const cur = [...(step.rework || []), { after_node_key: firstTarget, label: '반려 회송' }];
         patchStep({ rework: cur });
       };
@@ -1684,6 +2283,7 @@ export class WorkflowStudioController {
     document.querySelectorAll<HTMLSelectElement>('[data-insp-rework-target]').forEach((sel) => {
       sel.onchange = () => {
         const idx = Number(sel.dataset.inspReworkTarget);
+        this.pushHistory();
         const cur = [...(step.rework || [])];
         if (cur[idx]) cur[idx] = { ...cur[idx], after_node_key: sel.value };
         patchStep({ rework: cur });
@@ -1701,13 +2301,13 @@ export class WorkflowStudioController {
     document.querySelectorAll<HTMLButtonElement>('[data-insp-rework-del]').forEach((btn) => {
       btn.onclick = () => {
         const idx = Number(btn.dataset.inspReworkDel);
+        this.pushHistory();
         const cur = [...(step.rework || [])];
         cur.splice(idx, 1);
         patchStep({ rework: cur });
       };
     });
 
-    // Required docs
     const docAdd = document.getElementById('wf-insp-doc-add');
     const docInp = document.getElementById('wf-insp-doc-input') as HTMLInputElement | null;
     if (docAdd && docInp) {

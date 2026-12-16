@@ -289,7 +289,7 @@
       <div class="shrink-0 space-y-2.5 pt-3 border-t border-[var(--card-border)]">
         <button id="sidebar-draft-btn" onclick="switchTab('taxrates')" data-tip-title="법령 개정 확인" data-tip="법제처에서 감지된 세율·4대보험 개정 초안을 검토하고 승인합니다." class="w-full flex items-center justify-between px-2.5 py-2 rounded-lg bg-[var(--card)] border border-[var(--card-border)] text-xs hover:border-[var(--muted-foreground)] transition-colors focus-ring">
           <span class="flex items-center gap-2 min-w-0">
-            <span class="w-2 h-2 rounded-full bg-[var(--warning)] shrink-0"></span>
+            <span id="sidebar-draft-dot" class="w-2 h-2 rounded-full bg-[var(--warning)] dash-pulse-warn shrink-0"></span>
             <span class="sidebar-label truncate">세율 승인 대기</span>
           </span>
           <span id="sidebar-draft-count" class="sidebar-label tabular-nums font-medium text-[var(--warning)]">2건</span>
@@ -414,7 +414,7 @@
             </div>
             <div class="flex flex-wrap items-center gap-2">
               <div class="relative flex-1 sm:w-56">
-                <input id="dash-search-input" type="search" oninput="renderDashboard()" placeholder="거래처·계정·적요 검색"
+                <input id="dash-search-input" type="search" oninput="renderDashboard(false)" placeholder="거래처·계정·적요 검색"
                   class="w-full pl-3 pr-3 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] focus-ring" />
               </div>
               <span id="dash-query-badge" class="px-2.5 py-1 rounded-md bg-[var(--content)] border border-[var(--card-border)] text-[var(--muted-foreground)] tabular-nums whitespace-nowrap">2026년 기말</span>
@@ -510,6 +510,7 @@
                 <span class="text-[var(--muted-foreground)]">미확정 전표 처리</span>
                 <button onclick="switchTab('ledger'); setLedgerFilter('UNCONFIRMED');" data-tip-title="미확정 전표 확인" data-tip="AI 신뢰도가 낮거나 확인이 필요한 매입·매출 전표만 모아봅니다." class="btn-secondary px-2.5 py-1.5 rounded-lg inline-flex items-center gap-1.5 font-medium focus-ring">
                   <span data-icon="filter"></span>
+                  <span id="dash-unconfirmed-dot" class="dash-status-dot dash-pulse-warn hidden" style="background:var(--warning)"></span>
                   <span id="dash-unconfirmed-cnt" class="tabular-nums">3건 검토</span>
                 </button>
               </div>

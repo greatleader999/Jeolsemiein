@@ -594,7 +594,7 @@ function switchTab(tabId: string): void {
   });
   renderHeaderActions(tabId);
   if (tabId === 'dashboard') {
-    drawMonthlyChart();
+    renderDashboard(true);
     loadDashboardErpOpsSummary();
   }
   if (tabId === 'workflow') loadWorkflowRadar();
@@ -1202,6 +1202,57 @@ function toggleTaxChecksExpand(): void {
 
 // ==================== 6. 대시보드 · 계기판 · 차트 · 재무보고서 ====================
 let consolidationStmtCache: any = null;
+const dashCountRafMap = new Map<Element, number>();
+let dashAnimToken = 0;
+
+function prefersReducedMotion(): boolean {
+  try {
+    return typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  } catch {
+    return false;
+  }
+}
+
+function animateCountValue(
+  el: Element | null,
+  target: number,
+  formatter: (val: number) => string,
+  durationMs = 880,
+  delayMs = 0
+): void {
+  if (!el) return;
+  const prevRaf = dashCountRafMap.get(el);
+  if (prevRaf !== undefined) {
+    cancelAnimationFrame(prevRaf);
+    dashCountRafMap.delete(el);
+  }
+  const safeTarget = Number.isFinite(target) ? target : 0;
+  if (durationMs <= 0 || prefersReducedMotion()) {
+    el.textContent = formatter(safeTarget);
+    return;
+  }
+  el.textContent = formatter(0);
+  const startAt = performance.now() + Math.max(0, delayMs);
+  const step = (now: number) => {
+    if (now < startAt) {
+      const id = requestAnimationFrame(step);
+      dashCountRafMap.set(el, id);
+      return;
+    }
+    const rawT = Math.min(1, (now - startAt) / durationMs);
+    const eased = 1 - Math.pow(1 - rawT, 3);
+    if (rawT >= 1) {
+      el.textContent = formatter(safeTarget);
+      dashCountRafMap.delete(el);
+      return;
+    }
+    el.textContent = formatter(safeTarget * eased);
+    const id = requestAnimationFrame(step);
+    dashCountRafMap.set(el, id);
+  };
+  const id = requestAnimationFrame(step);
+  dashCountRafMap.set(el, id);
+}
 
 async function refreshConsolidationBanner(): Promise<void> {
   const banner = document.getElementById('dash-consolidation-banner');
@@ -1245,7 +1296,7 @@ function setDartScope(scope: 'CONSOLIDATED' | 'SEPARATE'): void {
     b.style.background = on ? 'var(--primary)' : 'transparent';
     b.style.color = on ? 'var(--primary-foreground)' : 'var(--muted-foreground)';
   });
-  renderDashboard();
+  renderDashboard(false);
   void refreshConsolidationBanner();
 }
 
@@ -1257,7 +1308,7 @@ function setDartTab(tab: string): void {
     b.style.color = on ? 'var(--primary-foreground)' : 'var(--muted-foreground)';
     b.style.border = on ? '1px solid transparent' : '1px solid var(--border)';
   });
-  renderDashboard();
+  renderDashboard(false);
 }
 
 function polarToCartesian(cx: number, cy: number, r: number, angleDeg: number) {
@@ -1285,11 +1336,19 @@ function buildDialCard(cfg: {
   tipTitle: string;
   tipBody: string;
   onClickExpr?: string;
+  animate?: boolean;
+  delayMs?: number;
+  countTarget?: number;
+  countDecimals?: number;
+  countSuffix?: string;
 }): string {
   const clamped = Math.max(0, Math.min(1, cfg.ratio));
   const startDeg = 160;
   const sweep = 220;
   const needleDeg = startDeg + sweep * clamped;
+  const targetRot = sweep * clamped;
+  const doAnim = cfg.animate !== false && !prefersReducedMotion();
+  const delayMs = Math.max(0, cfg.delayMs || 0);
   const cx = 110, cy = 96, r = 68;
   const ticks = [0, 0.25, 0.5, 0.75, 1]
     .map((t) => {
@@ -1302,12 +1361,23 @@ function buildDialCard(cfg: {
   const zoneArcs = cfg.zones
     .map((z) => `<path d="${describeArc(cx, cy, r, startDeg + sweep * z.from, startDeg + sweep * z.to)}" fill="none" stroke="${z.color}" stroke-opacity="0.24" stroke-width="11" stroke-linecap="butt" />`)
     .join('');
+  const arcLen = Math.max(1, (Math.PI * r * targetRot) / 180);
   const activeArc =
-    clamped > 0.01 ? `<path d="${describeArc(cx, cy, r, startDeg, needleDeg)}" fill="none" stroke="${cfg.accentColor}" stroke-width="11" stroke-linecap="round" />` : '';
-  const tipPt = polarToCartesian(cx, cy, r - 12, needleDeg);
-  const tailPt = polarToCartesian(cx, cy, 12, needleDeg + 180);
+    clamped > 0.01
+      ? `<path class="dash-dial-arc" d="${describeArc(cx, cy, r, startDeg, needleDeg)}" fill="none" stroke="${cfg.accentColor}" stroke-width="11" stroke-linecap="round"${
+          doAnim
+            ? ` stroke-dasharray="${arcLen.toFixed(2)}" stroke-dashoffset="${arcLen.toFixed(2)}" style="transition-delay:${delayMs}ms"`
+            : ''
+        } />`
+      : '';
+  const zeroTipPt = polarToCartesian(cx, cy, r - 12, startDeg);
+  const zeroTailPt = polarToCartesian(cx, cy, 12, startDeg + 180);
   const clickAttr = cfg.onClickExpr
     ? ` onclick="if(!event.target.closest('button,input,form')){${cfg.onClickExpr}}"`
+    : '';
+  const hasCount = typeof cfg.countTarget === 'number' && Number.isFinite(cfg.countTarget);
+  const valAttrs = hasCount
+    ? ` data-count-target="${cfg.countTarget}" data-count-decimals="${cfg.countDecimals ?? 1}" data-count-suffix="${cfg.countSuffix ?? '%'}" data-count-delay="${delayMs}"`
     : '';
 
   return `
@@ -1320,10 +1390,12 @@ function buildDialCard(cfg: {
       <svg viewBox="0 0 220 138" class="w-full max-w-[220px] h-auto overflow-visible" aria-label="${cfg.title} 계기판">
         <path d="${describeArc(cx, cy, r, startDeg, startDeg + sweep)}" fill="none" stroke="var(--content)" stroke-width="11" stroke-linecap="round" />
         ${zoneArcs}${activeArc}${ticks}
-        <line x1="${tailPt.x.toFixed(1)}" y1="${tailPt.y.toFixed(1)}" x2="${tipPt.x.toFixed(1)}" y2="${tipPt.y.toFixed(1)}" stroke="var(--foreground)" stroke-width="2.5" stroke-linecap="round" />
+        <g class="dash-dial-needle" data-target-rot="${targetRot.toFixed(2)}" style="transform-origin: ${cx}px ${cy}px; transform: rotate(${doAnim ? 0 : targetRot.toFixed(2)}deg); transition-delay: ${delayMs}ms;">
+          <line x1="${zeroTailPt.x.toFixed(1)}" y1="${zeroTailPt.y.toFixed(1)}" x2="${zeroTipPt.x.toFixed(1)}" y2="${zeroTipPt.y.toFixed(1)}" stroke="var(--foreground)" stroke-width="2.5" stroke-linecap="round" />
+        </g>
         <circle cx="${cx}" cy="${cy}" r="5" fill="var(--foreground)" />
         <circle cx="${cx}" cy="${cy}" r="2" fill="var(--card)" />
-        <text x="${cx}" y="${cy + 26}" text-anchor="middle" font-size="16" font-weight="600" fill="var(--foreground)" class="tabular-nums">${cfg.valueText}</text>
+        <text x="${cx}" y="${cy + 26}" text-anchor="middle" font-size="16" font-weight="600" fill="var(--foreground)" class="tabular-nums dash-dial-val"${valAttrs}>${cfg.valueText}</text>
         <text x="${cx}" y="${cy + 42}" text-anchor="middle" font-size="12" fill="var(--muted-foreground)">${cfg.subText}</text>
       </svg>
     </div>`;
@@ -1442,7 +1514,13 @@ async function applyDialTargetMargin(e: Event): Promise<void> {
   }
 }
 
-function renderDashboardDials(stats: any, taxSum: any, opMarginPct = 15.9): void {
+function renderDashboardDials(
+  stats: any,
+  taxSum: any,
+  opMarginPct = 15.9,
+  animate = true,
+  animToken = dashAnimToken
+): void {
   const wrap = document.getElementById('dashboard-dials');
   if (!wrap) return;
   if (selectedDashboardGauges.length === 0) {
@@ -1452,11 +1530,13 @@ function renderDashboardDials(stats: any, taxSum: any, opMarginPct = 15.9): void
   }
   wrap.classList.remove('hidden');
 
+  const doAnim = animate && !prefersReducedMotion();
   const { taxable, entUsed, entLimit, carUsed, carEvalUsed, carLimit, carDisallowed, finalTaxTotal } = taxSum;
   const isIndiv = companyProfile.bizType === 'INDIVIDUAL';
   const bracketLimit = isIndiv ? 88000000 : 200000000;
   const isLowTax = taxable <= bracketLimit;
-  const taxBaseMan = Math.round(taxable / 10000).toLocaleString('ko-KR');
+  const taxBaseManNum = Math.round(taxable / 10000);
+  const taxBaseMan = taxBaseManNum.toLocaleString('ko-KR');
   const rev = stats ? Number(stats.revenue) || 0 : 0;
   const revEok = (rev / 100000000).toFixed(2);
   const targetMargin = Math.max(1, Number(companyProfile.targetOpMarginPct) || 15);
@@ -1479,8 +1559,8 @@ function renderDashboardDials(stats: any, taxSum: any, opMarginPct = 15.9): void
   const debtPct = totalEquity > 0 ? (totalLiab / totalEquity) * 100 : 0;
   const effTaxPct = stats?.opProfit > 0 ? (finalTaxTotal / stats.opProfit) * 100 : 0;
 
-  const builders: Record<string, () => string> = {
-    op_margin: () =>
+  const builders: Record<string, (idx: number) => string> = {
+    op_margin: (idx) =>
       buildDialCard({
         title: '영업이익률 계기판',
         metaHtml: `<button type="button" onclick="event.stopPropagation(); toggleMarginTargetEditor()" class="px-2 py-0.5 rounded bg-[var(--content)] border border-[var(--border)] hover:border-[var(--primary)] text-[var(--primary)] font-medium tabular-nums inline-flex items-center gap-1 focus-ring">목표 ${targetMargin.toFixed(1)}% ✎</button>`,
@@ -1497,9 +1577,14 @@ function renderDashboardDials(stats: any, taxSum: any, opMarginPct = 15.9): void
         accentColor: opMarginPct >= targetMargin ? 'var(--success)' : 'var(--warning)',
         tipTitle: '영업이익률 계기판',
         tipBody: `영업이익 ÷ 매출액 × 100 비율을 목표 영업이익률(${targetMargin.toFixed(1)}%)과 비교합니다.`,
-        onClickExpr: "openKpiDrawer('OP_PROFIT')"
+        onClickExpr: "openKpiDrawer('OP_PROFIT')",
+        animate: doAnim,
+        delayMs: idx * 65,
+        countTarget: opMarginPct,
+        countDecimals: 1,
+        countSuffix: '%'
       }),
-    corp_tax_200m: () =>
+    corp_tax_200m: (idx) =>
       buildDialCard({
         title: isIndiv ? '종소세 8,800만 구간' : '법인세 2억원 구간',
         meta: `${isIndiv ? '개인 24%' : '9%'} vs ${isIndiv ? '35%' : '19%'}`,
@@ -1510,9 +1595,14 @@ function renderDashboardDials(stats: any, taxSum: any, opMarginPct = 15.9): void
         accentColor: isLowTax ? 'var(--primary)' : 'var(--warning)',
         tipTitle: '과세표준 구간 게이지',
         tipBody: isIndiv ? '종합소득 과세표준 8,800만원 기준 게이지입니다.' : '법인세 과세표준 2억원 기준 게이지입니다.',
-        onClickExpr: "openKpiDrawer('NET_PROFIT')"
+        onClickExpr: "openKpiDrawer('NET_PROFIT')",
+        animate: doAnim,
+        delayMs: idx * 65,
+        countTarget: taxBaseManNum,
+        countDecimals: 0,
+        countSuffix: '만'
       }),
-    ent_limit: () =>
+    ent_limit: (idx) =>
       buildDialCard({
         title: '접대비 한도 소진율',
         meta: `${companyProfile.isSme ? '중소' : '일반'} · 한도 ${Math.round(entLimit / 10000).toLocaleString('ko-KR')}만`,
@@ -1523,9 +1613,14 @@ function renderDashboardDials(stats: any, taxSum: any, opMarginPct = 15.9): void
         accentColor: entRatio > 0.85 ? 'var(--error)' : 'var(--primary)',
         tipTitle: '접대비 손금한도 소진율',
         tipBody: `${companyProfile.isSme ? '중소기업 기본 3,600만원' : '일반기업 기본 1,200만원'} + 매출 구간 추가한도 대비 실제 사용률입니다.`,
-        onClickExpr: "openKpiDrawer('TAX_LIMITS')"
+        onClickExpr: "openKpiDrawer('TAX_LIMITS')",
+        animate: doAnim,
+        delayMs: idx * 65,
+        countTarget: entRatio * 100,
+        countDecimals: 1,
+        countSuffix: '%'
       }),
-    car_limit: () =>
+    car_limit: (idx) =>
       buildDialCard({
         title: '업무용 승용차 한도',
         meta: `${companyProfile.vehicleCount}대 · 한도 ${Math.round(carLimit / 10000).toLocaleString('ko-KR')}만`,
@@ -1538,9 +1633,14 @@ function renderDashboardDials(stats: any, taxSum: any, opMarginPct = 15.9): void
         tipBody: companyProfile.vehicleLogWritten
           ? '운행기록부 작성 기준 렌트 감가상각 상당액(70%)과 대당 연 800만 원 한도 대비 집행 비율입니다.'
           : '운행기록부 미작성 시 대당 연 1,500만 원 한도 대비 차량유지·렌트비 집행 비율입니다.',
-        onClickExpr: "openTaxCheckDrawer('VEHICLE')"
+        onClickExpr: "openTaxCheckDrawer('VEHICLE')",
+        animate: doAnim,
+        delayMs: idx * 65,
+        countTarget: carRatio * 100,
+        countDecimals: 1,
+        countSuffix: '%'
       }),
-    gross_margin: () =>
+    gross_margin: (idx) =>
       buildDialCard({
         title: '매출총이익률',
         meta: `원가 ${Math.round((Number(stats?.cogs) || 0) / 10000).toLocaleString('ko-KR')}만`,
@@ -1551,9 +1651,14 @@ function renderDashboardDials(stats: any, taxSum: any, opMarginPct = 15.9): void
         accentColor: grossMarginPct >= 40 ? 'var(--success)' : 'var(--primary)',
         tipTitle: '매출총이익률',
         tipBody: '(매출액 − 매출원가) ÷ 매출액 × 100으로 직접 원가 효율을 점검합니다.',
-        onClickExpr: "openStatementItemDrawer('GROSS')"
+        onClickExpr: "openStatementItemDrawer('GROSS')",
+        animate: doAnim,
+        delayMs: idx * 65,
+        countTarget: grossMarginPct,
+        countDecimals: 1,
+        countSuffix: '%'
       }),
-    labor_ratio: () =>
+    labor_ratio: (idx) =>
       buildDialCard({
         title: '매출 대비 인건비율',
         meta: `인건비 ${Math.round(laborAmt / 10000).toLocaleString('ko-KR')}만`,
@@ -1564,9 +1669,14 @@ function renderDashboardDials(stats: any, taxSum: any, opMarginPct = 15.9): void
         accentColor: laborPct > 50 ? 'var(--warning)' : 'var(--primary)',
         tipTitle: '매출 대비 인건비율',
         tipBody: '인건비·4대보험·복리후생비 ÷ 매출액 × 100 비율입니다.',
-        onClickExpr: "openStatementItemDrawer('LABOR')"
+        onClickExpr: "openStatementItemDrawer('LABOR')",
+        animate: doAnim,
+        delayMs: idx * 65,
+        countTarget: laborPct,
+        countDecimals: 1,
+        countSuffix: '%'
       }),
-    vat_deduct_rate: () =>
+    vat_deduct_rate: (idx) =>
       buildDialCard({
         title: '매입 부가세 공제율',
         meta: `공제 ${Math.round((Number(stats?.vatIn) || 0) / 10000).toLocaleString('ko-KR')}만`,
@@ -1577,9 +1687,14 @@ function renderDashboardDials(stats: any, taxSum: any, opMarginPct = 15.9): void
         accentColor: vatDeductPct >= 80 ? 'var(--success)' : 'var(--warning)',
         tipTitle: '매입 부가세 공제율',
         tipBody: '총 매입 부가세 중 적격증빙(세금계산서·법인카드 등)으로 공제받는 비율입니다.',
-        onClickExpr: "openKpiDrawer('VAT')"
+        onClickExpr: "openKpiDrawer('VAT')",
+        animate: doAnim,
+        delayMs: idx * 65,
+        countTarget: vatDeductPct,
+        countDecimals: 1,
+        countSuffix: '%'
       }),
-    debt_ratio: () =>
+    debt_ratio: (idx) =>
       buildDialCard({
         title: '부채비율 (재무안정)',
         meta: '안정 기준 200%↓',
@@ -1590,9 +1705,14 @@ function renderDashboardDials(stats: any, taxSum: any, opMarginPct = 15.9): void
         accentColor: debtPct <= 200 ? 'var(--primary)' : 'var(--error)',
         tipTitle: '부채비율 (부채 ÷ 자본)',
         tipBody: '부채총계 ÷ 자본총계 × 100 비율로 재무 건전성을 점검합니다.',
-        onClickExpr: "openStatementItemDrawer('DEBT_RATIO')"
+        onClickExpr: "openStatementItemDrawer('DEBT_RATIO')",
+        animate: doAnim,
+        delayMs: idx * 65,
+        countTarget: debtPct,
+        countDecimals: 1,
+        countSuffix: '%'
       }),
-    effective_tax_rate: () =>
+    effective_tax_rate: (idx) =>
       buildDialCard({
         title: '실효세율 (세금부담)',
         meta: `예상세액 ${Math.round(finalTaxTotal / 10000).toLocaleString('ko-KR')}만`,
@@ -1603,22 +1723,58 @@ function renderDashboardDials(stats: any, taxSum: any, opMarginPct = 15.9): void
         accentColor: effTaxPct <= 12 ? 'var(--success)' : 'var(--primary)',
         tipTitle: '실효세율',
         tipBody: '최종 납부세액(지방소득세 포함) ÷ 영업이익 × 100으로 실질 세부담률을 표시합니다.',
-        onClickExpr: "openKpiDrawer('NET_PROFIT')"
+        onClickExpr: "openKpiDrawer('NET_PROFIT')",
+        animate: doAnim,
+        delayMs: idx * 65,
+        countTarget: effTaxPct,
+        countDecimals: 1,
+        countSuffix: '%'
       })
   };
 
+  let idxCounter = 0;
   wrap.innerHTML = selectedDashboardGauges
-    .map((id) => (builders[id] ? builders[id]() : ''))
+    .map((id) => (builders[id] ? builders[id](idxCounter++) : ''))
     .filter(Boolean)
     .join('');
+
+  if (doAnim) {
+    wrap.querySelectorAll<SVGTextElement>('.dash-dial-val[data-count-target]').forEach((valEl) => {
+      const tgt = Number(valEl.getAttribute('data-count-target') || '0');
+      const dec = Number(valEl.getAttribute('data-count-decimals') || '1');
+      const sfx = valEl.getAttribute('data-count-suffix') || '%';
+      const dly = Number(valEl.getAttribute('data-count-delay') || '0');
+      animateCountValue(
+        valEl,
+        tgt,
+        (v) => (dec === 0 ? `${Math.round(v).toLocaleString('ko-KR')}${sfx}` : `${v.toFixed(dec)}${sfx}`),
+        880,
+        dly
+      );
+    });
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        if (animToken !== dashAnimToken) return;
+        wrap.querySelectorAll<HTMLElement>('.dash-dial-needle[data-target-rot]').forEach((needle) => {
+          const rot = needle.getAttribute('data-target-rot') || '0';
+          needle.style.transform = `rotate(${rot}deg)`;
+        });
+        wrap.querySelectorAll<SVGPathElement>('.dash-dial-arc[stroke-dashoffset]').forEach((arc) => {
+          arc.style.strokeDashoffset = '0';
+        });
+      });
+    });
+  }
 }
 
-function drawMonthlyChart(): void {
+function drawMonthlyChart(animate = true, animToken = dashAnimToken): void {
   const mTotals = getMonthlyTotals();
   const W = 720, H = 280, padL = 36, padB = 30, padT = 18, padR = 12;
   const plotW = W - padL - padR, plotH = H - padT - padB;
+  const baseY = padT + plotH;
   const maxVal = Math.max(160, ...mTotals.map((d) => Math.ceil(Math.max(d.rev, d.cost) / 40) * 40));
   const step = plotW / mTotals.length;
+  const doAnim = animate && !prefersReducedMotion();
 
   let svg = `<svg viewBox="0 0 ${W} ${H}" class="w-full min-w-[440px] h-auto">`;
   [0, 0.25, 0.5, 0.75, 1]
@@ -1642,19 +1798,46 @@ function drawMonthlyChart(): void {
     const isSel = activeMonths.includes(i);
     pts.push(`${x0 + bw},${yProf}`);
 
-    svg += `<rect x="${x0}" y="${padT + plotH - hRev}" width="${bw}" height="${hRev}" rx="3" fill="var(--chart-1)" opacity="${isSel ? '0.92' : '0.28'}" />`;
-    svg += `<rect x="${x0 + bw + 3}" y="${padT + plotH - hCost}" width="${bw}" height="${hCost}" rx="3" fill="var(--chart-2)" opacity="${isSel ? '0.82' : '0.25'}" />`;
+    const cxRev = (x0 + bw / 2).toFixed(1);
+    const cxCost = (x0 + bw + 3 + bw / 2).toFixed(1);
+    svg += `<rect class="dash-chart-bar" x="${x0}" y="${padT + plotH - hRev}" width="${bw}" height="${hRev}" rx="3" fill="var(--chart-1)" opacity="${isSel ? '0.92' : '0.28'}" style="transform-origin:${cxRev}px ${baseY}px; transform:scaleY(${doAnim ? 0 : 1}); transition-delay:${i * 38}ms;" />`;
+    svg += `<rect class="dash-chart-bar" x="${x0 + bw + 3}" y="${padT + plotH - hCost}" width="${bw}" height="${hCost}" rx="3" fill="var(--chart-2)" opacity="${isSel ? '0.82' : '0.25'}" style="transform-origin:${cxCost}px ${baseY}px; transform:scaleY(${doAnim ? 0 : 1}); transition-delay:${i * 38 + 25}ms;" />`;
     svg += `<rect x="${padL + i * step}" y="${padT}" width="${step}" height="${plotH}" fill="transparent" class="cursor-pointer" onmousemove="showChartTip(event, ${i})" onmouseleave="hideChartTip()" />`;
     svg += `<text x="${x0 + bw}" y="${H - 8}" text-anchor="middle" font-size="12" fill="var(--muted-foreground)">${d.m}</text>`;
   });
 
-  svg += `<polyline fill="none" stroke="var(--chart-3)" stroke-width="2.5" points="${pts.join(' ')}" pointer-events="none" />`;
-  pts.forEach((p) => {
+  svg += `<polyline class="dash-chart-line" fill="none" stroke="var(--chart-3)" stroke-width="2.5" points="${pts.join(' ')}" pointer-events="none" />`;
+  pts.forEach((p, idx) => {
     const [cx, cy] = p.split(',');
-    svg += `<circle cx="${cx}" cy="${cy}" r="3.5" fill="var(--chart-3)" pointer-events="none" />`;
+    svg += `<circle class="dash-chart-dot" cx="${cx}" cy="${cy}" r="3.5" fill="var(--chart-3)" pointer-events="none" style="transform-origin:${cx}px ${cy}px; opacity:${doAnim ? 0 : 1}; transform:scale(${doAnim ? 0 : 1}); transition-delay:${180 + idx * 32}ms;" />`;
   });
   svg += `</svg>`;
-  document.getElementById('dashboard-svg-wrap')!.innerHTML = svg;
+
+  const wrap = document.getElementById('dashboard-svg-wrap');
+  if (!wrap) return;
+  wrap.innerHTML = svg;
+
+  if (doAnim) {
+    const line = wrap.querySelector<SVGGeometryElement>('.dash-chart-line');
+    if (line && typeof line.getTotalLength === 'function') {
+      const len = line.getTotalLength();
+      line.style.strokeDasharray = `${len}`;
+      line.style.strokeDashoffset = `${len}`;
+    }
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        if (animToken !== dashAnimToken) return;
+        wrap.querySelectorAll<HTMLElement>('.dash-chart-bar').forEach((bar) => {
+          bar.style.transform = 'scaleY(1)';
+        });
+        if (line) line.style.strokeDashoffset = '0';
+        wrap.querySelectorAll<HTMLElement>('.dash-chart-dot').forEach((dot) => {
+          dot.style.opacity = '1';
+          dot.style.transform = 'scale(1)';
+        });
+      });
+    });
+  }
 }
 
 const chartTip = document.getElementById('chart-tooltip')!;
@@ -1916,7 +2099,9 @@ function renderDartStatements(stats: any, taxSum: any): void {
   }
 }
 
-function renderDashboard(): void {
+function renderDashboard(animate = true): void {
+  const animToken = ++dashAnimToken;
+  const doAnim = animate && !prefersReducedMotion();
   const stats = getSelectedPeriodStats();
   const taxSum = computeDashboardTaxSummary(stats);
   const { taxable, taxInfo, finalTaxTotal, net, appliedCount } = taxSum;
@@ -1924,17 +2109,17 @@ function renderDashboard(): void {
 
   document.getElementById('dash-query-badge')!.textContent = stats.label;
   document.getElementById('kpi-rev-title')!.textContent = `${stats.shortLabel} 매출액`;
-  document.getElementById('kpi-revenue')!.textContent = fmt(stats.revenue);
   document.getElementById('kpi-cost-sub')!.textContent = `매입·비용 ${fmt(stats.totalCost)} (인건비 ${fmt(stats.labor)} · 관리비 ${fmt(stats.admin)})`;
   document.getElementById('kpi-op-title')!.textContent = `${stats.shortLabel} 영업이익`;
-  document.getElementById('kpi-margin-badge')!.textContent = `이익률 ${marginPct.toFixed(1)}%`;
-  document.getElementById('kpi-op-profit')!.textContent = fmt(stats.opProfit);
   document.getElementById('kpi-item-match')!.textContent = stats.catSummary;
-  document.getElementById('kpi-vat')!.textContent = fmt(stats.estVat);
   const nonDeductCnt = stats.periodRows.filter((r: any) => r.type !== '매출' && r.deduct === 'N' && (Number(r.vat) || 0) > 0).length;
   const vatBadgeEl = document.getElementById('kpi-vat-badge')!;
   vatBadgeEl.textContent =
     companyProfile.vatType === 'EXEMPT' ? '면세사업자' : companyProfile.vatType === 'SIMPLIFIED' ? (stats.simplifiedExempt ? '납부면제(4,800만↓)' : '간이과세 적용') : stats.cardIssuanceCredit > 0 ? '카드발행공제 반영' : `불공제 ${nonDeductCnt}건 제외`;
+  vatBadgeEl.classList.toggle(
+    'dash-pulse-text',
+    companyProfile.vatType === 'GENERAL' && stats.cardIssuanceCredit <= 0 && nonDeductCnt > 0
+  );
   document.getElementById('kpi-vat-sub')!.textContent =
     companyProfile.vatType === 'EXEMPT'
       ? '부가세 신고 의무 없음 (면세)'
@@ -1943,41 +2128,72 @@ function renderDashboard(): void {
         : stats.cardIssuanceCredit > 0
           ? `매출 ${fmt(stats.vatOut)} − 매입 ${fmt(stats.vatIn)} − 카드공제 ${fmt(stats.cardIssuanceCredit)}`
           : `매출세액 ${fmt(stats.vatOut)} − 공제 ${fmt(stats.vatIn)}`;
-  document.getElementById('kpi-net-profit')!.textContent = fmt(net);
   document.getElementById('kpi-grant-badge')!.textContent = `지원사업 ${appliedCount}건 포함`;
   document.getElementById('kpi-corp-tax')!.textContent = `예상 ${taxInfo.taxLabel}+지방세 ${fmt(finalTaxTotal)} 차감 후`;
+
+  if (doAnim) {
+    animateCountValue(document.getElementById('kpi-revenue'), stats.revenue, (v) => fmt(v), 880, 0);
+    animateCountValue(document.getElementById('kpi-op-profit'), stats.opProfit, (v) => fmt(v), 880, 60);
+    animateCountValue(document.getElementById('kpi-margin-badge'), marginPct, (v) => `이익률 ${v.toFixed(1)}%`, 880, 60);
+    animateCountValue(document.getElementById('kpi-vat'), stats.estVat, (v) => fmt(v), 880, 120);
+    animateCountValue(document.getElementById('kpi-net-profit'), net, (v) => fmt(v), 880, 180);
+  } else {
+    document.getElementById('kpi-revenue')!.textContent = fmt(stats.revenue);
+    document.getElementById('kpi-op-profit')!.textContent = fmt(stats.opProfit);
+    document.getElementById('kpi-margin-badge')!.textContent = `이익률 ${marginPct.toFixed(1)}%`;
+    document.getElementById('kpi-vat')!.textContent = fmt(stats.estVat);
+    document.getElementById('kpi-net-profit')!.textContent = fmt(net);
+  }
 
   const allChecks = computeTaxAdjustments(stats, taxable, taxSum.grantIncomeAdd);
   const visibleChecks = taxChecksExpanded ? allChecks : allChecks.slice(0, 3);
   const checksWrap = document.getElementById('tax-checks-list');
   if (checksWrap) {
     checksWrap.innerHTML = visibleChecks
-      .map(
-        (c) => `
+      .map((c, idx) => {
+        const isDanger = c.colorVar === 'var(--error)';
+        const isWarn = c.colorVar === 'var(--warning)';
+        const pulseDot = isDanger
+          ? `<span class="dash-status-dot dash-pulse-danger" style="background:var(--error)"></span>`
+          : isWarn
+            ? `<span class="dash-status-dot dash-pulse-warn" style="background:var(--warning)"></span>`
+            : '';
+        const statusCls = isDanger || isWarn ? 'dash-pulse-text' : '';
+        return `
       <div onclick="openTaxCheckDrawer('${c.id}')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openTaxCheckDrawer('${c.id}');}" role="button" tabindex="0" class="space-y-1.5 rounded-lg p-2 -mx-2 hover:bg-[var(--content)]/60 cursor-pointer transition-colors focus-ring" data-tip-title="${c.title}" data-tip="${c.desc}" data-tip-formula="${c.formula}">
         <div class="flex justify-between gap-2">
           <span class="truncate font-medium inline-flex items-center gap-1"><span>${c.title}</span><span class="text-[var(--muted-foreground)]">›</span></span>
           <span class="tabular-nums font-medium shrink-0">${c.valueText}</span>
         </div>
         <div class="h-1.5 rounded-full bg-[var(--content)] overflow-hidden">
-          <div class="h-full rounded-full transition-all duration-200" style="width:${c.pct.toFixed(1)}%; background:${c.colorVar}"></div>
+          <div class="h-full rounded-full dash-progress-bar" data-target-width="${c.pct.toFixed(1)}%" style="width:${doAnim ? '0%' : `${c.pct.toFixed(1)}%`}; background:${c.colorVar}; transition-delay:${idx * 70}ms;"></div>
         </div>
         <div class="text-[var(--muted-foreground)] flex justify-between gap-2">
           <span class="truncate">${c.law}</span>
-          <span class="font-medium shrink-0" style="color:${c.colorVar}">${c.status}</span>
+          <span class="font-medium shrink-0 inline-flex items-center gap-1.5 ${statusCls}" style="color:${c.colorVar}">${pulseDot}<span>${c.status}</span></span>
         </div>
-      </div>`
-      )
+      </div>`;
+      })
       .join('');
+    if (doAnim) {
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          if (animToken !== dashAnimToken) return;
+          checksWrap.querySelectorAll<HTMLElement>('.dash-progress-bar[data-target-width]').forEach((bar) => {
+            bar.style.width = bar.dataset.targetWidth || '0%';
+          });
+        });
+      });
+    }
   }
   const toggleBtn = document.getElementById('btn-toggle-checks');
   if (toggleBtn) toggleBtn.innerHTML = `<span>${taxChecksExpanded ? '접기 (3건)' : `전체 ${allChecks.length}건`}</span>`;
   const cntBadge = document.getElementById('tax-checks-count-badge');
   if (cntBadge) cntBadge.textContent = `${allChecks.length}항목`;
 
-  drawMonthlyChart();
+  drawMonthlyChart(doAnim, animToken);
   renderDartStatements(stats, taxSum);
-  renderDashboardDials(stats, taxSum, marginPct);
+  renderDashboardDials(stats, taxSum, marginPct, doAnim, animToken);
   if (activeKpiDrawer) {
     if (activeKpiDrawer.startsWith('GRANT:')) {
       renderGrantDrawerContent(activeKpiDrawer.slice(6));
@@ -2009,6 +2225,8 @@ function setLedgerFilter(f: string): void {
 function renderLedger(): void {
   const unconf = ledgerRows.filter((x) => x.confirmed === 'N').length;
   document.getElementById('dash-unconfirmed-cnt')!.textContent = `${unconf}건 검토`;
+  const unconfDot = document.getElementById('dash-unconfirmed-dot');
+  if (unconfDot) unconfDot.classList.toggle('hidden', unconf === 0);
 
   const evFilter = (document.getElementById('evidence-filter') as HTMLSelectElement | null)?.value || 'ALL';
   const filtered = ledgerRows.filter((r) => {
@@ -2717,6 +2935,11 @@ function renderTaxRates(): void {
 
   document.getElementById('sidebar-draft-count')!.textContent = `${draftRates.length}건`;
   document.getElementById('mobile-draft-count')!.textContent = `${draftRates.length}건`;
+  const sidebarDraftDot = document.getElementById('sidebar-draft-dot');
+  if (sidebarDraftDot) {
+    sidebarDraftDot.classList.toggle('dash-pulse-warn', draftRates.length > 0);
+    sidebarDraftDot.style.background = draftRates.length > 0 ? 'var(--warning)' : 'var(--success)';
+  }
 
   const draftWrap = document.getElementById('draft-rates-wrap')!;
   draftWrap.innerHTML =
@@ -8215,24 +8438,27 @@ async function loadDashboardErpOpsSummary(): Promise<void> {
     const cards: string[] = [];
     const plmBadge = document.getElementById('dash-erp-plm-badge');
     if (plmBadge && s.plmSync) {
+      const pendingOut = Number(s.plmSync.pendingOutboxCount || 0);
       plmBadge.textContent =
-        s.plmSync.pendingOutboxCount > 0
-          ? `TechMentor Outbox 대기 ${s.plmSync.pendingOutboxCount}건`
+        pendingOut > 0
+          ? `TechMentor Outbox 대기 ${pendingOut}건`
           : `TechMentor PLM ${s.plmSync.enabled ? '연동 활성' : '대기'}`;
+      plmBadge.classList.toggle('dash-pulse-warn', pendingOut > 0);
+      plmBadge.style.color = pendingOut > 0 ? 'var(--warning)' : '';
     }
 
     if (s.workflow) {
       const bn = Number(s.workflow.bottleneckCases || 0);
-      cards.push(`<button type="button" onclick="switchTab('workflow')" class="text-left p-2.5 rounded-lg bg-[var(--content)]/60 border border-[var(--card-border)] hover:border-[var(--primary)] transition-colors space-y-1">
-        <div class="flex items-center justify-between"><span class="text-[var(--muted-foreground)]">워크플로우</span>${bn > 0 ? `<span class="px-1.5 py-0.5 rounded bg-[var(--error)]/15 text-[var(--error)] text-[10px] font-semibold">병목 ${bn}</span>` : `<span class="text-[10px] text-[var(--success)]">정상</span>`}</div>
+      cards.push(`<button type="button" onclick="switchTab('workflow')" class="text-left p-2.5 rounded-lg bg-[var(--content)]/60 border ${bn > 0 ? 'border-[var(--error)]/40' : 'border-[var(--card-border)]'} hover:border-[var(--primary)] transition-colors space-y-1">
+        <div class="flex items-center justify-between"><span class="text-[var(--muted-foreground)]">워크플로우</span>${bn > 0 ? `<span class="dash-pulse-danger inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[var(--error)]/15 text-[var(--error)] text-[10px] font-semibold"><span class="dash-status-dot" style="background:var(--error)"></span>병목 ${bn}</span>` : `<span class="text-[10px] text-[var(--success)]">정상</span>`}</div>
         <div class="font-semibold text-sm tabular-nums">진행 ${s.workflow.activeCases || 0}건</div>
         <div class="text-[11px] text-[var(--muted-foreground)] tabular-nums">SLA ${s.workflow.slaCompliancePct ?? 100}%</div>
       </button>`);
     }
     if (s.sales) {
       const hold = Number(s.sales.creditHoldCount || 0);
-      cards.push(`<button type="button" onclick="switchTab('sales')" class="text-left p-2.5 rounded-lg bg-[var(--content)]/60 border border-[var(--card-border)] hover:border-[var(--primary)] transition-colors space-y-1">
-        <div class="flex items-center justify-between"><span class="text-[var(--muted-foreground)]">영업 · 수주</span>${hold > 0 ? `<span class="px-1.5 py-0.5 rounded bg-[var(--error)]/15 text-[var(--error)] text-[10px] font-semibold">여신 ${hold}</span>` : ''}</div>
+      cards.push(`<button type="button" onclick="switchTab('sales')" class="text-left p-2.5 rounded-lg bg-[var(--content)]/60 border ${hold > 0 ? 'border-[var(--error)]/40' : 'border-[var(--card-border)]'} hover:border-[var(--primary)] transition-colors space-y-1">
+        <div class="flex items-center justify-between"><span class="text-[var(--muted-foreground)]">영업 · 수주</span>${hold > 0 ? `<span class="dash-pulse-danger inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[var(--error)]/15 text-[var(--error)] text-[10px] font-semibold"><span class="dash-status-dot" style="background:var(--error)"></span>여신 ${hold}</span>` : ''}</div>
         <div class="font-semibold text-sm tabular-nums text-[var(--primary)]">${fmt(s.sales.openOrderBacklogKrw || 0)}</div>
         <div class="text-[11px] text-[var(--muted-foreground)] tabular-nums">채권 ${fmt(s.sales.arOutstandingKrw || 0)}</div>
       </button>`);
@@ -8253,16 +8479,16 @@ async function loadDashboardErpOpsSummary(): Promise<void> {
     }
     if (s.purchasing) {
       const pm = Number(s.purchasing.pendingMatchCount || 0);
-      cards.push(`<button type="button" onclick="switchTab('purchasing')" class="text-left p-2.5 rounded-lg bg-[var(--content)]/60 border border-[var(--card-border)] hover:border-[var(--primary)] transition-colors space-y-1">
-        <div class="flex items-center justify-between"><span class="text-[var(--muted-foreground)]">구매 · 3-Way</span>${pm > 0 ? `<span class="px-1.5 py-0.5 rounded bg-[var(--warning)]/15 text-[var(--warning)] text-[10px] font-semibold">대기 ${pm}</span>` : ''}</div>
+      cards.push(`<button type="button" onclick="switchTab('purchasing')" class="text-left p-2.5 rounded-lg bg-[var(--content)]/60 border ${pm > 0 ? 'border-[var(--warning)]/40' : 'border-[var(--card-border)]'} hover:border-[var(--primary)] transition-colors space-y-1">
+        <div class="flex items-center justify-between"><span class="text-[var(--muted-foreground)]">구매 · 3-Way</span>${pm > 0 ? `<span class="dash-pulse-warn inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[var(--warning)]/15 text-[var(--warning)] text-[10px] font-semibold"><span class="dash-status-dot" style="background:var(--warning)"></span>대기 ${pm}</span>` : ''}</div>
         <div class="font-semibold text-sm tabular-nums">${fmt(s.purchasing.openPoAmountKrw || 0)}</div>
         <div class="text-[11px] text-[var(--muted-foreground)] tabular-nums">미발주 PR ${s.purchasing.openPrCount || 0}건</div>
       </button>`);
     }
     if (s.inventory) {
       const red = Number(s.inventory.redAlertCount || 0);
-      cards.push(`<button type="button" onclick="switchTab('inventory')" class="text-left p-2.5 rounded-lg bg-[var(--content)]/60 border border-[var(--card-border)] hover:border-[var(--primary)] transition-colors space-y-1">
-        <div class="flex items-center justify-between"><span class="text-[var(--muted-foreground)]">자재 · 재고</span>${red > 0 ? `<span class="px-1.5 py-0.5 rounded bg-[var(--error)]/15 text-[var(--error)] text-[10px] font-semibold">RED ${red}</span>` : `<span class="text-[10px] text-[var(--success)]">안정</span>`}</div>
+      cards.push(`<button type="button" onclick="switchTab('inventory')" class="text-left p-2.5 rounded-lg bg-[var(--content)]/60 border ${red > 0 ? 'border-[var(--error)]/40' : 'border-[var(--card-border)]'} hover:border-[var(--primary)] transition-colors space-y-1">
+        <div class="flex items-center justify-between"><span class="text-[var(--muted-foreground)]">자재 · 재고</span>${red > 0 ? `<span class="dash-pulse-danger inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[var(--error)]/15 text-[var(--error)] text-[10px] font-semibold"><span class="dash-status-dot" style="background:var(--error)"></span>RED ${red}</span>` : `<span class="text-[10px] text-[var(--success)]">안정</span>`}</div>
         <div class="font-semibold text-sm tabular-nums">${fmt(s.inventory.totalValuationKrw || 0)}</div>
         <div class="text-[11px] text-[var(--muted-foreground)] tabular-nums">Lot ${s.inventory.lotCount || 0}개</div>
       </button>`);
@@ -8270,16 +8496,17 @@ async function loadDashboardErpOpsSummary(): Promise<void> {
     if (s.quality) {
       const ncr = Number(s.quality.openNcrCount || 0);
       const ovg = Number(s.quality.overdueGaugeCount || 0);
-      cards.push(`<button type="button" onclick="switchTab('quality')" class="text-left p-2.5 rounded-lg bg-[var(--content)]/60 border border-[var(--card-border)] hover:border-[var(--primary)] transition-colors space-y-1">
-        <div class="flex items-center justify-between"><span class="text-[var(--muted-foreground)]">품질 · QM</span>${ncr + ovg > 0 ? `<span class="px-1.5 py-0.5 rounded bg-[var(--error)]/15 text-[var(--error)] text-[10px] font-semibold">NCR ${ncr}</span>` : ''}</div>
+      cards.push(`<button type="button" onclick="switchTab('quality')" class="text-left p-2.5 rounded-lg bg-[var(--content)]/60 border ${ncr + ovg > 0 ? 'border-[var(--error)]/40' : 'border-[var(--card-border)]'} hover:border-[var(--primary)] transition-colors space-y-1">
+        <div class="flex items-center justify-between"><span class="text-[var(--muted-foreground)]">품질 · QM</span>${ncr + ovg > 0 ? `<span class="dash-pulse-danger inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[var(--error)]/15 text-[var(--error)] text-[10px] font-semibold"><span class="dash-status-dot" style="background:var(--error)"></span>NCR ${ncr}</span>` : ''}</div>
         <div class="font-semibold text-sm tabular-nums text-[var(--success)]">${s.quality.inspectionPassRatePct ?? 100}%</div>
         <div class="text-[11px] text-[var(--muted-foreground)] tabular-nums">교정만료 ${ovg}대</div>
       </button>`);
     }
     if (s.as) {
-      cards.push(`<button type="button" onclick="switchTab('as')" class="text-left p-2.5 rounded-lg bg-[var(--content)]/60 border border-[var(--card-border)] hover:border-[var(--primary)] transition-colors space-y-1">
-        <div class="flex items-center justify-between"><span class="text-[var(--muted-foreground)]">AS · 서비스</span><span class="text-[10px] text-[var(--muted-foreground)]">RMA</span></div>
-        <div class="font-semibold text-sm tabular-nums">미결 ${s.as.openTicketCount || 0}건</div>
+      const openAs = Number(s.as.openTicketCount || 0);
+      cards.push(`<button type="button" onclick="switchTab('as')" class="text-left p-2.5 rounded-lg bg-[var(--content)]/60 border ${openAs > 0 ? 'border-[var(--warning)]/40' : 'border-[var(--card-border)]'} hover:border-[var(--primary)] transition-colors space-y-1">
+        <div class="flex items-center justify-between"><span class="text-[var(--muted-foreground)]">AS · 서비스</span>${openAs > 0 ? `<span class="dash-pulse-warn inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[var(--warning)]/15 text-[var(--warning)] text-[10px] font-semibold"><span class="dash-status-dot" style="background:var(--warning)"></span>대기 ${openAs}</span>` : `<span class="text-[10px] text-[var(--muted-foreground)]">RMA</span>`}</div>
+        <div class="font-semibold text-sm tabular-nums">미결 ${openAs}건</div>
         <div class="text-[11px] text-[var(--muted-foreground)] tabular-nums">유상 ${fmt(s.as.paidRevenueKrw || 0)}</div>
       </button>`);
     }

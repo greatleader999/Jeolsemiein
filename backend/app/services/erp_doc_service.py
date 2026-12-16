@@ -29,6 +29,7 @@ from app.models import (
     ErpSalesOrderLine,
     ErpSalesQuote,
     ErpStockLot,
+    ErpSubcontractOrder,
     ErpWorkOrder,
     ErpWorkflowCase,
     TxLedger,
@@ -45,8 +46,9 @@ def get_picker_catalog(db: Session) -> dict[str, Any]:
     for l in lots:
         oh = float(l.qty_on_hand or 0)
         res = float(l.qty_reserved or 0)
+        qq = oh if l.warehouse_code == "WH-QUAR" else float(l.qty_quarantine or 0)
         on_hand_map[l.item_code] += oh
-        avail_map[l.item_code] += max(0.0, oh - res)
+        avail_map[l.item_code] += max(0.0, oh - res - qq)
 
     return {
         "items": [
@@ -246,7 +248,7 @@ def get_document_flow(db: Session, doc_type: str, doc_id: str) -> dict[str, Any]
             )
         ship_txns = (
             db.query(ErpInvTxn)
-            .filter(ErpInvTxn.ref_doc_type == "SO", ErpInvTxn.ref_doc_id == so.id)
+            .filter(ErpInvTxn.ref_doc_type == "SO", ErpInvTxn.ref_doc_id.in_([so.id, so.so_no]))
             .all()
         )
         if ship_txns:
@@ -404,7 +406,7 @@ def get_document_flow(db: Session, doc_type: str, doc_id: str) -> dict[str, Any]
                         entity_id=wf.id,
                     )
                 )
-        gr_txns = db.query(ErpInvTxn).filter(ErpInvTxn.ref_doc_type == "PO", ErpInvTxn.ref_doc_id == po.id).all()
+        gr_txns = db.query(ErpInvTxn).filter(ErpInvTxn.ref_doc_type == "PO", ErpInvTxn.ref_doc_id.in_([po.id, po.po_no])).all()
         if gr_txns:
             steps.append(
                 _flow_step(
@@ -550,7 +552,7 @@ def get_document_flow(db: Session, doc_type: str, doc_id: str) -> dict[str, Any]
             )
         insp = (
             db.query(ErpQcInspection)
-            .filter(ErpQcInspection.ref_doc_id == wo.id)
+            .filter(ErpQcInspection.ref_doc_id.in_([wo.id, wo.wo_no]))
             .first()
         )
         if insp:
@@ -708,6 +710,119 @@ def get_document_flow(db: Session, doc_type: str, doc_id: str) -> dict[str, Any]
                         entity_id=wf.id,
                     )
                 )
+    elif kind in {"ECO", "ECR", "ECN"}:
+        eco = (
+            db.query(ErpEcoChangeOrder)
+            .filter((ErpEcoChangeOrder.id == key) | (ErpEcoChangeOrder.eco_no == key))
+            .first()
+        )
+        if not eco:
+            raise ValueError(f"설계변경 문서({key})를 찾을 수 없습니다.")
+        header_code = eco.eco_no
+        header_title = f"{eco.change_kind} · {eco.title}"
+        if eco.from_baseline_id:
+            fb = db.query(ErpBomBaseline).filter(ErpBomBaseline.id == eco.from_baseline_id).first()
+            if fb:
+                steps.append(
+                    _flow_step(
+                        stage="변경 전 BOM",
+                        code=fb.baseline_label,
+                        title=f"{fb.product_item_code} ({fb.view_kind} v{fb.version})",
+                        state=fb.state,
+                        tone=_tone_for_state(fb.state),
+                        tab="engineering",
+                        sub_tab="BOM",
+                    )
+                )
+        steps.append(
+            _flow_step(
+                stage=f"설계변경 ({eco.change_kind})",
+                code=eco.eco_no,
+                title=f"{eco.target_item_code} · 처분 {eco.disposition}",
+                state=eco.state,
+                tone=_tone_for_state(eco.state),
+                tab="engineering",
+                sub_tab="ECO",
+            )
+        )
+        if eco.to_baseline_id:
+            tb = db.query(ErpBomBaseline).filter(ErpBomBaseline.id == eco.to_baseline_id).first()
+            if tb:
+                steps.append(
+                    _flow_step(
+                        stage="변경 후 BOM",
+                        code=tb.baseline_label,
+                        title=f"{tb.product_item_code} ({tb.view_kind} v{tb.version})",
+                        state=tb.state,
+                        tone=_tone_for_state(tb.state),
+                        tab="engineering",
+                        sub_tab="BOM",
+                    )
+                )
+        if eco.workflow_case_id:
+            wf = db.query(ErpWorkflowCase).filter(ErpWorkflowCase.id == eco.workflow_case_id).first()
+            if wf:
+                steps.append(
+                    _flow_step(
+                        stage="ECO 결재 워크플로우",
+                        code=wf.case_no,
+                        title=wf.title,
+                        state=wf.state,
+                        tone=_tone_for_state(wf.state),
+                        tab="workflow",
+                        sub_tab="GRAPH",
+                        entity_id=wf.id,
+                    )
+                )
+    elif kind == "SUB":
+        sub = (
+            db.query(ErpSubcontractOrder)
+            .filter((ErpSubcontractOrder.id == key) | (ErpSubcontractOrder.sub_no == key))
+            .first()
+        )
+        if not sub:
+            raise ValueError(f"외주 발주({key})를 찾을 수 없습니다.")
+        header_code = sub.sub_no
+        header_title = f"{sub.partner_name} 외주가공 ({sub.sub_no})"
+        steps.append(
+            _flow_step(
+                stage="외주가공 발주 (SUB)",
+                code=sub.sub_no,
+                title=f"{sub.product_name} ({sub.qty_received:g}/{sub.qty_ordered:g})",
+                state=sub.state,
+                tone=_tone_for_state(sub.state),
+                date_str=sub.order_date,
+                amount_krw=round(float(sub.total_fee_krw or 0)),
+                tab="production",
+                sub_tab="SUB",
+            )
+        )
+        sub_txns = db.query(ErpInvTxn).filter(ErpInvTxn.ref_doc_type == "SUB", ErpInvTxn.ref_doc_id.in_([sub.id, sub.sub_no])).all()
+        if sub_txns:
+            steps.append(
+                _flow_step(
+                    stage="사급/입고 수불",
+                    code=sub_txns[0].txn_no,
+                    title=f"외주 수불 {len(sub_txns)}건",
+                    state="POSTED",
+                    tone="success",
+                    date_str=sub_txns[0].txn_date,
+                    tab="inventory",
+                    sub_tab="TXNS",
+                )
+            )
+        if sub.linked_tx_id:
+            steps.append(
+                _flow_step(
+                    stage="임가공 매입전표",
+                    code=sub.linked_tx_id,
+                    title="외주 임가공비 회계 전기",
+                    state="POSTED",
+                    tone="success",
+                    amount_krw=round(float(sub.total_fee_krw or 0)),
+                    tab="ledger",
+                )
+            )
     else:
         raise ValueError(f"지원하지 않는 문서 유형입니다: {doc_type}")
 
@@ -735,7 +850,7 @@ def cancel_sales_order(db: Session, so_id: str) -> dict[str, Any]:
     so = db.query(ErpSalesOrder).filter(ErpSalesOrder.id == so_id).first()
     if not so:
         raise ValueError("수주서를 찾을 수 없습니다.")
-    if so.state in {"SHIPPED", "BILLED", "PAID", "CANCELLED"}:
+    if so.state in {"SHIPPED", "BILLED", "CLOSED", "CANCELLED"}:
         raise ValueError(f"현재 상태({so.state})의 수주는 취소할 수 없습니다.")
     lines = db.query(ErpSalesOrderLine).filter(ErpSalesOrderLine.so_id == so.id).all()
     if any(float(ln.qty_shipped or 0) > 0 for ln in lines):

@@ -9,6 +9,8 @@ from uuid import uuid4
 from sqlalchemy.orm import Session
 
 from app.models import (
+    ErpBomBaseline,
+    ErpBomOccurrence,
     ErpCalibrationGauge,
     ErpCapaAction,
     ErpItem,
@@ -19,7 +21,8 @@ from app.models import (
 )
 from app.services.bom_service import create_eco_order
 from app.services.inventory_service import record_inventory_txn
-from app.services.workflow_service import create_workflow_case
+from app.services.plm_bridge_service import enqueue_outbox_event
+from app.services.workflow_service import canonical_hash, create_workflow_case
 
 
 def _gauge_status(next_due_str: str) -> str:
@@ -150,9 +153,9 @@ def create_ncr_report(db: Session, payload: dict[str, Any], actor: User, *, auto
     severity = str(payload.get("severity") or "MAJOR").strip().upper()
     defect_desc = str(payload.get("defectDesc") or "품질 기준 미달 부적합").strip()
 
-    year_prefix = f"NCR-{datetime.now(timezone.utc).year}-"
-    cnt = db.query(ErpNcrReport).filter(ErpNcrReport.ncr_no.like(f"{year_prefix}%")).count()
-    ncr_no = f"{year_prefix}{cnt + 1:03d}"
+    from app.services.erp_crud_service import next_doc_no
+
+    ncr_no = next_doc_no(db, ErpNcrReport, ErpNcrReport.ncr_no, "NCR")
 
     wf = create_workflow_case(
         db=db,
@@ -215,9 +218,9 @@ def record_qc_inspection(db: Session, payload: dict[str, Any], actor: User) -> d
         req_result = "FAIL" if defect_qty > 0 else "PASS"
 
     insp_date = str(payload.get("inspDate") or datetime.now(timezone.utc).date().isoformat())[:10]
-    year_prefix = f"{insp_type}-{datetime.now(timezone.utc).year}-"
-    cnt = db.query(ErpQcInspection).filter(ErpQcInspection.insp_no.like(f"{year_prefix}%")).count()
-    insp_no = f"{year_prefix}{cnt + 1:03d}"
+    from app.services.erp_crud_service import next_doc_no
+
+    insp_no = next_doc_no(db, ErpQcInspection, ErpQcInspection.insp_no, insp_type)
 
     ncr_id = ""
     ncr_no = ""
@@ -328,9 +331,9 @@ def create_capa_from_ncr(db: Session, *, ncr_id: str, payload: dict[str, Any], a
     if not ncr:
         raise ValueError("부적합 보고서(NCR)를 찾을 수 없습니다.")
 
-    year_prefix = f"CAPA-{datetime.now(timezone.utc).year}-"
-    cnt = db.query(ErpCapaAction).filter(ErpCapaAction.capa_no.like(f"{year_prefix}%")).count()
-    capa_no = f"{year_prefix}{cnt + 1:03d}"
+    from app.services.erp_crud_service import next_doc_no
+
+    capa_no = next_doc_no(db, ErpCapaAction, ErpCapaAction.capa_no, "CAPA")
     title = str(payload.get("title") or f"[{ncr.ncr_no}] {ncr.item_code} 8D 시정·예방 조치").strip()
 
     wf = create_workflow_case(
@@ -393,6 +396,18 @@ def escalate_ncr_to_ecr(db: Session, *, ncr_id: str, actor: User) -> dict[str, A
     if ncr.ecr_id:
         return {"alreadyEscalated": True, "ecrId": ncr.ecr_id}
 
+    # Resolve active BOM baseline where target item appears either as assembly product or component
+    active_bl = (
+        db.query(ErpBomBaseline)
+        .filter(ErpBomBaseline.product_item_code == ncr.item_code, ErpBomBaseline.state == "RELEASED")
+        .order_by(ErpBomBaseline.version.desc(), ErpBomBaseline.created_at.desc())
+        .first()
+    )
+    if not active_bl:
+        occ = db.query(ErpBomOccurrence).filter(ErpBomOccurrence.child_item_code == ncr.item_code).first()
+        if occ:
+            active_bl = db.query(ErpBomBaseline).filter(ErpBomBaseline.id == occ.baseline_id).first()
+
     eco = create_eco_order(
         db,
         {
@@ -400,12 +415,30 @@ def escalate_ncr_to_ecr(db: Session, *, ncr_id: str, actor: User) -> dict[str, A
             "title": f"[{ncr.ncr_no}] 품질 부적합 기반 설계개선 요청 ({ncr.item_code})",
             "reason": ncr.defect_desc,
             "targetItemCode": ncr.item_code,
+            "fromBaselineId": active_bl.id if active_bl else "",
+            "sourceNcrId": ncr.id,
             "disposition": "USE_UP",
             "effectivityMode": "DATE",
         },
         actor=actor,
     )
     ncr.ecr_id = eco["id"]
+    enqueue_outbox_event(
+        db,
+        direction="OUTBOUND",
+        event_type="PLM_ECR_CREATED",
+        entity_id=eco["id"],
+        manifest_hash=canonical_hash({"ncrNo": ncr.ncr_no, "ecoNo": eco["ecoNo"], "itemCode": ncr.item_code}),
+        payload={
+            "ncrNo": ncr.ncr_no,
+            "ecoNo": eco["ecoNo"],
+            "itemCode": ncr.item_code,
+            "severity": ncr.severity,
+            "defectDesc": ncr.defect_desc,
+            "fromBaselineId": active_bl.id if active_bl else "",
+        },
+        state="PENDING",
+    )
     db.commit()
     return {"alreadyEscalated": False, "ecrId": eco["id"], "ecoNo": eco["ecoNo"], "workflowCaseId": eco["workflowCaseId"]}
 

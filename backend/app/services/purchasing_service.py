@@ -114,11 +114,11 @@ def create_purchase_request(db: Session, payload: dict[str, Any], actor_name: st
     if not item:
         raise ValueError(f"품목코드 '{item_code}' 를 찾을 수 없습니다.")
 
-    year_prefix = f"PR-{datetime.now(timezone.utc).year}-"
-    cnt = db.query(ErpPurchaseRequest).filter(ErpPurchaseRequest.pr_no.like(f"{year_prefix}%")).count()
+    from app.services.erp_crud_service import next_doc_no
+
     pr = ErpPurchaseRequest(
         id=str(uuid4()),
-        pr_no=f"{year_prefix}{cnt + 1:03d}",
+        pr_no=next_doc_no(db, ErpPurchaseRequest, ErpPurchaseRequest.pr_no, "PR"),
         item_code=item_code,
         item_name=item.name,
         qty=qty,
@@ -163,10 +163,10 @@ def create_purchase_order(db: Session, payload: dict[str, Any], actor: User) -> 
     expected_date = str(payload.get("expectedDate") or order_date)[:10]
 
     item_map = {it.item_code: it for it in db.query(ErpItem).all()}
+    from app.services.erp_crud_service import next_doc_no
+
     po_id = str(uuid4())
-    year_prefix = f"PO-{datetime.now(timezone.utc).year}-"
-    cnt = db.query(ErpPurchaseOrder).filter(ErpPurchaseOrder.po_no.like(f"{year_prefix}%")).count()
-    po_no = f"{year_prefix}{cnt + 1:03d}"
+    po_no = next_doc_no(db, ErpPurchaseOrder, ErpPurchaseOrder.po_no, "PO")
 
     built_lines: list[ErpPurchaseOrderLine] = []
     tot_supply = 0.0
@@ -414,6 +414,8 @@ def match_po_invoice_3way(
                 vat_deductible="Y",
                 ai_confidence=1.0,
                 confirmed="Y",
+                source_doc_type="PO",
+                source_doc_id=po.po_no,
             )
         )
         po.linked_tx_id = tx_id

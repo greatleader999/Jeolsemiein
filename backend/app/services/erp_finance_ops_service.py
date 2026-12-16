@@ -442,6 +442,7 @@ def create_return_order(db: Session, payload: dict[str, Any], actor_email: str) 
     partner_name = ""
     unit_price = float(payload.get("unitPrice") or item.standard_cost)
 
+    doc_currency = "KRW"
     if kind == "SALES_RETURN" and ref_id:
         so = db.query(ErpSalesOrder).filter((ErpSalesOrder.id == ref_id) | (ErpSalesOrder.so_no == ref_id)).first()
         if so:
@@ -449,9 +450,14 @@ def create_return_order(db: Session, payload: dict[str, Any], actor_email: str) 
             ref_no = so.so_no
             partner_code = so.partner_code
             partner_name = so.partner_name
+            doc_currency = so.currency or "KRW"
             ln = db.query(ErpSalesOrderLine).filter(ErpSalesOrderLine.so_id == so.id, ErpSalesOrderLine.item_code == item_code).first()
-            if ln and payload.get("unitPrice") is None:
-                unit_price = float(ln.unit_price)
+            if ln:
+                shipped_qty = float(ln.qty_shipped or 0)
+                if shipped_qty > 0 and qty > shipped_qty + 1e-6:
+                    raise ValueError(f"출하 수량({shipped_qty:g})을 초과하여 매출 반품({qty:g})을 등록할 수 없습니다.")
+                if payload.get("unitPrice") is None:
+                    unit_price = float(ln.unit_price)
     elif kind == "PURCHASE_RETURN" and ref_id:
         po = db.query(ErpPurchaseOrder).filter((ErpPurchaseOrder.id == ref_id) | (ErpPurchaseOrder.po_no == ref_id)).first()
         if po:
@@ -459,9 +465,14 @@ def create_return_order(db: Session, payload: dict[str, Any], actor_email: str) 
             ref_no = po.po_no
             partner_code = po.partner_code
             partner_name = po.partner_name
+            doc_currency = po.currency or "KRW"
             ln = db.query(ErpPurchaseOrderLine).filter(ErpPurchaseOrderLine.po_id == po.id, ErpPurchaseOrderLine.item_code == item_code).first()
-            if ln and payload.get("unitPrice") is None:
-                unit_price = float(ln.unit_price)
+            if ln:
+                recv_qty = float(ln.qty_received or 0)
+                if recv_qty > 0 and qty > recv_qty + 1e-6:
+                    raise ValueError(f"입고 수량({recv_qty:g})을 초과하여 매입 반품({qty:g})을 등록할 수 없습니다.")
+                if payload.get("unitPrice") is None:
+                    unit_price = float(ln.unit_price)
 
     if not partner_name and partner_code:
         p = db.query(ErpPartner).filter(ErpPartner.partner_code == partner_code).first()
@@ -505,11 +516,11 @@ def create_return_order(db: Session, payload: dict[str, Any], actor_email: str) 
             auto_commit=False,
         )
 
+    from app.services.erp_crud_service import next_doc_no
+
     supply = round(qty * unit_price)
-    vat = round(supply * 0.1)
-    prefix = f"RET-{datetime.now(timezone.utc).year}-"
-    cnt = db.query(ErpReturnOrder).filter(ErpReturnOrder.return_no.like(f"{prefix}%")).count()
-    ret_no = f"{prefix}{cnt + 1:03d}"
+    vat = round(supply * 0.1) if doc_currency == "KRW" else 0
+    ret_no = next_doc_no(db, ErpReturnOrder, ErpReturnOrder.return_no, "RET")
     tx_id = f"TXRET-{str(uuid4())[:6].upper()}"
     db.add(
         TxLedger(
@@ -522,9 +533,11 @@ def create_return_order(db: Session, payload: dict[str, Any], actor_email: str) 
             supply_amt=-supply,
             vat_amt=-vat,
             account_code="제품매출" if kind == "SALES_RETURN" else "원재료매입",
-            vat_deductible="Y",
+            vat_deductible="Y" if doc_currency == "KRW" else "N",
             ai_confidence=1.0,
             confirmed="Y",
+            source_doc_type="RETURN",
+            source_doc_id=ret_no,
         )
     )
     row = ErpReturnOrder(
@@ -732,9 +745,9 @@ def record_stock_count(db: Session, payload: dict[str, Any], actor: User) -> dic
     diff_qty = round(counted_qty - book_qty, 4)
     diff_val = round(diff_qty * unit_cost)
 
-    prefix = f"CNT-{datetime.now(timezone.utc).year}-"
-    cnt = db.query(ErpStockCount).filter(ErpStockCount.count_no.like(f"{prefix}%")).count()
-    count_no = f"{prefix}{cnt + 1:03d}"
+    from app.services.erp_crud_service import next_doc_no
+
+    count_no = next_doc_no(db, ErpStockCount, ErpStockCount.count_no, "CNT")
 
     wf_case_id = ""
     if diff_qty != 0:
@@ -821,12 +834,15 @@ def get_monthly_stock_ledger(db: Session, period_ym: str) -> dict[str, Any]:
             if not t_ym or t_ym > ym:
                 continue
             delta = float(t.qty or 0)
+            s_qty = float(getattr(t, "signed_qty", 0.0) or 0.0)
             if t.txn_type in {"ISSUE", "SCRAP"}:
                 signed = -abs(delta)
             elif t.txn_type == "TRANSFER":
                 signed = 0.0
+            elif t.txn_type == "ADJUST":
+                signed = s_qty if s_qty != 0 else (-abs(delta) if "-" in (t.note or "") and "->" in (t.note or "") and False else delta)
             else:
-                signed = delta
+                signed = abs(delta)
             if t_ym < ym:
                 open_qty += signed
             elif t_ym == ym:

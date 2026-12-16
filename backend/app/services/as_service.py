@@ -119,6 +119,8 @@ def get_as_overview(db: Session) -> dict[str, Any]:
 
 
 def register_as_asset(db: Session, payload: dict[str, Any]) -> dict[str, Any]:
+    from app.models import ErpBomBaseline, ErpWorkOrder
+
     serial_no = str(payload.get("serialNo") or "").strip().upper()
     prod_code = str(payload.get("productItemCode") or "").strip().upper()
     if not serial_no or not prod_code:
@@ -128,7 +130,31 @@ def register_as_asset(db: Session, payload: dict[str, Any]) -> dict[str, Any]:
     it = db.query(ErpItem).filter(ErpItem.item_code == prod_code).first()
     partner_code = str(payload.get("partnerCode") or "").strip().upper()
     partner = db.query(ErpPartner).filter(ErpPartner.partner_code == partner_code).first() if partner_code else None
+    so_no = str(payload.get("soNo") or "").strip()
+    wo_no = str(payload.get("woNo") or "").strip()
+    lot_no = str(payload.get("lotNo") or "").strip()
 
+    sbom_bl = (
+        db.query(ErpBomBaseline)
+        .filter(ErpBomBaseline.product_item_code == prod_code, ErpBomBaseline.view_kind == "SBOM", ErpBomBaseline.state == "RELEASED")
+        .order_by(ErpBomBaseline.version.desc(), ErpBomBaseline.created_at.desc())
+        .first()
+    )
+    mbom_bl = (
+        db.query(ErpBomBaseline)
+        .filter(ErpBomBaseline.product_item_code == prod_code, ErpBomBaseline.view_kind == "MBOM", ErpBomBaseline.state == "RELEASED")
+        .order_by(ErpBomBaseline.version.desc(), ErpBomBaseline.created_at.desc())
+        .first()
+    )
+    wo = None
+    if wo_no:
+        wo = db.query(ErpWorkOrder).filter(ErpWorkOrder.wo_no == wo_no).first()
+    elif lot_no:
+        wo = db.query(ErpWorkOrder).filter(ErpWorkOrder.lot_no == lot_no).first()
+    elif so_no:
+        wo = db.query(ErpWorkOrder).filter(ErpWorkOrder.so_no == so_no, ErpWorkOrder.product_item_code == prod_code).first()
+
+    resolved_label = str(payload.get("sbomLabel") or (sbom_bl.baseline_label if sbom_bl else (mbom_bl.baseline_label if mbom_bl else (it.rev_label if it else "Rev.B-SBOM"))))
     asset = ErpAsAsset(
         id=str(uuid4()),
         serial_no=serial_no,
@@ -136,15 +162,31 @@ def register_as_asset(db: Session, payload: dict[str, Any]) -> dict[str, Any]:
         product_name=it.name if it else prod_code,
         partner_code=partner_code,
         partner_name=partner.name if partner else str(payload.get("partnerName") or ""),
-        so_no=str(payload.get("soNo") or ""),
-        sbom_label=str(payload.get("sbomLabel") or "Rev.B-SBOM"),
+        so_no=so_no,
+        sbom_label=resolved_label,
+        sbom_baseline_id=str(payload.get("sbomBaselineId") or (sbom_bl.id if sbom_bl else "")),
+        mbom_baseline_id=(wo.bom_baseline_id if wo and wo.bom_baseline_id else (mbom_bl.id if mbom_bl else "")),
+        bom_version=int((wo.bom_version if wo else (sbom_bl.version if sbom_bl else (mbom_bl.version if mbom_bl else 1))) or 1),
+        wo_id=wo.id if wo else "",
+        wo_no=wo.wo_no if wo else wo_no,
+        lot_no=lot_no or (wo.lot_no if wo else ""),
         shipped_date=str(payload.get("shippedDate") or datetime.now(timezone.utc).date().isoformat())[:10],
         warranty_until=str(payload.get("warrantyUntil") or "2027-12-31")[:10],
         install_site=str(payload.get("installSite") or ""),
     )
     db.add(asset)
     db.commit()
-    return {"asset": {"id": asset.id, "serialNo": asset.serial_no, "warrantyStatus": _warranty_status(asset.warranty_until)}}
+    return {
+        "asset": {
+            "id": asset.id,
+            "serialNo": asset.serial_no,
+            "sbomLabel": asset.sbom_label,
+            "sbomBaselineId": asset.sbom_baseline_id,
+            "bomVersion": asset.bom_version,
+            "woNo": asset.wo_no,
+            "warrantyStatus": _warranty_status(asset.warranty_until),
+        }
+    }
 
 
 def create_as_ticket(db: Session, payload: dict[str, Any], actor: User) -> dict[str, Any]:
@@ -168,9 +210,9 @@ def create_as_ticket(db: Session, payload: dict[str, Any], actor: User) -> dict[
     if not symptom:
         raise ValueError("고장 증상을 입력하세요.")
 
-    year_prefix = f"RMA-{datetime.now(timezone.utc).year}-"
-    cnt = db.query(ErpAsTicket).filter(ErpAsTicket.ticket_no.like(f"{year_prefix}%")).count()
-    ticket_no = f"{year_prefix}{cnt + 1:03d}"
+    from app.services.erp_crud_service import next_doc_no
+
+    ticket_no = next_doc_no(db, ErpAsTicket, ErpAsTicket.ticket_no, "RMA")
 
     wf_case_id = ""
     if w_type == "GOODWILL" or bool(payload.get("triggerWorkflow")):
@@ -233,14 +275,18 @@ def consume_as_parts(
     if c_code and qty > 0:
         lots = (
             db.query(ErpStockLot)
-            .filter(ErpStockLot.item_code == c_code, ErpStockLot.qty_on_hand > 0)
+            .filter(
+                ErpStockLot.item_code == c_code,
+                ErpStockLot.warehouse_code != "WH-QUAR",
+                ErpStockLot.qty_on_hand > 0,
+            )
             .order_by(ErpStockLot.received_date.asc())
             .all()
         )
         preferred = [l for l in lots if l.warehouse_code == (warehouse_code or "WH-AS")] + [
             l for l in lots if l.warehouse_code != (warehouse_code or "WH-AS")
         ]
-        avail = sum(float(l.qty_on_hand) for l in preferred)
+        avail = sum(max(0.0, float(l.qty_on_hand) - float(l.qty_reserved) - float(l.qty_quarantine)) for l in preferred)
         if avail < qty - 1e-6:
             raise ValueError(f"AS 부품 재고 부족: {c_code} 보유 {avail:g}, 요청 {qty:g}")
 
@@ -248,7 +294,8 @@ def consume_as_parts(
         for lot in preferred:
             if rem <= 1e-6:
                 break
-            take = min(rem, float(lot.qty_on_hand))
+            lot_avail = max(0.0, float(lot.qty_on_hand) - float(lot.qty_reserved) - float(lot.qty_quarantine))
+            take = min(rem, lot_avail)
             if take <= 0:
                 continue
             res = record_inventory_txn(
@@ -340,6 +387,8 @@ def bill_as_ticket(db: Session, *, ticket_id: str, bill_date: str, invoice_no: s
                 vat_deductible="Y",
                 ai_confidence=1.0,
                 confirmed="Y",
+                source_doc_type="AS_RMA",
+                source_doc_id=t.ticket_no,
             )
         )
         t.linked_tx_id = tx_id

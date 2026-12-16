@@ -59,38 +59,90 @@ def get_db() -> Generator[Session, None, None]:
         db.close()
 
 
+def _ensure_table_columns(engine, table_name: str, col_defs: dict[str, str]) -> None:
+    try:
+        inspector = inspect(engine)
+        if not inspector.has_table(table_name):
+            return
+        existing = {c["name"] for c in inspector.get_columns(table_name)}
+        missing = [(col, ddl) for col, ddl in col_defs.items() if col not in existing]
+        if missing:
+            with engine.begin() as conn:
+                for col, ddl in missing:
+                    conn.execute(text(f"ALTER TABLE {table_name} ADD COLUMN {col} {ddl}"))
+    except Exception:
+        pass
+
+
 def init_db() -> None:
     from app import models as _models
 
     _ = _models.User  # ensure ORM metadata is registered before create_all
     engine = get_engine()
     Base.metadata.create_all(bind=engine)
-    try:
-        existing_cols = {c["name"] for c in inspect(engine).get_columns("master_employees")}
-        new_emp_cols = {
+    migrations: dict[str, dict[str, str]] = {
+        "master_employees": {
             "non_tax_car": "BIGINT NOT NULL DEFAULT 0",
             "non_tax_childcare": "BIGINT NOT NULL DEFAULT 0",
             "non_tax_research": "BIGINT NOT NULL DEFAULT 0",
             "custom_bonus": "BIGINT NOT NULL DEFAULT 0",
             "resign_date": "VARCHAR(10) NOT NULL DEFAULT ''",
-        }
-        missing = [(col, ddl) for col, ddl in new_emp_cols.items() if col not in existing_cols]
-        if missing:
-            with engine.begin() as conn:
-                for col, ddl in missing:
-                    conn.execute(text(f"ALTER TABLE master_employees ADD COLUMN {col} {ddl}"))
-        user_cols = {c["name"] for c in inspect(engine).get_columns("users")}
-        new_user_cols = {
+        },
+        "users": {
             "access_level": "VARCHAR(16) NOT NULL DEFAULT ''",
             "permissions_json": "TEXT NOT NULL DEFAULT ''",
-        }
-        missing_user = [(col, ddl) for col, ddl in new_user_cols.items() if col not in user_cols]
-        if missing_user:
-            with engine.begin() as conn:
-                for col, ddl in missing_user:
-                    conn.execute(text(f"ALTER TABLE users ADD COLUMN {col} {ddl}"))
-    except Exception:
-        pass
+        },
+        "tx_ledger": {
+            "source_doc_type": "VARCHAR(24) NOT NULL DEFAULT ''",
+            "source_doc_id": "VARCHAR(64) NOT NULL DEFAULT ''",
+            "entity_code": "VARCHAR(24) NOT NULL DEFAULT 'HQ'",
+            "counterparty_entity_code": "VARCHAR(24) NOT NULL DEFAULT ''",
+            "is_intercompany": "BOOLEAN NOT NULL DEFAULT FALSE",
+            "external_source": "VARCHAR(32) NOT NULL DEFAULT ''",
+            "external_tx_id": "VARCHAR(80) NOT NULL DEFAULT ''",
+        },
+        "erp_bom_baselines": {
+            "parent_source_hash": "VARCHAR(64) NOT NULL DEFAULT ''",
+            "is_stale": "BOOLEAN NOT NULL DEFAULT FALSE",
+        },
+        "erp_eco_orders": {
+            "source_ncr_id": "VARCHAR(36) NOT NULL DEFAULT ''",
+            "parent_ecr_id": "VARCHAR(36) NOT NULL DEFAULT ''",
+            "techmentor_revision": "VARCHAR(40) NOT NULL DEFAULT ''",
+            "row_version": "INTEGER NOT NULL DEFAULT 1",
+        },
+        "erp_stock_lots": {
+            "row_version": "INTEGER NOT NULL DEFAULT 1",
+        },
+        "erp_inv_txns": {
+            "location_bin": "VARCHAR(32) NOT NULL DEFAULT ''",
+            "to_location_bin": "VARCHAR(32) NOT NULL DEFAULT ''",
+            "serial_no": "VARCHAR(48) NOT NULL DEFAULT ''",
+            "signed_qty": "FLOAT NOT NULL DEFAULT 0",
+        },
+        "erp_purchase_requests": {
+            "so_id": "VARCHAR(36) NOT NULL DEFAULT ''",
+            "wo_id": "VARCHAR(36) NOT NULL DEFAULT ''",
+            "mrp_run_id": "VARCHAR(36) NOT NULL DEFAULT ''",
+        },
+        "erp_work_orders": {
+            "parent_wo_id": "VARCHAR(36) NOT NULL DEFAULT ''",
+            "bom_version": "INTEGER NOT NULL DEFAULT 1",
+            "bom_source_hash": "VARCHAR(64) NOT NULL DEFAULT ''",
+            "is_bom_stale": "BOOLEAN NOT NULL DEFAULT FALSE",
+            "row_version": "INTEGER NOT NULL DEFAULT 1",
+        },
+        "erp_as_assets": {
+            "sbom_baseline_id": "VARCHAR(36) NOT NULL DEFAULT ''",
+            "mbom_baseline_id": "VARCHAR(36) NOT NULL DEFAULT ''",
+            "bom_version": "INTEGER NOT NULL DEFAULT 1",
+            "wo_id": "VARCHAR(36) NOT NULL DEFAULT ''",
+            "wo_no": "VARCHAR(40) NOT NULL DEFAULT ''",
+            "lot_no": "VARCHAR(48) NOT NULL DEFAULT ''",
+        },
+    }
+    for tbl, cols in migrations.items():
+        _ensure_table_columns(engine, tbl, cols)
 
 
 def check_db_health() -> tuple[bool, str]:

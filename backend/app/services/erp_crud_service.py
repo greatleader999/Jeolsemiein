@@ -9,21 +9,31 @@ from uuid import uuid4
 from sqlalchemy.orm import Session
 
 from app.models import (
+    CompanyConfig,
     ErpApPayment,
     ErpArPayment,
+    ErpAsAsset,
     ErpAsPmSchedule,
+    ErpAsTicket,
+    ErpBomBaseline,
+    ErpBomOccurrence,
     ErpCurrencyRate,
     ErpCustomerPriceList,
+    ErpEtaxInvoice,
     ErpFixedAsset,
     ErpItem,
+    ErpNcrReport,
     ErpPartner,
     ErpPurchaseOrder,
     ErpPurchaseOrderLine,
+    ErpPurchaseRequest,
+    ErpReturnOrder,
     ErpSalesOrder,
     ErpSalesOrderLine,
     ErpSalesQuote,
     ErpSubcontractOrder,
     ErpVendorPriceList,
+    ErpWarehouseTransferOrder,
     ErpWorkOrder,
     ErpWorkflowBlueprint,
     ErpWorkflowVersion,
@@ -32,6 +42,35 @@ from app.services.erp_finance_ops_service import _calc_asset_depr
 from app.services.erp_mfg_ops_service import _serialize_pm
 from app.services.purchasing_service import _serialize_po
 from app.services.sales_service import _item_std_unit_cost, _serialize_order
+
+
+def next_doc_no(db: Session, model: Any, no_col: Any, prefix: str, year: str | int | None = None, width: int = 3) -> str:
+    """Generate a strictly monotonic, collision-safe document number even after deletions."""
+    yr = str(year or datetime.now(timezone.utc).year)
+    head = f"{prefix}-{yr}-"
+    rows = db.query(no_col).filter(no_col.like(f"{head}%")).all()
+    max_seq = 0
+    for (val,) in rows:
+        s = str(val or "")
+        tail = s[len(head) :]
+        if tail.isdigit():
+            max_seq = max(max_seq, int(tail))
+    seq_key = f"doc_seq:{head}"
+    seq_row = db.query(CompanyConfig).filter(CompanyConfig.key == seq_key).first()
+    stored_seq = 0
+    if seq_row and str(seq_row.value or "").strip().isdigit():
+        stored_seq = int(str(seq_row.value).strip())
+    seq = max(max_seq, stored_seq) + 1
+    cand = f"{head}{seq:0{width}d}"
+    while db.query(model).filter(no_col == cand).first():
+        seq += 1
+        cand = f"{head}{seq:0{width}d}"
+    if seq_row:
+        seq_row.value = str(seq)
+    else:
+        db.add(CompanyConfig(key=seq_key, value=str(seq), description=f"Monotonic sequence for {head}"))
+    db.flush()
+    return cand
 
 
 def _next_partner_code(db: Session, partner_type: str) -> str:
@@ -83,7 +122,7 @@ def quick_create_partner(db: Session, payload: dict[str, Any]) -> dict[str, Any]
         contact_phone=str(payload.get("contactPhone") or "").strip(),
         payment_terms=str(payload.get("paymentTerms") or "NET30").strip().upper(),
         currency=str(payload.get("currency") or "KRW").strip().upper(),
-        credit_limit=max(0.0, float(payload.get("creditLimit") or 0.0)),
+        credit_limit=max(0, int(round(float(payload.get("creditLimit") or 0.0)))),
         is_active=True,
     )
     db.add(row)
@@ -123,7 +162,7 @@ def quick_create_item(db: Session, payload: dict[str, Any]) -> dict[str, Any]:
         item_type=i_type,
         spec=str(payload.get("spec") or "").strip(),
         uom=str(payload.get("uom") or "EA").strip().upper(),
-        standard_cost=max(0.0, float(payload.get("standardCost") or 0.0)),
+        standard_cost=max(0, int(round(float(payload.get("standardCost") or 0.0)))),
         currency=str(payload.get("currency") or "KRW").strip().upper(),
         lead_time_days=max(0, int(payload.get("leadTimeDays") or 5)),
         safety_stock=max(0.0, float(payload.get("safetyStock") or 10.0)),
@@ -161,6 +200,18 @@ def sync_partner_name_references(db: Session, partner_code: str, new_name: str) 
         cp.partner_name = new_name
     for vp in db.query(ErpVendorPriceList).filter(ErpVendorPriceList.partner_code == partner_code).all():
         vp.partner_name = new_name
+    for ret in db.query(ErpReturnOrder).filter(ErpReturnOrder.partner_code == partner_code).all():
+        ret.partner_name = new_name
+    for sub in db.query(ErpSubcontractOrder).filter(ErpSubcontractOrder.partner_code == partner_code).all():
+        sub.partner_name = new_name
+    for ast in db.query(ErpAsAsset).filter(ErpAsAsset.partner_code == partner_code).all():
+        ast.partner_name = new_name
+    for tkt in db.query(ErpAsTicket).filter(ErpAsTicket.partner_code == partner_code).all():
+        tkt.partner_name = new_name
+    for pm in db.query(ErpAsPmSchedule).filter(ErpAsPmSchedule.partner_code == partner_code).all():
+        pm.partner_name = new_name
+    for inv in db.query(ErpEtaxInvoice).filter(ErpEtaxInvoice.partner_code == partner_code).all():
+        inv.partner_name = new_name
 
 
 def sync_item_name_references(db: Session, item_code: str, new_name: str) -> None:
@@ -174,6 +225,28 @@ def sync_item_name_references(db: Session, item_code: str, new_name: str) -> Non
         cp.item_name = new_name
     for vp in db.query(ErpVendorPriceList).filter(ErpVendorPriceList.item_code == item_code).all():
         vp.item_name = new_name
+    for bl in db.query(ErpBomBaseline).filter(ErpBomBaseline.product_item_code == item_code).all():
+        bl.product_name = new_name
+    for occ in db.query(ErpBomOccurrence).filter(ErpBomOccurrence.child_item_code == item_code).all():
+        occ.child_item_name = new_name
+    for pr in db.query(ErpPurchaseRequest).filter(ErpPurchaseRequest.item_code == item_code).all():
+        pr.item_name = new_name
+    for wo in db.query(ErpWorkOrder).filter(ErpWorkOrder.product_item_code == item_code).all():
+        wo.product_name = new_name
+    for ret in db.query(ErpReturnOrder).filter(ErpReturnOrder.item_code == item_code).all():
+        ret.item_name = new_name
+    for sub in db.query(ErpSubcontractOrder).filter(ErpSubcontractOrder.product_item_code == item_code).all():
+        sub.product_name = new_name
+    for ast in db.query(ErpAsAsset).filter(ErpAsAsset.product_item_code == item_code).all():
+        ast.product_name = new_name
+    for tkt in db.query(ErpAsTicket).filter(ErpAsTicket.product_item_code == item_code).all():
+        tkt.product_name = new_name
+    for pm in db.query(ErpAsPmSchedule).filter(ErpAsPmSchedule.product_item_code == item_code).all():
+        pm.product_name = new_name
+    for ncr in db.query(ErpNcrReport).filter(ErpNcrReport.item_code == item_code).all():
+        ncr.item_name = new_name
+    for wtr in db.query(ErpWarehouseTransferOrder).filter(ErpWarehouseTransferOrder.item_code == item_code).all():
+        wtr.item_name = new_name
 
 
 def quick_update_partner(db: Session, partner_id: int, payload: dict[str, Any]) -> dict[str, Any]:
@@ -197,7 +270,7 @@ def quick_update_partner(db: Session, partner_id: int, payload: dict[str, Any]) 
     if payload.get("paymentTerms") is not None:
         row.payment_terms = str(payload.get("paymentTerms") or "NET30").strip().upper()
     if payload.get("creditLimit") is not None:
-        row.credit_limit = max(0.0, float(payload.get("creditLimit") or 0.0))
+        row.credit_limit = max(0, int(round(float(payload.get("creditLimit") or 0.0))))
 
     if row.name != old_name:
         sync_partner_name_references(db, row.partner_code, row.name)
@@ -234,7 +307,7 @@ def quick_update_item(db: Session, item_id: int, payload: dict[str, Any]) -> dic
     if payload.get("spec") is not None:
         row.spec = str(payload.get("spec") or "").strip()
     if payload.get("standardCost") is not None:
-        row.standard_cost = max(0.0, float(payload.get("standardCost") or 0.0))
+        row.standard_cost = max(0, int(round(float(payload.get("standardCost") or 0.0))))
     if payload.get("safetyStock") is not None:
         row.safety_stock = max(0.0, float(payload.get("safetyStock") or 0.0))
     if payload.get("leadTimeDays") is not None:
@@ -355,6 +428,13 @@ def delete_sales_order(db: Session, so_id: str) -> dict[str, Any]:
     lines = db.query(ErpSalesOrderLine).filter(ErpSalesOrderLine.so_id == so.id).all()
     if any(float(ln.qty_shipped or 0) > 0 for ln in lines) or so.linked_tx_id or float(so.paid_krw or 0) > 0:
         raise ValueError("출하·매출확정·수금이 진행된 수주서는 삭제할 수 없습니다.")
+    linked_wo = db.query(ErpWorkOrder).filter(ErpWorkOrder.so_id == so.id, ErpWorkOrder.state != "CANCELLED").first()
+    if linked_wo:
+        raise ValueError(f"작업지시({linked_wo.wo_no})가 연결된 수주서는 삭제할 수 없습니다.")
+    if so.quote_id:
+        qt = db.query(ErpSalesQuote).filter(ErpSalesQuote.id == so.quote_id).first()
+        if qt and qt.state == "CONVERTED":
+            qt.state = "OPEN"
 
     so_no = so.so_no
     db.query(ErpSalesOrderLine).filter(ErpSalesOrderLine.so_id == so.id).delete(synchronize_session=False)
@@ -369,12 +449,7 @@ def duplicate_sales_order(db: Session, so_id: str, actor_email: str) -> dict[str
         raise ValueError("복제할 수주서(SO)를 찾을 수 없습니다.")
     src_lines = db.query(ErpSalesOrderLine).filter(ErpSalesOrderLine.so_id == src.id).all()
 
-    yr_prefix = f"SO-{datetime.now(timezone.utc).year}-"
-    cnt = db.query(ErpSalesOrder).filter(ErpSalesOrder.so_no.like(f"{yr_prefix}%")).count()
-    so_no = f"{yr_prefix}{cnt + 1:03d}"
-    while db.query(ErpSalesOrder).filter(ErpSalesOrder.so_no == so_no).first():
-        cnt += 1
-        so_no = f"{yr_prefix}{cnt + 1:03d}"
+    so_no = next_doc_no(db, ErpSalesOrder, ErpSalesOrder.so_no, "SO")
 
     today_s = datetime.now(timezone.utc).date().isoformat()
     copy_id = str(uuid4())
@@ -583,7 +658,7 @@ def update_purchase_order(db: Session, po_id: str, payload: dict[str, Any]) -> d
                     supply_amt=supply,
                     vat_amt=vat,
                     invoice_matched_amt=0.0,
-                    match_state="OPEN",
+                    match_state="PENDING",
                 )
                 db.add(ln)
                 new_lines.append(ln)
@@ -606,6 +681,11 @@ def delete_purchase_order(db: Session, po_id: str) -> dict[str, Any]:
     has_ap = db.query(ErpApPayment).filter(ErpApPayment.po_id == po.id).count() > 0
     if any(float(ln.qty_received or 0) > 0 for ln in lines) or po.linked_tx_id or has_ap:
         raise ValueError("입고(GR)·매입확정·대금지급이 진행된 발주서는 삭제할 수 없습니다.")
+    for ln in lines:
+        if ln.pr_id:
+            pr = db.query(ErpPurchaseRequest).filter(ErpPurchaseRequest.id == ln.pr_id).first()
+            if pr and pr.state == "ORDERED":
+                pr.state = "OPEN"
     po_no = po.po_no
     db.query(ErpPurchaseOrderLine).filter(ErpPurchaseOrderLine.po_id == po.id).delete(synchronize_session=False)
     db.delete(po)
@@ -619,12 +699,7 @@ def duplicate_purchase_order(db: Session, po_id: str, actor_email: str) -> dict[
         raise ValueError("복제할 발주서(PO)를 찾을 수 없습니다.")
     src_lines = db.query(ErpPurchaseOrderLine).filter(ErpPurchaseOrderLine.po_id == src.id).all()
 
-    yr_prefix = f"PO-{datetime.now(timezone.utc).year}-"
-    cnt = db.query(ErpPurchaseOrder).filter(ErpPurchaseOrder.po_no.like(f"{yr_prefix}%")).count()
-    po_no = f"{yr_prefix}{cnt + 1:03d}"
-    while db.query(ErpPurchaseOrder).filter(ErpPurchaseOrder.po_no == po_no).first():
-        cnt += 1
-        po_no = f"{yr_prefix}{cnt + 1:03d}"
+    po_no = next_doc_no(db, ErpPurchaseOrder, ErpPurchaseOrder.po_no, "PO")
 
     today_s = datetime.now(timezone.utc).date().isoformat()
     copy_id = str(uuid4())
@@ -689,6 +764,11 @@ def update_work_order(db: Session, wo_id: str, payload: dict[str, Any]) -> dict[
             raise ValueError("계획 수량은 0보다 커야 합니다.")
         if wo.materials_issued or float(wo.qty_good or 0) > 0 or wo.state not in {"PLANNED", "RELEASED"}:
             raise ValueError("자재가 불출되었거나 착수된 작업지시는 계획 수량을 변경할 수 없습니다.")
+        old_qty = float(wo.qty_planned or 1.0)
+        if old_qty > 0:
+            ratio = q / old_qty
+            wo.std_material_cost = round(float(wo.std_material_cost or 0) * ratio, 2)
+            wo.std_labor_cost = round(float(wo.std_labor_cost or 0) * ratio, 2)
         wo.qty_planned = q
     db.commit()
     db.refresh(wo)

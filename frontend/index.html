@@ -546,6 +546,7 @@
                   <button type="button" onclick="setDartScope('CONSOLIDATED')" id="dscope-CONSOLIDATED" data-tip-title="연결 기준" data-tip="종속기업(관계사 포함) 실적을 합산한 연결재무제표 기준으로 조회합니다." class="dart-scope px-2.5 py-1 rounded-md font-medium transition-colors">연결</button>
                   <button type="button" onclick="setDartScope('SEPARATE')" id="dscope-SEPARATE" data-tip-title="별도(개별) 기준" data-tip="당사 단일 법인(또는 개인사업자)만의 재무제표 기준으로 조회합니다." class="dart-scope px-2.5 py-1 rounded-md font-medium transition-colors">별도(개별)</button>
                 </div>
+                <button type="button" onclick="openConsolidationModal()" class="btn-secondary h-8 px-2.5 rounded-lg font-medium">법인·연결관리</button>
                 <span id="dart-balance-badge" class="px-2.5 py-1 rounded-md bg-[var(--success)]/15 text-[var(--success)] font-medium">대차 일치 OK</span>
                 <button type="button" onclick="exportFinancialReportCsv()" data-tip-title="보고서 내보내기" data-tip="요약 재무정보와 재무제표 CSV 파일을 저장합니다."
                   class="btn-secondary h-8 px-2.5 rounded-lg inline-flex items-center gap-1.5 font-medium focus-ring">
@@ -563,6 +564,7 @@
               <button type="button" onclick="setDartTab('LEDGER_BREAKDOWN')" id="dtab-LEDGER_BREAKDOWN" class="dart-tab px-3 py-1.5 rounded-lg text-xs font-medium transition-colors">항목별 조회 내역</button>
             </div>
 
+            <div id="dash-consolidation-banner" class="hidden px-4 sm:px-5 py-2.5 bg-[var(--content)] border-b border-[var(--card-border)] text-xs"></div>
             <div id="dart-table-wrap" class="overflow-x-auto"></div>
           </div>
         </section>
@@ -595,6 +597,8 @@
                 <option value="현금영수증">현금영수증</option>
                 <option value="간이영수증·현금">간이영수증·현금</option>
               </select>
+              <button type="button" onclick="openFinHubModal('ETAX')" class="btn-secondary h-8 px-2.5 rounded-lg text-xs font-medium">전자세금계산서 발행</button>
+              <button type="button" onclick="openFinHubModal('BATCH')" class="btn-secondary h-8 px-2.5 rounded-lg text-xs font-medium">대량이체(CMS/CSV)</button>
               <span id="ledger-summary-stat" class="text-xs text-[var(--muted-foreground)] tabular-nums px-1"></span>
             </div>
           </div>
@@ -1246,7 +1250,10 @@
                 </div>
 
                 <div class="p-4 rounded-xl bg-[var(--card)] border border-[var(--border)] space-y-2">
-                  <div class="font-semibold text-sm">TechMentor 양방향 동기화 이력</div>
+                  <div class="flex items-center justify-between gap-2">
+                    <div class="font-semibold text-sm">TechMentor 양방향 동기화 이력</div>
+                    <button type="button" onclick="dispatchPendingPlmOutbox()" class="btn-secondary h-7 px-2.5 rounded text-[11px] font-medium">미전송 일괄전송</button>
+                  </div>
                   <div id="eng-sync-events-list" class="divide-y divide-[var(--card-border)]"></div>
                 </div>
               </div>
@@ -1467,6 +1474,7 @@
               <button type="button" id="inv-sub-COUNT" onclick="setInvSubTab('COUNT')" class="inv-sub-btn px-3 py-1.5 rounded-lg font-medium transition-colors">재고 실사 (INV-01)</button>
               <button type="button" id="inv-sub-LEDGER" onclick="setInvSubTab('LEDGER')" class="inv-sub-btn px-3 py-1.5 rounded-lg font-medium transition-colors">월별 수불부 명세</button>
               <button type="button" id="inv-sub-AGING" onclick="setInvSubTab('AGING')" class="inv-sub-btn px-3 py-1.5 rounded-lg font-medium transition-colors">장기체화 재고</button>
+              <button type="button" id="inv-sub-TRANSFER_WMS" onclick="setInvSubTab('TRANSFER_WMS')" class="inv-sub-btn px-3 py-1.5 rounded-lg font-medium transition-colors">창고이동·WMS바코드</button>
             </div>
             <div class="flex flex-wrap items-center gap-1.5">
               <button type="button" id="btn-inv-auto-pr" onclick="generateAutoPrsFromInventory()" class="btn-primary h-8 px-3 rounded-lg font-medium">부족자재 PR 일괄생성</button>
@@ -1621,6 +1629,71 @@
                 </thead>
                 <tbody id="inv-aging-tbody" class="divide-y divide-[var(--card-border)]"></tbody>
               </table>
+            </div>
+          </div>
+
+          <div id="inv-view-TRANSFER_WMS" class="hidden space-y-4">
+            <div class="p-4 rounded-xl bg-[var(--card)] border border-[var(--border)] space-y-3">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div class="font-semibold text-sm">WMS 바코드 스캔 · CSV 일괄 수불 (스캐너 키보드 웨지 + 수동 겸용)</div>
+                  <div class="text-[var(--muted-foreground)]">Lot/QR(`ERP|LOT:...`) 또는 로케이션(`BIN:WH-RAW:A-01`) 바코드를 스캔해 즉시 조회·입출고하거나 CSV/엑셀 파일로 일괄 반영합니다.</div>
+                </div>
+                <label class="btn-secondary h-8 px-3 rounded-lg font-medium cursor-pointer inline-flex items-center gap-1.5">
+                  <span>수불 CSV/엑셀 일괄입력</span>
+                  <input id="inv-batch-import-input" type="file" accept=".csv,.xlsx,.xls" onchange="importInventoryBatchFile(this)" class="hidden" />
+                </label>
+              </div>
+              <div class="grid grid-cols-1 sm:grid-cols-6 gap-2 items-end">
+                <label class="sm:col-span-3 space-y-1"><span class="text-[var(--muted-foreground)] block">바코드 / QR / Lot 코드 스캔</span><input id="wms-scan-input" type="text" placeholder="예: LOT-202611-MCU1 또는 BIN:WH-RAW:A-01" onkeydown="if(event.key==='Enter'){event.preventDefault();submitBarcodeScan();}" class="w-full px-3 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] font-mono" /></label>
+                <label class="space-y-1"><span class="text-[var(--muted-foreground)] block">작업</span>
+                  <select id="wms-scan-action" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]">
+                    <option value="LOOKUP">조회(LOOKUP)</option><option value="RECEIPT">입고(RECEIPT)</option><option value="ISSUE">출고(ISSUE)</option>
+                  </select>
+                </label>
+                <label class="space-y-1"><span class="text-[var(--muted-foreground)] block">수량</span><input id="wms-scan-qty" type="number" min="1" value="1" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] text-right tabular-nums" /></label>
+                <button type="button" onclick="submitBarcodeScan()" class="btn-primary h-8 px-3 rounded-lg font-medium">스캔 실행</button>
+              </div>
+              <div id="wms-scan-result" class="text-[var(--muted-foreground)]"></div>
+            </div>
+
+            <div class="p-4 rounded-xl bg-[var(--card)] border border-[var(--border)] space-y-3">
+              <div class="font-semibold text-sm">창고 간 이동 지시 등록 (INV-02 승인 결재 또는 중소기업 즉시 이동 선택)</div>
+              <div class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2 items-end">
+                <label class="space-y-1"><span class="text-[var(--muted-foreground)] block">품목코드</span><input id="wtr-item" list="erp-dl-items" type="text" value="RAW-MCU-03" class="w-full px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] uppercase" /></label>
+                <label class="space-y-1"><span class="text-[var(--muted-foreground)] block">출발창고</span><input id="wtr-from-wh" type="text" value="WH-RAW" class="w-full px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] uppercase" /></label>
+                <label class="space-y-1"><span class="text-[var(--muted-foreground)] block">출발Bin</span><input id="wtr-from-bin" type="text" value="R-03" class="w-full px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] uppercase" /></label>
+                <label class="space-y-1"><span class="text-[var(--muted-foreground)] block">도착창고</span><input id="wtr-to-wh" type="text" value="WH-SEMI" class="w-full px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] uppercase" /></label>
+                <label class="space-y-1"><span class="text-[var(--muted-foreground)] block">도착Bin</span><input id="wtr-to-bin" type="text" value="SM-02" class="w-full px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] uppercase" /></label>
+                <label class="space-y-1"><span class="text-[var(--muted-foreground)] block">이동수량</span><input id="wtr-qty" type="number" min="1" value="5" class="w-full px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] text-right tabular-nums" /></label>
+                <label class="space-y-1"><span class="text-[var(--muted-foreground)] block">승인방식</span>
+                  <select id="wtr-approval" class="w-full px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]">
+                    <option value="true">INV-02 결재승인</option><option value="false">즉시이동(수동)</option>
+                  </select>
+                </label>
+                <button type="button" onclick="createWmsTransferOrder()" class="btn-primary h-8 px-3 rounded-lg font-medium">이동 지시</button>
+              </div>
+              <div class="rounded-lg border border-[var(--card-border)] overflow-x-auto">
+                <table class="w-full text-left border-collapse">
+                  <thead class="bg-[var(--content)] text-[var(--muted-foreground)]">
+                    <tr><th class="py-2 px-3 font-medium">지시번호 · 일자</th><th class="py-2 px-3 font-medium">품목 · Lot</th><th class="py-2 px-3 font-medium">출발 → 도착 (Bin)</th><th class="py-2 px-3 text-right font-medium">수량</th><th class="py-2 px-3 font-medium">상태</th><th class="py-2 px-3 text-right font-medium">승인 · 출고 · 입고확정</th></tr>
+                  </thead>
+                  <tbody id="wms-transfer-tbody" class="divide-y divide-[var(--card-border)]"></tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="p-4 rounded-xl bg-[var(--card)] border border-[var(--border)] space-y-3">
+              <div class="font-semibold text-sm">창고 로케이션 (Bin) 마스터 관리</div>
+              <div class="grid grid-cols-2 sm:grid-cols-6 gap-2 items-end">
+                <label class="space-y-1"><span class="text-[var(--muted-foreground)] block">창고코드</span><input id="bin-wh" type="text" value="WH-RAW" class="w-full px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] uppercase" /></label>
+                <label class="space-y-1"><span class="text-[var(--muted-foreground)] block">Bin 코드</span><input id="bin-code" type="text" placeholder="예: A-03" class="w-full px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] uppercase" /></label>
+                <label class="space-y-1"><span class="text-[var(--muted-foreground)] block">Zone</span><input id="bin-zone" type="text" value="A" class="w-full px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] uppercase" /></label>
+                <label class="space-y-1"><span class="text-[var(--muted-foreground)] block">Aisle</span><input id="bin-aisle" type="text" value="01" class="w-full px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" /></label>
+                <label class="space-y-1"><span class="text-[var(--muted-foreground)] block">적재용량</span><input id="bin-cap" type="number" min="0" value="500" class="w-full px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] text-right tabular-nums" /></label>
+                <button type="button" onclick="createWmsBin()" class="btn-secondary h-8 px-3 rounded-lg font-medium">Bin 추가</button>
+              </div>
+              <div id="wms-bins-list" class="flex flex-wrap gap-2"></div>
             </div>
           </div>
         </section>
@@ -1805,6 +1878,7 @@
               <button type="button" id="prd-sub-ROUTING" onclick="setProdSubTab('ROUTING')" class="prd-sub-btn px-3 py-1.5 rounded-lg font-medium transition-colors">작업장 (WC) · 표준 공정표(Routing)</button>
               <button type="button" id="prd-sub-GANTT" onclick="setProdSubTab('GANTT')" class="prd-sub-btn px-3 py-1.5 rounded-lg font-medium transition-colors">간트 · 설비부하(CRP)</button>
               <button type="button" id="prd-sub-SUB" onclick="setProdSubTab('SUB')" class="prd-sub-btn px-3 py-1.5 rounded-lg font-medium transition-colors">외주 임가공</button>
+              <button type="button" id="prd-sub-POP" onclick="setProdSubTab('POP')" class="prd-sub-btn px-3 py-1.5 rounded-lg font-medium transition-colors">POP 현장 터미널</button>
             </div>
             <button type="button" onclick="loadProductionOverview()" class="btn-secondary h-8 px-3 rounded-lg inline-flex items-center gap-1.5 font-medium"><span data-icon="refresh"></span><span>새로고침</span></button>
           </div>
@@ -1843,11 +1917,13 @@
                 <div class="font-semibold text-sm">MRP 자재소요량 전개 (확정 수주 → 완제품 가용재고 차감 → M-BOM 부품 전개)</div>
                 <div class="text-[var(--muted-foreground)]">부족 자재는 구매요청(PR) 일괄 생성으로 구매 모듈과 즉시 연계됩니다.</div>
               </div>
-              <div class="flex items-center gap-1.5">
-                <button type="button" onclick="loadMrpExplosion()" class="btn-secondary h-8 px-3 rounded-lg font-medium">MRP 재계산</button>
+              <div class="flex flex-wrap items-center gap-1.5">
+                <button type="button" onclick="loadMrpExplosion()" class="btn-secondary h-8 px-3 rounded-lg font-medium">단일 MRP 재계산</button>
+                <button type="button" onclick="runMultilevelMrpPegging()" class="btn-secondary h-8 px-3 rounded-lg font-medium">다단계 MRP 페깅 실행</button>
                 <button type="button" id="btn-prd-mrp-pr" onclick="createPrsFromMrp()" class="btn-primary h-8 px-3 rounded-lg font-medium">MRP 부족자재 PR 일괄발행</button>
               </div>
             </div>
+            <div id="prd-mrp-pegging-wrap" class="hidden p-4 rounded-xl bg-[var(--card)] border border-[var(--primary)]/40 space-y-3"></div>
             <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
               <div class="lg:col-span-5 rounded-xl bg-[var(--card)] border border-[var(--border)] overflow-x-auto">
                 <div class="px-4 py-2.5 border-b border-[var(--card-border)] font-semibold">완제품 순생산 소요 (MPS)</div>
@@ -1932,6 +2008,23 @@
                 </thead>
                 <tbody id="prd-sub-tbody" class="divide-y divide-[var(--card-border)]"></tbody>
               </table>
+            </div>
+          </div>
+
+          <div id="prd-view-POP" class="hidden space-y-4">
+            <div class="p-4 rounded-xl bg-[var(--card)] border border-[var(--border)] space-y-3">
+              <div class="font-semibold text-sm">현장 MES · 바코드 POP 전용 터미널 (스캔 또는 수동 공정 실적 입력 병행)</div>
+              <div class="grid grid-cols-1 sm:grid-cols-5 gap-2 items-end">
+                <label class="sm:col-span-3 space-y-1"><span class="text-[var(--muted-foreground)] block">작업지시 바코드 / 지시번호 스캔</span><input id="pop-scan-input" type="text" placeholder="예: WO-2026-001 또는 POP|WO:WO-2026-001|STEP:20" onkeydown="if(event.key==='Enter'){event.preventDefault();scanPopWorkOrder();}" class="w-full px-3 py-2 rounded-lg bg-[var(--content)] border border-[var(--border)] font-mono text-sm" /></label>
+                <label class="space-y-1"><span class="text-[var(--muted-foreground)] block">양품 / 불량 기본수량</span>
+                  <div class="flex gap-1.5">
+                    <input id="pop-qty-good" type="number" min="0" value="1" class="w-1/2 px-2 py-2 rounded-lg bg-[var(--content)] border border-[var(--border)] text-right tabular-nums" />
+                    <input id="pop-qty-scrap" type="number" min="0" value="0" class="w-1/2 px-2 py-2 rounded-lg bg-[var(--content)] border border-[var(--border)] text-right tabular-nums" />
+                  </div>
+                </label>
+                <button type="button" onclick="scanPopWorkOrder()" class="btn-primary h-9 px-4 rounded-lg font-medium">WO 불러오기</button>
+              </div>
+              <div id="pop-terminal-body" class="space-y-3 pt-2 border-t border-[var(--card-border)] text-[var(--muted-foreground)]">작업지시 번호를 입력하거나 바코드를 스캔하면 라우팅 공정별 시작/실적/완료 터미널이 열립니다.</div>
             </div>
           </div>
         </section>
@@ -2568,6 +2661,18 @@
               </div>
             </div>
           </div>
+
+          <!-- 외부 금융 · 홈택스 · CMS 연계 허브 (관리자 전용, 조건부 활성화 · 수동/일괄 병행) -->
+          <div id="settings-fin-hub-card" class="hidden p-5 rounded-xl bg-[var(--card)] border border-[var(--border)] space-y-4 text-xs">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 class="text-sm font-semibold">외부 금융 · 홈택스 · 펌뱅킹 연계 허브 (조건부 자동 활성화 · 중소기업 수동/일괄 병행)</h2>
+                <p class="text-[var(--muted-foreground)]">API 인증키가 등록되면 즉시 실시간/샌드박스 자동 연계되며, 미계약 시 기존 CSV/엑셀 파일 일괄 입력 및 수동 발행 모드로 정상 작동합니다.</p>
+              </div>
+              <button type="button" onclick="loadFinanceConnectorHub()" class="btn-secondary h-8 px-3 rounded-lg font-medium">상태 새로고침</button>
+            </div>
+            <div id="settings-fin-connectors-grid" class="grid grid-cols-1 lg:grid-cols-2 gap-3"></div>
+          </div>
         </section>
         </main>
       </div>
@@ -2744,6 +2849,28 @@
       <div id="cmd-palette-status" class="px-4 py-2 border-t border-[var(--card-border)] bg-[var(--content)]/60 text-[11px] text-[var(--muted-foreground)] flex items-center justify-between">
         전사 ERP 검색 준비 완료
       </div>
+    </div>
+  </div>
+
+  <!-- 전자세금계산서 · 대량이체(CMS/CSV) 모달 -->
+  <div id="fin-hub-modal" class="fixed inset-0 z-[74] hidden items-center justify-center p-3 sm:p-4 bg-black/55" onclick="if(event.target===this) closeFinHubModal()">
+    <div class="w-full max-w-3xl rounded-2xl bg-[var(--card)] border border-[var(--border)] shadow-2xl overflow-hidden flex flex-col max-h-[85vh] text-xs">
+      <div class="px-5 py-3.5 border-b border-[var(--card-border)] flex items-center justify-between">
+        <h3 id="fin-hub-modal-title" class="text-sm font-semibold">전자세금계산서 · 대금 이체 배치</h3>
+        <button type="button" onclick="closeFinHubModal()" class="btn-icon w-7 h-7 rounded-full">✕</button>
+      </div>
+      <div id="fin-hub-modal-body" class="p-5 overflow-y-auto space-y-4"></div>
+    </div>
+  </div>
+
+  <!-- 다법인 연결 결산 관리 모달 -->
+  <div id="consolidation-modal" class="fixed inset-0 z-[74] hidden items-center justify-center p-3 sm:p-4 bg-black/55" onclick="if(event.target===this) closeConsolidationModal()">
+    <div class="w-full max-w-4xl rounded-2xl bg-[var(--card)] border border-[var(--border)] shadow-2xl overflow-hidden flex flex-col max-h-[88vh] text-xs">
+      <div class="px-5 py-3.5 border-b border-[var(--card-border)] flex items-center justify-between">
+        <h3 class="text-sm font-semibold">다법인 연결 결산 · 종속법인 · 내부거래 제거 분개 관리</h3>
+        <button type="button" onclick="closeConsolidationModal()" class="btn-icon w-7 h-7 rounded-full">✕</button>
+      </div>
+      <div id="consolidation-modal-body" class="p-5 overflow-y-auto space-y-4"></div>
     </div>
   </div>
 

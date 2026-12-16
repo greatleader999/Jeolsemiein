@@ -10,8 +10,10 @@ from sqlalchemy.orm import Session
 
 from app.models import (
     ErpBomBaseline,
+    ErpBomOccurrence,
     ErpItem,
     ErpMesReport,
+    ErpMrpRun,
     ErpPurchaseOrder,
     ErpPurchaseOrderLine,
     ErpPurchaseRequest,
@@ -19,6 +21,7 @@ from app.models import (
     ErpSalesOrder,
     ErpSalesOrderLine,
     ErpStockLot,
+    ErpWoRoutingStep,
     ErpWorkCenter,
     ErpWorkOrder,
     User,
@@ -28,29 +31,27 @@ from app.services.inventory_service import assert_period_unlocked, record_invent
 from app.services.workflow_service import create_workflow_case
 
 
-def _select_prod_baseline(db: Session, product_item_code: str) -> ErpBomBaseline | None:
-    mbom = (
-        db.query(ErpBomBaseline)
-        .filter(
-            ErpBomBaseline.product_item_code == product_item_code,
-            ErpBomBaseline.view_kind == "MBOM",
-            ErpBomBaseline.state == "RELEASED",
+def _select_prod_baseline(db: Session, product_item_code: str, target_date: str = "") -> ErpBomBaseline | None:
+    eff_d = (target_date or datetime.now(timezone.utc).date().isoformat())[:10]
+    for vk in ("MBOM", "EBOM"):
+        rows = (
+            db.query(ErpBomBaseline)
+            .filter(
+                ErpBomBaseline.product_item_code == product_item_code,
+                ErpBomBaseline.view_kind == vk,
+                ErpBomBaseline.state == "RELEASED",
+            )
+            .order_by(ErpBomBaseline.version.desc(), ErpBomBaseline.created_at.desc())
+            .all()
         )
-        .order_by(ErpBomBaseline.version.desc(), ErpBomBaseline.created_at.desc())
-        .first()
-    )
-    if mbom:
-        return mbom
-    return (
-        db.query(ErpBomBaseline)
-        .filter(
-            ErpBomBaseline.product_item_code == product_item_code,
-            ErpBomBaseline.view_kind == "EBOM",
-            ErpBomBaseline.state == "RELEASED",
-        )
-        .order_by(ErpBomBaseline.version.desc(), ErpBomBaseline.created_at.desc())
-        .first()
-    )
+        if not rows:
+            continue
+        date_matched = [
+            b for b in rows
+            if b.effectivity_type != "DATE" or not (b.effective_from or "").strip() or b.effective_from <= eff_d
+        ]
+        return date_matched[0] if date_matched else rows[0]
+    return None
 
 
 def _calc_std_labor_cost(db: Session, product_item_code: str, qty: float) -> float:
@@ -77,6 +78,11 @@ def _serialize_wo(wo: ErpWorkOrder, reports: list[ErpMesReport]) -> dict[str, An
         "productItemCode": wo.product_item_code,
         "productName": wo.product_name,
         "bomBaselineId": wo.bom_baseline_id,
+        "parentWoId": getattr(wo, "parent_wo_id", "") or "",
+        "bomVersion": int(getattr(wo, "bom_version", 1) or 1),
+        "bomSourceHash": getattr(wo, "bom_source_hash", "") or "",
+        "isBomStale": bool(getattr(wo, "is_bom_stale", False)),
+        "rowVersion": int(getattr(wo, "row_version", 1) or 1),
         "qtyPlanned": float(wo.qty_planned),
         "qtyGood": float(wo.qty_good),
         "qtyScrap": float(wo.qty_scrap),
@@ -186,7 +192,11 @@ def run_mrp_explosion(db: Session) -> dict[str, Any]:
 
     stock_avail: dict[str, float] = {}
     for l in lots:
-        stock_avail[l.item_code] = stock_avail.get(l.item_code, 0.0) + max(0.0, float(l.qty_on_hand) - float(l.qty_reserved))
+        if l.warehouse_code == "WH-QUAR":
+            continue
+        stock_avail[l.item_code] = stock_avail.get(l.item_code, 0.0) + max(
+            0.0, float(l.qty_on_hand) - float(l.qty_reserved) - float(l.qty_quarantine)
+        )
 
     wo_supply: dict[str, float] = {}
     for wo in wos:
@@ -265,17 +275,16 @@ def run_mrp_explosion(db: Session) -> dict[str, Any]:
 
 
 def create_prs_from_mrp(db: Session, actor_name: str) -> dict[str, Any]:
+    from app.services.erp_crud_service import next_doc_no
+
     mrp = run_mrp_explosion(db)
     today_str = datetime.now(timezone.utc).date().isoformat()
-    year_prefix = f"PR-{datetime.now(timezone.utc).year}-"
-    cnt = db.query(ErpPurchaseRequest).filter(ErpPurchaseRequest.pr_no.like(f"{year_prefix}%")).count()
     created: list[dict[str, Any]] = []
 
     for m in mrp["materialRequirements"]:
         if m["netShortage"] <= 0 or m["hasOpenPr"]:
             continue
-        cnt += 1
-        pr_no = f"{year_prefix}{cnt:03d}"
+        pr_no = next_doc_no(db, ErpPurchaseRequest, ErpPurchaseRequest.pr_no, "PR")
         db.add(
             ErpPurchaseRequest(
                 id=str(uuid4()),
@@ -320,9 +329,9 @@ def create_work_order(db: Session, payload: dict[str, Any], actor: User) -> dict
         so = db.query(ErpSalesOrder).filter(ErpSalesOrder.id == so_id).first()
         so_no = so.so_no if so else ""
 
-    year_prefix = f"WO-{datetime.now(timezone.utc).year}-"
-    cnt = db.query(ErpWorkOrder).filter(ErpWorkOrder.wo_no.like(f"{year_prefix}%")).count()
-    wo_no = f"{year_prefix}{cnt + 1:03d}"
+    from app.services.erp_crud_service import next_doc_no
+
+    wo_no = next_doc_no(db, ErpWorkOrder, ErpWorkOrder.wo_no, "WO")
 
     wf_case_id = ""
     if bool(payload.get("requireSopApproval")):
@@ -337,14 +346,20 @@ def create_work_order(db: Session, payload: dict[str, Any], actor: User) -> dict
         )
         wf_case_id = wf.id
 
+    wo_id = str(uuid4())
     wo = ErpWorkOrder(
-        id=str(uuid4()),
+        id=wo_id,
         wo_no=wo_no,
         so_id=so_id,
         so_no=so_no,
+        parent_wo_id=str(payload.get("parentWoId") or "").strip(),
         product_item_code=prod_code,
         product_name=item.name,
         bom_baseline_id=bl_id,
+        bom_version=int(bl.version or 1) if bl else 1,
+        bom_source_hash=(bl.source_hash or "") if bl else "",
+        is_bom_stale=False,
+        row_version=1,
         qty_planned=qty,
         start_date=start_date,
         due_date=due_date,
@@ -360,6 +375,25 @@ def create_work_order(db: Session, payload: dict[str, Any], actor: User) -> dict
         created_by=actor.email,
     )
     db.add(wo)
+    routing_steps = (
+        db.query(ErpRoutingStep)
+        .filter(ErpRoutingStep.product_item_code == prod_code)
+        .order_by(ErpRoutingStep.step_no.asc())
+        .all()
+    )
+    for rt in routing_steps:
+        db.add(
+            ErpWoRoutingStep(
+                id=str(uuid4()),
+                wo_id=wo_id,
+                wo_no=wo_no,
+                step_no=rt.step_no,
+                op_name=rt.op_name,
+                work_center_code=rt.work_center_code,
+                status="READY",
+                barcode_token=f"POP|WO:{wo_no}|STEP:{rt.step_no}|WC:{rt.work_center_code}",
+            )
+        )
     db.commit()
     db.refresh(wo)
     return {"wo": _serialize_wo(wo, [])}
@@ -392,11 +426,15 @@ def issue_work_order_materials(db: Session, *, wo_id: str, issue_date: str, acto
         c_code = comp["itemCode"]
         lots = (
             db.query(ErpStockLot)
-            .filter(ErpStockLot.item_code == c_code, ErpStockLot.qty_on_hand > 0)
+            .filter(
+                ErpStockLot.item_code == c_code,
+                ErpStockLot.warehouse_code != "WH-QUAR",
+                ErpStockLot.qty_on_hand > 0,
+            )
             .order_by(ErpStockLot.received_date.asc())
             .all()
         )
-        avail = sum(float(l.qty_on_hand) for l in lots)
+        avail = sum(max(0.0, float(l.qty_on_hand) - float(l.qty_reserved) - float(l.qty_quarantine)) for l in lots)
         if avail < req_qty - 1e-6:
             raise ValueError(f"자재 불출 재고 부족: {c_code} 필요 {req_qty:g}, 현재고 {avail:g}")
 
@@ -404,7 +442,8 @@ def issue_work_order_materials(db: Session, *, wo_id: str, issue_date: str, acto
         for lot in lots:
             if rem <= 1e-6:
                 break
-            take = min(rem, float(lot.qty_on_hand))
+            lot_avail = max(0.0, float(lot.qty_on_hand) - float(lot.qty_reserved) - float(lot.qty_quarantine))
+            take = min(rem, lot_avail)
             if take <= 0:
                 continue
             res = record_inventory_txn(
@@ -471,6 +510,7 @@ def record_mes_progress(db: Session, *, wo_id: str, payload: dict[str, Any], act
     db.add(rep)
     wo.actual_hours = round(float(wo.actual_hours) + run_hours, 2)
     wo.actual_labor_cost = round(float(wo.actual_labor_cost) + run_hours * rate)
+    wo.qty_good = round(float(wo.qty_good) + qty_good, 4)
     wo.qty_scrap = round(float(wo.qty_scrap) + qty_scrap, 4)
     if wo.state in {"PLANNED", "RELEASED"}:
         wo.state = "IN_PROGRESS"
@@ -514,6 +554,8 @@ def complete_work_order(
         raise ValueError("작업지시(WO)를 찾을 수 없습니다.")
     if wo.state == "COMPLETED":
         raise ValueError("이미 완료 입고 처리된 작업지시입니다.")
+    if wo.state == "CANCELLED":
+        raise ValueError("취소된 작업지시는 완료 입고 처리할 수 없습니다.")
     if qty_good <= 0:
         raise ValueError("완료 양품 수량은 0보다 커야 합니다.")
 
@@ -547,3 +589,429 @@ def complete_work_order(
     db.commit()
     reports = db.query(ErpMesReport).filter(ErpMesReport.wo_id == wo.id).order_by(ErpMesReport.created_at.desc()).all()
     return {"wo": _serialize_wo(wo, reports)}
+
+
+# ==================== Multi-Level Recursive MRP Pegging & Shop-Floor POP Terminal ====================
+
+
+def run_multilevel_mrp_pegging(db: Session, actor_name: str = "system", *, save_run: bool = True) -> dict[str, Any]:
+    """True multi-level recursive MRP with intermediate assembly netting, lead-time offset & full SO->WO->Sub-WO->PO pegging."""
+    from datetime import date, timedelta
+    from app.services.erp_crud_service import next_doc_no
+
+    open_so_lines = (
+        db.query(ErpSalesOrderLine, ErpSalesOrder)
+        .join(ErpSalesOrder, ErpSalesOrderLine.so_id == ErpSalesOrder.id)
+        .filter(ErpSalesOrder.state.in_(["CONFIRMED", "PARTIAL_SHIPPED"]))
+        .all()
+    )
+    lots = db.query(ErpStockLot).all()
+    wos = db.query(ErpWorkOrder).filter(ErpWorkOrder.state.in_(["PLANNED", "RELEASED", "IN_PROGRESS"])).all()
+    open_pos = (
+        db.query(ErpPurchaseOrderLine, ErpPurchaseOrder)
+        .join(ErpPurchaseOrder, ErpPurchaseOrderLine.po_id == ErpPurchaseOrder.id)
+        .filter(ErpPurchaseOrder.state.in_(["DRAFT", "ISSUED", "PARTIAL_RECEIVED"]))
+        .all()
+    )
+    item_map = {it.item_code: it for it in db.query(ErpItem).all()}
+
+    # Running free supply pool (nets top-down level by level)
+    free_stock: dict[str, float] = {}
+    for l in lots:
+        if l.warehouse_code == "WH-QUAR":
+            continue
+        free_stock[l.item_code] = free_stock.get(l.item_code, 0.0) + max(
+            0.0, float(l.qty_on_hand) - float(l.qty_reserved) - float(l.qty_quarantine)
+        )
+    free_wo: dict[str, float] = {}
+    for wo in wos:
+        free_wo[wo.product_item_code] = free_wo.get(wo.product_item_code, 0.0) + max(0.0, float(wo.qty_planned) - float(wo.qty_good))
+    free_po: dict[str, float] = {}
+    for ln, _po in open_pos:
+        free_po[ln.item_code] = free_po.get(ln.item_code, 0.0) + max(0.0, float(ln.qty_ordered) - float(ln.qty_received))
+
+    def _consume_pool(code: str, qty: float) -> tuple[float, float, float]:
+        stk = min(qty, free_stock.get(code, 0.0))
+        free_stock[code] = round(free_stock.get(code, 0.0) - stk, 4)
+        rem = round(qty - stk, 4)
+        sup_wo = min(rem, free_wo.get(code, 0.0))
+        free_wo[code] = round(free_wo.get(code, 0.0) - sup_wo, 4)
+        rem = round(rem - sup_wo, 4)
+        sup_po = min(rem, free_po.get(code, 0.0))
+        free_po[code] = round(free_po.get(code, 0.0) - sup_po, 4)
+        shortage = max(0.0, round(rem - sup_po, 4))
+        return round(stk, 4), round(sup_wo + sup_po, 4), shortage
+
+    planned_orders: list[dict[str, Any]] = []
+
+    def _explode_node(
+        item_code: str,
+        gross_qty: float,
+        need_date_s: str,
+        level: int,
+        so_id: str,
+        so_no: str,
+        visited: set[str],
+    ) -> dict[str, Any]:
+        it = item_map.get(item_code)
+        on_hand_used, open_sup_used, net_short = _consume_pool(item_code, gross_qty)
+        lt = int(it.lead_time_days if it else 5)
+        try:
+            start_dt = (date.fromisoformat(need_date_s[:10]) - timedelta(days=lt)).isoformat()
+        except Exception:
+            start_dt = need_date_s[:10]
+
+        bl = _select_prod_baseline(db, item_code, need_date_s)
+        has_own_bom = bl is not None and item_code not in visited
+        action_type = "SUFFICIENT"
+        if net_short > 0:
+            if level == 0 and has_own_bom:
+                action_type = "PLANNED_WO"
+            elif has_own_bom or (it and it.item_type == "SEMI"):
+                action_type = "PLANNED_SUB_WO"
+            else:
+                action_type = "PLANNED_PR"
+            planned_orders.append(
+                {
+                    "level": level,
+                    "itemCode": item_code,
+                    "itemName": it.name if it else item_code,
+                    "itemType": it.item_type if it else "RAW",
+                    "qty": net_short,
+                    "needDate": need_date_s[:10],
+                    "startDate": start_dt,
+                    "actionType": action_type,
+                    "soId": so_id,
+                    "soNo": so_no,
+                }
+            )
+
+        children_nodes: list[dict[str, Any]] = []
+        if has_own_bom and net_short > 0 and bl is not None:
+            next_visited = set(visited) | {item_code}
+            occs = db.query(ErpBomOccurrence).filter(ErpBomOccurrence.baseline_id == bl.id).order_by(ErpBomOccurrence.position_no.asc()).all()
+            by_parent: dict[str, list[ErpBomOccurrence]] = {}
+            for o in occs:
+                by_parent.setdefault(o.parent_key or "", []).append(o)
+
+            def _walk_occ(parent_k: str, parent_mult: float, occ_lvl: int) -> list[dict[str, Any]]:
+                out_list: list[dict[str, Any]] = []
+                for o in by_parent.get(parent_k, []):
+                    sub_occs = by_parent.get(o.occurrence_key, [])
+                    eff_ratio = float(o.quantity) * (int(o.share_numerator or 1) / max(1, int(o.share_denominator or 1)))
+                    c_gross = round(parent_mult * eff_ratio, 4)
+                    # Check if this child item has intra-baseline sub-nodes OR its own BOM baseline
+                    c_bl = _select_prod_baseline(db, o.child_item_code, start_dt)
+                    if sub_occs:
+                        c_item = item_map.get(o.child_item_code)
+                        ch_oh, ch_sup, ch_short = _consume_pool(o.child_item_code, c_gross)
+                        c_act = "PLANNED_SUB_WO" if ch_short > 0 else "SUFFICIENT"
+                        if ch_short > 0:
+                            planned_orders.append(
+                                {
+                                    "level": occ_lvl,
+                                    "itemCode": o.child_item_code,
+                                    "itemName": c_item.name if c_item else o.child_item_name,
+                                    "itemType": c_item.item_type if c_item else "SEMI",
+                                    "qty": ch_short,
+                                    "needDate": start_dt,
+                                    "startDate": start_dt,
+                                    "actionType": c_act,
+                                    "soId": so_id,
+                                    "soNo": so_no,
+                                }
+                            )
+                        grand = _walk_occ(o.occurrence_key, ch_short, occ_lvl + 1) if ch_short > 0 else []
+                        out_list.append(
+                            {
+                                "level": occ_lvl,
+                                "itemCode": o.child_item_code,
+                                "itemName": o.child_item_name,
+                                "itemType": c_item.item_type if c_item else "SEMI",
+                                "grossQty": c_gross,
+                                "onHandUsable": ch_oh,
+                                "openSupply": ch_sup,
+                                "netShortage": ch_short,
+                                "needDate": start_dt,
+                                "actionType": c_act,
+                                "soNo": so_no,
+                                "children": grand,
+                            }
+                        )
+                    elif c_bl and o.child_item_code not in next_visited:
+                        out_list.append(
+                            _explode_node(o.child_item_code, c_gross, start_dt, occ_lvl, so_id, so_no, next_visited)
+                        )
+                    else:
+                        out_list.append(
+                            _explode_node(o.child_item_code, c_gross, start_dt, occ_lvl, so_id, so_no, next_visited)
+                        )
+                return out_list
+
+            children_nodes = _walk_occ("", net_short, level + 1)
+
+        return {
+            "level": level,
+            "itemCode": item_code,
+            "itemName": it.name if it else item_code,
+            "itemType": it.item_type if it else "RAW",
+            "grossQty": round(gross_qty, 4),
+            "onHandUsable": on_hand_used,
+            "openSupply": open_sup_used,
+            "netShortage": net_short,
+            "needDate": need_date_s[:10],
+            "startDate": start_dt,
+            "actionType": action_type,
+            "soNo": so_no,
+            "children": children_nodes,
+        }
+
+    pegging_tree: list[dict[str, Any]] = []
+    for ln, so in open_so_lines:
+        rem = max(0.0, float(ln.qty_ordered) - float(ln.qty_shipped))
+        if rem <= 0:
+            continue
+        due_s = so.due_date or datetime.now(timezone.utc).date().isoformat()
+        node = _explode_node(ln.item_code, rem, due_s, 0, so.id, so.so_no, set())
+        pegging_tree.append(node)
+
+    run_id = ""
+    run_no = ""
+    if save_run:
+        run_id = str(uuid4())
+        run_no = next_doc_no(db, ErpMrpRun, ErpMrpRun.run_no, "MRP")
+        run_row = ErpMrpRun(
+            id=run_id,
+            run_no=run_no,
+            run_date=datetime.now(timezone.utc).date().isoformat(),
+            demand_count=len(pegging_tree),
+            shortage_count=len(planned_orders),
+            pegging_tree_json=pegging_tree,
+            planned_orders_json=planned_orders,
+            created_by=actor_name,
+        )
+        db.add(run_row)
+        db.commit()
+
+    return {
+        "runId": run_id,
+        "runNo": run_no,
+        "demandCount": len(pegging_tree),
+        "shortageCount": len(planned_orders),
+        "peggingTree": pegging_tree,
+        "plannedOrders": planned_orders,
+    }
+
+
+def list_mrp_runs(db: Session) -> dict[str, Any]:
+    rows = db.query(ErpMrpRun).order_by(ErpMrpRun.created_at.desc()).limit(20).all()
+    return {
+        "runs": [
+            {
+                "id": r.id,
+                "runNo": r.run_no,
+                "runDate": r.run_date,
+                "demandCount": int(r.demand_count or 0),
+                "shortageCount": int(r.shortage_count or 0),
+                "plannedOrders": list(r.planned_orders_json or []),
+                "peggingTree": list(r.pegging_tree_json or []),
+                "createdBy": r.created_by,
+            }
+            for r in rows
+        ]
+    }
+
+
+def execute_mrp_planned_orders(db: Session, run_id: str, actor: User) -> dict[str, Any]:
+    from app.services.erp_crud_service import next_doc_no
+
+    run_row = db.query(ErpMrpRun).filter(ErpMrpRun.id == run_id).first()
+    if not run_row:
+        raise ValueError("MRP 실행 이력을 찾을 수 없습니다.")
+
+    created_wos: list[dict[str, Any]] = []
+    created_prs: list[dict[str, Any]] = []
+    top_wo_by_so: dict[str, str] = {}
+
+    # Pass 1: Top-level FG WOs, then Sub-WOs, then PRs
+    orders = sorted(list(run_row.planned_orders_json or []), key=lambda x: int(x.get("level", 0)))
+    for p in orders:
+        act = str(p.get("actionType") or "")
+        code = str(p.get("itemCode") or "").upper()
+        qty = float(p.get("qty") or 0)
+        so_id = str(p.get("soId") or "")
+        if qty <= 0 or not code:
+            continue
+        if act in {"PLANNED_WO", "PLANNED_SUB_WO"}:
+            parent_wo_id = top_wo_by_so.get(so_id, "") if act == "PLANNED_SUB_WO" else ""
+            wo_res = create_work_order(
+                db,
+                {
+                    "productItemCode": code,
+                    "qtyPlanned": qty,
+                    "startDate": p.get("startDate") or run_row.run_date,
+                    "dueDate": p.get("needDate") or run_row.run_date,
+                    "soId": so_id,
+                    "parentWoId": parent_wo_id,
+                    "note": f"[{run_row.run_no}] 다단계 MRP 페깅 자동 생성 ({p.get('soNo')})",
+                },
+                actor,
+            )
+            wo_obj = wo_res["wo"]
+            if act == "PLANNED_WO" and so_id and so_id not in top_wo_by_so:
+                top_wo_by_so[so_id] = wo_obj["id"]
+            created_wos.append(wo_obj)
+        elif act == "PLANNED_PR":
+            it = db.query(ErpItem).filter(ErpItem.item_code == code).first()
+            pr_no = next_doc_no(db, ErpPurchaseRequest, ErpPurchaseRequest.pr_no, "PR")
+            pr = ErpPurchaseRequest(
+                id=str(uuid4()),
+                pr_no=pr_no,
+                item_code=code,
+                item_name=it.name if it else str(p.get("itemName") or code),
+                qty=qty,
+                required_date=str(p.get("needDate") or run_row.run_date)[:10],
+                reason=f"[{run_row.run_no}] 다단계 MRP 페깅 부족 ({p.get('soNo')})",
+                source_ref="MRP_PEGGING",
+                so_id=so_id,
+                wo_id=top_wo_by_so.get(so_id, ""),
+                mrp_run_id=run_row.id,
+                state="OPEN",
+                created_by=actor.email,
+            )
+            db.add(pr)
+            db.flush()
+            created_prs.append({"prNo": pr_no, "itemCode": code, "qty": qty, "soNo": p.get("soNo", "")})
+
+    db.commit()
+    return {"runNo": run_row.run_no, "createdWoCount": len(created_wos), "createdPrCount": len(created_prs), "workOrders": created_wos, "prs": created_prs}
+
+
+def _serialize_wo_step(st: ErpWoRoutingStep) -> dict[str, Any]:
+    return {
+        "id": st.id,
+        "woId": st.wo_id,
+        "woNo": st.wo_no,
+        "stepNo": int(st.step_no),
+        "opName": st.op_name,
+        "workCenterCode": st.work_center_code,
+        "status": st.status,
+        "qtyGood": float(st.qty_good or 0),
+        "qtyScrap": float(st.qty_scrap or 0),
+        "runHours": round(float(st.run_hours or 0), 2),
+        "startedAt": st.started_at,
+        "completedAt": st.completed_at,
+        "operatorName": st.operator_name,
+        "barcodeToken": st.barcode_token,
+    }
+
+
+def list_wo_routing_steps(db: Session, wo_id: str) -> dict[str, Any]:
+    wo = db.query(ErpWorkOrder).filter((ErpWorkOrder.id == wo_id) | (ErpWorkOrder.wo_no == wo_id)).first()
+    if not wo:
+        raise ValueError("작업지시(WO)를 찾을 수 없습니다.")
+    steps = db.query(ErpWoRoutingStep).filter(ErpWoRoutingStep.wo_id == wo.id).order_by(ErpWoRoutingStep.step_no.asc()).all()
+    if not steps:
+        # Lazy backfill for legacy/seeded WOs
+        routings = (
+            db.query(ErpRoutingStep)
+            .filter(ErpRoutingStep.product_item_code == wo.product_item_code)
+            .order_by(ErpRoutingStep.step_no.asc())
+            .all()
+        )
+        for rt in routings:
+            st = ErpWoRoutingStep(
+                id=str(uuid4()),
+                wo_id=wo.id,
+                wo_no=wo.wo_no,
+                step_no=rt.step_no,
+                op_name=rt.op_name,
+                work_center_code=rt.work_center_code,
+                status="DONE" if wo.state == "COMPLETED" else "READY",
+                barcode_token=f"POP|WO:{wo.wo_no}|STEP:{rt.step_no}|WC:{rt.work_center_code}",
+            )
+            db.add(st)
+            steps.append(st)
+        db.commit()
+    return {"woNo": wo.wo_no, "woId": wo.id, "productItemCode": wo.product_item_code, "steps": [_serialize_wo_step(s) for s in steps]}
+
+
+def process_pop_terminal_action(db: Session, payload: dict[str, Any], actor: User) -> dict[str, Any]:
+    action = str(payload.get("action") or "SCAN_WO").strip().upper()
+    raw_scan = str(payload.get("barcode") or payload.get("woNo") or payload.get("woId") or "").strip()
+    target_wo_key = raw_scan
+    parsed_step_no = int(payload.get("stepNo") or 0)
+
+    if raw_scan.startswith("POP|"):
+        for part in raw_scan.split("|")[1:]:
+            if ":" not in part:
+                continue
+            k, v = part.split(":", 1)
+            if k.upper() == "WO":
+                target_wo_key = v.strip()
+            elif k.upper() == "STEP" and v.strip().isdigit() and parsed_step_no == 0:
+                parsed_step_no = int(v.strip())
+
+    wo = db.query(ErpWorkOrder).filter((ErpWorkOrder.id == target_wo_key) | (ErpWorkOrder.wo_no == target_wo_key.upper())).first()
+    if not wo:
+        raise ValueError(f"작업지시 바코드/번호('{raw_scan}')를 찾을 수 없습니다.")
+
+    step_bundle = list_wo_routing_steps(db, wo.id)
+    steps = db.query(ErpWoRoutingStep).filter(ErpWoRoutingStep.wo_id == wo.id).order_by(ErpWoRoutingStep.step_no.asc()).all()
+    if action == "SCAN_WO":
+        reps = db.query(ErpMesReport).filter(ErpMesReport.wo_id == wo.id).order_by(ErpMesReport.created_at.desc()).all()
+        return {"action": "SCAN_WO", "wo": _serialize_wo(wo, reps), "steps": step_bundle["steps"]}
+
+    if wo.state == "CANCELLED":
+        raise ValueError("취소된 작업지시는 POP 작업을 진행할 수 없습니다.")
+
+    target_step = next((s for s in steps if s.step_no == parsed_step_no), steps[0] if steps else None)
+    if not target_step:
+        raise ValueError("해당 작업지시에 등록된 라우팅 공정이 없습니다.")
+
+    now_iso = datetime.now(timezone.utc).isoformat()
+    if action == "START_STEP":
+        target_step.status = "RUNNING"
+        target_step.started_at = target_step.started_at or now_iso
+        target_step.operator_name = str(payload.get("operatorName") or actor.name)
+        if wo.state in {"PLANNED", "RELEASED"}:
+            wo.state = "IN_PROGRESS"
+        db.commit()
+    elif action == "PAUSE_STEP":
+        target_step.status = "PAUSED"
+        db.commit()
+    elif action in {"REPORT_QTY", "COMPLETE_STEP"}:
+        q_good = float(payload.get("qtyGood") or 0.0)
+        q_scrap = float(payload.get("qtyScrap") or 0.0)
+        r_hrs = float(payload.get("runHours") or 0.0)
+        if q_good > 0 or q_scrap > 0 or r_hrs > 0:
+            record_mes_progress(
+                db,
+                wo_id=wo.id,
+                payload={
+                    "reportDate": payload.get("reportDate") or datetime.now(timezone.utc).date().isoformat(),
+                    "stepNo": target_step.step_no,
+                    "opName": target_step.op_name,
+                    "workCenterCode": target_step.work_center_code,
+                    "qtyGood": q_good,
+                    "qtyScrap": q_scrap,
+                    "runHours": r_hrs,
+                    "defectReason": str(payload.get("defectReason") or ""),
+                    "operatorName": str(payload.get("operatorName") or actor.name),
+                },
+                actor_name=actor.name,
+            )
+            target_step.qty_good = round(float(target_step.qty_good or 0) + q_good, 4)
+            target_step.qty_scrap = round(float(target_step.qty_scrap or 0) + q_scrap, 4)
+            target_step.run_hours = round(float(target_step.run_hours or 0) + r_hrs, 2)
+        if action == "COMPLETE_STEP":
+            target_step.status = "DONE"
+            target_step.completed_at = now_iso
+        db.commit()
+    else:
+        raise ValueError(f"지원하지 않는 POP 작업 유형입니다: {action}")
+
+    db.refresh(wo)
+    reps = db.query(ErpMesReport).filter(ErpMesReport.wo_id == wo.id).order_by(ErpMesReport.created_at.desc()).all()
+    steps = db.query(ErpWoRoutingStep).filter(ErpWoRoutingStep.wo_id == wo.id).order_by(ErpWoRoutingStep.step_no.asc()).all()
+    return {"action": action, "wo": _serialize_wo(wo, reps), "steps": [_serialize_wo_step(s) for s in steps]}

@@ -30,6 +30,9 @@ def serialize_ledger_row(r: TxLedger) -> dict[str, Any]:
         "deduct": r.vat_deductible,
         "conf": float(r.ai_confidence),
         "confirmed": r.confirmed,
+        "entityCode": getattr(r, "entity_code", "HQ") or "HQ",
+        "counterpartyEntityCode": getattr(r, "counterparty_entity_code", "") or "",
+        "isIntercompany": bool(getattr(r, "is_intercompany", False)),
     }
 
 
@@ -121,6 +124,9 @@ def add_ledger_entry(db: Session, data: dict[str, Any]) -> dict[str, Any]:
         vat_deductible=deduct_val,
         ai_confidence=float(data.get("conf") if data.get("conf") is not None else 1.0),
         confirmed=conf_flag,
+        entity_code=str(data.get("entityCode") or "HQ").strip().upper() or "HQ",
+        counterparty_entity_code=str(data.get("counterpartyEntityCode") or "").strip().upper(),
+        is_intercompany=bool(data.get("isIntercompany", False)),
     )
     db.add(row)
     db.commit()
@@ -454,6 +460,9 @@ def import_tabular_rows(db: Session, rows: list[list[str]], source_type: str = "
             acct_row = acct
             deduct = "Y" if (vat > 0 and evidence != "간이영수증·현금") else "N"
             vendor = vendor or "미확인 거래처"
+
+        from app.services.inventory_service import assert_period_unlocked
+        assert_period_unlocked(db, tx_date)
 
         row = TxLedger(
             tx_id=_next_unique_tx_id(db, f"TX{tx_date.replace('-', '')[2:8]}-IMP", base_count + idx),

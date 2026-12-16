@@ -397,7 +397,7 @@ def get_export_doc_payload(db: Session, so_id: str) -> dict[str, Any]:
                 "itemCode": ln.item_code,
                 "itemName": ln.item_name or (it.name if it else ln.item_code),
                 "spec": it.spec if it else "",
-                "hsCode": "8537.10-9000" if (ln.item_code.startswith(("PRD-", "SEMI-"))) else "8542.31-0000",
+                "hsCode": "8537.10-9000" if (ln.item_code.startswith(("PRD-", "SEMI-", "ASM-"))) else "8542.31-0000",
                 "qty": qty,
                 "uom": ln.uom or (it.uom if it else "EA"),
                 "unitPrice": float(ln.unit_price or 0),

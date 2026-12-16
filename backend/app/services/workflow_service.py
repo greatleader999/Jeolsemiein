@@ -350,6 +350,17 @@ STANDARD_BLUEPRINTS: list[dict[str, Any]] = [
         "required_documents": ["재고실사 차이표", "폐기 사진·확인서"],
     },
     {
+        "code": "INV-02",
+        "category": "INV",
+        "name": "다중 창고 간 재고 이동 승인",
+        "description": "창고·로케이션 간 대량 재고 이동 및 반출입 시 자재·생산/품질 합의를 거쳐 출고·입고 확정합니다.",
+        "nodes": [
+            _node("review_1", "출고 창고·Lot 확인", "자재 담당", "자재", "REVIEW", [], 8, "JEOLSEMIEIN"),
+            _node("approval", "입고 창고·이동 최종 승인", "자재·생산 책임자", "자재", "APPROVE", ["review_1"], 12, "JEOLSEMIEIN"),
+        ],
+        "required_documents": ["창고 이동 요청서", "Lot 바코드 스캔 내역"],
+    },
+    {
         "code": "AS-01",
         "category": "AS",
         "name": "AS 무상 보증 · 리콜 클레임",
@@ -917,6 +928,31 @@ def create_workflow_case(
     return case
 
 
+def _propagate_workflow_decision(db: Session, case: ErpWorkflowCase, *, approved: bool, actor: str) -> None:
+    """Sync ERP domain entity states when a linked DAG approval workflow finishes or enters rework."""
+    from app.models import ErpEcoChangeOrder, ErpSalesOrder, ErpStockCount, ErpWarehouseTransferOrder
+
+    wtr = db.query(ErpWarehouseTransferOrder).filter(ErpWarehouseTransferOrder.workflow_case_id == case.id).first()
+    if wtr:
+        if approved and wtr.state == "REQUESTED":
+            wtr.state = "APPROVED"
+            wtr.approved_by = actor
+        elif not approved and wtr.state in {"REQUESTED", "APPROVED"}:
+            wtr.state = "REJECTED"
+
+    cnt = db.query(ErpStockCount).filter(ErpStockCount.workflow_case_id == case.id).first()
+    if cnt:
+        cnt.state = "APPROVED" if approved else "REJECTED"
+
+    so = db.query(ErpSalesOrder).filter(ErpSalesOrder.workflow_case_id == case.id).first()
+    if so and approved and so.state == "HOLD_CREDIT":
+        so.state = "CONFIRMED"
+
+    eco = db.query(ErpEcoChangeOrder).filter(ErpEcoChangeOrder.workflow_case_id == case.id).first()
+    if eco and approved and eco.state in {"OPEN", "IN_REVIEW"}:
+        eco.state = "APPROVED"
+
+
 def act_on_task(
     db: Session,
     *,
@@ -958,6 +994,7 @@ def act_on_task(
         required_tasks = [t for t in cycle_tasks if t.node_type != "CC"]
         if all(t.state == "APPROVED" for t in required_tasks):
             case.state = "SUCCEEDED"
+            _propagate_workflow_decision(db, case, approved=True, actor=actor.name)
             if case.external_source == "TECHMENTOR":
                 enqueue_safety_evidence_callback(db, case)
         case.version += 1
@@ -969,6 +1006,7 @@ def act_on_task(
         task.hold_reason = comment.strip() or "반려"
         task.version += 1
         case.state = "REWORK"
+        _propagate_workflow_decision(db, case, approved=False, actor=actor.name)
         case.version += 1
     elif act == "HOLD":
         if task.state != "PENDING":

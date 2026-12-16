@@ -38,6 +38,7 @@ from app.models import (
     ErpSubcontractOrder,
     ErpVendorPriceList,
     ErpWarehouse,
+    ErpWarehouseBin,
     ErpWorkCenter,
     ErpWorkflowCase,
     ErpWorkOrder,
@@ -276,6 +277,38 @@ def seed_phase2_erp_data(db: Session) -> None:
                 ErpWarehouse(code="WH-FG", name="완제품 창고", wh_type="FG", location_code="물류센터 1층"),
                 ErpWarehouse(code="WH-QUAR", name="품질 격리 · 부적합 창고", wh_type="QUARANTINE", location_code="QC 검수실"),
                 ErpWarehouse(code="WH-AS", name="AS 서비스 부품 창고", wh_type="AS", location_code="고객지원센터"),
+            ]
+        )
+        db.flush()
+
+    if db.query(ErpWarehouseBin).count() == 0:
+        seed_bins = [
+            ("WH-RAW", "A-01", "A", "01", "01"),
+            ("WH-RAW", "A-02", "A", "01", "02"),
+            ("WH-RAW", "R-03", "R", "03", "01"),
+            ("WH-RAW", "R-04", "R", "04", "01"),
+            ("WH-SEMI", "B-01", "B", "01", "01"),
+            ("WH-SEMI", "SM-02", "S", "02", "01"),
+            ("WH-FG", "F-01", "F", "01", "01"),
+            ("WH-FG", "FG-01", "F", "01", "02"),
+            ("WH-FG", "PK-01", "P", "01", "01"),
+            ("WH-QUAR", "Q-01", "Q", "01", "01"),
+            ("WH-AS", "AS-01", "S", "01", "01"),
+        ]
+        db.add_all(
+            [
+                ErpWarehouseBin(
+                    id=str(uuid4()),
+                    warehouse_code=wh,
+                    bin_code=b,
+                    zone=z,
+                    aisle=a,
+                    rack=r,
+                    bin_barcode=f"BIN:{wh}:{b}",
+                    capacity_qty=1000.0,
+                    is_active=True,
+                )
+                for wh, b, z, a, r in seed_bins
             ]
         )
         db.flush()

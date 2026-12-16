@@ -19,6 +19,8 @@ from app.models import (
     ErpPurchaseOrder,
     ErpPurchaseOrderLine,
     ErpStockLot,
+    ErpWorkOrder,
+    ErpWorkflowCase,
     User,
 )
 from app.services.plm_bridge_service import enqueue_outbox_event, get_or_create_binding
@@ -85,6 +87,8 @@ def serialize_baseline(b: ErpBomBaseline) -> dict[str, Any]:
         "baselineLabel": b.baseline_label,
         "sourceBaselineId": b.source_baseline_id or "",
         "sourceHash": b.source_hash,
+        "parentSourceHash": getattr(b, "parent_source_hash", "") or "",
+        "isStale": bool(getattr(b, "is_stale", False)),
         "state": b.state,
         "effectivityType": b.effectivity_type,
         "effectiveFrom": b.effective_from,
@@ -248,12 +252,17 @@ def create_bom_baseline(db: Session, payload: dict[str, Any]) -> tuple[dict[str,
         c_code = str(raw.get("childItemCode") or "").strip().upper()
         if not c_code:
             continue
+        if c_code == product_code:
+            raise ValueError(f"BOM 순환 참조 오류: '{c_code}'는 자기 자신을 하위 품목으로 가질 수 없습니다.")
         it = item_map.get(c_code)
         okey = str(raw.get("occurrenceKey") or f"{b_id[:8]}-{idx+1:03d}")
+        pkey = str(raw.get("parentKey") or "").strip() or None
+        if pkey == okey:
+            raise ValueError(f"BOM 순환 참조 오류: occurrenceKey '{okey}'가 자기 자신을 상위 노드로 참조합니다.")
         norm_occs.append(
             {
                 "occurrenceKey": okey,
-                "parentKey": str(raw.get("parentKey") or "") or None,
+                "parentKey": pkey,
                 "childItemCode": c_code,
                 "childItemName": str(raw.get("childItemName") or (it.name if it else c_code)),
                 "positionNo": int(raw.get("positionNo") or ((idx + 1) * 10)),
@@ -267,6 +276,17 @@ def create_bom_baseline(db: Session, payload: dict[str, Any]) -> tuple[dict[str,
                 "unitCostSnapshot": float(raw.get("unitCostSnapshot") or (it.standard_cost if it else 0.0)),
             }
         )
+
+    # Check occurrence parentKey graph cycles
+    parent_by_key = {o["occurrenceKey"]: o["parentKey"] for o in norm_occs}
+    for o in norm_occs:
+        seen_k: set[str] = {o["occurrenceKey"]}
+        cur_p = o["parentKey"]
+        while cur_p:
+            if cur_p in seen_k:
+                raise ValueError(f"BOM 순환 참조(Cycle)가 감지되었습니다: {cur_p}")
+            seen_k.add(cur_p)
+            cur_p = parent_by_key.get(cur_p)
 
     b_hash = compute_baseline_hash(norm_occs)
     baseline = ErpBomBaseline(
@@ -336,7 +356,10 @@ def derive_view_baseline(
     )
     item_map = {it.item_code: it for it in db.query(ErpItem).all()}
     new_id = str(uuid4())
-    key_remap = {o.occurrence_key: f"{new_id[:6]}-{o.occurrence_key[-8:]}" for o in src_occs}
+    key_remap = {
+        o.occurrence_key: f"{new_id[:6]}-{idx+1:04d}-{o.occurrence_key[-6:]}"
+        for idx, o in enumerate(src_occs)
+    }
 
     new_occ_dicts: list[dict[str, Any]] = []
     for o in src_occs:
@@ -384,15 +407,30 @@ def derive_view_baseline(
         )
 
     derived_hash = compute_baseline_hash(new_occ_dicts)
+    vk_variant = variant_key.strip() or f"{vk}-STD"
+    for prev in (
+        db.query(ErpBomBaseline)
+        .filter(
+            ErpBomBaseline.product_item_code == src.product_item_code,
+            ErpBomBaseline.view_kind == vk,
+            ErpBomBaseline.variant_key == vk_variant,
+            ErpBomBaseline.state == "RELEASED",
+        )
+        .all()
+    ):
+        prev.state = "SUPERSEDED"
+
     derived = ErpBomBaseline(
         id=new_id,
         product_item_code=src.product_item_code,
         product_name=src.product_name,
         view_kind=vk,
-        variant_key=variant_key.strip() or f"{vk}-STD",
+        variant_key=vk_variant,
         baseline_label=baseline_label.strip() or f"{src.baseline_label}-{vk}",
         source_baseline_id=src.id,
         source_hash=derived_hash,
+        parent_source_hash=src.source_hash or "",
+        is_stale=False,
         state="RELEASED",
         effectivity_type=src.effectivity_type,
         effective_from=src.effective_from,
@@ -625,6 +663,10 @@ def serialize_eco(eco: ErpEcoChangeOrder) -> dict[str, Any]:
         "impactRows": list(eco.impact_rows_json or []),
         "workflowCaseId": eco.workflow_case_id,
         "techmentorPackageId": eco.techmentor_package_id,
+        "sourceNcrId": getattr(eco, "source_ncr_id", "") or "",
+        "parentEcrId": getattr(eco, "parent_ecr_id", "") or "",
+        "techmentorRevision": getattr(eco, "techmentor_revision", "") or "",
+        "rowVersion": int(getattr(eco, "row_version", 1) or 1),
         "state": eco.state,
         "createdBy": eco.created_by,
         "createdAt": eco.created_at.isoformat() if eco.created_at else "",
@@ -649,9 +691,9 @@ def create_eco_order(db: Session, payload: dict[str, Any], actor: User) -> dict[
         to_baseline_id=to_id,
     )
 
-    year_prefix = f"{kind}-{datetime.now(timezone.utc).year}-"
-    existing_cnt = db.query(ErpEcoChangeOrder).filter(ErpEcoChangeOrder.eco_no.like(f"{year_prefix}%")).count()
-    eco_no = f"{year_prefix}{existing_cnt + 1:03d}"
+    from app.services.erp_crud_service import next_doc_no
+
+    eco_no = next_doc_no(db, ErpEcoChangeOrder, ErpEcoChangeOrder.eco_no, kind)
 
     bp_map = {"ECR": "ENG-01", "ECO": "ENG-02", "ECN": "ENG-03"}
     wf_case = create_workflow_case(
@@ -689,6 +731,10 @@ def create_eco_order(db: Session, payload: dict[str, Any], actor: User) -> dict[
         impact_rows_json=impact["rows"],
         workflow_case_id=wf_case.id,
         techmentor_package_id=str(payload.get("techmentorPackageId") or ""),
+        source_ncr_id=str(payload.get("sourceNcrId") or ""),
+        parent_ecr_id=str(payload.get("parentEcrId") or ""),
+        techmentor_revision=str(payload.get("techmentorRevision") or ""),
+        row_version=1,
         state="IN_REVIEW",
         created_by=actor.email,
     )
@@ -702,15 +748,46 @@ def release_eco_order(db: Session, eco_id: str, actor: User) -> dict[str, Any]:
     eco = db.query(ErpEcoChangeOrder).filter(ErpEcoChangeOrder.id == eco_id).first()
     if not eco:
         raise ValueError("설계변경(ECO) 문서를 찾을 수 없습니다.")
+    if eco.workflow_case_id:
+        wf = db.query(ErpWorkflowCase).filter(ErpWorkflowCase.id == eco.workflow_case_id).first()
+        if wf and wf.state in {"REWORK", "CANCELLED"}:
+            raise ValueError(f"연결된 결재 워크플로우({wf.case_no})가 '{wf.state}' 상태이므로 ECO를 배포할 수 없습니다.")
+
     eco.state = "RELEASED"
+    eco.row_version = int(getattr(eco, "row_version", 1) or 1) + 1
     if eco.to_baseline_id:
         to_b = db.query(ErpBomBaseline).filter(ErpBomBaseline.id == eco.to_baseline_id).first()
         if to_b:
             to_b.state = "RELEASED"
+            to_b.is_stale = False
+            # Sync product item rev_label & rolled-up standard cost on ECO release
+            prod_item = db.query(ErpItem).filter(ErpItem.item_code == to_b.product_item_code).first()
+            if prod_item:
+                prod_item.rev_label = to_b.baseline_label
     if eco.from_baseline_id and eco.from_baseline_id != eco.to_baseline_id:
         from_b = db.query(ErpBomBaseline).filter(ErpBomBaseline.id == eco.from_baseline_id).first()
         if from_b:
             from_b.state = "SUPERSEDED"
+        # Flag derived MBOM/SBOM baselines linked to the superseded E-BOM as stale
+        for der_b in (
+            db.query(ErpBomBaseline)
+            .filter(
+                ErpBomBaseline.source_baseline_id == eco.from_baseline_id,
+                ErpBomBaseline.state == "RELEASED",
+            )
+            .all()
+        ):
+            der_b.is_stale = True
+        # Flag open Work Orders pinned to the superseded BOM baseline as stale
+        for wo in (
+            db.query(ErpWorkOrder)
+            .filter(
+                ErpWorkOrder.bom_baseline_id == eco.from_baseline_id,
+                ErpWorkOrder.state.notin_(["COMPLETED", "CANCELLED"]),
+            )
+            .all()
+        ):
+            wo.is_bom_stale = True
 
     binding = get_or_create_binding(db)
     enqueue_outbox_event(
@@ -786,13 +863,75 @@ def sync_bom_with_techmentor(
 
     if dir_norm == "INBOUND":
         inc = incoming_payload or {}
+        tm_id = str(inc.get("techmentorBaselineId") or "").strip() or str(uuid4())
+        p_code = str(inc.get("productItemCode") or "").strip().upper()
+        vk = str(inc.get("viewKind") or "EBOM").strip().upper()
+        var_k = str(inc.get("variantKey") or "STANDARD").strip()
+
+        # Pre-check idempotency by techmentorBaselineId & hash
+        existing_same = (
+            db.query(ErpBomBaseline)
+            .filter(
+                ErpBomBaseline.product_item_code == p_code,
+                ErpBomBaseline.techmentor_baseline_id == tm_id,
+                ErpBomBaseline.state == "RELEASED",
+            )
+            .order_by(ErpBomBaseline.created_at.desc())
+            .first()
+        )
+        inc_occs = list(inc.get("occurrences") or [])
+        item_map = {it.item_code: it for it in db.query(ErpItem).all()}
+        preview_hash = compute_baseline_hash(
+            [
+                {
+                    "occurrenceKey": str(o.get("occurrenceKey") or ""),
+                    "parentKey": str(o.get("parentKey") or ""),
+                    "childItemCode": str(o.get("childItemCode") or "").strip().upper(),
+                    "positionNo": int(o.get("positionNo") or ((i + 1) * 10)),
+                    "quantity": float(o.get("quantity") or 1.0),
+                    "unit": str(o.get("unit") or (item_map[str(o.get("childItemCode") or "").strip().upper()].uom if str(o.get("childItemCode") or "").strip().upper() in item_map else "EA")),
+                    "shareNumerator": int(o.get("shareNumerator") or 1),
+                    "shareDenominator": max(1, int(o.get("shareDenominator") or 1)),
+                    "isViewOnly": bool(o.get("isViewOnly")),
+                }
+                for i, o in enumerate(inc_occs)
+                if str(o.get("childItemCode") or "").strip()
+            ]
+        )
+        if existing_same and existing_same.source_hash == preview_hash and not inc_occs:
+            bundle = compute_baseline_rollup(db, existing_same.id)
+            return {"direction": "INBOUND", "alreadySynced": True, "warnings": [], "bundle": bundle}
+        if existing_same and existing_same.techmentor_baseline_id == tm_id and str(inc.get("baselineLabel") or "") == existing_same.baseline_label and existing_same.source_hash:
+            # Check child item + qty multiset equality even if occurrenceKeys were auto-generated
+            ex_occs = db.query(ErpBomOccurrence).filter(ErpBomOccurrence.baseline_id == existing_same.id).all()
+            ex_sig = sorted((o.child_item_code, round(float(o.quantity or 0), 6)) for o in ex_occs)
+            in_sig = sorted((str(o.get("childItemCode") or "").strip().upper(), round(float(o.get("quantity") or 1.0), 6)) for o in inc_occs if str(o.get("childItemCode") or "").strip())
+            if ex_sig == in_sig:
+                bundle = compute_baseline_rollup(db, existing_same.id)
+                return {"direction": "INBOUND", "alreadySynced": True, "warnings": [], "bundle": bundle}
+
+        # Supersede prior RELEASED baselines of the same product/view/variant before storing the synced baseline
+        prior_released = (
+            db.query(ErpBomBaseline)
+            .filter(
+                ErpBomBaseline.product_item_code == p_code,
+                ErpBomBaseline.view_kind == vk,
+                ErpBomBaseline.variant_key == var_k,
+                ErpBomBaseline.state == "RELEASED",
+            )
+            .all()
+        )
+        prior_ids = [pr.id for pr in prior_released]
+        for pr in prior_released:
+            pr.state = "SUPERSEDED"
+
         baseline_bundle, warnings = create_bom_baseline(
             db,
             {
-                "productItemCode": inc.get("productItemCode"),
+                "productItemCode": p_code,
                 "productName": inc.get("productName", ""),
-                "viewKind": inc.get("viewKind", "EBOM"),
-                "variantKey": inc.get("variantKey", "STANDARD"),
+                "viewKind": vk,
+                "variantKey": var_k,
                 "baselineLabel": inc.get("baselineLabel", "TM-Sync"),
                 "state": "RELEASED",
                 "effectivityType": inc.get("effectivityType", "DATE"),
@@ -800,11 +939,24 @@ def sync_bom_with_techmentor(
                 "serialFromNo": inc.get("serialFromNo"),
                 "serialToNo": inc.get("serialToNo"),
                 "effectivityLots": inc.get("effectivityLots", []),
-                "techmentorBaselineId": inc.get("techmentorBaselineId", str(uuid4())),
-                "occurrences": inc.get("occurrences", []),
+                "techmentorBaselineId": tm_id,
+                "occurrences": inc_occs,
                 "overlapPolicy": inc.get("overlapPolicy", "WARN"),
             },
         )
+        # Flag derived MBOM/SBOM & open WOs tied to superseded prior baselines as stale
+        if prior_ids:
+            for der_b in db.query(ErpBomBaseline).filter(ErpBomBaseline.source_baseline_id.in_(prior_ids), ErpBomBaseline.state == "RELEASED").all():
+                der_b.is_stale = True
+            for wo in db.query(ErpWorkOrder).filter(ErpWorkOrder.bom_baseline_id.in_(prior_ids), ErpWorkOrder.state.notin_(["COMPLETED", "CANCELLED"])).all():
+                wo.is_bom_stale = True
+
+        prod_item = db.query(ErpItem).filter(ErpItem.item_code == p_code).first()
+        if prod_item:
+            prod_item.rev_label = baseline_bundle["baseline"]["baselineLabel"]
+            if inc.get("techmentorPartId"):
+                prod_item.techmentor_part_id = str(inc["techmentorPartId"]).strip()
+
         ev = enqueue_outbox_event(
             db,
             direction="INBOUND",
@@ -812,11 +964,11 @@ def sync_bom_with_techmentor(
             entity_id=baseline_bundle["baseline"]["id"],
             manifest_hash=baseline_bundle["baseline"]["sourceHash"],
             payload=inc,
-            state="SENT",
+            state="ACKED",
         )
         binding.last_synced_at = datetime.now(timezone.utc)
         db.commit()
-        return {"direction": "INBOUND", "outboxId": ev.id, "warnings": warnings, "bundle": baseline_bundle}
+        return {"direction": "INBOUND", "alreadySynced": False, "outboxId": ev.id, "warnings": warnings, "bundle": baseline_bundle}
 
     raise ValueError("direction은 OUTBOUND 또는 INBOUND 이어야 합니다.")
 

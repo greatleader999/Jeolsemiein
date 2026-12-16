@@ -15,9 +15,11 @@ from app.models import (
     ErpAsPmSchedule,
     ErpAsTicket,
     ErpBomBaseline,
+    ErpBomOccurrence,
     ErpCalibrationGauge,
     ErpCapaAction,
     ErpCurrencyRate,
+    ErpCustomerPriceList,
     ErpEcoChangeOrder,
     ErpFixedAsset,
     ErpItem,
@@ -38,6 +40,7 @@ from app.models import (
     ErpStockLot,
     ErpSubcontractOrder,
     ErpVendorPriceList,
+    ErpWarehouseTransferOrder,
     ErpWorkOrder,
     ErpWorkflowBlueprint,
     ErpWorkflowCase,
@@ -46,11 +49,12 @@ from app.models import (
     TxLedger,
     User,
 )
+from app.services.auth_service import resolve_access_level
 from app.services.erp_crud_service import build_erp_data_alerts
 from app.services.workflow_service import evaluate_case_detail
 
 DOC_CODE_RE = re.compile(
-    r"\b(SO|QT|PO|PR|WO|ECO|ECR|NCR|CAPA|RMA|SN|LOT|WF|PRD|RAW|SEMI|ASM|SVC|PKG|CUS|SUP|TX|INSP|RET|CNT|SUB|FA|PM|GAUGE|SPEC|EMP)[-_][A-Za-z0-9_-]+\b",
+    r"\b(SO|QT|PO|PR|WO|ECO|ECR|ECN|NCR|CAPA|RMA|SN|LOT|WF|PRD|RAW|SEMI|ASM|SVC|PKG|CUS|SUP|PTN|ITM|INV|WTR|CON|TX|INSP|RET|CNT|SUB|FA|PM|GAUGE|SPEC|EMP)[-_][A-Za-z0-9_-]+\b",
     re.IGNORECASE,
 )
 
@@ -246,7 +250,7 @@ def global_erp_search(
 
     if "sales" in allowed_domains:
         for so in db.query(ErpSalesOrder).order_by(ErpSalesOrder.created_at.desc()).limit(80).all():
-            sc = 12 if q_empty and so.state != "PAID" else _match_score(tokens, doc_codes, so.so_no, so.partner_code, so.partner_name, so.state, so.note)
+            sc = 12 if q_empty and so.state != "CLOSED" else _match_score(tokens, doc_codes, so.so_no, so.partner_code, so.partner_name, so.state, so.note)
             if sc > 0:
                 unpaid = max(0, int((so.total_krw or 0) - (so.paid_krw or 0)))
                 results.append(
@@ -263,6 +267,26 @@ def global_erp_search(
                         sub_tab="SO",
                         entity_id=so.so_no,
                         action_label=f"{so.so_no} 수주 보기",
+                        score=sc,
+                    )
+                )
+        for cp in db.query(ErpCustomerPriceList).limit(50).all():
+            sc = _match_score(tokens, doc_codes, cp.partner_code, cp.partner_name, cp.item_code, cp.item_name, "계약단가", "고객단가")
+            if sc > 0:
+                results.append(
+                    _make_item(
+                        rec_id=cp.id,
+                        domain="sales",
+                        domain_label="고객 계약단가표",
+                        code=f"{cp.partner_code}-{cp.item_code}",
+                        title=f"{cp.partner_name} · {cp.item_name}",
+                        subtitle=f"단가 {cp.unit_price:,.2f} {cp.currency} · 유효 ~{cp.valid_until}",
+                        badge=cp.currency,
+                        badge_tone="primary",
+                        tab="sales",
+                        sub_tab="PRICES",
+                        entity_id=cp.item_code,
+                        action_label="계약단가표 보기",
                         score=sc,
                     )
                 )
@@ -532,7 +556,7 @@ def global_erp_search(
                             title=f"[{ob.direction}] {ob.event_type}",
                             subtitle=f"상태 {ob.state} · 시도 {ob.attempts}회",
                             badge=ob.state,
-                            badge_tone="warning" if ob.state != "SENT" else "success",
+                            badge_tone="warning" if ob.state in {"PENDING", "FAILED"} else "success",
                             tab="engineering",
                             sub_tab="BOM",
                             entity_id=ob.id,
@@ -662,6 +686,70 @@ def global_erp_search(
                         sub_tab="ASSETS",
                         entity_id=a.serial_no,
                         action_label=f"{a.serial_no} 시리얼 이력",
+                        score=sc,
+                    )
+                )
+        for pm in db.query(ErpAsPmSchedule).filter(ErpAsPmSchedule.is_active.is_(True)).limit(50).all():
+            sc = _match_score(tokens, doc_codes, pm.pm_no, pm.serial_no, pm.product_item_code, pm.title, "정기점검", "pm")
+            if sc > 0:
+                results.append(
+                    _make_item(
+                        rec_id=pm.id,
+                        domain="as",
+                        domain_label="AS·정기점검",
+                        code=pm.pm_no,
+                        title=f"{pm.serial_no} · {pm.title}",
+                        subtitle=f"주기 {pm.cycle_days}일 · 예정일 {pm.next_due_date}",
+                        badge=pm.next_due_date,
+                        badge_tone="warning" if pm.next_due_date and pm.next_due_date < date.today().isoformat() else "success",
+                        tab="as",
+                        sub_tab="PM",
+                        entity_id=pm.pm_no,
+                        action_label=f"{pm.pm_no} 점검 보기",
+                        score=sc,
+                    )
+                )
+
+    if "inventory" in allowed_domains and not q_empty:
+        for wtr in db.query(ErpWarehouseTransferOrder).order_by(ErpWarehouseTransferOrder.created_at.desc()).limit(50).all():
+            sc = _match_score(tokens, doc_codes, wtr.transfer_no, wtr.item_code, wtr.item_name, wtr.from_warehouse_code, wtr.to_warehouse_code, "창고이동")
+            if sc > 0:
+                results.append(
+                    _make_item(
+                        rec_id=wtr.id,
+                        domain="inventory",
+                        domain_label="재고·창고이동",
+                        code=wtr.transfer_no,
+                        title=f"{wtr.item_name} ({wtr.from_warehouse_code} → {wtr.to_warehouse_code})",
+                        subtitle=f"수량 {wtr.qty:g} · Lot {wtr.lot_no} · 상태 {wtr.state}",
+                        badge=wtr.state,
+                        badge_tone="warning" if wtr.state == "REQUESTED" else "success",
+                        tab="inventory",
+                        sub_tab="TRANSFER_WMS",
+                        entity_id=wtr.transfer_no,
+                        action_label=f"{wtr.transfer_no} 이동 보기",
+                        score=sc,
+                    )
+                )
+
+    if "quality" in allowed_domains and not q_empty:
+        for sp in db.query(ErpQcSpec).limit(50).all():
+            sc = _match_score(tokens, doc_codes, sp.spec_code, sp.item_code, sp.item_name, sp.check_item, "검사기준", "cpk")
+            if sc > 0:
+                results.append(
+                    _make_item(
+                        rec_id=sp.id,
+                        domain="quality",
+                        domain_label="품질·검사기준",
+                        code=sp.spec_code,
+                        title=f"{sp.item_name} · {sp.check_item}",
+                        subtitle=f"LSL {sp.lsl} ~ USL {sp.usl} {sp.unit}",
+                        badge=sp.item_code,
+                        badge_tone="primary",
+                        tab="quality",
+                        sub_tab="SPC",
+                        entity_id=sp.spec_code,
+                        action_label=f"{sp.spec_code} 규격",
                         score=sc,
                     )
                 )
@@ -1113,7 +1201,7 @@ def _build_enterprise_pulse(db: Session, allowed_domains: set[str]) -> dict[str,
         pulse["engineering"] = {
             "bomBaselineCount": db.query(ErpBomBaseline).count(),
             "activeEcoCount": db.query(ErpEcoChangeOrder).filter(ErpEcoChangeOrder.state != "RELEASED").count(),
-            "pendingPlmOutboxCount": db.query(ErpPlmSyncOutbox).filter(ErpPlmSyncOutbox.state != "SENT").count(),
+            "pendingPlmOutboxCount": db.query(ErpPlmSyncOutbox).filter(ErpPlmSyncOutbox.state.in_(["PENDING", "FAILED"])).count(),
         }
 
     if "workflow" in allowed_domains:
@@ -1272,6 +1360,7 @@ def _build_partner_360(
             valid_sos = [s for s in sos if s.state != "CANCELLED"]
             quotes = db.query(ErpSalesQuote).filter(ErpSalesQuote.partner_code == p.partner_code).all()
             s_rets = db.query(ErpReturnOrder).filter(ErpReturnOrder.partner_code == p.partner_code, ErpReturnOrder.return_kind == "SALES_RETURN").all()
+            c_prices = db.query(ErpCustomerPriceList).filter(ErpCustomerPriceList.partner_code == p.partner_code).all()
             entry["sales"] = {
                 "soCount": len(valid_sos),
                 "totalSalesKrw": round(sum(float(s.total_krw or 0) for s in valid_sos)),
@@ -1280,6 +1369,7 @@ def _build_partner_360(
                 "quoteCount": len(quotes),
                 "returnsCount": len(s_rets),
                 "returnsKrw": round(sum(float(r.supply_amt or 0) for r in s_rets)),
+                "customerPriceCount": len(c_prices),
                 "recentOrders": [
                     {"soNo": s.so_no, "state": s.state, "totalKrw": round(float(s.total_krw or 0)), "dueDate": s.due_date}
                     for s in valid_sos[:5]
@@ -1371,26 +1461,35 @@ def _build_item_360(
         }
         if "inventory" in allowed_domains:
             lots = db.query(ErpStockLot).filter(ErpStockLot.item_code == c).all()
+            usable_lots = [l for l in lots if l.warehouse_code != "WH-QUAR"]
             on_hand = sum(float(l.qty_on_hand or 0) for l in lots)
-            reserved = sum(float(l.qty_reserved or 0) for l in lots)
+            reserved = sum(float(l.qty_reserved or 0) for l in usable_lots)
+            avail_qty = sum(max(0.0, float(l.qty_on_hand or 0) - float(l.qty_reserved or 0) - float(l.qty_quarantine or 0)) for l in usable_lots)
             entry["inventory"] = {
                 "onHandQty": on_hand,
                 "reservedQty": reserved,
-                "availableQty": max(0.0, on_hand - reserved),
+                "availableQty": round(avail_qty, 4),
                 "lotCount": len(lots),
                 "warehouses": sorted({l.warehouse_code for l in lots}),
             }
         if "engineering" in allowed_domains:
+            where_used_ids = {
+                occ.baseline_id
+                for occ in db.query(ErpBomOccurrence).filter(ErpBomOccurrence.child_item_code == c).all()
+            }
             entry["engineering"] = {
                 "bomCount": db.query(ErpBomBaseline).filter(ErpBomBaseline.product_item_code == c).count(),
+                "whereUsedBomCount": len(where_used_ids),
                 "activeEcoCount": db.query(ErpEcoChangeOrder).filter(ErpEcoChangeOrder.target_item_code == c, ErpEcoChangeOrder.state != "RELEASED").count(),
             }
         if "sales" in allowed_domains:
             so_lines = db.query(ErpSalesOrderLine).filter(ErpSalesOrderLine.item_code == c).all()
+            c_prices = db.query(ErpCustomerPriceList).filter(ErpCustomerPriceList.item_code == c).all()
             entry["sales"] = {
                 "orderedQty": sum(float(ln.qty_ordered or 0) for ln in so_lines),
                 "shippedQty": sum(float(ln.qty_shipped or 0) for ln in so_lines),
                 "salesRevenueKrw": round(sum(float(ln.supply_amt or 0) for ln in so_lines)),
+                "customerPrices": [{"partnerName": cp.partner_name, "unitPrice": cp.unit_price, "currency": cp.currency} for cp in c_prices[:3]],
             }
         if "purchasing" in allowed_domains:
             po_lines = db.query(ErpPurchaseOrderLine).filter(ErpPurchaseOrderLine.item_code == c).all()
@@ -1570,7 +1669,7 @@ def build_erp_ai_intelligence(
     want_plm = any(k in ql for k in ("plm", "테크멘토", "outbox", "동기화"))
     want_alerts = any(k in ql for k in ("입력점검", "누락", "미입력", "오류 데이터", "보완 필요"))
 
-    product_codes = [c for c in doc_codes if c.startswith(("PRD-", "SEMI-"))]
+    product_codes = [c for c in doc_codes if c.startswith(("PRD-", "SEMI-", "ASM-"))]
     profitability = _compute_product_profitability(db, allowed_domains, product_codes) if (want_margin or (product_codes and not item_360)) else []
     serial_timelines = _trace_serial_timelines(db, allowed_domains, doc_codes, combined_lower) if want_serial else []
     cash_forecast = _compute_cash_flow_forecast(db, allowed_domains) if want_cash else None
@@ -1930,7 +2029,7 @@ def build_erp_ai_intelligence(
         obs = db.query(ErpPlmSyncOutbox).order_by(ErpPlmSyncOutbox.created_at.desc()).all()
         domain_insights["plmOutbox"] = {
             "total": len(obs),
-            "pending": sum(1 for o in obs if o.state != "SENT"),
+            "pending": sum(1 for o in obs if o.state in {"PENDING", "FAILED"}),
         }
         lines = [f"**TechMentor PLM 양방향 동기화 Outbox ({len(obs)}건)**"]
         for o in obs[:5]:
@@ -1999,7 +2098,7 @@ def build_erp_ai_intelligence(
             )
         )
 
-    if want_audit and "mdm" in allowed_domains:
+    if want_audit and resolve_access_level(db, user) == "ADMIN":
         has_high_specificity_match = True
         from app.services.erp_enterprise_ops_service import list_audit_logs
 

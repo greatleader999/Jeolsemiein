@@ -26,6 +26,7 @@ from app.models import (
     ErpAsAsset,
     ErpAsTicket,
     ErpBomBaseline,
+    ErpBomOccurrence,
     ErpCapaAction,
     ErpCurrencyRate,
     ErpEcoChangeOrder,
@@ -35,7 +36,9 @@ from app.models import (
     ErpPeriodLock,
     ErpPlmSyncOutbox,
     ErpPurchaseOrder,
+    ErpPurchaseOrderLine,
     ErpSalesOrder,
+    ErpSalesOrderLine,
     ErpStockLot,
     ErpUserIdentityMap,
     ErpWorkflowBlueprint,
@@ -48,6 +51,7 @@ from app.models import (
     User,
 )
 from app.services.plm_bridge_service import (
+    dispatch_pending_outbox_events,
     get_or_create_binding,
     receive_techmentor_handoff,
     retry_outbox_event,
@@ -85,9 +89,18 @@ from app.services.bom_service import (
     sync_bom_with_techmentor,
 )
 from app.services.inventory_service import (
+    approve_transfer_order,
+    batch_import_inventory_txns,
+    create_transfer_order,
+    create_warehouse_bin,
     generate_auto_prs_for_shortages,
     get_inventory_overview,
+    list_transfer_orders,
+    list_warehouse_bins,
+    process_barcode_scan,
+    receive_transfer_order,
     record_inventory_txn,
+    ship_transfer_order,
     trace_lot,
 )
 from app.services.purchasing_service import (
@@ -110,10 +123,35 @@ from app.services.production_service import (
     complete_work_order,
     create_prs_from_mrp,
     create_work_order,
+    execute_mrp_planned_orders,
     get_production_overview,
     issue_work_order_materials,
+    list_mrp_runs,
+    list_wo_routing_steps,
+    process_pop_terminal_action,
     record_mes_progress,
     run_mrp_explosion,
+    run_multilevel_mrp_pegging,
+)
+from app.services.finance_connector_service import (
+    cancel_etax_invoice,
+    get_connector_hub,
+    issue_etax_invoice,
+    process_payment_batch,
+    create_payment_transfer_batch,
+    sync_external_transactions,
+    test_connector,
+    update_connector_config,
+)
+from app.services.consolidation_service import (
+    auto_detect_intercompany_eliminations,
+    create_elimination_entry,
+    delete_elimination_entry,
+    delete_legal_entity,
+    get_consolidated_statements,
+    list_eliminations,
+    list_legal_entities,
+    upsert_legal_entity,
 )
 from app.services.quality_service import (
     calibrate_gauge,
@@ -336,6 +374,9 @@ class LedgerCreateRequest(BaseModel):
     vat: int
     acct: str = "관리비"
     deduct: Literal["Y", "N", "y", "n"] = "Y"
+    entityCode: str = "HQ"
+    counterpartyEntityCode: str = ""
+    isIntercompany: bool = False
 
 
 class LedgerPatchRequest(BaseModel):
@@ -1217,7 +1258,12 @@ def import_ledger_csv(
     db: Session = Depends(get_db),
 ):
     _require_permission(db, _user, "ledger_edit", "매입·매출·비용 입력 및 수정")
-    rows = import_csv_transactions(db, req.csvText, req.sourceType)
+    try:
+        rows = import_csv_transactions(db, req.csvText, req.sourceType)
+    except Exception as exc:
+        if exc.__class__.__name__ == "PeriodLockedError":
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        raise
     return {"imported": len(rows), "rows": rows}
 
 
@@ -1248,6 +1294,8 @@ async def import_ledger_uploaded_file(
     try:
         rows = import_ledger_file(db, content, filename, source_type=sourceType)
     except Exception as exc:
+        if exc.__class__.__name__ == "PeriodLockedError":
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
         raise HTTPException(status_code=400, detail=f"파일 분석 중 오류가 발생했습니다: {exc.__class__.__name__}") from exc
     return {"imported": len(rows), "filename": filename, "sourceType": sourceType, "rows": rows}
 
@@ -1529,6 +1577,7 @@ def post_monthly_payroll_to_ledger(
     db: Session = Depends(get_db),
 ):
     _require_permission(db, _user, "payroll", "급여·보너스 관리")
+    _assert_period_unlocked(db, f"{req.year:04d}-{req.month:02d}-25")
     cfg = {c.key: c.value for c in db.query(CompanyConfig).all()}
     emps = [_serialize_employee(e) for e in db.query(MasterEmployee).all()]
     rates = [
@@ -2692,6 +2741,7 @@ class BomLineAddRequest(BaseModel):
     shareNumerator: int = Field(ge=1, default=1)
     shareDenominator: int = Field(ge=1, default=1)
     occurrenceKey: str = ""
+    expectedVersion: int | None = None
 
 
 class BomLineUpdateRequest(BaseModel):
@@ -2700,6 +2750,7 @@ class BomLineUpdateRequest(BaseModel):
     unit: str | None = None
     shareNumerator: int | None = Field(default=None, ge=1)
     shareDenominator: int | None = Field(default=None, ge=1)
+    expectedVersion: int | None = None
 
 
 class SubcontractCreateRequest(BaseModel):
@@ -2776,9 +2827,12 @@ def post_bom_add_line(
 ):
     _require_permission(db, current_user, "eng_edit", "BOM 구성 행 추가")
     try:
-        return add_bom_occurrence(db, baseline_id, req.model_dump())
+        res = add_bom_occurrence(db, baseline_id, req.model_dump())
+        record_audit_log(db, actor_email=current_user.email, actor_name=current_user.name, module="ENG", action="CREATE", entity_type="BOM_LINE", entity_id=baseline_id, summary=f"BOM 구성 추가 ({req.childItemCode})")
+        return res
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        msg = str(exc)
+        raise HTTPException(status_code=409 if "버전 충돌" in msg else 400, detail=msg) from exc
 
 
 @router.patch("/bom/baselines/{baseline_id}/lines/{occ_id}")
@@ -2793,21 +2847,24 @@ def patch_bom_update_line(
     try:
         return update_bom_occurrence(db, baseline_id, occ_id, req.model_dump(exclude_none=True))
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        msg = str(exc)
+        raise HTTPException(status_code=409 if "버전 충돌" in msg else 400, detail=msg) from exc
 
 
 @router.delete("/bom/baselines/{baseline_id}/lines/{occ_id}")
 def del_bom_delete_line(
     baseline_id: str,
     occ_id: str,
+    expectedVersion: int | None = Query(default=None),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     _require_permission(db, current_user, "eng_edit", "BOM 구성 행 삭제")
     try:
-        return delete_bom_occurrence(db, baseline_id, occ_id)
+        return delete_bom_occurrence(db, baseline_id, occ_id, expected_version=expectedVersion)
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        msg = str(exc)
+        raise HTTPException(status_code=409 if "버전 충돌" in msg else 400, detail=msg) from exc
 
 
 @router.get("/bom/baselines/{baseline_id}/export-csv")
@@ -3005,6 +3062,12 @@ def get_mdm_picker_catalog(
     _user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    _require_any_permission(
+        db,
+        _user,
+        ["mdm_view", "sales_view", "purch_view", "inv_view", "prod_view", "eng_view", "qc_view", "as_view", "wf_view"],
+        "스마트 피커 마스터 조회",
+    )
     return get_picker_catalog(db)
 
 
@@ -3696,6 +3759,24 @@ def get_erp_doc_flow(
     _user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    kind = (doc_type or "").strip().upper()
+    perm_map = {
+        "QUOTE": "sales_view",
+        "SO": "sales_view",
+        "PO": "purch_view",
+        "WO": "prod_view",
+        "SUB": "prod_view",
+        "RMA": "as_view",
+        "NCR": "qc_view",
+        "ECO": "eng_view",
+        "ECR": "eng_view",
+        "ECN": "eng_view",
+    }
+    req_perm = perm_map.get(kind)
+    if req_perm:
+        _require_permission(db, _user, req_perm, f"문서 추적 흐름({kind}) 조회")
+    else:
+        _require_any_permission(db, _user, list(set(perm_map.values())), "문서 추적 흐름 조회")
     try:
         return get_document_flow(db, doc_type, doc_id)
     except ValueError as exc:
@@ -3769,7 +3850,24 @@ def update_mdm_item(
     item = db.query(ErpItem).filter(ErpItem.id == item_id).first()
     if not item:
         raise HTTPException(status_code=404, detail="품목을 찾을 수 없습니다.")
-    item.item_code = req.itemCode.strip().upper() or item.item_code
+    new_code = req.itemCode.strip().upper() or item.item_code
+    if new_code != item.item_code:
+        has_ref = any(
+            [
+                db.query(ErpBomBaseline).filter(ErpBomBaseline.product_item_code == item.item_code).first(),
+                db.query(ErpBomOccurrence).filter(ErpBomOccurrence.child_item_code == item.item_code).first(),
+                db.query(ErpWorkOrder).filter(ErpWorkOrder.product_item_code == item.item_code).first(),
+                db.query(ErpStockLot).filter(ErpStockLot.item_code == item.item_code).first(),
+                db.query(ErpSalesOrderLine).filter(ErpSalesOrderLine.item_code == item.item_code).first(),
+                db.query(ErpPurchaseOrderLine).filter(ErpPurchaseOrderLine.item_code == item.item_code).first(),
+            ]
+        )
+        if has_ref:
+            raise HTTPException(
+                status_code=409,
+                detail=f"품목코드 '{item.item_code}'는 BOM/작업지시/재고/수주/발주에서 참조 중이므로 코드를 변경할 수 없습니다.",
+            )
+    item.item_code = new_code
     item.name = req.name.strip() or item.name
     item.item_type = req.itemType
     item.spec = req.spec.strip()
@@ -3783,6 +3881,7 @@ def update_mdm_item(
     sync_item_name_references(db, item.item_code, item.name)
     db.commit()
     db.refresh(item)
+    record_audit_log(db, actor_email=_user.email, actor_name=_user.name, module="MDM", action="UPDATE", entity_type="ITEM", entity_id=item.item_code, summary=f"품목 마스터 수정 ({item.item_code} · {item.name})")
     return {"item": _serialize_item(item)}
 
 
@@ -3796,8 +3895,32 @@ def delete_mdm_item(
     item = db.query(ErpItem).filter(ErpItem.id == item_id).first()
     if not item:
         raise HTTPException(status_code=404, detail="품목을 찾을 수 없습니다.")
+    refs: list[str] = []
+    if db.query(ErpBomBaseline).filter(ErpBomBaseline.product_item_code == item.item_code).first():
+        refs.append("BOM")
+    if db.query(ErpBomOccurrence).filter(ErpBomOccurrence.child_item_code == item.item_code).first():
+        refs.append("BOM 구성")
+    if db.query(ErpWorkOrder).filter(ErpWorkOrder.product_item_code == item.item_code).first():
+        refs.append("작업지시")
+    if db.query(ErpStockLot).filter(ErpStockLot.item_code == item.item_code).first():
+        refs.append("재고 Lot")
+    if db.query(ErpSalesOrderLine).filter(ErpSalesOrderLine.item_code == item.item_code).first():
+        refs.append("수주")
+    if db.query(ErpPurchaseOrderLine).filter(ErpPurchaseOrderLine.item_code == item.item_code).first():
+        refs.append("발주")
+    if db.query(ErpAsAsset).filter(ErpAsAsset.product_item_code == item.item_code).first():
+        refs.append("AS 자산")
+    if db.query(ErpNcrReport).filter(ErpNcrReport.item_code == item.item_code).first():
+        refs.append("NCR")
+    if refs:
+        raise HTTPException(
+            status_code=409,
+            detail=f"품목 '{item.item_code}'는 {', '.join(refs)}에서 사용 중이므로 삭제할 수 없습니다.",
+        )
+    code = item.item_code
     db.delete(item)
     db.commit()
+    record_audit_log(db, actor_email=_user.email, actor_name=_user.name, module="MDM", action="DELETE", entity_type="ITEM", entity_id=code, summary=f"품목 마스터 삭제 ({code})")
     return {"ok": True}
 
 
@@ -3842,7 +3965,21 @@ def update_mdm_partner(
     p = db.query(ErpPartner).filter(ErpPartner.id == partner_id).first()
     if not p:
         raise HTTPException(status_code=404, detail="거래처를 찾을 수 없습니다.")
-    p.partner_code = req.partnerCode.strip().upper() or p.partner_code
+    new_code = req.partnerCode.strip().upper() or p.partner_code
+    if new_code != p.partner_code:
+        has_ref = any(
+            [
+                db.query(ErpSalesOrder).filter(ErpSalesOrder.partner_code == p.partner_code).first(),
+                db.query(ErpPurchaseOrder).filter(ErpPurchaseOrder.partner_code == p.partner_code).first(),
+                db.query(ErpAsAsset).filter(ErpAsAsset.partner_code == p.partner_code).first(),
+            ]
+        )
+        if has_ref:
+            raise HTTPException(
+                status_code=409,
+                detail=f"거래처코드 '{p.partner_code}'는 수주/발주/AS 자산에서 참조 중이므로 코드를 변경할 수 없습니다.",
+            )
+    p.partner_code = new_code
     p.name = req.name.strip() or p.name
     p.biz_no = req.bizNo.strip()
     p.partner_type = req.partnerType
@@ -3855,6 +3992,7 @@ def update_mdm_partner(
     sync_partner_name_references(db, p.partner_code, p.name)
     db.commit()
     db.refresh(p)
+    record_audit_log(db, actor_email=_user.email, actor_name=_user.name, module="MDM", action="UPDATE", entity_type="PARTNER", entity_id=p.partner_code, summary=f"거래처 마스터 수정 ({p.partner_code} · {p.name})")
     return {"partner": _serialize_partner(p)}
 
 
@@ -3868,8 +4006,24 @@ def delete_mdm_partner(
     p = db.query(ErpPartner).filter(ErpPartner.id == partner_id).first()
     if not p:
         raise HTTPException(status_code=404, detail="거래처를 찾을 수 없습니다.")
+    refs: list[str] = []
+    if db.query(ErpSalesOrder).filter(ErpSalesOrder.partner_code == p.partner_code).first():
+        refs.append("수주(SO)")
+    if db.query(ErpPurchaseOrder).filter(ErpPurchaseOrder.partner_code == p.partner_code).first():
+        refs.append("발주(PO)")
+    if db.query(ErpAsAsset).filter(ErpAsAsset.partner_code == p.partner_code).first():
+        refs.append("AS 자산")
+    if db.query(ErpAsTicket).filter(ErpAsTicket.partner_code == p.partner_code).first():
+        refs.append("AS 티켓")
+    if refs:
+        raise HTTPException(
+            status_code=409,
+            detail=f"거래처 '{p.partner_code}'는 {', '.join(refs)}에서 사용 중이므로 삭제할 수 없습니다.",
+        )
+    code = p.partner_code
     db.delete(p)
     db.commit()
+    record_audit_log(db, actor_email=_user.email, actor_name=_user.name, module="MDM", action="DELETE", entity_type="PARTNER", entity_id=code, summary=f"거래처 마스터 삭제 ({code})")
     return {"ok": True}
 
 
@@ -4072,6 +4226,26 @@ async def plm_outbox_retry(
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
+@router.post("/plm/outbox/dispatch-pending")
+async def plm_outbox_dispatch_pending(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_admin_user(db, current_user, "PLM Outbox 일괄 전송은 관리자만 실행할 수 있습니다.")
+    res = await dispatch_pending_outbox_events(db)
+    record_audit_log(
+        db,
+        actor_email=current_user.email,
+        actor_name=current_user.name,
+        module="PLM",
+        action="DISPATCH",
+        entity_type="PLM_OUTBOX",
+        entity_id="BATCH",
+        summary=f"PLM Outbox 일괄 전송 ({res['delivered']}성공/{res['failed']}실패)",
+    )
+    return res
+
+
 # ==================== Phase 2: Flexible BOM · TechMentor Sync · Inventory (WM) · Purchasing (MM) ====================
 
 
@@ -4125,6 +4299,9 @@ class InventoryTxnRequest(BaseModel):
     itemCode: str
     warehouseCode: str = "WH-RAW"
     toWarehouseCode: str = ""
+    locationBin: str = ""
+    toLocationBin: str = ""
+    serialNo: str = ""
     lotNo: str = ""
     qty: float
     unitCost: float | None = None
@@ -4266,9 +4443,21 @@ def post_bom_eco_release(
 ):
     _require_permission(db, current_user, "eng_edit", "설계·BOM·ECO 릴리즈")
     try:
-        return {"eco": release_eco_order(db, eco_id, current_user)}
+        eco = release_eco_order(db, eco_id, current_user)
+        record_audit_log(
+            db,
+            actor_email=current_user.email,
+            actor_name=current_user.name,
+            module="ENG",
+            action="RELEASE",
+            entity_type="ECO",
+            entity_id=eco["ecoNo"],
+            summary=f"설계변경 릴리즈 ({eco['ecoNo']} · {eco['targetItemCode']})",
+        )
+        return {"eco": eco}
     except ValueError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
+        msg = str(exc)
+        raise HTTPException(status_code=400 if "워크플로우" in msg else 404, detail=msg) from exc
 
 
 @router.post("/plm/bom-sync")
@@ -4300,13 +4489,24 @@ async def post_plm_bom_sync(
         actor_email = actor.email
 
     try:
-        return sync_bom_with_techmentor(
+        res = sync_bom_with_techmentor(
             db,
             direction=str(payload.get("direction") or "OUTBOUND"),
             baseline_id=str(payload.get("baselineId") or ""),
             incoming_payload=payload.get("payload") if isinstance(payload.get("payload"), dict) else payload,
             actor_email=actor_email,
         )
+        record_audit_log(
+            db,
+            actor_email=actor_email,
+            actor_name=actor_email,
+            module="PLM",
+            action="SYNC",
+            entity_type="BOM",
+            entity_id=str(res.get("bundle", {}).get("baseline", {}).get("id") or payload.get("baselineId") or ""),
+            summary=f"TechMentor BOM {res.get('direction')} 동기화",
+        )
+        return res
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -4830,6 +5030,10 @@ class AsAssetRegisterRequest(BaseModel):
     partnerCode: str = ""
     partnerName: str = ""
     soNo: str = ""
+    woNo: str = ""
+    lotNo: str = ""
+    sbomLabel: str = ""
+    sbomBaselineId: str = ""
     shippedDate: str = ""
     warrantyUntil: str = "2027-12-31"
     installSite: str = ""
@@ -5245,3 +5449,418 @@ def graceful_shutdown(
         "backupPath": str(backup_path),
         "ledgerCount": len(snapshot["ledger"]),
     }
+
+
+# ==================== Phase 6 (Enterprise Readiness): WMS, MRP/POP, Finance Hub, Consolidation ====================
+
+
+@router.get("/inventory/bins")
+def get_inv_bins(
+    warehouseCode: str = Query(default=""),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "inv_view", "창고 로케이션(Bin) 조회")
+    return list_warehouse_bins(db, warehouseCode)
+
+
+@router.post("/inventory/bins")
+def post_inv_bin(
+    payload: dict[str, Any],
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "inv_edit", "창고 로케이션(Bin) 등록")
+    try:
+        res = create_warehouse_bin(db, payload)
+        record_audit_log(db, actor_email=current_user.email, actor_name=current_user.name, module="INV", action="CREATE", entity_type="BIN", entity_id=res["bin"]["binCode"], summary=f"Bin 등록 ({res['bin']['warehouseCode']}/{res['bin']['binCode']})")
+        return res
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/inventory/transfers")
+def get_inv_transfers(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "inv_view", "창고 이동 지시 조회")
+    return list_transfer_orders(db)
+
+
+@router.post("/inventory/transfers")
+def post_inv_transfer(
+    payload: dict[str, Any],
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "inv_edit", "창고 이동 지시 생성")
+    try:
+        res = create_transfer_order(db, payload, current_user)
+        tr = res["transfer"]
+        record_audit_log(db, actor_email=current_user.email, actor_name=current_user.name, module="INV", action="CREATE", entity_type="TRANSFER", entity_id=tr["transferNo"], summary=f"창고 이동 요청 ({tr['fromWarehouseCode']}→{tr['toWarehouseCode']})")
+        return res
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/inventory/transfers/{transfer_id}/approve")
+def post_inv_transfer_approve(
+    transfer_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "inv_edit", "창고 이동 승인")
+    try:
+        return approve_transfer_order(db, transfer_id, current_user)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/inventory/transfers/{transfer_id}/ship")
+def post_inv_transfer_ship(
+    transfer_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "inv_edit", "창고 이동 출고")
+    try:
+        return ship_transfer_order(db, transfer_id, current_user)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/inventory/transfers/{transfer_id}/receive")
+def post_inv_transfer_receive(
+    transfer_id: str,
+    payload: dict[str, Any] | None = None,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "inv_edit", "창고 이동 입고 확정")
+    try:
+        return receive_transfer_order(db, transfer_id, current_user, receive_date=(payload or {}).get("receiveDate", ""))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/inventory/barcode-scan")
+def post_inv_barcode_scan(
+    payload: dict[str, Any],
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    act = str(payload.get("action") or "LOOKUP").strip().upper()
+    _require_permission(db, current_user, "inv_view" if act == "LOOKUP" else "inv_edit", "WMS 바코드 스캔")
+    try:
+        return process_barcode_scan(db, payload, current_user)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/inventory/batch-import")
+async def post_inv_batch_import(
+    file: UploadFile = File(...),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "inv_edit", "재고 수불 CSV/엑셀 일괄 입력")
+    content = await file.read()
+    try:
+        return batch_import_inventory_txns(db, file.filename or "inventory.csv", content, current_user.email)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/production/mrp/pegging")
+def get_prod_mrp_pegging(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "prod_view", "다단계 MRP 페깅 조회")
+    return run_multilevel_mrp_pegging(db, current_user.email, save_run=False)
+
+
+@router.post("/production/mrp/pegging")
+def post_prod_mrp_pegging(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "prod_edit", "다단계 MRP 페깅 실행 및 스냅샷 저장")
+    res = run_multilevel_mrp_pegging(db, current_user.email, save_run=True)
+    record_audit_log(db, actor_email=current_user.email, actor_name=current_user.name, module="PROD", action="CREATE", entity_type="MRP_RUN", entity_id=res["runNo"], summary=f"다단계 MRP 실행 ({res['runNo']} · 부족 {res['shortageCount']}건)")
+    return res
+
+
+@router.get("/production/mrp/runs")
+def get_prod_mrp_runs(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "prod_view", "MRP 실행 이력 조회")
+    return list_mrp_runs(db)
+
+
+@router.post("/production/mrp/runs/{run_id}/execute")
+def post_prod_mrp_execute(
+    run_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    if not (user_has_permission(db, current_user, "prod_edit") or user_has_permission(db, current_user, "purch_edit")):
+        _require_permission(db, current_user, "prod_edit", "MRP 계획 오더(Sub-WO/PR) 일괄 생성")
+    try:
+        return execute_mrp_planned_orders(db, run_id, current_user)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/production/work-orders/{wo_id}/steps")
+def get_prod_wo_steps(
+    wo_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "prod_view", "작업지시 공정 단계 조회")
+    try:
+        return list_wo_routing_steps(db, wo_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.post("/production/pop/action")
+def post_prod_pop_action(
+    payload: dict[str, Any],
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    act = str(payload.get("action") or "SCAN_WO").strip().upper()
+    _require_permission(db, current_user, "prod_view" if act == "SCAN_WO" else "prod_edit", "현장 POP 바코드 터미널")
+    try:
+        return process_pop_terminal_action(db, payload, current_user)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/finance/connectors")
+def get_fin_connectors(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_any_permission(db, current_user, ["settings", "ledger_view", "ledger_edit"], "외부 금융·홈택스 연계 허브")
+    return get_connector_hub(db)
+
+
+@router.put("/finance/connectors/{provider_code}")
+def put_fin_connector(
+    provider_code: str,
+    payload: dict[str, Any],
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_admin_user(db, current_user, "외부 금융·홈택스 API 연계 설정은 관리자만 변경할 수 있습니다.")
+    try:
+        res = update_connector_config(db, provider_code, payload)
+        record_audit_log(db, actor_email=current_user.email, actor_name=current_user.name, module="FIN", action="UPDATE", entity_type="CONNECTOR", entity_id=provider_code, summary=f"외부 금융 연계 설정 변경 ({provider_code} · {res['connector']['mode']})")
+        return res
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/finance/connectors/{provider_code}/test")
+def post_fin_connector_test(
+    provider_code: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_admin_user(db, current_user, "외부 금융·홈택스 연결 테스트는 관리자만 실행할 수 있습니다.")
+    try:
+        return test_connector(db, provider_code, current_user)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/finance/connectors/{provider_code}/sync")
+def post_fin_connector_sync(
+    provider_code: str,
+    payload: dict[str, Any] | None = None,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    if not _is_admin_user(db, current_user):
+        _require_permission(db, current_user, "ledger_edit", "외부 금융·카드·홈택스 거래 수집")
+    try:
+        return sync_external_transactions(db, provider_code, payload or {}, current_user)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/finance/etax-invoices")
+def get_fin_etax_invoices(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_any_permission(db, current_user, ["ledger_view", "ledger_edit", "sales_view"], "전자세금계산서 조회")
+    return {"invoices": get_connector_hub(db)["etaxInvoices"]}
+
+
+@router.post("/finance/etax-invoices")
+def post_fin_etax_invoice(
+    payload: dict[str, Any],
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_any_permission(db, current_user, ["ledger_edit", "sales_edit"], "전자세금계산서 발행")
+    try:
+        return issue_etax_invoice(db, payload, current_user)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/finance/etax-invoices/{invoice_id}/cancel")
+def post_fin_etax_cancel(
+    invoice_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_any_permission(db, current_user, ["ledger_edit", "sales_edit"], "전자세금계산서 취소")
+    try:
+        return cancel_etax_invoice(db, invoice_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/finance/payment-batches")
+def get_fin_payment_batches(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_any_permission(db, current_user, ["ledger_view", "ledger_edit", "purch_view"], "대량 이체 배치 조회")
+    return {"batches": get_connector_hub(db)["paymentBatches"]}
+
+
+@router.post("/finance/payment-batches")
+def post_fin_payment_batch(
+    payload: dict[str, Any],
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_any_permission(db, current_user, ["ledger_edit", "purch_edit"], "대량 이체 배치 생성")
+    try:
+        return create_payment_transfer_batch(db, payload, current_user)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/finance/payment-batches/{batch_id}/process")
+def post_fin_payment_batch_process(
+    batch_id: str,
+    payload: dict[str, Any] | None = None,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_any_permission(db, current_user, ["ledger_edit", "purch_edit"], "CMS 실행 또는 은행 CSV 내보내기")
+    try:
+        return process_payment_batch(db, batch_id, (payload or {}).get("action", "EXPORT_CSV"), current_user)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/finance/entities")
+def get_fin_entities(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_any_permission(db, current_user, ["dashboard", "ledger_view", "mdm_view"], "법인 목록 조회")
+    return list_legal_entities(db)
+
+
+@router.post("/finance/entities")
+def post_fin_entity(
+    payload: dict[str, Any],
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_admin_user(db, current_user, "다법인 연결 실체 등록·수정은 관리자만 실행할 수 있습니다.")
+    try:
+        res = upsert_legal_entity(db, payload)
+        record_audit_log(db, actor_email=current_user.email, actor_name=current_user.name, module="FIN", action="UPSERT", entity_type="LEGAL_ENTITY", entity_id=res["entity"]["entityCode"], summary=f"법인 등록/수정 ({res['entity']['name']})")
+        return res
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.delete("/finance/entities/{entity_code}")
+def del_fin_entity(
+    entity_code: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_admin_user(db, current_user, "법인 삭제는 관리자만 실행할 수 있습니다.")
+    try:
+        return delete_legal_entity(db, entity_code)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/finance/eliminations")
+def get_fin_eliminations(
+    year: str = Query(default=""),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_any_permission(db, current_user, ["dashboard", "ledger_view"], "연결 내부거래 제거 조회")
+    return list_eliminations(db, year)
+
+
+@router.post("/finance/eliminations")
+def post_fin_elimination(
+    payload: dict[str, Any],
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "ledger_edit", "연결 제거 분개 등록")
+    try:
+        res = create_elimination_entry(db, payload, current_user)
+        record_audit_log(db, actor_email=current_user.email, actor_name=current_user.name, module="FIN", action="CREATE", entity_type="ELIMINATION", entity_id=res["elimination"]["elimNo"], summary=f"연결 제거 분개 등록 ({res['elimination']['amountKrw']:,}원)")
+        return res
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/finance/eliminations/auto-detect")
+def post_fin_eliminations_auto(
+    payload: dict[str, Any] | None = None,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "ledger_edit", "내부거래 자동 탐지")
+    yr = str((payload or {}).get("year") or datetime.now(timezone.utc).year)
+    return auto_detect_intercompany_eliminations(db, yr, current_user)
+
+
+@router.delete("/finance/eliminations/{elim_id}")
+def del_fin_elimination(
+    elim_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "ledger_edit", "연결 제거 분개 삭제")
+    try:
+        return delete_elimination_entry(db, elim_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.get("/finance/consolidation/statements")
+def get_fin_consolidation_statements(
+    year: int = Query(default=2026),
+    months: str = Query(default=""),
+    scope: str = Query(default="CONSOLIDATED"),
+    entityCode: str = Query(default="HQ"),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_any_permission(db, current_user, ["dashboard", "ledger_view"], "다법인 연결·별도 재무제표 조회")
+    m_list = [int(x) for x in months.split(",") if x.strip().isdigit()] if months.strip() else None
+    return get_consolidated_statements(db, year=year, months=m_list, scope=scope, entity_code=entityCode)

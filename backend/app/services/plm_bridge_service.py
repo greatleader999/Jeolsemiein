@@ -94,7 +94,29 @@ def enqueue_outbox_event(
 
 def enqueue_safety_evidence_callback(db: Session, case: ErpWorkflowCase) -> ErpPlmSyncOutbox:
     """Queue a TechMentor Release SafetyEvidence & ECO cost/disposition callback when an external ECO succeeds."""
+    from app.models import ErpEcoChangeOrder, ErpWorkflowCaseCycle
+
     binding = get_or_create_binding(db)
+    eco = (
+        db.query(ErpEcoChangeOrder)
+        .filter(ErpEcoChangeOrder.workflow_case_id == case.id)
+        .first()
+    )
+    if not eco and case.external_case_id:
+        eco = (
+            db.query(ErpEcoChangeOrder)
+            .filter(ErpEcoChangeOrder.techmentor_package_id == case.external_case_id)
+            .first()
+        )
+    cycle_row = (
+        db.query(ErpWorkflowCaseCycle)
+        .filter(ErpWorkflowCaseCycle.case_id == case.id)
+        .order_by(ErpWorkflowCaseCycle.cycle.desc())
+        .first()
+    )
+    facts = dict(cycle_row.facts_json or {}) if cycle_row else {}
+    policy = eco.disposition if eco else str(facts.get("disposition") or "USE_UP")
+    cost_delta = float(eco.est_cost_delta_krw) if eco else float(facts.get("estCostDeltaKrw") or 0)
     payload = {
         "evidence_id": str(uuid4()),
         "checked_at": datetime.now(timezone.utc).isoformat(),
@@ -110,11 +132,12 @@ def enqueue_safety_evidence_callback(db: Session, case: ErpWorkflowCase) -> ErpP
         "erp_case_id": case.id,
         "erp_case_no": case.case_no,
         "erp_case_state": case.state,
+        "eco_no": eco.eco_no if eco else str(facts.get("ecoNo") or ""),
         "open_checkout_ids": [],
         "unresolved_conflict_ids": [],
         "disposition_summary": {
-            "policy": "USE_UP",
-            "estimatedCostDeltaKrw": 0,
+            "policy": policy,
+            "estimatedCostDeltaKrw": cost_delta,
             "approvedAt": datetime.now(timezone.utc).isoformat(),
         },
     }
@@ -192,6 +215,51 @@ def receive_techmentor_handoff(
         pre_completed_keys=list(payload.get("completed_nodes") or ["review_1"]),
     )
 
+    # Auto-link / create an ErpEcoChangeOrder when an engineering handoff arrives from TechMentor
+    if blueprint_code.startswith("ENG-") or str(payload.get("changeKind") or "").upper() in {"ECR", "ECO", "ECN"}:
+        from app.models import ErpBomBaseline, ErpEcoChangeOrder
+        from app.services.erp_crud_service import next_doc_no
+
+        pkg_id = ext_case_id or case.external_case_id
+        existing_eco = (
+            db.query(ErpEcoChangeOrder)
+            .filter(ErpEcoChangeOrder.techmentor_package_id == pkg_id)
+            .first()
+        )
+        if not existing_eco:
+            kind = str(payload.get("changeKind") or ("ECR" if blueprint_code == "ENG-01" else "ECN" if blueprint_code == "ENG-03" else "ECO")).upper()
+            target_code = str(payload.get("targetItemCode") or facts.get("targetItemCode") or "PRD-CTRL-01").strip().upper()
+            active_b = (
+                db.query(ErpBomBaseline)
+                .filter(ErpBomBaseline.product_item_code == target_code, ErpBomBaseline.state == "RELEASED")
+                .order_by(ErpBomBaseline.created_at.desc())
+                .first()
+            )
+            eco_no = next_doc_no(db, ErpEcoChangeOrder, ErpEcoChangeOrder.eco_no, kind)
+            db.add(
+                ErpEcoChangeOrder(
+                    id=str(uuid4()),
+                    eco_no=eco_no,
+                    change_kind=kind,
+                    title=title,
+                    reason=body,
+                    target_item_code=target_code,
+                    from_baseline_id=str(payload.get("fromBaselineId") or (active_b.id if active_b else "")),
+                    to_baseline_id=str(payload.get("toBaselineId") or ""),
+                    disposition=str(payload.get("disposition") or facts.get("disposition") or "USE_UP").upper(),
+                    effectivity_mode=str(payload.get("effectivityMode") or "DATE").upper(),
+                    effectivity_value=str(payload.get("effectivityValue") or datetime.now(timezone.utc).date().isoformat()),
+                    est_cost_delta_krw=float(facts.get("estCostDeltaKrw") or 0.0),
+                    impact_rows_json=[],
+                    workflow_case_id=case.id,
+                    techmentor_package_id=pkg_id,
+                    techmentor_revision=str(payload.get("techmentorRevision") or facts.get("revision") or ""),
+                    row_version=1,
+                    state="IN_REVIEW",
+                    created_by=resolved_author.email if resolved_author else "techmentor-plm",
+                )
+            )
+
     binding = get_or_create_binding(db)
     binding.last_synced_at = datetime.now(timezone.utc)
     enqueue_outbox_event(
@@ -261,6 +329,30 @@ async def test_techmentor_connection(db: Session) -> dict[str, Any]:
     except Exception as exc:
         ms = int((time.perf_counter() - started) * 1000)
         return {"ok": False, "latencyMs": ms, "message": f"연결 실패 ({base}): {type(exc).__name__}"}
+
+
+async def dispatch_pending_outbox_events(db: Session, limit: int = 20) -> dict[str, Any]:
+    pending = (
+        db.query(ErpPlmSyncOutbox)
+        .filter(
+            ErpPlmSyncOutbox.direction == "OUTBOUND",
+            ErpPlmSyncOutbox.state.in_(["PENDING", "FAILED"]),
+        )
+        .order_by(ErpPlmSyncOutbox.created_at.asc())
+        .limit(limit)
+        .all()
+    )
+    results: list[dict[str, Any]] = []
+    delivered = 0
+    failed = 0
+    for ev in pending:
+        res = await retry_outbox_event(db, ev.id)
+        results.append(res)
+        if res.get("state") == "DELIVERED":
+            delivered += 1
+        else:
+            failed += 1
+    return {"totalProcessed": len(results), "delivered": delivered, "failed": failed, "events": results}
 
 
 def serialize_outbox(ev: ErpPlmSyncOutbox) -> dict[str, Any]:

@@ -53,12 +53,14 @@ def _refresh_baseline_hash(db: Session, baseline: ErpBomBaseline) -> None:
     baseline.version = int(baseline.version or 1) + 1
 
 
-def _assert_bom_editable(db: Session, baseline_id: str) -> ErpBomBaseline:
+def _assert_bom_editable(db: Session, baseline_id: str, expected_version: int | None = None) -> ErpBomBaseline:
     baseline = db.query(ErpBomBaseline).filter(ErpBomBaseline.id == baseline_id).first()
     if not baseline:
         raise ValueError("BOM 베이스라인을 찾을 수 없습니다.")
-    if baseline.state == "RELEASED":
-        raise ValueError("배포(RELEASED)된 BOM 베이스라인은 직접 수정할 수 없습니다. 'DRAFT 복제'를 먼저 실행하세요.")
+    if baseline.state in {"RELEASED", "SUPERSEDED"}:
+        raise ValueError(f"{baseline.state} 상태의 BOM 베이스라인은 직접 수정할 수 없습니다. 'DRAFT 복제'를 먼저 실행하세요.")
+    if expected_version is not None and int(baseline.version or 1) != int(expected_version):
+        raise ValueError("버전 충돌: 다른 사용자가 BOM을 수정했습니다. 새로고침 후 다시 시도하세요.")
     return baseline
 
 
@@ -100,6 +102,7 @@ def clone_baseline_to_draft(db: Session, baseline_id: str, new_label: str = "") 
     db.flush()
 
     src_occs = db.query(ErpBomOccurrence).filter(ErpBomOccurrence.baseline_id == src.id).all()
+    item_map = {it.item_code: it for it in db.query(ErpItem).all()}
     for o in src_occs:
         db.add(
             ErpBomOccurrence(
@@ -120,13 +123,17 @@ def clone_baseline_to_draft(db: Session, baseline_id: str, new_label: str = "") 
                 unit_cost_snapshot=o.unit_cost_snapshot,
             )
         )
-    _refresh_baseline_hash(db, draft)
+    db.flush()
+    occs_new = db.query(ErpBomOccurrence).filter(ErpBomOccurrence.baseline_id == draft.id).all()
+    draft.source_hash = compute_baseline_hash([serialize_occurrence(x, item_map) for x in occs_new])
+    draft.version = 1
     db.commit()
     return compute_baseline_rollup(db, draft.id)
 
 
 def add_bom_occurrence(db: Session, baseline_id: str, payload: dict[str, Any]) -> dict[str, Any]:
-    baseline = _assert_bom_editable(db, baseline_id)
+    exp_v = payload.get("expectedVersion")
+    baseline = _assert_bom_editable(db, baseline_id, expected_version=int(exp_v) if exp_v is not None else None)
     item_code = str(payload.get("childItemCode") or "").strip().upper()
     qty = float(payload.get("quantity") or 0)
     if not item_code or qty <= 0:
@@ -167,7 +174,8 @@ def add_bom_occurrence(db: Session, baseline_id: str, payload: dict[str, Any]) -
 
 
 def update_bom_occurrence(db: Session, baseline_id: str, occ_id: str, payload: dict[str, Any]) -> dict[str, Any]:
-    baseline = _assert_bom_editable(db, baseline_id)
+    exp_v = payload.get("expectedVersion")
+    baseline = _assert_bom_editable(db, baseline_id, expected_version=int(exp_v) if exp_v is not None else None)
     occ = (
         db.query(ErpBomOccurrence)
         .filter(ErpBomOccurrence.id == occ_id, ErpBomOccurrence.baseline_id == baseline.id)
@@ -196,8 +204,8 @@ def update_bom_occurrence(db: Session, baseline_id: str, occ_id: str, payload: d
     return compute_baseline_rollup(db, baseline.id)
 
 
-def delete_bom_occurrence(db: Session, baseline_id: str, occ_id: str) -> dict[str, Any]:
-    baseline = _assert_bom_editable(db, baseline_id)
+def delete_bom_occurrence(db: Session, baseline_id: str, occ_id: str, expected_version: int | None = None) -> dict[str, Any]:
+    baseline = _assert_bom_editable(db, baseline_id, expected_version=expected_version)
     occ = (
         db.query(ErpBomOccurrence)
         .filter(ErpBomOccurrence.id == occ_id, ErpBomOccurrence.baseline_id == baseline.id)
@@ -206,12 +214,23 @@ def delete_bom_occurrence(db: Session, baseline_id: str, occ_id: str) -> dict[st
     if not occ:
         raise ValueError("삭제할 BOM 구성 행을 찾을 수 없습니다.")
 
-    # Delete direct children and the node itself
-    db.query(ErpBomOccurrence).filter(
-        ErpBomOccurrence.baseline_id == baseline.id,
-        ErpBomOccurrence.parent_key == occ.occurrence_key,
-    ).delete(synchronize_session=False)
-    db.delete(occ)
+    # Recursively delete all descendant occurrences + the node itself (BFS)
+    all_occs = db.query(ErpBomOccurrence).filter(ErpBomOccurrence.baseline_id == baseline.id).all()
+    children_by_parent: dict[str, list[ErpBomOccurrence]] = defaultdict(list)
+    for row in all_occs:
+        if row.parent_key:
+            children_by_parent[row.parent_key].append(row)
+    to_delete_ids: list[str] = [occ.id]
+    queue: list[str] = [occ.occurrence_key]
+    seen_keys: set[str] = {occ.occurrence_key}
+    while queue:
+        pk = queue.pop(0)
+        for ch in children_by_parent.get(pk, []):
+            to_delete_ids.append(ch.id)
+            if ch.occurrence_key not in seen_keys:
+                seen_keys.add(ch.occurrence_key)
+                queue.append(ch.occurrence_key)
+    db.query(ErpBomOccurrence).filter(ErpBomOccurrence.id.in_(to_delete_ids)).delete(synchronize_session=False)
     db.flush()
     _refresh_baseline_hash(db, baseline)
     db.commit()
@@ -533,23 +552,28 @@ def create_subcontract_order(db: Session, payload: dict[str, Any], actor_email: 
 
     mats = payload.get("materials")
     if not mats:
-        # Auto-derive single raw material if baseline exists
         bl = (
             db.query(ErpBomBaseline)
-            .filter(ErpBomBaseline.product_item_code == item_code)
-            .order_by(ErpBomBaseline.created_at.desc())
+            .filter(
+                ErpBomBaseline.product_item_code == item_code,
+                ErpBomBaseline.state == "RELEASED",
+            )
+            .order_by(ErpBomBaseline.view_kind.desc(), ErpBomBaseline.version.desc(), ErpBomBaseline.created_at.desc())
             .first()
         )
         if bl:
-            occs = db.query(ErpBomOccurrence).filter(ErpBomOccurrence.baseline_id == bl.id).limit(3).all()
-            mats = [{"itemCode": o.child_item_code, "qtyPerUnit": float(o.quantity or 1.0), "issuedQty": 0.0} for o in occs]
-        else:
+            rollup = compute_baseline_rollup(db, bl.id)
+            mats = [
+                {"itemCode": r["itemCode"], "qtyPerUnit": float(r["totalQuantity"] or 1.0), "issuedQty": 0.0}
+                for r in rollup["rollup"]
+                if not r.get("isViewOnly")
+            ]
+        if not mats:
             mats = [{"itemCode": "RAW-MCU-03", "qtyPerUnit": 1.0, "issuedQty": 0.0}]
 
-    yr = datetime.now(timezone.utc).year
-    prefix = f"SUB-{yr}-"
-    cnt = db.query(ErpSubcontractOrder).filter(ErpSubcontractOrder.sub_no.like(f"{prefix}%")).count()
-    sub_no = f"{prefix}{cnt + 1:03d}"
+    from app.services.erp_crud_service import next_doc_no
+
+    sub_no = next_doc_no(db, ErpSubcontractOrder, ErpSubcontractOrder.sub_no, "SUB")
     today_s = datetime.now(timezone.utc).date().isoformat()
 
     row = ErpSubcontractOrder(
@@ -907,10 +931,9 @@ def create_as_pm_schedule(db: Session, payload: dict[str, Any]) -> dict[str, Any
     if not asset:
         raise ValueError(f"등록된 시리얼 자산 '{serial_no}'를 찾을 수 없습니다.")
 
-    yr = datetime.now(timezone.utc).year
-    prefix = f"PM-{yr}-"
-    cnt = db.query(ErpAsPmSchedule).filter(ErpAsPmSchedule.pm_no.like(f"{prefix}%")).count()
-    pm_no = f"{prefix}{cnt + 1:03d}"
+    from app.services.erp_crud_service import next_doc_no
+
+    pm_no = next_doc_no(db, ErpAsPmSchedule, ErpAsPmSchedule.pm_no, "PM")
     next_due = str(payload.get("nextDueDate") or (date.today() + timedelta(days=cycle_days)).isoformat())[:10]
 
     row = ErpAsPmSchedule(
@@ -958,8 +981,26 @@ def get_serial_lifecycle_timeline(db: Session, serial_no: str) -> dict[str, Any]
         raise ValueError(f"시리얼 자산 '{sn}'을 찾을 수 없습니다.")
 
     events: list[dict[str, Any]] = []
-    # 1) Production WorkOrders for same product
-    wos = db.query(ErpWorkOrder).filter(ErpWorkOrder.product_item_code == asset.product_item_code).all()
+    # 1) Production WorkOrders — prioritize linked wo_id / wo_no / lot_no / so_no before generic fallback
+    wos = []
+    if getattr(asset, "wo_id", ""):
+        w = db.query(ErpWorkOrder).filter(ErpWorkOrder.id == asset.wo_id).first()
+        if w:
+            wos = [w]
+    if not wos and getattr(asset, "lot_no", ""):
+        wos = db.query(ErpWorkOrder).filter(ErpWorkOrder.lot_no == asset.lot_no).all()
+    if not wos and asset.so_no:
+        wos = db.query(ErpWorkOrder).filter(ErpWorkOrder.so_no == asset.so_no).all()
+    if not wos:
+        wos = (
+            db.query(ErpWorkOrder)
+            .filter(ErpWorkOrder.product_item_code == asset.product_item_code)
+            .order_by(ErpWorkOrder.created_at.desc())
+            .limit(3)
+            .all()
+        )
+    wo_ids = {w.id for w in wos}
+    wo_nos = {w.wo_no for w in wos}
     for wo in wos[:3]:
         events.append(
             {
@@ -967,13 +1008,22 @@ def get_serial_lifecycle_timeline(db: Session, serial_no: str) -> dict[str, Any]
                 "stage": "PRODUCTION",
                 "stageLabel": "생산·MES",
                 "code": wo.wo_no,
-                "title": f"작업지시 생산 ({wo.product_item_code})",
+                "title": f"작업지시 생산 ({wo.product_item_code} · BOM v{getattr(wo, 'bom_version', 1)})",
                 "detail": f"상태 {wo.state} · 양품 {wo.qty_good:g}EA · Lot {wo.lot_no or '-'}",
                 "tone": "primary",
             }
         )
-    # 2) QC Inspections for product
-    insps = db.query(ErpQcInspection).filter(ErpQcInspection.item_code == asset.product_item_code).all()
+    # 2) QC Inspections — prioritize matching WO/lot refs before product-wide fallback
+    insps = []
+    if wo_ids or wo_nos or getattr(asset, "lot_no", ""):
+        all_prod_insps = db.query(ErpQcInspection).filter(ErpQcInspection.item_code == asset.product_item_code).all()
+        matched_insps = [
+            ins for ins in all_prod_insps
+            if ins.ref_doc_id in wo_ids or ins.ref_doc_id in wo_nos or (getattr(asset, "lot_no", "") and ins.lot_no == asset.lot_no)
+        ]
+        insps = matched_insps or all_prod_insps
+    else:
+        insps = db.query(ErpQcInspection).filter(ErpQcInspection.item_code == asset.product_item_code).all()
     for ins in insps[:4]:
         events.append(
             {
@@ -1063,6 +1113,11 @@ def get_serial_lifecycle_timeline(db: Session, serial_no: str) -> dict[str, Any]
             "partnerName": asset.partner_name,
             "soNo": asset.so_no,
             "sbomLabel": asset.sbom_label,
+            "sbomBaselineId": getattr(asset, "sbom_baseline_id", "") or "",
+            "mbomBaselineId": getattr(asset, "mbom_baseline_id", "") or "",
+            "bomVersion": int(getattr(asset, "bom_version", 1) or 1),
+            "woNo": getattr(asset, "wo_no", "") or "",
+            "lotNo": getattr(asset, "lot_no", "") or "",
             "shippedDate": asset.shipped_date,
             "warrantyUntil": asset.warranty_until,
             "installSite": asset.install_site,

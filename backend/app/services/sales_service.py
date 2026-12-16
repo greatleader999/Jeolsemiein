@@ -152,8 +152,9 @@ def get_sales_overview(db: Session) -> dict[str, Any]:
 
     atp_list: list[dict[str, Any]] = []
     for it in fg_items:
-        on_hand = sum(float(l.qty_on_hand) for l in lots if l.item_code == it.item_code)
-        reserved = sum(float(l.qty_reserved) for l in lots if l.item_code == it.item_code)
+        it_lots = [l for l in lots if l.item_code == it.item_code and l.warehouse_code != "WH-QUAR"]
+        on_hand = sum(float(l.qty_on_hand) for l in it_lots)
+        reserved = sum(float(l.qty_reserved) + float(l.qty_quarantine) for l in it_lots)
         avail = max(0.0, round(on_hand - reserved, 4))
         committed = round(open_so_qty.get(it.item_code, 0.0), 4)
         atp_list.append(
@@ -290,9 +291,9 @@ def create_sales_quote(db: Session, payload: dict[str, Any], actor: User) -> dic
     krw_supply = tot_supply * fx_rate
     margin_pct = round(((krw_supply - tot_cost_krw) / krw_supply) * 100.0, 1) if krw_supply > 0 else 0.0
 
-    year_prefix = f"QT-{datetime.now(timezone.utc).year}-"
-    cnt = db.query(ErpSalesQuote).filter(ErpSalesQuote.quote_no.like(f"{year_prefix}%")).count()
-    quote_no = f"{year_prefix}{cnt + 1:03d}"
+    from app.services.erp_crud_service import next_doc_no
+
+    quote_no = next_doc_no(db, ErpSalesQuote, ErpSalesQuote.quote_no, "QT")
 
     wf_case_id = ""
     if margin_pct < 15.0:
@@ -367,9 +368,9 @@ def create_sales_order(db: Session, payload: dict[str, Any], actor: User) -> dic
 
     item_map = {it.item_code: it for it in db.query(ErpItem).all()}
     so_id = str(uuid4())
-    year_prefix = f"SO-{datetime.now(timezone.utc).year}-"
-    cnt = db.query(ErpSalesOrder).filter(ErpSalesOrder.so_no.like(f"{year_prefix}%")).count()
-    so_no = f"{year_prefix}{cnt + 1:03d}"
+    from app.services.erp_crud_service import next_doc_no
+
+    so_no = next_doc_no(db, ErpSalesOrder, ErpSalesOrder.so_no, "SO")
 
     built_lines: list[ErpSalesOrderLine] = []
     tot_supply = 0.0
@@ -508,17 +509,21 @@ def ship_sales_order(
         if ship_qty > rem + 1e-6:
             raise ValueError(f"{ln.item_code} 출하 수량({ship_qty:g})이 미출하 잔량({rem:g})을 초과합니다.")
 
-        # Allocate from matching lots (preferring specified warehouse, then any available lot)
+        # Allocate from matching lots (excluding WH-QUAR, preferring specified warehouse)
         lots = (
             db.query(ErpStockLot)
-            .filter(ErpStockLot.item_code == ln.item_code, ErpStockLot.qty_on_hand > 0)
+            .filter(
+                ErpStockLot.item_code == ln.item_code,
+                ErpStockLot.warehouse_code != "WH-QUAR",
+                ErpStockLot.qty_on_hand > 0,
+            )
             .order_by(ErpStockLot.received_date.asc())
             .all()
         )
         preferred = [l for l in lots if l.warehouse_code == (warehouse_code or "WH-FG")] + [
             l for l in lots if l.warehouse_code != (warehouse_code or "WH-FG")
         ]
-        avail_sum = sum(float(l.qty_on_hand) for l in preferred)
+        avail_sum = sum(max(0.0, float(l.qty_on_hand) - float(l.qty_reserved) - float(l.qty_quarantine)) for l in preferred)
         if avail_sum < ship_qty - 1e-6:
             raise ValueError(f"출하 재고 부족: {ln.item_code} 보유 {avail_sum:g}, 요청 {ship_qty:g}")
 
@@ -526,7 +531,8 @@ def ship_sales_order(
         for lot in preferred:
             if to_issue <= 1e-6:
                 break
-            take = min(to_issue, float(lot.qty_on_hand))
+            lot_avail = max(0.0, float(lot.qty_on_hand) - float(lot.qty_reserved) - float(lot.qty_quarantine))
+            take = min(to_issue, lot_avail)
             if take <= 0:
                 continue
             record_inventory_txn(
@@ -615,6 +621,8 @@ def bill_sales_order(db: Session, *, so_id: str, bill_date: str, invoice_no: str
                 vat_deductible="Y",
                 ai_confidence=1.0,
                 confirmed="Y",
+                source_doc_type="SO",
+                source_doc_id=so.so_no,
             )
         )
         so.linked_tx_id = tx_id
@@ -648,6 +656,7 @@ def record_ar_payment(
         raise ValueError(f"수금 금액({round(amount_krw):,}원)이 미수 잔액({round(remaining):,}원)을 초과합니다.")
 
     p_date = str(pay_date or datetime.now(timezone.utc).date().isoformat())[:10]
+    assert_period_unlocked(db, p_date)
     db.add(
         ErpArPayment(
             id=str(uuid4()),

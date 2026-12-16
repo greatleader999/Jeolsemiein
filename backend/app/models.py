@@ -60,6 +60,13 @@ class TxLedger(Base):
     vat_deductible: Mapped[str] = mapped_column(String(1), nullable=False, default="Y")
     ai_confidence: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
     confirmed: Mapped[str] = mapped_column(String(1), nullable=False, default="N")
+    source_doc_type: Mapped[str] = mapped_column(String(24), nullable=False, default="")
+    source_doc_id: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    entity_code: Mapped[str] = mapped_column(String(24), nullable=False, default="HQ", index=True)
+    counterparty_entity_code: Mapped[str] = mapped_column(String(24), nullable=False, default="")
+    is_intercompany: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    external_source: Mapped[str] = mapped_column(String(32), nullable=False, default="")
+    external_tx_id: Mapped[str] = mapped_column(String(80), nullable=False, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
@@ -353,6 +360,8 @@ class ErpBomBaseline(Base):
     baseline_label: Mapped[str] = mapped_column(String(32), nullable=False, default="Rev.A")
     source_baseline_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
     source_hash: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    parent_source_hash: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    is_stale: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     state: Mapped[str] = mapped_column(String(20), nullable=False, default="DRAFT")
     effectivity_type: Mapped[str] = mapped_column(String(16), nullable=False, default="DATE")
     effective_from: Mapped[str] = mapped_column(String(10), nullable=False, default="")
@@ -402,6 +411,10 @@ class ErpEcoChangeOrder(Base):
     impact_rows_json: Mapped[list] = mapped_column(PortableJSON, nullable=False, default=list)
     workflow_case_id: Mapped[str] = mapped_column(String(36), nullable=False, default="")
     techmentor_package_id: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    source_ncr_id: Mapped[str] = mapped_column(String(36), nullable=False, default="")
+    parent_ecr_id: Mapped[str] = mapped_column(String(36), nullable=False, default="")
+    techmentor_revision: Mapped[str] = mapped_column(String(40), nullable=False, default="")
+    row_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     state: Mapped[str] = mapped_column(String(20), nullable=False, default="OPEN")
     created_by: Mapped[str] = mapped_column(String(100), nullable=False, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
@@ -434,6 +447,7 @@ class ErpStockLot(Base):
     unit_cost: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
     valuation_method: Mapped[str] = mapped_column(String(16), nullable=False, default="MOVING_AVG")
     received_date: Mapped[str] = mapped_column(String(10), nullable=False, default="")
+    row_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
 
@@ -447,8 +461,12 @@ class ErpInvTxn(Base):
     item_code: Mapped[str] = mapped_column(String(40), nullable=False, index=True)
     warehouse_code: Mapped[str] = mapped_column(String(24), nullable=False)
     to_warehouse_code: Mapped[str] = mapped_column(String(24), nullable=False, default="")
+    location_bin: Mapped[str] = mapped_column(String(32), nullable=False, default="")
+    to_location_bin: Mapped[str] = mapped_column(String(32), nullable=False, default="")
     lot_no: Mapped[str] = mapped_column(String(48), nullable=False, default="")
+    serial_no: Mapped[str] = mapped_column(String(48), nullable=False, default="")
     qty: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    signed_qty: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
     unit_cost: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
     total_cost: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
     ref_doc_type: Mapped[str] = mapped_column(String(24), nullable=False, default="MANUAL")
@@ -470,6 +488,9 @@ class ErpPurchaseRequest(Base):
     required_date: Mapped[str] = mapped_column(String(10), nullable=False, default="")
     reason: Mapped[str] = mapped_column(String(200), nullable=False, default="")
     source_ref: Mapped[str] = mapped_column(String(32), nullable=False, default="MANUAL")
+    so_id: Mapped[str] = mapped_column(String(36), nullable=False, default="")
+    wo_id: Mapped[str] = mapped_column(String(36), nullable=False, default="")
+    mrp_run_id: Mapped[str] = mapped_column(String(36), nullable=False, default="")
     state: Mapped[str] = mapped_column(String(20), nullable=False, default="OPEN")
     created_by: Mapped[str] = mapped_column(String(100), nullable=False, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
@@ -628,6 +649,11 @@ class ErpWorkOrder(Base):
     product_item_code: Mapped[str] = mapped_column(String(40), nullable=False, index=True)
     product_name: Mapped[str] = mapped_column(String(160), nullable=False, default="")
     bom_baseline_id: Mapped[str] = mapped_column(String(36), nullable=False, default="")
+    parent_wo_id: Mapped[str] = mapped_column(String(36), nullable=False, default="")
+    bom_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    bom_source_hash: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    is_bom_stale: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    row_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     qty_planned: Mapped[float] = mapped_column(Float, nullable=False, default=1.0)
     qty_good: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
     qty_scrap: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
@@ -754,6 +780,12 @@ class ErpAsAsset(Base):
     partner_name: Mapped[str] = mapped_column(String(160), nullable=False, default="")
     so_no: Mapped[str] = mapped_column(String(40), nullable=False, default="")
     sbom_label: Mapped[str] = mapped_column(String(64), nullable=False, default="Rev.B-SBOM")
+    sbom_baseline_id: Mapped[str] = mapped_column(String(36), nullable=False, default="")
+    mbom_baseline_id: Mapped[str] = mapped_column(String(36), nullable=False, default="")
+    bom_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    wo_id: Mapped[str] = mapped_column(String(36), nullable=False, default="")
+    wo_no: Mapped[str] = mapped_column(String(40), nullable=False, default="")
+    lot_no: Mapped[str] = mapped_column(String(48), nullable=False, default="")
     shipped_date: Mapped[str] = mapped_column(String(10), nullable=False, default="")
     warranty_until: Mapped[str] = mapped_column(String(10), nullable=False, default="")
     install_site: Mapped[str] = mapped_column(String(120), nullable=False, default="")
@@ -984,3 +1016,200 @@ class ErpAuditLog(Base):
     summary: Mapped[str] = mapped_column(String(300), nullable=False, default="")
     diff_json: Mapped[dict] = mapped_column(PortableJSON, nullable=False, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+
+
+# ==================== Phase 6 (Enterprise Readiness): WMS, MRP/POP, Connectors, Consolidation ====================
+
+
+class ErpWarehouseBin(Base):
+    __tablename__ = "erp_warehouse_bins"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    warehouse_code: Mapped[str] = mapped_column(String(24), nullable=False, index=True)
+    bin_code: Mapped[str] = mapped_column(String(32), nullable=False)
+    zone: Mapped[str] = mapped_column(String(16), nullable=False, default="A")
+    aisle: Mapped[str] = mapped_column(String(16), nullable=False, default="01")
+    rack: Mapped[str] = mapped_column(String(16), nullable=False, default="01")
+    bin_barcode: Mapped[str] = mapped_column(String(64), nullable=False, default="", index=True)
+    capacity_qty: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class ErpWarehouseTransferOrder(Base):
+    __tablename__ = "erp_wh_transfer_orders"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    transfer_no: Mapped[str] = mapped_column(String(40), unique=True, nullable=False, index=True)
+    request_date: Mapped[str] = mapped_column(String(10), nullable=False, default="")
+    from_warehouse_code: Mapped[str] = mapped_column(String(24), nullable=False)
+    from_bin: Mapped[str] = mapped_column(String(32), nullable=False, default="A-01")
+    to_warehouse_code: Mapped[str] = mapped_column(String(24), nullable=False)
+    to_bin: Mapped[str] = mapped_column(String(32), nullable=False, default="A-01")
+    item_code: Mapped[str] = mapped_column(String(40), nullable=False, index=True)
+    item_name: Mapped[str] = mapped_column(String(160), nullable=False, default="")
+    lot_no: Mapped[str] = mapped_column(String(48), nullable=False, default="")
+    qty: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    state: Mapped[str] = mapped_column(String(24), nullable=False, default="REQUESTED")
+    require_approval: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    workflow_case_id: Mapped[str] = mapped_column(String(36), nullable=False, default="")
+    scan_mode: Mapped[str] = mapped_column(String(16), nullable=False, default="MANUAL")
+    note: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    requested_by: Mapped[str] = mapped_column(String(100), nullable=False, default="")
+    approved_by: Mapped[str] = mapped_column(String(100), nullable=False, default="")
+    shipped_at: Mapped[str] = mapped_column(String(24), nullable=False, default="")
+    received_at: Mapped[str] = mapped_column(String(24), nullable=False, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class ErpMrpRun(Base):
+    __tablename__ = "erp_mrp_runs"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    run_no: Mapped[str] = mapped_column(String(40), unique=True, nullable=False, index=True)
+    run_date: Mapped[str] = mapped_column(String(10), nullable=False, default="")
+    demand_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    shortage_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    pegging_tree_json: Mapped[list] = mapped_column(PortableJSON, nullable=False, default=list)
+    planned_orders_json: Mapped[list] = mapped_column(PortableJSON, nullable=False, default=list)
+    created_by: Mapped[str] = mapped_column(String(100), nullable=False, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class ErpWoRoutingStep(Base):
+    __tablename__ = "erp_wo_routing_steps"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    wo_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
+    wo_no: Mapped[str] = mapped_column(String(40), nullable=False, index=True)
+    step_no: Mapped[int] = mapped_column(Integer, nullable=False, default=10)
+    op_name: Mapped[str] = mapped_column(String(100), nullable=False, default="")
+    work_center_code: Mapped[str] = mapped_column(String(24), nullable=False, default="")
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="READY")
+    qty_good: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    qty_scrap: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    run_hours: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    started_at: Mapped[str] = mapped_column(String(24), nullable=False, default="")
+    completed_at: Mapped[str] = mapped_column(String(24), nullable=False, default="")
+    operator_name: Mapped[str] = mapped_column(String(80), nullable=False, default="")
+    barcode_token: Mapped[str] = mapped_column(String(80), nullable=False, default="")
+
+
+class ErpFinanceConnectorConfig(Base):
+    __tablename__ = "erp_finance_connectors"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    provider_code: Mapped[str] = mapped_column(String(32), unique=True, nullable=False, index=True)
+    display_name: Mapped[str] = mapped_column(String(100), nullable=False)
+    category: Mapped[str] = mapped_column(String(24), nullable=False, default="BANK_CARD")
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    mode: Mapped[str] = mapped_column(String(20), nullable=False, default="MANUAL_ONLY")
+    endpoint_url: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    client_id: Mapped[str] = mapped_column(String(120), nullable=False, default="")
+    encrypted_secret: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    biz_no: Mapped[str] = mapped_column(String(24), nullable=False, default="")
+    account_no: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    extra_config_json: Mapped[dict] = mapped_column(PortableJSON, nullable=False, default=dict)
+    last_tested_at: Mapped[str] = mapped_column(String(24), nullable=False, default="")
+    last_sync_status: Mapped[str] = mapped_column(String(24), nullable=False, default="READY_MANUAL")
+    last_sync_message: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class ErpFinanceSyncLog(Base):
+    __tablename__ = "erp_finance_sync_logs"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    provider_code: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+    action: Mapped[str] = mapped_column(String(32), nullable=False, default="SYNC")
+    mode: Mapped[str] = mapped_column(String(20), nullable=False, default="MANUAL_ONLY")
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="READY_MANUAL")
+    fetched_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    imported_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    duplicate_skipped: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    message: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    created_by: Mapped[str] = mapped_column(String(100), nullable=False, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class ErpEtaxInvoice(Base):
+    __tablename__ = "erp_etax_invoices"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    invoice_no: Mapped[str] = mapped_column(String(40), unique=True, nullable=False, index=True)
+    issue_date: Mapped[str] = mapped_column(String(10), nullable=False, default="")
+    direction: Mapped[str] = mapped_column(String(16), nullable=False, default="SALES")
+    partner_code: Mapped[str] = mapped_column(String(40), nullable=False, default="")
+    partner_name: Mapped[str] = mapped_column(String(160), nullable=False, default="")
+    partner_biz_no: Mapped[str] = mapped_column(String(24), nullable=False, default="")
+    supply_amt: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    vat_amt: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    total_amt: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    nts_confirm_num: Mapped[str] = mapped_column(String(48), nullable=False, default="")
+    transmit_mode: Mapped[str] = mapped_column(String(24), nullable=False, default="MANUAL_HOMETAX")
+    state: Mapped[str] = mapped_column(String(24), nullable=False, default="ISSUED_MANUAL")
+    source_doc_type: Mapped[str] = mapped_column(String(24), nullable=False, default="")
+    source_doc_id: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    linked_tx_id: Mapped[str] = mapped_column(String(40), nullable=False, default="")
+    note: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    created_by: Mapped[str] = mapped_column(String(100), nullable=False, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class ErpPaymentTransferBatch(Base):
+    __tablename__ = "erp_payment_batches"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    batch_no: Mapped[str] = mapped_column(String(40), unique=True, nullable=False, index=True)
+    transfer_date: Mapped[str] = mapped_column(String(10), nullable=False, default="")
+    batch_type: Mapped[str] = mapped_column(String(16), nullable=False, default="AP")
+    channel: Mapped[str] = mapped_column(String(24), nullable=False, default="MANUAL_BANK_CSV")
+    total_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    total_amt: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    state: Mapped[str] = mapped_column(String(24), nullable=False, default="DRAFT")
+    items_json: Mapped[list] = mapped_column(PortableJSON, nullable=False, default=list)
+    note: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    created_by: Mapped[str] = mapped_column(String(100), nullable=False, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class ErpLegalEntity(Base):
+    __tablename__ = "erp_legal_entities"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    entity_code: Mapped[str] = mapped_column(String(24), unique=True, nullable=False, index=True)
+    name: Mapped[str] = mapped_column(String(160), nullable=False)
+    biz_no: Mapped[str] = mapped_column(String(24), nullable=False, default="")
+    entity_role: Mapped[str] = mapped_column(String(16), nullable=False, default="SUBSIDIARY")
+    parent_entity_code: Mapped[str] = mapped_column(String(24), nullable=False, default="HQ")
+    ownership_pct: Mapped[float] = mapped_column(Float, nullable=False, default=100.0)
+    consolidation_method: Mapped[str] = mapped_column(String(16), nullable=False, default="FULL")
+    functional_currency: Mapped[str] = mapped_column(String(8), nullable=False, default="KRW")
+    fx_rate_to_krw: Mapped[float] = mapped_column(Float, nullable=False, default=1.0)
+    opening_cash: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    opening_receivables: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    opening_noncurr_asset: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    opening_liabilities: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    capital_stock: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    capital_surplus: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    retained_earnings: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class ErpEliminationEntry(Base):
+    __tablename__ = "erp_elimination_entries"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    elim_no: Mapped[str] = mapped_column(String(40), unique=True, nullable=False, index=True)
+    period_ym: Mapped[str] = mapped_column(String(10), nullable=False, index=True, default="2026")
+    elim_type: Mapped[str] = mapped_column(String(24), nullable=False, default="IC_REVENUE_COGS")
+    from_entity_code: Mapped[str] = mapped_column(String(24), nullable=False, default="HQ")
+    to_entity_code: Mapped[str] = mapped_column(String(24), nullable=False, default="")
+    amount_krw: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    description: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    auto_generated: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    created_by: Mapped[str] = mapped_column(String(100), nullable=False, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

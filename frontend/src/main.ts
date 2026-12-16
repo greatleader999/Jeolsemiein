@@ -327,6 +327,7 @@ function applyAccessControlUi(): void {
   document.getElementById('settings-ai-locked-note')?.classList.toggle('hidden', isCurrentUserAdmin);
   document.getElementById('btn-db-backup')?.classList.toggle('hidden', !isCurrentUserAdmin);
   document.getElementById('settings-plm-bridge-card')?.classList.toggle('hidden', !isCurrentUserAdmin);
+  document.getElementById('settings-fin-hub-card')?.classList.toggle('hidden', !isCurrentUserAdmin);
 
   const canEditMdm = hasPerm('mdm_edit');
   document.getElementById('mdm-item-form-card')?.classList.toggle('hidden', !canEditMdm);
@@ -605,7 +606,10 @@ function switchTab(tabId: string): void {
   if (tabId === 'quality') loadQualityOverview();
   if (tabId === 'as') loadAsOverview();
   if (tabId === 'mdm') loadMdmSummary();
-  if (tabId === 'settings' && isCurrentUserAdmin) loadPlmBridgeStatus();
+  if (tabId === 'settings' && isCurrentUserAdmin) {
+    loadPlmBridgeStatus();
+    loadFinanceConnectorHub();
+  }
 }
 
 function toggleDashGrants(): void {
@@ -1197,6 +1201,43 @@ function toggleTaxChecksExpand(): void {
 }
 
 // ==================== 6. 대시보드 · 계기판 · 차트 · 재무보고서 ====================
+let consolidationStmtCache: any = null;
+
+async function refreshConsolidationBanner(): Promise<void> {
+  const banner = document.getElementById('dash-consolidation-banner');
+  if (!banner) return;
+  try {
+    const yr = Number(dashYear || 2026) || 2026;
+    const res = await apiGet<any>(`/api/finance/consolidation/statements?year=${yr}&scope=${dartScope}`);
+    consolidationStmtCache = res;
+    if (!res || Number(res.subsidiaryCount || 0) === 0) {
+      banner.classList.add('hidden');
+      banner.innerHTML = '';
+      return;
+    }
+    const c = res.consolidated || {};
+    const el = res.eliminationsSummary || {};
+    banner.classList.remove('hidden');
+    if (dartScope === 'CONSOLIDATED') {
+      banner.innerHTML = `<div class="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <strong class="text-[var(--primary)]">연결결산 활성화</strong>
+          <span class="ml-2 text-[var(--muted-foreground)]">모기업 + 종속기업 ${res.subsidiaryCount}개사 · 내부거래 제거 ${fmt(el.icRevenueCogsElimKrw || 0)}원 · 비지배지분 순이익 ${fmt(c.nciNetIncomeKrw || 0)}원</span>
+        </div>
+        <div class="tabular-nums font-semibold">연결 매출 ${fmt(c.revenueKrw || 0)}원 · 지배기업 순이익 ${fmt(c.controllingNetIncomeKrw || 0)}원 · 연결 자산 ${fmt(c.totalAssetsKrw || 0)}원</div>
+      </div>`;
+    } else {
+      const s = res.separate || {};
+      banner.innerHTML = `<div class="flex flex-wrap items-center justify-between gap-2">
+        <div><strong>별도(개별) 기준</strong> <span class="ml-2 text-[var(--muted-foreground)]">${escHtml(s.name || 'HQ')} 단독 실적 (등록 종속기업 ${res.subsidiaryCount}개사 제외)</span></div>
+        <div class="tabular-nums font-medium">별도 매출 ${fmt(s.revenueKrw || 0)}원 · 별도 순이익 ${fmt(s.netIncomeKrw || 0)}원</div>
+      </div>`;
+    }
+  } catch {
+    banner.classList.add('hidden');
+  }
+}
+
 function setDartScope(scope: 'CONSOLIDATED' | 'SEPARATE'): void {
   dartScope = scope;
   document.querySelectorAll<HTMLElement>('.dart-scope').forEach((b) => {
@@ -1205,6 +1246,7 @@ function setDartScope(scope: 'CONSOLIDATED' | 'SEPARATE'): void {
     b.style.color = on ? 'var(--primary-foreground)' : 'var(--muted-foreground)';
   });
   renderDashboard();
+  void refreshConsolidationBanner();
 }
 
 function setDartTab(tab: string): void {
@@ -1633,9 +1675,10 @@ function renderDartStatements(stats: any, taxSum: any): void {
   const wrap = document.getElementById('dart-table-wrap');
   if (!wrap) return;
   const scopeName = dartScope === 'CONSOLIDATED' ? '연결' : '별도';
+  const subCount = Number(consolidationStmtCache?.subsidiaryCount || 0);
   document.getElementById('dart-period-label')!.textContent =
     dartScope === 'CONSOLIDATED'
-      ? `${stats.label} · 연결 기준 (종속기업 미등록 시 별도 원장 동일)`
+      ? (subCount > 0 ? `${stats.label} · 연결 기준 (종속기업 ${subCount}개사 합산·제거 반영)` : `${stats.label} · 연결 기준 (종속기업 미등록 시 별도 원장 동일)`)
       : `${stats.label} · 별도 기준`;
 
   const rev = stats.revenue;
@@ -6380,7 +6423,10 @@ async function loadAuthenticatedApp(): Promise<void> {
   if (hasPerm('qc_view')) loadQualityOverview();
   if (hasPerm('as_view')) loadAsOverview();
   if (hasPerm('dashboard')) loadDashboardErpOpsSummary();
-  if (isCurrentUserAdmin) loadPlmBridgeStatus();
+  if (isCurrentUserAdmin) {
+    loadPlmBridgeStatus();
+    loadFinanceConnectorHub();
+  }
 }
 
 // ==================== 17. Phase 2: Flexible BOM · TechMentor Sync · Purchasing (MM) · Inventory (WM) ====================
@@ -6435,6 +6481,9 @@ function renderSelectedBomTree(): void {
       }</span>`,
       bl.techmentorBaselineId
         ? `<span class="px-2 py-0.5 rounded bg-[var(--warning)]/15 text-[var(--warning)] font-medium">TechMentor ${escHtml(bl.techmentorBaselineId)}</span>`
+        : '',
+      bl.isStale
+        ? `<span class="px-2 py-0.5 rounded bg-[var(--error)]/15 text-[var(--error)] font-semibold">원본 E-BOM 갱신됨 (동기화 필요)</span>`
         : ''
     ]
       .filter(Boolean)
@@ -6443,9 +6492,9 @@ function renderSelectedBomTree(): void {
   const totalEl = document.getElementById('eng-bom-total-cost');
   if (totalEl) totalEl.textContent = fmt(bundle.totalStandardCost || 0);
   const hashEl = document.getElementById('eng-bom-hash-badge');
-  if (hashEl) hashEl.textContent = bl.sourceHash ? `SHA-256 ${String(bl.sourceHash).slice(0, 12)}` : '';
+  if (hashEl) hashEl.textContent = bl.sourceHash ? `v${bl.version || 1} · SHA-256 ${String(bl.sourceHash).slice(0, 12)}` : '';
 
-  const isEditable = hasPerm('eng_edit') && bl.state !== 'RELEASED';
+  const isEditable = hasPerm('eng_edit') && bl.state === 'DRAFT';
   const addBarEl = document.getElementById('bom-inline-add-bar');
   if (addBarEl) addBarEl.classList.toggle('hidden', !isEditable);
 
@@ -6985,18 +7034,19 @@ async function loadAuthenticatedAppDataRefreshLedger(): Promise<void> {
 }
 
 // ==================== 자재 · 재고 · DDMRP ====================
-function setInvSubTab(sub: 'SUMMARY' | 'LOTS' | 'TXNS' | 'COUNT' | 'LEDGER' | 'AGING'): void {
+function setInvSubTab(sub: 'SUMMARY' | 'LOTS' | 'TXNS' | 'COUNT' | 'LEDGER' | 'AGING' | 'TRANSFER_WMS'): void {
   document.querySelectorAll<HTMLElement>('.inv-sub-btn').forEach((btn) => {
     const active = btn.id === `inv-sub-${sub}`;
     btn.style.background = active ? 'var(--primary)' : 'var(--content)';
     btn.style.color = active ? 'var(--primary-foreground)' : 'var(--muted-foreground)';
   });
-  (['SUMMARY', 'LOTS', 'TXNS', 'COUNT', 'LEDGER', 'AGING'] as const).forEach((k) => {
+  (['SUMMARY', 'LOTS', 'TXNS', 'COUNT', 'LEDGER', 'AGING', 'TRANSFER_WMS'] as const).forEach((k) => {
     document.getElementById(`inv-view-${k}`)?.classList.toggle('hidden', k !== sub);
   });
   if (sub === 'COUNT') void loadStockCounts();
   else if (sub === 'LEDGER') void loadMonthlyStockLedger();
   else if (sub === 'AGING') void loadInventoryAging();
+  else if (sub === 'TRANSFER_WMS') void loadWmsTransferPanel();
 }
 
 async function loadInventoryOverview(): Promise<void> {
@@ -7486,18 +7536,25 @@ async function submitSalesPay(soId: string): Promise<void> {
 }
 
 // ==================== 생산 · MRP · 작업지시 · MES (PP) ====================
-function setProdSubTab(sub: 'WO' | 'MRP' | 'ROUTING' | 'GANTT' | 'SUB'): void {
+function setProdSubTab(sub: 'WO' | 'MRP' | 'ROUTING' | 'GANTT' | 'SUB' | 'POP'): void {
   document.querySelectorAll<HTMLElement>('.prd-sub-btn').forEach((btn) => {
     const active = btn.id === `prd-sub-${sub}`;
     btn.style.background = active ? 'var(--primary)' : 'var(--content)';
     btn.style.color = active ? 'var(--primary-foreground)' : 'var(--muted-foreground)';
   });
-  (['WO', 'MRP', 'ROUTING', 'GANTT', 'SUB'] as const).forEach((k) => {
+  (['WO', 'MRP', 'ROUTING', 'GANTT', 'SUB', 'POP'] as const).forEach((k) => {
     document.getElementById(`prd-view-${k}`)?.classList.toggle('hidden', k !== sub);
   });
   if (sub === 'MRP') loadMrpExplosion();
   else if (sub === 'GANTT') void loadProductionCrp();
   else if (sub === 'SUB') void loadSubcontracts();
+  else if (sub === 'POP') {
+    const inp = document.getElementById('pop-scan-input') as HTMLInputElement | null;
+    if (inp && !inp.value.trim() && prodOverviewData?.workOrders?.[0]?.woNo) {
+      inp.value = prodOverviewData.workOrders[0].woNo;
+      void scanPopWorkOrder();
+    }
+  }
 }
 
 async function loadProductionOverview(): Promise<void> {
@@ -7551,7 +7608,7 @@ function renderProductionOverview(): void {
           <td class="py-2.5 px-3"><span class="font-mono font-medium">${escHtml(wo.productItemCode)}</span> ${escHtml(wo.productName)}${wo.soNo ? `<div class="text-[11px] text-[var(--muted-foreground)]">수주 ${escHtml(wo.soNo)}</div>` : ''}</td>
           <td class="py-2.5 px-3 text-right tabular-nums whitespace-nowrap">${wo.qtyPlanned} / <span class="text-[var(--success)]">${wo.qtyGood}</span> / <span class="text-[var(--error)]">${wo.qtyScrap}</span></td>
           <td class="py-2.5 px-3 text-right tabular-nums whitespace-nowrap"><div>표준 ${fmt(wo.stdTotalCost)}</div><div class="text-[11px] ${wo.costVarianceKrw > 0 ? 'text-[var(--warning)]' : 'text-[var(--success)]'}">실제 ${fmt(wo.actualTotalCost)} (${wo.costVarianceKrw >= 0 ? '+' : ''}${fmt(wo.costVarianceKrw)})</div></td>
-          <td class="py-2.5 px-3 whitespace-nowrap"><span class="px-2 py-0.5 rounded bg-[var(--content)] border border-[var(--border)] font-medium" style="color:${stColor}">${escHtml(wo.state)}</span> <span class="text-[11px] text-[var(--muted-foreground)]">${wo.materialsIssued ? '자재불출완료' : '미불출'}</span></td>
+          <td class="py-2.5 px-3 whitespace-nowrap"><span class="px-2 py-0.5 rounded bg-[var(--content)] border border-[var(--border)] font-medium" style="color:${stColor}">${escHtml(wo.state)}</span> <span class="text-[11px] text-[var(--muted-foreground)]">${wo.materialsIssued ? '자재불출완료' : '미불출'}</span>${wo.isBomStale ? `<div class="text-[10px] font-semibold text-[var(--warning)] mt-0.5">BOM 갱신됨(v${wo.bomVersion || 1})</div>` : ''}</td>
           <td class="py-2.5 px-3 text-right whitespace-nowrap space-x-1">
             ${canIssue ? `<button type="button" onclick="issueWorkOrderMaterials('${escHtml(wo.id)}')" class="btn-secondary h-7 px-2 rounded font-medium">자재불출</button>` : ''}
             ${canAct ? `<button type="button" onclick="openWoMesPanel('${escHtml(wo.id)}')" class="btn-secondary h-7 px-2 rounded font-medium">MES실적</button>` : ''}
@@ -8239,11 +8296,665 @@ document.addEventListener('keydown', (e) => {
     closeEntryModal();
     closeAccountPopover();
     closeKpiDrawer();
+    closeFinHubModal();
+    closeConsolidationModal();
     toggleJeolseAi(false);
   }
 });
 
+// ==================== Phase 6 UI: PLM Outbox, WMS Transfer/Barcode, Multilevel MRP/POP, Finance Hub, Consolidation ====================
+
+async function dispatchPendingPlmOutbox(): Promise<void> {
+  try {
+    const res = await apiPost<any>('/api/plm/outbox/dispatch-pending', {});
+    showToast(`PLM Outbox 처리: 성공 ${res.delivered || 0}건 / 실패 ${res.failed || 0}건`);
+    await loadEngineeringOverview();
+    if (isCurrentUserAdmin) await loadPlmBridgeStatus();
+  } catch (err: any) {
+    showToast(err?.message || 'PLM Outbox 전송 실패');
+  }
+}
+
+async function loadWmsTransferPanel(): Promise<void> {
+  if (!hasPerm('inv_view')) return;
+  try {
+    const [binRes, trRes] = await Promise.all([
+      apiGet<any>('/api/inventory/bins'),
+      apiGet<any>('/api/inventory/transfers'),
+    ]);
+    const binWrap = document.getElementById('wms-bins-list');
+    if (binWrap) {
+      const bins: any[] = binRes.bins || [];
+      binWrap.innerHTML = bins.length === 0
+        ? '<span class="text-[var(--muted-foreground)]">등록된 Bin이 없습니다.</span>'
+        : bins
+            .map(
+              (b) => `<span class="px-2.5 py-1 rounded-lg bg-[var(--content)] border border-[var(--border)] font-mono text-[11px]">${escHtml(b.warehouseCode)} / <strong>${escHtml(b.binCode)}</strong> <span class="text-[var(--muted-foreground)]">(${escHtml(b.binBarcode)})</span></span>`
+            )
+            .join('');
+    }
+    const trBody = document.getElementById('wms-transfer-tbody');
+    if (trBody) {
+      const trs: any[] = trRes.transfers || [];
+      const canEdit = hasPerm('inv_edit');
+      trBody.innerHTML = trs.length === 0
+        ? '<tr><td colspan="6" class="py-5 text-center text-[var(--muted-foreground)]">등록된 창고 이동 지시가 없습니다.</td></tr>'
+        : trs
+            .map(
+              (t) => `<tr class="hover:bg-[var(--content)]/50">
+                <td class="py-2 px-3 whitespace-nowrap"><div class="font-mono font-semibold">${escHtml(t.transferNo)}</div><div class="text-[11px] text-[var(--muted-foreground)]">${escHtml(t.requestDate)}</div></td>
+                <td class="py-2 px-3"><span class="font-mono">${escHtml(t.itemCode)}</span> ${escHtml(t.itemName)}<div class="text-[11px] text-[var(--muted-foreground)]">Lot ${escHtml(t.lotNo)}</div></td>
+                <td class="py-2 px-3 whitespace-nowrap">${escHtml(t.fromWarehouseCode)}/${escHtml(t.fromBin)} → <strong>${escHtml(t.toWarehouseCode)}/${escHtml(t.toBin)}</strong></td>
+                <td class="py-2 px-3 text-right tabular-nums">${t.qty}</td>
+                <td class="py-2 px-3"><span class="px-2 py-0.5 rounded bg-[var(--content)] border border-[var(--border)] font-medium">${escHtml(t.state)}</span></td>
+                <td class="py-2 px-3 text-right whitespace-nowrap space-x-1">
+                  ${canEdit && t.state === 'REQUESTED' ? `<button type="button" onclick="actWmsTransfer('${escHtml(t.id)}','approve')" class="btn-secondary h-7 px-2 rounded">승인</button>` : ''}
+                  ${canEdit && t.state === 'APPROVED' ? `<button type="button" onclick="actWmsTransfer('${escHtml(t.id)}','ship')" class="btn-secondary h-7 px-2 rounded">출고</button>` : ''}
+                  ${canEdit && (t.state === 'APPROVED' || t.state === 'IN_TRANSIT') ? `<button type="button" onclick="actWmsTransfer('${escHtml(t.id)}','receive')" class="btn-primary h-7 px-2 rounded">입고확정</button>` : ''}
+                </td>
+              </tr>`
+            )
+            .join('');
+    }
+  } catch (err: any) {
+    showToast(err?.message || 'WMS 이동·로케이션 조회 실패');
+  }
+}
+
+async function submitBarcodeScan(): Promise<void> {
+  const code = (document.getElementById('wms-scan-input') as HTMLInputElement | null)?.value.trim() || '';
+  const action = (document.getElementById('wms-scan-action') as HTMLSelectElement | null)?.value || 'LOOKUP';
+  const qty = Number((document.getElementById('wms-scan-qty') as HTMLInputElement | null)?.value || 1);
+  if (!code) {
+    showToast('스캔할 바코드 또는 Lot/Bin 코드를 입력하세요');
+    return;
+  }
+  try {
+    const res = await apiPost<any>('/api/inventory/barcode-scan', { barcode: code, action, qty });
+    const outEl = document.getElementById('wms-scan-result');
+    if (outEl) {
+      const lots: any[] = res.matchedLots || [];
+      outEl.innerHTML = `<div class="p-2.5 rounded-lg bg-[var(--content)] border border-[var(--border)]">
+        <div>인식: <strong>${escHtml(res.parsed?.kind || '-')}</strong> · Lot <code>${escHtml(res.parsed?.lotNo || '-')}</code> · 품목 <code>${escHtml(res.parsed?.itemCode || '-')}</code> · 창고/Bin <code>${escHtml(res.parsed?.warehouseCode || '-')}/${escHtml(res.parsed?.locationBin || '-')}</code></div>
+        ${res.txn ? `<div class="mt-1 text-[var(--success)] font-medium">수불 반영 완료: ${escHtml(res.txn.txnNo)} (${escHtml(res.txn.txnType)} ${res.txn.qty})</div>` : ''}
+        <div class="mt-1 text-[11px]">일치 Lot ${lots.length}건: ${lots.map((l) => `${escHtml(l.warehouseCode)}/${escHtml(l.locationBin)} (${l.qtyOnHand})`).join(', ') || '없음'}</div>
+      </div>`;
+    }
+    if (res.txn) await loadInventoryOverview();
+  } catch (err: any) {
+    showToast(err?.message || '바코드 스캔 처리 실패');
+  }
+}
+
+async function createWmsTransferOrder(): Promise<void> {
+  try {
+    const payload = {
+      itemCode: (document.getElementById('wtr-item') as HTMLInputElement | null)?.value.trim().toUpperCase(),
+      fromWarehouseCode: (document.getElementById('wtr-from-wh') as HTMLInputElement | null)?.value.trim().toUpperCase(),
+      fromBin: (document.getElementById('wtr-from-bin') as HTMLInputElement | null)?.value.trim().toUpperCase(),
+      toWarehouseCode: (document.getElementById('wtr-to-wh') as HTMLInputElement | null)?.value.trim().toUpperCase(),
+      toBin: (document.getElementById('wtr-to-bin') as HTMLInputElement | null)?.value.trim().toUpperCase(),
+      qty: Number((document.getElementById('wtr-qty') as HTMLInputElement | null)?.value || 0),
+      requireApproval: ((document.getElementById('wtr-approval') as HTMLSelectElement | null)?.value || 'true') === 'true',
+    };
+    const res = await apiPost<any>('/api/inventory/transfers', payload);
+    showToast(`이동 지시 ${res.transfer?.transferNo} 등록 (${res.transfer?.state})`);
+    await loadWmsTransferPanel();
+  } catch (err: any) {
+    showToast(err?.message || '이동 지시 등록 실패');
+  }
+}
+
+async function actWmsTransfer(transferId: string, act: 'approve' | 'ship' | 'receive'): Promise<void> {
+  try {
+    const res = await apiPost<any>(`/api/inventory/transfers/${encodeURIComponent(transferId)}/${act}`, {});
+    showToast(`창고 이동 ${res.transfer?.transferNo}: ${res.transfer?.state}`);
+    await loadWmsTransferPanel();
+    if (act === 'receive') await loadInventoryOverview();
+  } catch (err: any) {
+    showToast(err?.message || '창고 이동 처리 실패');
+  }
+}
+
+async function createWmsBin(): Promise<void> {
+  const wh = (document.getElementById('bin-wh') as HTMLInputElement | null)?.value.trim().toUpperCase() || 'WH-RAW';
+  const binCode = (document.getElementById('bin-code') as HTMLInputElement | null)?.value.trim().toUpperCase() || '';
+  if (!binCode) {
+    showToast('추가할 Bin 코드를 입력하세요');
+    return;
+  }
+  try {
+    await apiPost('/api/inventory/bins', {
+      warehouseCode: wh,
+      binCode,
+      zone: (document.getElementById('bin-zone') as HTMLInputElement | null)?.value.trim().toUpperCase() || 'A',
+      aisle: (document.getElementById('bin-aisle') as HTMLInputElement | null)?.value.trim() || '01',
+      capacityQty: Number((document.getElementById('bin-cap') as HTMLInputElement | null)?.value || 500),
+    });
+    showToast(`Bin ${wh}/${binCode} 저장 완료`);
+    await loadWmsTransferPanel();
+  } catch (err: any) {
+    showToast(err?.message || 'Bin 등록 실패');
+  }
+}
+
+async function importInventoryBatchFile(inputEl: HTMLInputElement): Promise<void> {
+  const file = inputEl.files?.[0];
+  if (!file) return;
+  try {
+    const fd = new FormData();
+    fd.append('file', file);
+    const resp = await fetch('/api/inventory/batch-import', { method: 'POST', body: fd, credentials: 'include' });
+    const data = await resp.json();
+    if (!resp.ok) throw new Error(data?.detail || '재고 일괄 업로드 실패');
+    showToast(`재고 일괄입력 완료: 성공 ${data.importedCount}건 / 오류 ${data.errorCount}건`);
+    await loadInventoryOverview();
+  } catch (err: any) {
+    showToast(err?.message || '재고 일괄 업로드 실패');
+  } finally {
+    inputEl.value = '';
+  }
+}
+
+function renderPeggingTreeRows(nodes: any[], depth = 0): string {
+  return nodes
+    .map((n) => {
+      const pad = depth * 18;
+      const prefix = depth > 0 ? '└─ ' : '';
+      const actBadge =
+        n.actionType === 'SUFFICIENT'
+          ? '<span class="px-1.5 py-0.5 rounded bg-[var(--success)]/15 text-[var(--success)] text-[10px]">재고충분</span>'
+          : `<span class="px-1.5 py-0.5 rounded bg-[var(--warning)]/15 text-[var(--warning)] text-[10px] font-semibold">${escHtml(n.actionType)}</span>`;
+      const rowHtml = `<tr class="hover:bg-[var(--content)]/50">
+        <td class="py-1.5 px-3"><div style="padding-left:${pad}px"><span class="text-[var(--muted-foreground)]">${prefix}</span><span class="font-mono font-semibold">${escHtml(n.itemCode)}</span> ${escHtml(n.itemName)} <span class="text-[10px] text-[var(--muted-foreground)]">(${escHtml(n.soNo || '-')})</span></div></td>
+        <td class="py-1.5 px-3 text-right tabular-nums">${n.grossQty}</td>
+        <td class="py-1.5 px-3 text-right tabular-nums">${n.onHandUsable + n.openSupply}</td>
+        <td class="py-1.5 px-3 text-right tabular-nums font-semibold ${n.netShortage > 0 ? 'text-[var(--error)]' : ''}">${n.netShortage}</td>
+        <td class="py-1.5 px-3 font-mono text-[11px]">${escHtml(n.startDate)} → ${escHtml(n.needDate)}</td>
+        <td class="py-1.5 px-3">${actBadge}</td>
+      </tr>`;
+      return rowHtml + renderPeggingTreeRows(n.children || [], depth + 1);
+    })
+    .join('');
+}
+
+async function runMultilevelMrpPegging(): Promise<void> {
+  const wrap = document.getElementById('prd-mrp-pegging-wrap');
+  if (!wrap) return;
+  try {
+    const res = await apiPost<any>('/api/production/mrp/pegging', {});
+    wrap.classList.remove('hidden');
+    wrap.innerHTML = `<div class="flex flex-wrap items-center justify-between gap-2">
+      <div><strong>다단계 MRP 페깅 결과 (${escHtml(res.runNo)})</strong> <span class="text-[var(--muted-foreground)] ml-2">수요 ${res.demandCount}건 · 계획 오더 ${res.shortageCount}건 (중간 반제품 재고 차감 반영)</span></div>
+      ${res.runId && hasPerm('prod_edit') ? `<button type="button" onclick="executeMrpPlannedOrdersNow('${escHtml(res.runId)}')" class="btn-primary h-7 px-3 rounded font-medium">계획 Sub-WO · PR 일괄생성</button>` : ''}
+    </div>
+    <div class="overflow-x-auto rounded-lg border border-[var(--card-border)]">
+      <table class="w-full text-left border-collapse">
+        <thead class="bg-[var(--content)] text-[var(--muted-foreground)]">
+          <tr><th class="py-1.5 px-3">페깅 계층 · 품목 (SO)</th><th class="py-1.5 px-3 text-right">총소요</th><th class="py-1.5 px-3 text-right">재고+공급</th><th class="py-1.5 px-3 text-right">순부족</th><th class="py-1.5 px-3">착수→필요</th><th class="py-1.5 px-3">조치</th></tr>
+        </thead>
+        <tbody class="divide-y divide-[var(--card-border)]">${renderPeggingTreeRows(res.peggingTree || [])}</tbody>
+      </table>
+    </div>`;
+    showToast(`${res.runNo} 다단계 MRP 페깅 계산 완료`);
+  } catch (err: any) {
+    showToast(err?.message || '다단계 MRP 페깅 실패');
+  }
+}
+
+async function executeMrpPlannedOrdersNow(runId: string): Promise<void> {
+  try {
+    const res = await apiPost<any>(`/api/production/mrp/runs/${encodeURIComponent(runId)}/execute`, {});
+    showToast(`생성 완료: Sub-WO ${res.createdWoCount}건 / PR ${res.createdPrCount}건`);
+    await loadProductionOverview();
+    if (hasPerm('purch_view')) await loadPurchasingOverview();
+  } catch (err: any) {
+    showToast(err?.message || 'MRP 계획 오더 실행 실패');
+  }
+}
+
+let activePopWoNo = '';
+
+function renderPopTerminalState(res: any): void {
+  const body = document.getElementById('pop-terminal-body');
+  if (!body) return;
+  const wo = res.wo || {};
+  activePopWoNo = wo.woNo || activePopWoNo;
+  const steps: any[] = res.steps || [];
+  const canEdit = hasPerm('prod_edit');
+  body.innerHTML = `<div class="p-3 rounded-lg bg-[var(--content)] border border-[var(--border)] flex flex-wrap items-center justify-between gap-2">
+    <div><span class="font-mono font-bold text-sm text-[var(--primary)]">${escHtml(wo.woNo)}</span> · <strong>${escHtml(wo.productName)}</strong> (${escHtml(wo.productItemCode)})</div>
+    <div class="tabular-nums">계획 <strong>${wo.qtyPlanned}</strong> / 양품 <strong class="text-[var(--success)]">${wo.qtyGood}</strong> / 불량 <strong class="text-[var(--error)]">${wo.qtyScrap}</strong> · 상태 <strong>${escHtml(wo.state)}</strong></div>
+  </div>
+  <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+    ${steps.length === 0 ? '<div class="text-[var(--muted-foreground)]">등록된 라우팅 공정이 없습니다.</div>' : steps.map((st) => `<div class="p-3 rounded-xl border border-[var(--border)] bg-[var(--card)] space-y-2">
+      <div class="flex items-center justify-between gap-2">
+        <div><span class="font-mono font-bold">${st.stepNo}.</span> <strong>${escHtml(st.opName)}</strong> <span class="text-[var(--muted-foreground)]">(${escHtml(st.workCenterCode)})</span></div>
+        <span class="px-2 py-0.5 rounded bg-[var(--content)] border border-[var(--border)] font-semibold">${escHtml(st.status)}</span>
+      </div>
+      <div class="text-[11px] text-[var(--muted-foreground)] flex justify-between"><span>양품 ${st.qtyGood} · 불량 ${st.qtyScrap} · 가동 ${st.runHours}h</span><code>${escHtml(st.barcodeToken)}</code></div>
+      ${canEdit ? `<div class="flex flex-wrap gap-1.5 pt-1">
+        <button type="button" onclick="runPopStepAction('START_STEP', ${st.stepNo})" class="btn-secondary h-7 px-2.5 rounded">시작</button>
+        <button type="button" onclick="runPopStepAction('PAUSE_STEP', ${st.stepNo})" class="btn-secondary h-7 px-2.5 rounded">일시정지</button>
+        <button type="button" onclick="runPopStepAction('REPORT_QTY', ${st.stepNo})" class="btn-secondary h-7 px-2.5 rounded">실적등록</button>
+        <button type="button" onclick="runPopStepAction('COMPLETE_STEP', ${st.stepNo})" class="btn-primary h-7 px-2.5 rounded">공정완료</button>
+      </div>` : ''}
+    </div>`).join('')}
+  </div>`;
+}
+
+async function scanPopWorkOrder(): Promise<void> {
+  const code = (document.getElementById('pop-scan-input') as HTMLInputElement | null)?.value.trim() || '';
+  if (!code) {
+    showToast('작업지시 번호 또는 POP 바코드를 입력하세요');
+    return;
+  }
+  try {
+    const res = await apiPost<any>('/api/production/pop/action', { action: 'SCAN_WO', barcode: code });
+    renderPopTerminalState(res);
+  } catch (err: any) {
+    showToast(err?.message || 'POP 작업지시 조회 실패');
+  }
+}
+
+async function runPopStepAction(action: string, stepNo: number): Promise<void> {
+  const code = activePopWoNo || (document.getElementById('pop-scan-input') as HTMLInputElement | null)?.value.trim() || '';
+  const qtyGood = Number((document.getElementById('pop-qty-good') as HTMLInputElement | null)?.value || 1);
+  const qtyScrap = Number((document.getElementById('pop-qty-scrap') as HTMLInputElement | null)?.value || 0);
+  try {
+    const res = await apiPost<any>('/api/production/pop/action', {
+      action,
+      woNo: code,
+      stepNo,
+      qtyGood: action === 'REPORT_QTY' || action === 'COMPLETE_STEP' ? qtyGood : 0,
+      qtyScrap: action === 'REPORT_QTY' || action === 'COMPLETE_STEP' ? qtyScrap : 0,
+      runHours: action === 'REPORT_QTY' || action === 'COMPLETE_STEP' ? 0.5 : 0,
+    });
+    renderPopTerminalState(res);
+    showToast(`POP 공정 ${stepNo} (${action}) 처리 완료`);
+    await loadProductionOverview();
+  } catch (err: any) {
+    showToast(err?.message || 'POP 공정 처리 실패');
+  }
+}
+
+let finHubCache: any = null;
+
+async function loadFinanceConnectorHub(): Promise<void> {
+  if (!isCurrentUserAdmin && !hasPerm('ledger_view')) return;
+  try {
+    finHubCache = await apiGet<any>('/api/finance/connectors');
+    const grid = document.getElementById('settings-fin-connectors-grid');
+    if (grid && isCurrentUserAdmin) {
+      const list: any[] = finHubCache.connectors || [];
+      grid.innerHTML = list
+        .map(
+          (c) => `<div class="p-3.5 rounded-xl bg-[var(--content)] border border-[var(--border)] space-y-2">
+            <div class="flex items-center justify-between gap-2">
+              <div class="font-semibold">${escHtml(c.displayName)}</div>
+              <span class="px-2 py-0.5 rounded text-[11px] font-medium bg-[var(--card)] border border-[var(--border)] ${c.isConfigured ? 'text-[var(--success)]' : 'text-[var(--warning)]'}">${escHtml(c.mode)} · ${c.enabled ? '활성' : '수동대기'}</span>
+            </div>
+            <div class="text-[11px] text-[var(--muted-foreground)]">${escHtml(c.manualFallbackGuide)}</div>
+            <div class="grid grid-cols-2 gap-1.5">
+              <select id="fin-mode-${escHtml(c.providerCode)}" class="px-2 py-1 rounded bg-[var(--card)] border border-[var(--border)]">
+                <option value="MANUAL_ONLY" ${c.mode === 'MANUAL_ONLY' ? 'selected' : ''}>MANUAL_ONLY (수동/CSV 병행)</option>
+                <option value="SANDBOX" ${c.mode === 'SANDBOX' ? 'selected' : ''}>SANDBOX (테스트 연동)</option>
+                <option value="LIVE" ${c.mode === 'LIVE' ? 'selected' : ''}>LIVE (실운영 API)</option>
+              </select>
+              <input id="fin-client-${escHtml(c.providerCode)}" type="text" value="${escHtml(c.clientId || '')}" placeholder="Client ID / 기관코드" class="px-2 py-1 rounded bg-[var(--card)] border border-[var(--border)]" />
+              <input id="fin-url-${escHtml(c.providerCode)}" type="url" value="${escHtml(c.endpointUrl || '')}" placeholder="API URL (LIVE 시)" class="px-2 py-1 rounded bg-[var(--card)] border border-[var(--border)]" />
+              <input id="fin-secret-${escHtml(c.providerCode)}" type="password" placeholder="${c.hasSecret ? escHtml(c.secretMasked) : '인증키 (변경 시 입력)'}" class="px-2 py-1 rounded bg-[var(--card)] border border-[var(--border)]" />
+            </div>
+            <div class="flex flex-wrap items-center justify-between gap-1.5 pt-1">
+              <span class="text-[11px] text-[var(--muted-foreground)]">${escHtml(c.lastSyncMessage || '')}</span>
+              <div class="flex gap-1">
+                <button type="button" onclick="saveFinanceConnector('${escHtml(c.providerCode)}')" class="btn-primary h-7 px-2.5 rounded">저장</button>
+                <button type="button" onclick="testFinanceConnector('${escHtml(c.providerCode)}')" class="btn-secondary h-7 px-2.5 rounded">테스트</button>
+                <button type="button" onclick="syncFinanceConnector('${escHtml(c.providerCode)}')" class="btn-secondary h-7 px-2.5 rounded">수집</button>
+              </div>
+            </div>
+          </div>`
+        )
+        .join('');
+    }
+  } catch {
+    // Non-admin or hidden settings
+  }
+}
+
+async function saveFinanceConnector(code: string): Promise<void> {
+  const mode = (document.getElementById(`fin-mode-${code}`) as HTMLSelectElement | null)?.value || 'MANUAL_ONLY';
+  const clientId = (document.getElementById(`fin-client-${code}`) as HTMLInputElement | null)?.value.trim() || '';
+  const endpointUrl = (document.getElementById(`fin-url-${code}`) as HTMLInputElement | null)?.value.trim() || '';
+  const secret = (document.getElementById(`fin-secret-${code}`) as HTMLInputElement | null)?.value.trim() || '';
+  try {
+    await apiPut(`/api/finance/connectors/${encodeURIComponent(code)}`, {
+      mode,
+      enabled: mode !== 'MANUAL_ONLY',
+      clientId,
+      endpointUrl,
+      ...(secret ? { secret } : {}),
+    });
+    showToast(`${code} 연계 설정이 암호화 저장되었습니다`);
+    await loadFinanceConnectorHub();
+  } catch (err: any) {
+    showToast(err?.message || '연계 설정 저장 실패');
+  }
+}
+
+async function testFinanceConnector(code: string): Promise<void> {
+  try {
+    const res = await apiPost<any>(`/api/finance/connectors/${encodeURIComponent(code)}/test`, {});
+    showToast(`${code}: ${res.status} — ${res.message}`);
+    await loadFinanceConnectorHub();
+  } catch (err: any) {
+    showToast(err?.message || '연결 테스트 실패');
+  }
+}
+
+async function syncFinanceConnector(code: string): Promise<void> {
+  try {
+    const res = await apiPost<any>(`/api/finance/connectors/${encodeURIComponent(code)}/sync`, {});
+    showToast(res.message || `수집 완료 (${res.importedCount || 0}건)`);
+    await loadFinanceConnectorHub();
+    if (res.importedCount > 0) await loadAuthenticatedAppDataRefreshLedger();
+  } catch (err: any) {
+    showToast(err?.message || '외부 거래 수집 실패');
+  }
+}
+
+function closeFinHubModal(): void {
+  const m = document.getElementById('fin-hub-modal');
+  if (m) {
+    m.classList.add('hidden');
+    m.classList.remove('flex');
+  }
+}
+
+async function openFinHubModal(tab: 'ETAX' | 'BATCH'): Promise<void> {
+  const m = document.getElementById('fin-hub-modal');
+  const body = document.getElementById('fin-hub-modal-body');
+  const title = document.getElementById('fin-hub-modal-title');
+  if (!m || !body || !title) return;
+  title.textContent = tab === 'ETAX' ? '전자세금계산서 발행 (Popbill/홈택스 API 또는 수동 병행)' : '대금 대량 이체 배치 (펌뱅킹/CMS 또는 은행 CSV 내보내기)';
+  m.classList.remove('hidden');
+  m.classList.add('flex');
+  try {
+    finHubCache = await apiGet<any>('/api/finance/connectors');
+  } catch {
+    finHubCache = { etaxInvoices: [], paymentBatches: [] };
+  }
+  if (tab === 'ETAX') {
+    const invs: any[] = finHubCache.etaxInvoices || [];
+    body.innerHTML = `<div class="p-3.5 rounded-xl bg-[var(--content)] border border-[var(--border)] grid grid-cols-2 sm:grid-cols-6 gap-2 items-end">
+      <label class="space-y-1"><span class="text-[var(--muted-foreground)] block">구분</span><select id="etax-dir" class="w-full px-2 py-1.5 rounded bg-[var(--card)] border border-[var(--border)]"><option value="SALES">매출발행</option><option value="PURCHASE">매입역발행</option></select></label>
+      <label class="sm:col-span-2 space-y-1"><span class="text-[var(--muted-foreground)] block">거래처명</span><input id="etax-partner" type="text" placeholder="(주)한빛솔루션" class="w-full px-2 py-1.5 rounded bg-[var(--card)] border border-[var(--border)]" /></label>
+      <label class="space-y-1"><span class="text-[var(--muted-foreground)] block">공급가액</span><input id="etax-supply" type="number" min="1" value="1000000" class="w-full px-2 py-1.5 rounded bg-[var(--card)] border border-[var(--border)] text-right tabular-nums" /></label>
+      <label class="space-y-1"><span class="text-[var(--muted-foreground)] block">적요</span><input id="etax-note" type="text" placeholder="제품 납품 정산" class="w-full px-2 py-1.5 rounded bg-[var(--card)] border border-[var(--border)]" /></label>
+      <button type="button" onclick="submitEtaxInvoice()" class="btn-primary h-8 px-3 rounded font-medium">발행·원장반영</button>
+    </div>
+    <div class="rounded-lg border border-[var(--card-border)] overflow-x-auto">
+      <table class="w-full text-left border-collapse">
+        <thead class="bg-[var(--content)] text-[var(--muted-foreground)]"><tr><th class="py-2 px-3">번호·일자</th><th class="py-2 px-3">거래처</th><th class="py-2 px-3 text-right">합계(세액포함)</th><th class="py-2 px-3">전송방식·상태</th><th class="py-2 px-3 text-right">관리</th></tr></thead>
+        <tbody class="divide-y divide-[var(--card-border)]">${invs.length === 0 ? '<tr><td colspan="5" class="py-4 text-center text-[var(--muted-foreground)]">발행 내역이 없습니다.</td></tr>' : invs.map((i) => `<tr>
+          <td class="py-2 px-3 font-mono">${escHtml(i.invoiceNo)} <span class="text-[var(--muted-foreground)]">${escHtml(i.issueDate)}</span></td>
+          <td class="py-2 px-3">${escHtml(i.partnerName)}</td>
+          <td class="py-2 px-3 text-right tabular-nums">${fmt(i.totalAmt)}원</td>
+          <td class="py-2 px-3">${escHtml(i.transmitMode)} · <strong>${escHtml(i.state)}</strong></td>
+          <td class="py-2 px-3 text-right">${i.state !== 'CANCELLED' ? `<button type="button" onclick="cancelEtaxInvoice('${escHtml(i.id)}')" class="btn-secondary h-6 px-2 rounded text-[var(--error)]">취소</button>` : '-'}</td>
+        </tr>`).join('')}</tbody>
+      </table>
+    </div>`;
+  } else {
+    const batches: any[] = finHubCache.paymentBatches || [];
+    body.innerHTML = `<div class="p-3.5 rounded-xl bg-[var(--content)] border border-[var(--border)] grid grid-cols-2 sm:grid-cols-5 gap-2 items-end">
+      <label class="space-y-1"><span class="text-[var(--muted-foreground)] block">수취인/거래처</span><input id="payb-holder" type="text" placeholder="(주)반도체파트너" class="w-full px-2 py-1.5 rounded bg-[var(--card)] border border-[var(--border)]" /></label>
+      <label class="space-y-1"><span class="text-[var(--muted-foreground)] block">은행코드</span><input id="payb-bank" type="text" value="004" class="w-full px-2 py-1.5 rounded bg-[var(--card)] border border-[var(--border)]" /></label>
+      <label class="space-y-1"><span class="text-[var(--muted-foreground)] block">계좌번호</span><input id="payb-acct" type="text" placeholder="123-456-7890" class="w-full px-2 py-1.5 rounded bg-[var(--card)] border border-[var(--border)]" /></label>
+      <label class="space-y-1"><span class="text-[var(--muted-foreground)] block">이체금액</span><input id="payb-amt" type="number" min="1" value="500000" class="w-full px-2 py-1.5 rounded bg-[var(--card)] border border-[var(--border)] text-right tabular-nums" /></label>
+      <button type="button" onclick="createPaymentBatchNow()" class="btn-primary h-8 px-3 rounded font-medium">이체 배치 생성</button>
+    </div>
+    <div class="rounded-lg border border-[var(--card-border)] overflow-x-auto">
+      <table class="w-full text-left border-collapse">
+        <thead class="bg-[var(--content)] text-[var(--muted-foreground)]"><tr><th class="py-2 px-3">배치번호·일자</th><th class="py-2 px-3 text-right">건수 / 합계</th><th class="py-2 px-3">채널 · 상태</th><th class="py-2 px-3 text-right">실행 / 은행CSV</th></tr></thead>
+        <tbody class="divide-y divide-[var(--card-border)]">${batches.length === 0 ? '<tr><td colspan="4" class="py-4 text-center text-[var(--muted-foreground)]">생성된 이체 배치가 없습니다.</td></tr>' : batches.map((b) => `<tr>
+          <td class="py-2 px-3 font-mono">${escHtml(b.batchNo)} (${escHtml(b.transferDate)})</td>
+          <td class="py-2 px-3 text-right tabular-nums">${b.totalCount}건 · ${fmt(b.totalAmt)}원</td>
+          <td class="py-2 px-3">${escHtml(b.channel)} · <strong>${escHtml(b.state)}</strong></td>
+          <td class="py-2 px-3 text-right space-x-1"><button type="button" onclick="processPaymentBatchNow('${escHtml(b.id)}','EXPORT_CSV')" class="btn-secondary h-7 px-2 rounded">은행CSV</button><button type="button" onclick="processPaymentBatchNow('${escHtml(b.id)}','EXECUTE_CMS')" class="btn-primary h-7 px-2 rounded">CMS실행</button></td>
+        </tr>`).join('')}</tbody>
+      </table>
+    </div>`;
+  }
+}
+
+async function submitEtaxInvoice(): Promise<void> {
+  try {
+    const res = await apiPost<any>('/api/finance/etax-invoices', {
+      direction: (document.getElementById('etax-dir') as HTMLSelectElement | null)?.value || 'SALES',
+      partnerName: (document.getElementById('etax-partner') as HTMLInputElement | null)?.value.trim(),
+      supplyAmt: Number((document.getElementById('etax-supply') as HTMLInputElement | null)?.value || 0),
+      note: (document.getElementById('etax-note') as HTMLInputElement | null)?.value.trim(),
+    });
+    showToast(`전자세금계산서 ${res.invoice?.invoiceNo} 발행 (${res.invoice?.state})`);
+    await openFinHubModal('ETAX');
+    await loadAuthenticatedAppDataRefreshLedger();
+  } catch (err: any) {
+    showToast(err?.message || '전자세금계산서 발행 실패');
+  }
+}
+
+async function cancelEtaxInvoice(id: string): Promise<void> {
+  try {
+    await apiPost(`/api/finance/etax-invoices/${encodeURIComponent(id)}/cancel`, {});
+    showToast('전자세금계산서 취소 및 수정분개 반영 완료');
+    await openFinHubModal('ETAX');
+    await loadAuthenticatedAppDataRefreshLedger();
+  } catch (err: any) {
+    showToast(err?.message || '세금계산서 취소 실패');
+  }
+}
+
+async function createPaymentBatchNow(): Promise<void> {
+  try {
+    const holderName = (document.getElementById('payb-holder') as HTMLInputElement | null)?.value.trim() || '거래처';
+    const bankCode = (document.getElementById('payb-bank') as HTMLInputElement | null)?.value.trim() || '004';
+    const accountNo = (document.getElementById('payb-acct') as HTMLInputElement | null)?.value.trim() || '';
+    const amount = Number((document.getElementById('payb-amt') as HTMLInputElement | null)?.value || 0);
+    await apiPost('/api/finance/payment-batches', { items: [{ holderName, bankCode, accountNo, amount }] });
+    showToast('대량 이체 배치 생성 완료');
+    await openFinHubModal('BATCH');
+  } catch (err: any) {
+    showToast(err?.message || '이체 배치 생성 실패');
+  }
+}
+
+async function processPaymentBatchNow(batchId: string, action: 'EXPORT_CSV' | 'EXECUTE_CMS'): Promise<void> {
+  try {
+    const res = await apiPost<any>(`/api/finance/payment-batches/${encodeURIComponent(batchId)}/process`, { action });
+    if (action === 'EXPORT_CSV' && res.csvText) {
+      const blob = new Blob([res.csvText], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${res.batch?.batchNo || 'payment-batch'}.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+      showToast('은행 대량이체 CSV 저장 완료');
+    } else {
+      showToast(`CMS 실행 완료: ${res.batch?.state}`);
+    }
+    await openFinHubModal('BATCH');
+  } catch (err: any) {
+    showToast(err?.message || '이체 배치 처리 실패');
+  }
+}
+
+function closeConsolidationModal(): void {
+  const m = document.getElementById('consolidation-modal');
+  if (m) {
+    m.classList.add('hidden');
+    m.classList.remove('flex');
+  }
+}
+
+async function openConsolidationModal(): Promise<void> {
+  const m = document.getElementById('consolidation-modal');
+  const body = document.getElementById('consolidation-modal-body');
+  if (!m || !body) return;
+  m.classList.remove('hidden');
+  m.classList.add('flex');
+  try {
+    const yr = dashYear || '2026';
+    const [entRes, elimRes] = await Promise.all([
+      apiGet<any>('/api/finance/entities'),
+      apiGet<any>(`/api/finance/eliminations?year=${encodeURIComponent(yr)}`),
+    ]);
+    const entities: any[] = entRes.entities || [];
+    const elims: any[] = elimRes.eliminations || [];
+    body.innerHTML = `<div class="p-3.5 rounded-xl bg-[var(--content)] border border-[var(--border)] space-y-2.5">
+      <div class="font-semibold">연결 실체 (모기업·종속법인) 등록 — 종속법인이 없으면 중소기업 단일 별도 결산 모드로 유지됩니다.</div>
+      ${isCurrentUserAdmin ? `<div class="grid grid-cols-2 sm:grid-cols-6 gap-2 items-end">
+        <label class="space-y-1"><span class="text-[var(--muted-foreground)] block">법인코드</span><input id="con-code" type="text" placeholder="SUB-JP" class="w-full px-2 py-1.5 rounded bg-[var(--card)] border border-[var(--border)] uppercase" /></label>
+        <label class="sm:col-span-2 space-y-1"><span class="text-[var(--muted-foreground)] block">법인명</span><input id="con-name" type="text" placeholder="아인엑스 자회사" class="w-full px-2 py-1.5 rounded bg-[var(--card)] border border-[var(--border)]" /></label>
+        <label class="space-y-1"><span class="text-[var(--muted-foreground)] block">지분율(%)</span><input id="con-own" type="number" min="0" max="100" value="80" class="w-full px-2 py-1.5 rounded bg-[var(--card)] border border-[var(--border)] text-right tabular-nums" /></label>
+        <label class="space-y-1"><span class="text-[var(--muted-foreground)] block">환율</span><input id="con-fx" type="number" min="0.01" step="any" value="1" class="w-full px-2 py-1.5 rounded bg-[var(--card)] border border-[var(--border)] text-right tabular-nums" /></label>
+        <button type="button" onclick="saveLegalEntity()" class="btn-primary h-8 px-3 rounded font-medium">법인 저장</button>
+      </div>` : ''}
+      <div class="flex flex-wrap gap-2">${entities.map((e) => `<div class="px-2.5 py-1.5 rounded-lg bg-[var(--card)] border border-[var(--border)] flex items-center gap-2">
+        <span class="font-mono font-semibold">${escHtml(e.entityCode)}</span> <span>${escHtml(e.name)}</span> <span class="text-[var(--muted-foreground)]">(${escHtml(e.entityRole)} · 지분 ${e.ownershipPct}%)</span>
+        ${isCurrentUserAdmin && e.entityCode !== 'HQ' ? `<button type="button" onclick="deleteLegalEntity('${escHtml(e.entityCode)}')" class="text-[var(--error)]">✕</button>` : ''}
+      </div>`).join('')}</div>
+    </div>
+
+    <div class="p-3.5 rounded-xl bg-[var(--content)] border border-[var(--border)] space-y-2.5">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="font-semibold">내부거래 제거 분개 (${escHtml(yr)}년)</div>
+        <button type="button" onclick="autoDetectEliminations()" class="btn-secondary h-7 px-2.5 rounded font-medium">원장 내부거래 자동 탐지</button>
+      </div>
+      <div class="grid grid-cols-2 sm:grid-cols-6 gap-2 items-end">
+        <label class="space-y-1"><span class="text-[var(--muted-foreground)] block">유형</span><select id="elm-type" class="w-full px-2 py-1.5 rounded bg-[var(--card)] border border-[var(--border)]"><option value="IC_REVENUE_COGS">내부매출·원가</option><option value="IC_AR_AP">내부채권·채무</option><option value="UNREALIZED_PROFIT">미실현손익</option><option value="INVESTMENT_EQUITY">투자·자본상계</option></select></label>
+        <label class="space-y-1"><span class="text-[var(--muted-foreground)] block">공급법인</span><input id="elm-from" type="text" value="HQ" class="w-full px-2 py-1.5 rounded bg-[var(--card)] border border-[var(--border)] uppercase" /></label>
+        <label class="space-y-1"><span class="text-[var(--muted-foreground)] block">매입법인</span><input id="elm-to" type="text" placeholder="SUB-JP" class="w-full px-2 py-1.5 rounded bg-[var(--card)] border border-[var(--border)] uppercase" /></label>
+        <label class="space-y-1"><span class="text-[var(--muted-foreground)] block">제거금액(원)</span><input id="elm-amt" type="number" min="1" value="10000000" class="w-full px-2 py-1.5 rounded bg-[var(--card)] border border-[var(--border)] text-right tabular-nums" /></label>
+        <label class="space-y-1"><span class="text-[var(--muted-foreground)] block">적요</span><input id="elm-desc" type="text" placeholder="내부거래 상계" class="w-full px-2 py-1.5 rounded bg-[var(--card)] border border-[var(--border)]" /></label>
+        <button type="button" onclick="createEliminationNow()" class="btn-primary h-8 px-3 rounded font-medium">제거분개 추가</button>
+      </div>
+      <div class="rounded-lg border border-[var(--card-border)] overflow-x-auto bg-[var(--card)]">
+        <table class="w-full text-left border-collapse">
+          <thead class="bg-[var(--content)] text-[var(--muted-foreground)]"><tr><th class="py-1.5 px-3">번호</th><th class="py-1.5 px-3">유형</th><th class="py-1.5 px-3">거래법인</th><th class="py-1.5 px-3 text-right">금액</th><th class="py-1.5 px-3">내용</th><th class="py-1.5 px-3 text-right">삭제</th></tr></thead>
+          <tbody class="divide-y divide-[var(--card-border)]">${elims.length === 0 ? '<tr><td colspan="6" class="py-4 text-center text-[var(--muted-foreground)]">등록된 연결 제거 분개가 없습니다.</td></tr>' : elims.map((el) => `<tr>
+            <td class="py-1.5 px-3 font-mono">${escHtml(el.elimNo)}</td>
+            <td class="py-1.5 px-3">${escHtml(el.elimType)}</td>
+            <td class="py-1.5 px-3 font-mono">${escHtml(el.fromEntityCode)} → ${escHtml(el.toEntityCode)}</td>
+            <td class="py-1.5 px-3 text-right tabular-nums">${fmt(el.amountKrw)}원</td>
+            <td class="py-1.5 px-3">${escHtml(el.description)}</td>
+            <td class="py-1.5 px-3 text-right"><button type="button" onclick="deleteEliminationNow('${escHtml(el.id)}')" class="text-[var(--error)]">삭제</button></td>
+          </tr>`).join('')}</tbody>
+        </table>
+      </div>
+    </div>`;
+  } catch (err: any) {
+    body.innerHTML = `<div class="text-[var(--error)]">${escHtml(err?.message || '연결 결산 정보를 불러오지 못했습니다')}</div>`;
+  }
+}
+
+async function saveLegalEntity(): Promise<void> {
+  try {
+    await apiPost('/api/finance/entities', {
+      entityCode: (document.getElementById('con-code') as HTMLInputElement | null)?.value.trim().toUpperCase(),
+      name: (document.getElementById('con-name') as HTMLInputElement | null)?.value.trim(),
+      entityRole: 'SUBSIDIARY',
+      ownershipPct: Number((document.getElementById('con-own') as HTMLInputElement | null)?.value || 100),
+      fxRateToKrw: Number((document.getElementById('con-fx') as HTMLInputElement | null)?.value || 1),
+    });
+    showToast('종속법인 등록/수정 완료');
+    await openConsolidationModal();
+    await refreshConsolidationBanner();
+  } catch (err: any) {
+    showToast(err?.message || '법인 저장 실패');
+  }
+}
+
+async function deleteLegalEntity(code: string): Promise<void> {
+  try {
+    await apiDelete(`/api/finance/entities/${encodeURIComponent(code)}`);
+    showToast(`법인 ${code} 비활성화 완료`);
+    await openConsolidationModal();
+    await refreshConsolidationBanner();
+  } catch (err: any) {
+    showToast(err?.message || '법인 삭제 실패');
+  }
+}
+
+async function autoDetectEliminations(): Promise<void> {
+  try {
+    const res = await apiPost<any>('/api/finance/eliminations/auto-detect', { year: dashYear || '2026' });
+    showToast(`내부거래 자동 탐지: ${res.createdCount || 0}건 생성`);
+    await openConsolidationModal();
+    await refreshConsolidationBanner();
+  } catch (err: any) {
+    showToast(err?.message || '내부거래 자동 탐지 실패');
+  }
+}
+
+async function createEliminationNow(): Promise<void> {
+  try {
+    await apiPost('/api/finance/eliminations', {
+      periodYm: dashYear || '2026',
+      elimType: (document.getElementById('elm-type') as HTMLSelectElement | null)?.value || 'IC_REVENUE_COGS',
+      fromEntityCode: (document.getElementById('elm-from') as HTMLInputElement | null)?.value.trim().toUpperCase(),
+      toEntityCode: (document.getElementById('elm-to') as HTMLInputElement | null)?.value.trim().toUpperCase(),
+      amountKrw: Number((document.getElementById('elm-amt') as HTMLInputElement | null)?.value || 0),
+      description: (document.getElementById('elm-desc') as HTMLInputElement | null)?.value.trim(),
+    });
+    showToast('연결 제거 분개 등록 완료');
+    await openConsolidationModal();
+    await refreshConsolidationBanner();
+  } catch (err: any) {
+    showToast(err?.message || '제거 분개 등록 실패');
+  }
+}
+
+async function deleteEliminationNow(elimId: string): Promise<void> {
+  try {
+    await apiDelete(`/api/finance/eliminations/${encodeURIComponent(elimId)}`);
+    await openConsolidationModal();
+    await refreshConsolidationBanner();
+  } catch (err: any) {
+    showToast(err?.message || '제거 분개 삭제 실패');
+  }
+}
+
 Object.assign(window, {
+  dispatchPendingPlmOutbox,
+  loadWmsTransferPanel,
+  submitBarcodeScan,
+  createWmsTransferOrder,
+  actWmsTransfer,
+  createWmsBin,
+  importInventoryBatchFile,
+  runMultilevelMrpPegging,
+  executeMrpPlannedOrdersNow,
+  scanPopWorkOrder,
+  runPopStepAction,
+  loadFinanceConnectorHub,
+  saveFinanceConnector,
+  testFinanceConnector,
+  syncFinanceConnector,
+  openFinHubModal,
+  closeFinHubModal,
+  submitEtaxInvoice,
+  cancelEtaxInvoice,
+  createPaymentBatchNow,
+  processPaymentBatchNow,
+  openConsolidationModal,
+  closeConsolidationModal,
+  saveLegalEntity,
+  deleteLegalEntity,
+  autoDetectEliminations,
+  createEliminationNow,
+  deleteEliminationNow,
   toggleSidebarCollapse,
   toggleCoreNavGroup,
   toggleErpNavGroup,

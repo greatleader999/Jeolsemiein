@@ -24,6 +24,7 @@ from app.models import (
     ErpSalesOrderLine,
     ErpStockCount,
     ErpStockLot,
+    ErpSubcontractOrder,
     ErpVendorPriceList,
     MasterEmployee,
     TxLedger,
@@ -196,6 +197,15 @@ def get_13week_cashflow(db: Session) -> dict[str, Any]:
         except Exception:
             d = today + timedelta(days=14)
         ap_items.append((max(today, d), float(b["balanceKrw"])))
+
+    for sub in db.query(ErpSubcontractOrder).filter(ErpSubcontractOrder.state != "COMPLETED").all():
+        fee = float(sub.total_fee_krw or 0)
+        if fee > 0:
+            try:
+                d = date.fromisoformat((sub.due_date or today.isoformat())[:10])
+            except Exception:
+                d = today + timedelta(days=14)
+            ap_items.append((max(today, d), fee))
 
     monthly_payroll = sum(
         round(int(e.base_salary or 0) * 1.11)

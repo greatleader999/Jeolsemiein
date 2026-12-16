@@ -13,6 +13,7 @@ from app.models import (
     ErpArPayment,
     ErpAsPmSchedule,
     ErpCurrencyRate,
+    ErpCustomerPriceList,
     ErpFixedAsset,
     ErpItem,
     ErpPartner,
@@ -22,6 +23,7 @@ from app.models import (
     ErpSalesOrderLine,
     ErpSalesQuote,
     ErpSubcontractOrder,
+    ErpVendorPriceList,
     ErpWorkOrder,
     ErpWorkflowBlueprint,
     ErpWorkflowVersion,
@@ -142,6 +144,119 @@ def quick_create_item(db: Session, payload: dict[str, Any]) -> dict[str, Any]:
             "standardCost": float(row.standard_cost or 0),
             "currency": row.currency,
             "safetyStock": float(row.safety_stock or 0),
+        }
+    }
+
+
+def sync_partner_name_references(db: Session, partner_code: str, new_name: str) -> None:
+    if not partner_code or not new_name:
+        return
+    for so in db.query(ErpSalesOrder).filter(ErpSalesOrder.partner_code == partner_code).all():
+        so.partner_name = new_name
+    for qt in db.query(ErpSalesQuote).filter(ErpSalesQuote.partner_code == partner_code).all():
+        qt.partner_name = new_name
+    for po in db.query(ErpPurchaseOrder).filter(ErpPurchaseOrder.partner_code == partner_code).all():
+        po.partner_name = new_name
+    for cp in db.query(ErpCustomerPriceList).filter(ErpCustomerPriceList.partner_code == partner_code).all():
+        cp.partner_name = new_name
+    for vp in db.query(ErpVendorPriceList).filter(ErpVendorPriceList.partner_code == partner_code).all():
+        vp.partner_name = new_name
+
+
+def sync_item_name_references(db: Session, item_code: str, new_name: str) -> None:
+    if not item_code or not new_name:
+        return
+    for ln in db.query(ErpSalesOrderLine).filter(ErpSalesOrderLine.item_code == item_code).all():
+        ln.item_name = new_name
+    for ln in db.query(ErpPurchaseOrderLine).filter(ErpPurchaseOrderLine.item_code == item_code).all():
+        ln.item_name = new_name
+    for cp in db.query(ErpCustomerPriceList).filter(ErpCustomerPriceList.item_code == item_code).all():
+        cp.item_name = new_name
+    for vp in db.query(ErpVendorPriceList).filter(ErpVendorPriceList.item_code == item_code).all():
+        vp.item_name = new_name
+
+
+def quick_update_partner(db: Session, partner_id: int, payload: dict[str, Any]) -> dict[str, Any]:
+    row = db.query(ErpPartner).filter(ErpPartner.id == partner_id).first()
+    if not row:
+        raise ValueError("거래처를 찾을 수 없습니다.")
+    old_name = row.name
+    if payload.get("name") is not None:
+        new_name = str(payload.get("name") or "").strip()
+        if not new_name:
+            raise ValueError("거래처명은 비울 수 없습니다.")
+        row.name = new_name
+    if payload.get("bizNo") is not None:
+        row.biz_no = str(payload.get("bizNo") or "").strip()
+    if payload.get("contactName") is not None:
+        row.contact_name = str(payload.get("contactName") or "").strip()
+    if payload.get("contactEmail") is not None:
+        row.contact_email = str(payload.get("contactEmail") or "").strip()
+    if payload.get("contactPhone") is not None:
+        row.contact_phone = str(payload.get("contactPhone") or "").strip()
+    if payload.get("paymentTerms") is not None:
+        row.payment_terms = str(payload.get("paymentTerms") or "NET30").strip().upper()
+    if payload.get("creditLimit") is not None:
+        row.credit_limit = max(0.0, float(payload.get("creditLimit") or 0.0))
+
+    if row.name != old_name:
+        sync_partner_name_references(db, row.partner_code, row.name)
+
+    db.commit()
+    db.refresh(row)
+    return {
+        "partner": {
+            "id": row.id,
+            "partnerCode": row.partner_code,
+            "name": row.name,
+            "bizNo": row.biz_no,
+            "partnerType": row.partner_type,
+            "contactName": row.contact_name,
+            "contactEmail": row.contact_email,
+            "contactPhone": row.contact_phone,
+            "paymentTerms": row.payment_terms,
+            "currency": row.currency,
+            "creditLimit": float(row.credit_limit or 0),
+        }
+    }
+
+
+def quick_update_item(db: Session, item_id: int, payload: dict[str, Any]) -> dict[str, Any]:
+    row = db.query(ErpItem).filter(ErpItem.id == item_id).first()
+    if not row:
+        raise ValueError("품목을 찾을 수 없습니다.")
+    old_name = row.name
+    if payload.get("name") is not None:
+        new_name = str(payload.get("name") or "").strip()
+        if not new_name:
+            raise ValueError("품목명은 비울 수 없습니다.")
+        row.name = new_name
+    if payload.get("spec") is not None:
+        row.spec = str(payload.get("spec") or "").strip()
+    if payload.get("standardCost") is not None:
+        row.standard_cost = max(0.0, float(payload.get("standardCost") or 0.0))
+    if payload.get("safetyStock") is not None:
+        row.safety_stock = max(0.0, float(payload.get("safetyStock") or 0.0))
+    if payload.get("leadTimeDays") is not None:
+        row.lead_time_days = max(0, int(payload.get("leadTimeDays") or 5))
+
+    if row.name != old_name:
+        sync_item_name_references(db, row.item_code, row.name)
+
+    db.commit()
+    db.refresh(row)
+    return {
+        "item": {
+            "id": row.id,
+            "itemCode": row.item_code,
+            "name": row.name,
+            "itemType": row.item_type,
+            "spec": row.spec,
+            "uom": row.uom,
+            "standardCost": float(row.standard_cost or 0),
+            "currency": row.currency,
+            "safetyStock": float(row.safety_stock or 0),
+            "leadTimeDays": int(row.lead_time_days or 5),
         }
     }
 
@@ -697,6 +812,7 @@ def build_erp_data_alerts(db: Session, allowed_domains: set[str]) -> dict[str, A
                     }
                 )
             elif any(float(ln.unit_price or 0) <= 0 for ln in so_lines):
+                zero_idx = next((idx for idx, ln in enumerate(so_lines) if float(ln.unit_price or 0) <= 0), 0)
                 alerts.append(
                     {
                         "id": f"so-price-{so.id}",
@@ -706,8 +822,8 @@ def build_erp_data_alerts(db: Session, allowed_domains: set[str]) -> dict[str, A
                         "docCode": so.so_no,
                         "title": f"{so.partner_name} 단가 0원 입력",
                         "missingField": "단가",
-                        "detail": "단가가 0원 이하인 품목이 있습니다. 단가를 수정하세요.",
-                        "action": {"tab": "sales", "subTab": "SO", "editKind": "SO", "entityId": so.id, "focusField": "edit-doc-price-0"},
+                        "detail": f"{zero_idx + 1}번째 품목 단가가 0원 이하입니다. 단가를 수정하세요.",
+                        "action": {"tab": "sales", "subTab": "SO", "editKind": "SO", "entityId": so.id, "focusField": f"edit-doc-price-{zero_idx}"},
                     }
                 )
             if not (so.due_date or "").strip():
@@ -725,6 +841,22 @@ def build_erp_data_alerts(db: Session, allowed_domains: set[str]) -> dict[str, A
                     }
                 )
         for q in db.query(ErpSalesQuote).filter(ErpSalesQuote.state.notin_(["CONVERTED", "CANCELLED"])).all():
+            q_lines = list(q.lines_json or [])
+            zero_q_idx = next((idx for idx, ln in enumerate(q_lines) if float(ln.get("unitPrice") or 0) <= 0), None)
+            if zero_q_idx is not None:
+                alerts.append(
+                    {
+                        "id": f"qt-price-{q.id}",
+                        "severity": "error",
+                        "domain": "sales",
+                        "domainLabel": "영업·견적",
+                        "docCode": q.quote_no,
+                        "title": f"{q.partner_name} 견적 단가 0원 입력",
+                        "missingField": "단가",
+                        "detail": f"{zero_q_idx + 1}번째 품목 견적 단가가 0원입니다. 단가를 입력하세요.",
+                        "action": {"tab": "sales", "subTab": "QUOTE", "editKind": "QUOTE", "entityId": q.id, "focusField": f"edit-doc-price-{zero_q_idx}"},
+                    }
+                )
             if not (q.valid_until or "").strip():
                 alerts.append(
                     {
@@ -748,6 +880,7 @@ def build_erp_data_alerts(db: Session, allowed_domains: set[str]) -> dict[str, A
         for po in db.query(ErpPurchaseOrder).filter(ErpPurchaseOrder.state != "CANCELLED").all():
             p_lns = by_po.get(po.id, [])
             if p_lns and any(float(ln.unit_price or 0) <= 0 for ln in p_lns):
+                zero_p_idx = next((idx for idx, ln in enumerate(p_lns) if float(ln.unit_price or 0) <= 0), 0)
                 alerts.append(
                     {
                         "id": f"po-price-{po.id}",
@@ -757,8 +890,8 @@ def build_erp_data_alerts(db: Session, allowed_domains: set[str]) -> dict[str, A
                         "docCode": po.po_no,
                         "title": f"{po.partner_name} 발주 단가 누락",
                         "missingField": "단가",
-                        "detail": "발주 단가가 0원입니다. 계약 단가를 입력하세요.",
-                        "action": {"tab": "purchasing", "subTab": "PO", "editKind": "PO", "entityId": po.id, "focusField": "edit-doc-price-0"},
+                        "detail": f"{zero_p_idx + 1}번째 품목 발주 단가가 0원입니다. 계약 단가를 입력하세요.",
+                        "action": {"tab": "purchasing", "subTab": "PO", "editKind": "PO", "entityId": po.id, "focusField": f"edit-doc-price-{zero_p_idx}"},
                     }
                 )
             if not (po.expected_date or "").strip():
@@ -776,7 +909,7 @@ def build_erp_data_alerts(db: Session, allowed_domains: set[str]) -> dict[str, A
                     }
                 )
 
-    if "mdm" in allowed_domains:
+    if {"mdm", "sales", "purchasing"} & allowed_domains:
         for p in db.query(ErpPartner).filter(ErpPartner.is_active.is_(True)).all():
             if not (p.biz_no or "").strip():
                 alerts.append(
@@ -807,6 +940,7 @@ def build_erp_data_alerts(db: Session, allowed_domains: set[str]) -> dict[str, A
                         "action": {"tab": "mdm", "subTab": "ITEMS", "editKind": "ITEM", "entityId": str(it.id), "focusField": "edit-itm-cost"},
                     }
                 )
+    if "mdm" in allowed_domains:
         for fa in db.query(ErpFixedAsset).filter(ErpFixedAsset.status == "ACTIVE").all():
             if not (fa.location or "").strip():
                 alerts.append(

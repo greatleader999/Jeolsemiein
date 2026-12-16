@@ -12,6 +12,8 @@ export interface PickerItem {
   uom: string;
   standardCost: number;
   currency: string;
+  safetyStock?: number;
+  leadTimeDays?: number;
   revLabel: string;
   onHand: number;
   availableQty: number;
@@ -26,6 +28,9 @@ export interface PickerPartner {
   paymentTerms: string;
   creditLimit: number;
   bizNo: string;
+  contactName?: string;
+  contactEmail?: string;
+  contactPhone?: string;
 }
 
 export interface PickerCatalog {

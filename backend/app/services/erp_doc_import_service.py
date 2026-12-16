@@ -17,11 +17,13 @@ import xlrd
 from sqlalchemy.orm import Session
 
 from app.models import (
+    ErpCustomerPriceList,
     ErpItem,
     ErpPartner,
     ErpPurchaseOrder,
     ErpSalesOrder,
     ErpSalesQuote,
+    ErpVendorPriceList,
     User,
 )
 from app.services.erp_crud_service import build_erp_data_alerts, quick_create_item, quick_create_partner
@@ -40,9 +42,29 @@ CANONICAL_FIELDS: list[tuple[str, str, list[str]]] = [
         "거래처명",
         [
             "거래처", "거래처명", "고객사", "고객사명", "고객명", "발주처", "수주처",
-            "공급사", "공급사명", "매입처", "매출처", "상호", "업체명", "회사명", "발주업체", "납품처",
+            "공급사", "공급사명", "매입처", "매출처", "상호", "업체명", "회사명", "발주업체", "납품처", "납품처명", "거래상대방",
             "customer", "customername", "partner", "partnername", "vendor", "vendorname", "supplier", "suppliername", "client", "company",
         ],
+    ),
+    (
+        "bizNo",
+        "사업자번호",
+        ["사업자번호", "사업자등록번호", "사업번호", "bizno", "taxid", "brn"],
+    ),
+    (
+        "contactName",
+        "담당자명",
+        ["담당자", "담당자명", "고객담당자", "영업담당", "contact", "contactname", "attn"],
+    ),
+    (
+        "contactPhone",
+        "연락처",
+        ["연락처", "전화번호", "전화", "휴대폰", "phone", "tel", "mobile"],
+    ),
+    (
+        "paymentTerms",
+        "결제조건",
+        ["결제조건", "지급조건", "결제", "paymentterms", "terms"],
     ),
     (
         "itemCode",
@@ -66,23 +88,23 @@ CANONICAL_FIELDS: list[tuple[str, str, list[str]]] = [
     (
         "qty",
         "수량",
-        ["수량", "발주수량", "수주수량", "주문수량", "주문량", "발주량", "요청수량", "견적수량", "개수", "qty", "quantity", "orderqty", "ea"],
+        ["수량", "발주수량", "수주수량", "주문수량", "주문량", "발주량", "요청수량", "견적수량", "개수", "갯수", "qty", "quantity", "orderqty", "ea"],
     ),
     (
         "unitPrice",
         "단가",
-        ["단가", "공급단가", "판매단가", "매입단가", "견적단가", "발주단가", "가격", "unitprice", "price", "rate"],
+        ["단가", "공급단가", "판매단가", "매입단가", "매출단가", "견적단가", "발주단가", "가격", "unitprice", "price", "rate"],
     ),
     (
         "amount",
         "금액(단가 역산)",
-        ["금액", "공급가액", "공급가", "합계금액", "총액", "주문금액", "발주금액", "수주금액", "amount", "total", "subtotal", "supply"],
+        ["금액", "공급가액", "공급가", "합계금액", "합계액", "총액", "총공급가", "주문금액", "발주금액", "수주금액", "amount", "total", "subtotal", "supply"],
     ),
     (
         "dueDate",
         "납기/유효일",
         [
-            "납기", "납기일", "납기일자", "요청납기", "납품요청일", "입고예정일", "예정일",
+            "납기", "납기일", "납기일자", "요청납기", "납품요청일", "출하요청일", "입고예정일", "예정일",
             "유효일", "유효기간", "배송예정일", "duedate", "deliverydate", "expecteddate", "validuntil", "reqdate",
         ],
     ),
@@ -564,6 +586,68 @@ def _extract_meta_hints(meta_text: str) -> dict[str, str]:
     return hints
 
 
+def _parse_rows_with_mapping(
+    data_rows: list[list[str]],
+    col_to_field: dict[int, str],
+    meta_hints: dict[str, str],
+) -> tuple[list[dict[str, Any]], list[list[str]]]:
+    parsed_rows: list[dict[str, Any]] = []
+    clean_raw_rows: list[list[str]] = []
+    for raw_r in data_rows:
+        non_empty = [c.strip() for c in raw_r if c and c.strip()]
+        if not non_empty:
+            continue
+        first_joined = " ".join(non_empty[:2]).lower()
+        if any(marker in first_joined for marker in FOOTER_MARKERS):
+            continue
+
+        clean_raw_rows.append([str(c or "").strip() for c in raw_r])
+        rec: dict[str, Any] = {
+            "partnerCode": "",
+            "partnerName": "",
+            "bizNo": "",
+            "contactName": "",
+            "contactPhone": "",
+            "paymentTerms": "",
+            "itemCode": "",
+            "itemName": "",
+            "spec": "",
+            "qty": 0.0,
+            "unitPrice": 0.0,
+            "amount": 0.0,
+            "dueDate": "",
+            "currency": "",
+            "note": "",
+        }
+        for c_idx, f_key in col_to_field.items():
+            if c_idx >= len(raw_r):
+                continue
+            val = raw_r[c_idx].strip()
+            if not val:
+                continue
+            if f_key in {"qty", "unitPrice", "amount"}:
+                rec[f_key] = _parse_number(val)
+            elif f_key == "dueDate":
+                rec["dueDate"] = _parse_date(val)
+            elif f_key == "currency":
+                rec["currency"] = _parse_currency(val)
+            else:
+                rec[f_key] = val
+
+        if rec["unitPrice"] <= 0 and rec["amount"] > 0 and rec["qty"] > 0:
+            rec["unitPrice"] = round(rec["amount"] / rec["qty"], 2)
+
+        if not rec["partnerName"] and not rec["partnerCode"] and meta_hints.get("partnerName"):
+            rec["partnerName"] = meta_hints["partnerName"]
+        if not rec["dueDate"] and meta_hints.get("dueDate"):
+            rec["dueDate"] = meta_hints["dueDate"]
+        if not rec["currency"]:
+            rec["currency"] = meta_hints.get("currency") or "KRW"
+
+        parsed_rows.append(rec)
+    return parsed_rows, clean_raw_rows
+
+
 def detect_and_remap_table(
     tables: list[list[list[str]]],
     meta_text: str = "",
@@ -664,68 +748,20 @@ def detect_and_remap_table(
         for c_idx, f_key in sorted(col_to_field.items())
     ]
 
-    parsed_rows: list[dict[str, Any]] = []
-    for raw_r in data_rows:
-        non_empty = [c.strip() for c in raw_r if c and c.strip()]
-        if not non_empty:
-            continue
-        first_joined = " ".join(non_empty[:2]).lower()
-        if any(marker in first_joined for marker in FOOTER_MARKERS):
-            continue
-
-        rec: dict[str, Any] = {
-            "partnerCode": "",
-            "partnerName": "",
-            "itemCode": "",
-            "itemName": "",
-            "spec": "",
-            "qty": 0.0,
-            "unitPrice": 0.0,
-            "amount": 0.0,
-            "dueDate": "",
-            "currency": "",
-            "note": "",
-        }
-        for c_idx, f_key in col_to_field.items():
-            if c_idx >= len(raw_r):
-                continue
-            val = raw_r[c_idx].strip()
-            if not val:
-                continue
-            if f_key in {"qty", "unitPrice", "amount"}:
-                rec[f_key] = _parse_number(val)
-            elif f_key == "dueDate":
-                rec["dueDate"] = _parse_date(val)
-            elif f_key == "currency":
-                rec["currency"] = _parse_currency(val)
-            else:
-                rec[f_key] = val
-
-        # Derive unitPrice from amount / qty when unitPrice missing
-        if rec["unitPrice"] <= 0 and rec["amount"] > 0 and rec["qty"] > 0:
-            rec["unitPrice"] = round(rec["amount"] / rec["qty"], 2)
-
-        # Inherit document-level metadata if missing on row
-        if not rec["partnerName"] and not rec["partnerCode"] and meta_hints.get("partnerName"):
-            rec["partnerName"] = meta_hints["partnerName"]
-        if not rec["dueDate"] and meta_hints.get("dueDate"):
-            rec["dueDate"] = meta_hints["dueDate"]
-        if not rec["currency"]:
-            rec["currency"] = meta_hints.get("currency") or "KRW"
-
-        parsed_rows.append(rec)
+    parsed_rows, clean_raw_rows = _parse_rows_with_mapping(data_rows, col_to_field, meta_hints)
 
     return {
         "headerRowIndex": best_hdr_idx,
         "sourceHeaders": source_headers,
         "columnMapping": column_mapping_list,
         "metaHints": meta_hints,
+        "rawDataRows": clean_raw_rows[:300],
         "rawRows": parsed_rows,
         "warnings": warnings,
     }
 
 
-def _evaluate_preview_rows(db: Session, parsed_rows: list[dict[str, Any]]) -> dict[str, Any]:
+def _evaluate_preview_rows(db: Session, parsed_rows: list[dict[str, Any]], doc_kind: str = "SO") -> dict[str, Any]:
     partners = db.query(ErpPartner).filter(ErpPartner.is_active.is_(True)).all()
     items = db.query(ErpItem).filter(ErpItem.is_active.is_(True)).all()
 
@@ -734,6 +770,17 @@ def _evaluate_preview_rows(db: Session, parsed_rows: list[dict[str, Any]]) -> di
     i_by_code = {it.item_code.upper(): it for it in items}
     i_by_norm = {_norm_entity_name(it.name): it for it in items if _norm_entity_name(it.name)}
 
+    c_price_map: dict[tuple[str, str], float] = {
+        (cp.partner_code.upper(), cp.item_code.upper()): float(cp.unit_price or 0)
+        for cp in db.query(ErpCustomerPriceList).all()
+        if float(cp.unit_price or 0) > 0
+    }
+    v_price_map: dict[tuple[str, str], float] = {
+        (vp.partner_code.upper(), vp.item_code.upper()): float(vp.unit_price or 0)
+        for vp in db.query(ErpVendorPriceList).all()
+        if float(vp.unit_price or 0) > 0
+    }
+
     out_rows: list[dict[str, Any]] = []
     new_partner_names: set[str] = set()
     new_item_names: set[str] = set()
@@ -741,6 +788,10 @@ def _evaluate_preview_rows(db: Session, parsed_rows: list[dict[str, Any]]) -> di
     for idx, r in enumerate(parsed_rows):
         p_code = str(r.get("partnerCode") or "").strip().upper()
         p_name = str(r.get("partnerName") or "").strip()
+        biz_no = str(r.get("bizNo") or "").strip()
+        contact_name = str(r.get("contactName") or "").strip()
+        contact_phone = str(r.get("contactPhone") or "").strip()
+        pay_terms = str(r.get("paymentTerms") or "").strip()
         i_code = str(r.get("itemCode") or "").strip().upper()
         i_name = str(r.get("itemName") or "").strip()
         spec = str(r.get("spec") or "").strip()
@@ -766,18 +817,25 @@ def _evaluate_preview_rows(db: Session, parsed_rows: list[dict[str, Any]]) -> di
         if not matched_i and i_name:
             matched_i = i_by_norm.get(_norm_entity_name(i_name))
         if not matched_i and i_name:
-            # Sometimes custom files put itemCode inside the itemName column
             matched_i = i_by_code.get(i_name.upper())
+        suggested_price = 0
+        suggested_source = ""
         if matched_i:
             i_code = matched_i.item_code
             i_name = matched_i.name
             is_new_item = False
-            suggested_price = round(float(matched_i.standard_cost or 0) * 1.38)
+            if matched_p:
+                cp_val = v_price_map.get((p_code, i_code)) if doc_kind == "PO" else c_price_map.get((p_code, i_code))
+                if cp_val and cp_val > 0:
+                    suggested_price = round(cp_val)
+                    suggested_source = "계약단가"
+            if suggested_price <= 0 and float(matched_i.standard_cost or 0) > 0:
+                suggested_price = round(float(matched_i.standard_cost) * (1.0 if doc_kind == "PO" else 1.38))
+                suggested_source = "표준원가"
         else:
             is_new_item = bool(i_name or i_code)
             if i_name or i_code:
                 new_item_names.add(_norm_entity_name(i_name or i_code) or (i_name or i_code))
-            suggested_price = 0
 
         issues: list[dict[str, str]] = []
         if not p_name and not p_code:
@@ -808,12 +866,17 @@ def _evaluate_preview_rows(db: Session, parsed_rows: list[dict[str, Any]]) -> di
                 "rowIndex": idx,
                 "partnerCode": p_code,
                 "partnerName": p_name,
+                "bizNo": biz_no,
+                "contactName": contact_name,
+                "contactPhone": contact_phone,
+                "paymentTerms": pay_terms,
                 "itemCode": i_code,
                 "itemName": i_name,
                 "spec": spec,
                 "qty": qty,
                 "unitPrice": unit_price,
                 "suggestedUnitPrice": suggested_price,
+                "suggestedPriceSource": suggested_source,
                 "dueDate": due_date,
                 "currency": currency,
                 "note": note,
@@ -837,6 +900,10 @@ def _evaluate_preview_rows(db: Session, parsed_rows: list[dict[str, Any]]) -> di
     }
 
 
+def _target_fields_catalog() -> list[dict[str, str]]:
+    return [{"key": k, "label": lbl} for k, lbl, _ in CANONICAL_FIELDS]
+
+
 def preview_erp_doc_import(db: Session, doc_kind: str, filename: str, content: bytes) -> dict[str, Any]:
     kind = (doc_kind or "SO").strip().upper()
     if kind not in {"SO", "QUOTE", "PO"}:
@@ -844,7 +911,7 @@ def preview_erp_doc_import(db: Session, doc_kind: str, filename: str, content: b
 
     extracted = extract_tabular_data(filename, content)
     remapped = detect_and_remap_table(extracted["tables"], extracted["metaText"])
-    evaluated = _evaluate_preview_rows(db, remapped["rawRows"])
+    evaluated = _evaluate_preview_rows(db, remapped["rawRows"], doc_kind=kind)
 
     warnings = list(extracted["warnings"]) + list(remapped["warnings"])
     return {
@@ -854,8 +921,50 @@ def preview_erp_doc_import(db: Session, doc_kind: str, filename: str, content: b
         "headerRowIndex": remapped["headerRowIndex"],
         "sourceHeaders": remapped["sourceHeaders"],
         "columnMapping": remapped["columnMapping"],
+        "availableTargetFields": _target_fields_catalog(),
+        "rawDataRows": remapped["rawDataRows"],
         "metaHints": remapped["metaHints"],
         "warnings": warnings,
+        "summary": evaluated["summary"],
+        "rows": evaluated["rows"],
+    }
+
+
+def remap_erp_doc_import(
+    db: Session,
+    doc_kind: str,
+    source_headers: list[str],
+    raw_data_rows: list[list[str]],
+    column_overrides: dict[str, str],
+    meta_hints: dict[str, str] | None = None,
+) -> dict[str, Any]:
+    kind = (doc_kind or "SO").strip().upper()
+    if kind not in {"SO", "QUOTE", "PO"}:
+        raise ValueError("지원하지 않는 문서 유형입니다. (SO, QUOTE, PO)")
+
+    valid_keys = {k for k, _, _ in CANONICAL_FIELDS}
+    col_to_field: dict[int, str] = {}
+    for k_str, target in (column_overrides or {}).items():
+        if str(k_str).isdigit() and target in valid_keys:
+            col_to_field[int(k_str)] = target
+
+    hints = dict(meta_hints or {"partnerName": "", "dueDate": "", "currency": "KRW"})
+    parsed_rows, _ = _parse_rows_with_mapping(raw_data_rows or [], col_to_field, hints)
+    evaluated = _evaluate_preview_rows(db, parsed_rows, doc_kind=kind)
+    mapping_list = [
+        {
+            "sourceIndex": c_idx,
+            "sourceHeader": source_headers[c_idx] if c_idx < len(source_headers) else f"열{c_idx + 1}",
+            "targetField": f_key,
+            "targetLabel": FIELD_LABELS.get(f_key, f_key),
+        }
+        for c_idx, f_key in sorted(col_to_field.items())
+    ]
+    return {
+        "docKind": kind,
+        "sourceHeaders": source_headers,
+        "columnMapping": mapping_list,
+        "availableTargetFields": _target_fields_catalog(),
         "summary": evaluated["summary"],
         "rows": evaluated["rows"],
     }
@@ -935,6 +1044,10 @@ def commit_erp_doc_import(
                     "name": p_name or p_code,
                     "partnerCode": p_code,
                     "partnerType": "SUPPLIER" if kind == "PO" else "CUSTOMER",
+                    "bizNo": str(r.get("bizNo") or "").strip(),
+                    "contactName": str(r.get("contactName") or "").strip(),
+                    "contactPhone": str(r.get("contactPhone") or "").strip(),
+                    "paymentTerms": str(r.get("paymentTerms") or "NET30").strip(),
                     "currency": currency,
                 },
             )["partner"]

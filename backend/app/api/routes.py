@@ -194,6 +194,10 @@ from app.services.erp_crud_service import (
     duplicate_sales_order,
     quick_create_item,
     quick_create_partner,
+    quick_update_item,
+    quick_update_partner,
+    sync_item_name_references,
+    sync_partner_name_references,
     update_as_pm_schedule,
     update_fixed_asset,
     update_purchase_order,
@@ -205,6 +209,7 @@ from app.services.erp_doc_import_service import (
     build_sample_csv,
     commit_erp_doc_import,
     preview_erp_doc_import,
+    remap_erp_doc_import,
 )
 from app.services.erp_enterprise_ops_service import (
     delete_customer_price,
@@ -3134,6 +3139,78 @@ def post_erp_quick_item(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
+class QuickPartnerPatchRequest(BaseModel):
+    name: str | None = None
+    bizNo: str | None = None
+    contactName: str | None = None
+    contactEmail: str | None = None
+    contactPhone: str | None = None
+    paymentTerms: str | None = None
+    creditLimit: float | None = Field(default=None, ge=0)
+
+
+class QuickItemPatchRequest(BaseModel):
+    name: str | None = None
+    spec: str | None = None
+    standardCost: float | None = Field(default=None, ge=0)
+    safetyStock: float | None = Field(default=None, ge=0)
+    leadTimeDays: int | None = Field(default=None, ge=0)
+
+
+@router.patch("/erp/quick-partner/{partner_id}")
+def patch_erp_quick_partner(
+    partner_id: int,
+    req: QuickPartnerPatchRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_any_permission(db, current_user, ["mdm_edit", "sales_edit", "purch_edit", "as_edit"], "거래처 정보 보완")
+    try:
+        res = quick_update_partner(db, partner_id, req.model_dump(exclude_none=True))
+        ptn = res["partner"]
+        record_audit_log(
+            db,
+            actor_email=current_user.email,
+            actor_name=current_user.name,
+            module="MDM",
+            action="UPDATE_PARTNER",
+            entity_type="PARTNER",
+            entity_id=ptn["partnerCode"],
+            summary=f"거래처 보완 수정: {ptn['name']} ({ptn['partnerCode']})",
+        )
+        return res
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.patch("/erp/quick-item/{item_id}")
+def patch_erp_quick_item(
+    item_id: int,
+    req: QuickItemPatchRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_any_permission(
+        db, current_user, ["mdm_edit", "sales_edit", "purch_edit", "eng_edit", "inv_edit"], "품목 정보 보완"
+    )
+    try:
+        res = quick_update_item(db, item_id, req.model_dump(exclude_none=True))
+        it = res["item"]
+        record_audit_log(
+            db,
+            actor_email=current_user.email,
+            actor_name=current_user.name,
+            module="MDM",
+            action="UPDATE_ITEM",
+            entity_type="ITEM",
+            entity_id=it["itemCode"],
+            summary=f"품목 보완 수정: {it['name']} ({it['itemCode']})",
+        )
+        return res
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
 @router.get("/erp/data-alerts")
 def get_erp_data_alerts(
     current_user: User = Depends(get_current_user),
@@ -3277,6 +3354,37 @@ async def post_erp_import_preview(
         raise HTTPException(status_code=400, detail="파일 크기는 15MB를 초과할 수 없습니다.")
     try:
         return preview_erp_doc_import(db, kind, file.filename or "upload", content)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+class ErpDocImportRemapRequest(BaseModel):
+    docKind: Literal["SO", "QUOTE", "PO"] = "SO"
+    sourceHeaders: list[str] = Field(default_factory=list)
+    rawDataRows: list[list[str]] = Field(default_factory=list)
+    columnOverrides: dict[str, str] = Field(default_factory=dict)
+    metaHints: dict[str, str] = Field(default_factory=dict)
+
+
+@router.post("/erp/import/remap")
+def post_erp_import_remap(
+    req: ErpDocImportRemapRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    if req.docKind == "PO":
+        _require_permission(db, current_user, "purch_edit", "구매 발주 컬럼 재매핑")
+    else:
+        _require_permission(db, current_user, "sales_edit", "영업 수주·견적 컬럼 재매핑")
+    try:
+        return remap_erp_doc_import(
+            db,
+            req.docKind,
+            req.sourceHeaders,
+            req.rawDataRows,
+            req.columnOverrides,
+            req.metaHints,
+        )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -3672,6 +3780,7 @@ def update_mdm_item(
     item.safety_stock = req.safetyStock
     item.techmentor_part_id = req.techmentorPartId.strip()
     item.rev_label = req.revLabel.strip() or "Rev.A"
+    sync_item_name_references(db, item.item_code, item.name)
     db.commit()
     db.refresh(item)
     return {"item": _serialize_item(item)}
@@ -3743,6 +3852,7 @@ def update_mdm_partner(
     p.payment_terms = req.paymentTerms.strip() or "NET30"
     p.currency = req.currency.strip().upper() or "KRW"
     p.credit_limit = req.creditLimit
+    sync_partner_name_references(db, p.partner_code, p.name)
     db.commit()
     db.refresh(p)
     return {"partner": _serialize_partner(p)}

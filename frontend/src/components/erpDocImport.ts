@@ -12,12 +12,17 @@ export interface ImportStagingRow {
   rowIndex: number;
   partnerCode: string;
   partnerName: string;
+  bizNo?: string;
+  contactName?: string;
+  contactPhone?: string;
+  paymentTerms?: string;
   itemCode: string;
   itemName: string;
   spec: string;
   qty: number;
   unitPrice: number;
   suggestedUnitPrice?: number;
+  suggestedPriceSource?: string;
   dueDate: string;
   currency: string;
   note: string;
@@ -34,6 +39,11 @@ export interface ImportColumnMappingItem {
   targetLabel: string;
 }
 
+export interface ImportTargetFieldOption {
+  key: string;
+  label: string;
+}
+
 export interface ImportPreviewPayload {
   docKind: ImportDocKind;
   filename: string;
@@ -41,6 +51,8 @@ export interface ImportPreviewPayload {
   headerRowIndex: number;
   sourceHeaders: string[];
   columnMapping: ImportColumnMappingItem[];
+  availableTargetFields?: ImportTargetFieldOption[];
+  rawDataRows?: string[][];
   metaHints?: { partnerName?: string; dueDate?: string; currency?: string };
   warnings: string[];
   summary: {
@@ -74,6 +86,8 @@ export class ErpDocImportDrawerController {
   private container: HTMLElement | null = null;
   private preview: ImportPreviewPayload | null = null;
   private rows: ImportStagingRow[] = [];
+  private columnOverrides: Record<string, string> = {};
+  private skippedNotice = '';
   private filterIssuesOnly = false;
   private autoCreateMissing = true;
   private allowIncompleteWarnings = true;
@@ -88,6 +102,8 @@ export class ErpDocImportDrawerController {
     if (this.docKind !== kind) {
       this.preview = null;
       this.rows = [];
+      this.columnOverrides = {};
+      this.skippedNotice = '';
       this.filterIssuesOnly = false;
     }
     this.docKind = kind;
@@ -149,6 +165,11 @@ export class ErpDocImportDrawerController {
       const res = await this.cb.apiPostForm<ImportPreviewPayload>('/api/erp/import/preview', fd);
       this.preview = res;
       this.rows = (res.rows || []).map((r) => this.revalidateRow(r));
+      this.columnOverrides = {};
+      (res.columnMapping || []).forEach((m) => {
+        this.columnOverrides[String(m.sourceIndex)] = m.targetField;
+      });
+      this.skippedNotice = '';
       this.filterIssuesOnly = false;
       this.cb.showToast(`"${file.name}" 양식 분석 완료 (${this.rows.length}행 인식)`);
     } catch (err: any) {
@@ -156,6 +177,36 @@ export class ErpDocImportDrawerController {
     } finally {
       this.isUploading = false;
       this.render();
+    }
+  }
+
+  private async handleRemapColumn(colIdx: number, targetField: string): Promise<void> {
+    if (!this.preview) return;
+    if (targetField) {
+      // Remove duplicate assignment if another column had this targetField
+      Object.keys(this.columnOverrides).forEach((k) => {
+        if (k !== String(colIdx) && this.columnOverrides[k] === targetField) {
+          delete this.columnOverrides[k];
+        }
+      });
+      this.columnOverrides[String(colIdx)] = targetField;
+    } else {
+      delete this.columnOverrides[String(colIdx)];
+    }
+    try {
+      const res = await this.cb.apiPost<any>('/api/erp/import/remap', {
+        docKind: this.docKind,
+        sourceHeaders: this.preview.sourceHeaders || [],
+        rawDataRows: this.preview.rawDataRows || [],
+        columnOverrides: this.columnOverrides,
+        metaHints: this.preview.metaHints || {}
+      });
+      this.preview.columnMapping = res.columnMapping || [];
+      this.preview.summary = res.summary || this.preview.summary;
+      this.rows = (res.rows || []).map((r: ImportStagingRow) => this.revalidateRow(r));
+      this.render();
+    } catch (err: any) {
+      this.cb.showToast(err?.message || '컬럼 재매핑 실패');
     }
   }
 
@@ -170,9 +221,19 @@ export class ErpDocImportDrawerController {
         allowIncompleteWarnings: this.allowIncompleteWarnings,
         rows: this.rows
       });
+      const skipped: Array<{ rowIndex: number; reason: string }> = Array.isArray(res?.skippedRows) ? res.skippedRows : [];
       await this.cb.onCommitted(this.docKind, res);
-      this.preview = null;
-      this.rows = [];
+      if (skipped.length > 0) {
+        const skipIdxSet = new Set(skipped.map((s) => Number(s.rowIndex)));
+        this.rows = this.rows.filter((_, idx) => skipIdxSet.has(idx)).map((r) => this.revalidateRow(r));
+        this.skippedNotice = `문서 ${Number(res?.createdCount || 0)}건 등록 완료 · 미등록(건너뜀) ${skipped.length}건이 아래에 남아 있습니다. 오류를 수정 후 다시 등록하세요.`;
+        this.filterIssuesOnly = false;
+      } else {
+        this.preview = null;
+        this.rows = [];
+        this.columnOverrides = {};
+        this.skippedNotice = '';
+      }
     } catch (err: any) {
       this.cb.showToast(err?.message || '일괄 등록 실패');
     } finally {
@@ -243,16 +304,43 @@ export class ErpDocImportDrawerController {
                 </div>
               </div>
               ${
-                this.preview.columnMapping.length > 0
-                  ? `<div class="flex flex-wrap items-center gap-1.5 text-[11px]">
-                      <span class="text-[var(--muted-foreground)] mr-1">자동 매핑 결과:</span>
-                      ${this.preview.columnMapping
-                        .map(
-                          (m) =>
-                            `<span class="px-2 py-0.5 rounded bg-[var(--card)] border border-[var(--border)]">${esc(m.sourceHeader)} → <strong class="text-[var(--primary)]">${esc(m.targetLabel)}</strong></span>`
-                        )
-                        .join('')}
+                (this.preview.sourceHeaders || []).length > 0 && (this.preview.rawDataRows || []).length > 0
+                  ? `<div class="space-y-1.5 text-[11px]">
+                      <div class="text-[var(--muted-foreground)]">자동 양식 매핑 결과 (다르면 아래 드롭다운에서 직접 재지정 가능):</div>
+                      <div class="flex flex-wrap items-center gap-1.5">
+                        ${this.preview.sourceHeaders
+                          .map((hdr, colIdx) => {
+                            const curTarget = this.columnOverrides[String(colIdx)] || '';
+                            const opts = (this.preview?.availableTargetFields || [])
+                              .map((tf) => `<option value="${esc(tf.key)}" ${curTarget === tf.key ? 'selected' : ''}>${esc(tf.label)}</option>`)
+                              .join('');
+                            return `<div class="inline-flex items-center gap-1 px-2 py-1 rounded bg-[var(--card)] border border-[var(--border)]">
+                              <span class="font-medium">${esc(hdr || `열${colIdx + 1}`)}</span>
+                              <span class="text-[var(--muted-foreground)]">→</span>
+                              <select data-import-remap-col="${colIdx}" class="px-1 py-0.5 rounded bg-[var(--content)] border border-[var(--border)] text-[var(--primary)] font-semibold">
+                                <option value="">(무시)</option>
+                                ${opts}
+                              </select>
+                            </div>`;
+                          })
+                          .join('')}
+                      </div>
                     </div>`
+                  : this.preview.columnMapping.length > 0
+                    ? `<div class="flex flex-wrap items-center gap-1.5 text-[11px]">
+                        <span class="text-[var(--muted-foreground)] mr-1">자동 매핑 결과:</span>
+                        ${this.preview.columnMapping
+                          .map(
+                            (m) =>
+                              `<span class="px-2 py-0.5 rounded bg-[var(--card)] border border-[var(--border)]">${esc(m.sourceHeader)} → <strong class="text-[var(--primary)]">${esc(m.targetLabel)}</strong></span>`
+                          )
+                          .join('')}
+                      </div>`
+                    : ''
+              }
+              ${
+                this.skippedNotice
+                  ? `<div class="p-2 rounded-lg bg-[var(--warning)]/15 border border-[var(--warning)]/50 text-[11px] font-medium text-[var(--warning)]">${esc(this.skippedNotice)}</div>`
                   : ''
               }
               ${
@@ -339,7 +427,7 @@ export class ErpDocImportDrawerController {
                             <input data-import-row="${i}" data-import-field="unitPrice" type="number" min="0" step="any" value="${r.unitPrice}" class="${cellCls('unitPrice', 'text-right tabular-nums')}" />
                             ${
                               r.unitPrice <= 0 && (r.suggestedUnitPrice || 0) > 0
-                                ? `<button type="button" data-import-suggest="${i}" class="text-[10px] text-[var(--primary)] hover:underline">권장가 ${Number(r.suggestedUnitPrice).toLocaleString('ko-KR')}</button>`
+                                ? `<button type="button" data-import-suggest="${i}" class="text-[10px] text-[var(--primary)] hover:underline">${esc(r.suggestedPriceSource || '권장가')} ${Number(r.suggestedUnitPrice).toLocaleString('ko-KR')}</button>`
                                 : ''
                             }
                           </td>
@@ -537,6 +625,14 @@ export class ErpDocImportDrawerController {
 
     host.querySelector('#erp-import-commit-btn')?.addEventListener('click', () => {
       void this.handleCommit();
+    });
+
+    host.querySelectorAll('[data-import-remap-col]').forEach((sel) => {
+      sel.addEventListener('change', () => {
+        const colIdx = Number((sel as HTMLElement).dataset.importRemapCol);
+        const val = (sel as HTMLSelectElement).value;
+        if (!Number.isNaN(colIdx)) void this.handleRemapColumn(colIdx, val);
+      });
     });
   }
 }

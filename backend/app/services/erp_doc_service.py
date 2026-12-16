@@ -8,6 +8,7 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from app.models import (
+    ErpApPayment,
     ErpArPayment,
     ErpAsAsset,
     ErpAsTicket,
@@ -23,6 +24,7 @@ from app.models import (
     ErpPurchaseOrderLine,
     ErpPurchaseRequest,
     ErpQcInspection,
+    ErpReturnOrder,
     ErpSalesOrder,
     ErpSalesOrderLine,
     ErpSalesQuote,
@@ -57,6 +59,8 @@ def get_picker_catalog(db: Session) -> dict[str, Any]:
                 "uom": it.uom,
                 "standardCost": int(it.standard_cost or 0),
                 "currency": it.currency,
+                "safetyStock": float(it.safety_stock or 0),
+                "leadTimeDays": int(it.lead_time_days or 5),
                 "revLabel": it.rev_label,
                 "onHand": round(on_hand_map.get(it.item_code, 0.0), 4),
                 "availableQty": round(avail_map.get(it.item_code, 0.0), 4),
@@ -73,6 +77,9 @@ def get_picker_catalog(db: Session) -> dict[str, Any]:
                 "paymentTerms": p.payment_terms,
                 "creditLimit": int(p.credit_limit or 0),
                 "bizNo": p.biz_no,
+                "contactName": p.contact_name,
+                "contactEmail": p.contact_email,
+                "contactPhone": p.contact_phone,
             }
             for p in partners
         ],
@@ -285,6 +292,56 @@ def get_document_flow(db: Session, doc_type: str, doc_id: str) -> dict[str, Any]
                     sub_tab="AR",
                 )
             )
+        s_rets = (
+            db.query(ErpReturnOrder)
+            .filter(
+                ErpReturnOrder.return_kind == "SALES_RETURN",
+                (ErpReturnOrder.ref_doc_id == so.id) | (ErpReturnOrder.ref_doc_no == so.so_no),
+            )
+            .all()
+        )
+        for ret in s_rets:
+            steps.append(
+                _flow_step(
+                    stage="매출반품 (Return)",
+                    code=ret.return_no,
+                    title=f"{ret.item_code} {ret.qty:g}개 반품 · {ret.reason}",
+                    state=ret.state,
+                    tone="warning",
+                    amount_krw=round(float(ret.supply_amt or 0) + float(ret.vat_amt or 0)),
+                    tab="sales",
+                    sub_tab="AR",
+                )
+            )
+        as_assets = db.query(ErpAsAsset).filter(ErpAsAsset.so_no == so.so_no).all()
+        for a in as_assets:
+            steps.append(
+                _flow_step(
+                    stage="납품 시리얼 (S-BOM)",
+                    code=a.serial_no,
+                    title=f"{a.product_name} · {a.sbom_label}",
+                    state="ACTIVE",
+                    tone="primary",
+                    date_str=a.shipped_date,
+                    tab="as",
+                    sub_tab="ASSETS",
+                    entity_id=a.serial_no,
+                )
+            )
+            for t in db.query(ErpAsTicket).filter(ErpAsTicket.serial_no == a.serial_no).all():
+                steps.append(
+                    _flow_step(
+                        stage="AS·RMA 접수",
+                        code=t.ticket_no,
+                        title=f"{t.warranty_type} · {t.symptom[:45]}",
+                        state=t.state,
+                        tone=_tone_for_state(t.state),
+                        date_str=t.received_date,
+                        tab="as",
+                        sub_tab="RMA",
+                        entity_id=t.ticket_no,
+                    )
+                )
         if so.state in {"CONFIRMED", "PARTIAL_SHIPPED"}:
             next_actions.append({"label": "출하 처리", "hint": "재고 차감 및 출하 이력 기록", "tab": "sales", "subTab": "SO"})
         elif so.state == "SHIPPED":
@@ -372,6 +429,43 @@ def get_document_flow(db: Session, doc_type: str, doc_id: str) -> dict[str, Any]
                     tone="success",
                     amount_krw=po_amt,
                     tab="ledger",
+                )
+            )
+        ap_pays = db.query(ErpApPayment).filter(ErpApPayment.po_id == po.id).all()
+        if ap_pays:
+            ap_sum = sum(round(float(p.amount_krw or 0)) for p in ap_pays)
+            steps.append(
+                _flow_step(
+                    stage="매입채무 지급 (AP)",
+                    code=f"{len(ap_pays)}건",
+                    title=f"지급 완료 {ap_sum:,}원 / 총 {po_amt:,}원",
+                    state="PAID" if ap_sum >= po_amt else "PARTIAL",
+                    tone="success" if ap_sum >= po_amt else "primary",
+                    date_str=ap_pays[0].pay_date,
+                    amount_krw=ap_sum,
+                    tab="purchasing",
+                    sub_tab="AP",
+                )
+            )
+        p_rets = (
+            db.query(ErpReturnOrder)
+            .filter(
+                ErpReturnOrder.return_kind == "PURCHASE_RETURN",
+                (ErpReturnOrder.ref_doc_id == po.id) | (ErpReturnOrder.ref_doc_no == po.po_no),
+            )
+            .all()
+        )
+        for ret in p_rets:
+            steps.append(
+                _flow_step(
+                    stage="매입반품 (Return)",
+                    code=ret.return_no,
+                    title=f"{ret.item_code} {ret.qty:g}개 반품 · {ret.reason}",
+                    state=ret.state,
+                    tone="warning",
+                    amount_krw=round(float(ret.supply_amt or 0) + float(ret.vat_amt or 0)),
+                    tab="purchasing",
+                    sub_tab="PO",
                 )
             )
         if po.state in {"ISSUED", "PARTIAL_RECEIVED"}:

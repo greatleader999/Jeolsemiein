@@ -8608,7 +8608,9 @@ function getErpDocImportController(): ErpDocImportDrawerController {
         else await loadSalesOverview();
         if (hasPerm('mdm_view')) void loadMdmSummary();
         void loadErpDataAlerts();
-        closeKpiDrawer();
+        void loadUnifiedNotifications();
+        const skippedCnt = Array.isArray(result?.skippedRows) ? result.skippedRows.length : 0;
+        if (skippedCnt === 0) closeKpiDrawer();
         const docsCnt = Number(result?.createdCount || 0);
         const pCnt = Array.isArray(result?.autoCreatedPartners) ? result.autoCreatedPartners.length : 0;
         const iCnt = Array.isArray(result?.autoCreatedItems) ? result.autoCreatedItems.length : 0;
@@ -8616,6 +8618,7 @@ function getErpDocImportController(): ErpDocImportDrawerController {
         showToast(
           `문서 ${docsCnt}건 일괄 등록 완료` +
             (pCnt + iCnt > 0 ? ` · 신규 거래처 ${pCnt} / 품목 ${iCnt} 자동생성` : '') +
+            (skippedCnt > 0 ? ` · 누락 ${skippedCnt}행 확인 필요` : '') +
             (alCnt > 0 ? ` · 상단 입력점검 ${alCnt}건 확인` : '')
         );
       }
@@ -8640,6 +8643,7 @@ function getMultiLineDocEditor(): MultiLineDocEditor {
         else await loadSalesOverview();
         await loadPickerCatalog();
         void loadErpDataAlerts();
+        void loadUnifiedNotifications();
       },
       onQuickCreatePartner: (kind) => openQuickCreatePartnerDrawer('', kind === 'PO' ? 'SUPPLIER' : 'CUSTOMER'),
       onQuickCreateItem: (kind) => openQuickCreateItemDrawer('', '', kind)
@@ -9778,6 +9782,7 @@ async function submitQuickPartnerDrawer(targetSelectId: string): Promise<void> {
     }
     if (hasPerm('mdm_view')) void loadMdmSummary();
     void loadErpDataAlerts();
+    void loadUnifiedNotifications();
     closeKpiDrawer();
     showToast(`거래처 ${res.partner?.name || ''} (${createdCode}) 등록 완료`);
   } catch (err: any) {
@@ -9851,6 +9856,7 @@ async function submitQuickItemDrawer(targetInputId: string, targetPriceId: strin
     }
     if (hasPerm('mdm_view')) void loadMdmSummary();
     void loadErpDataAlerts();
+    void loadUnifiedNotifications();
     closeKpiDrawer();
     showToast(`품목 ${res.item?.name || ''} (${createdCode}) 등록 완료`);
   } catch (err: any) {
@@ -9874,7 +9880,11 @@ async function renderEditErpDocDrawer(
   await ensurePickerCatalogLoaded();
   if (kind === 'SO') {
     if (!salesOverviewData) await loadSalesOverview();
-    const doc = (salesOverviewData?.orders || []).find((x: any) => x.id === id);
+    let doc = (salesOverviewData?.orders || []).find((x: any) => x.id === id);
+    if (!doc && hasPerm('sales_view')) {
+      await loadSalesOverview();
+      doc = (salesOverviewData?.orders || []).find((x: any) => x.id === id);
+    }
     if (!doc) { bodyEl.innerHTML = `<div class="p-4 text-xs text-[var(--error)]">수주서를 찾을 수 없습니다.</div>`; return; }
     editDocState = {
       kind, id,
@@ -9891,7 +9901,11 @@ async function renderEditErpDocDrawer(
     drawEditDocForm(bodyEl, focusField);
   } else if (kind === 'QUOTE') {
     if (!salesOverviewData) await loadSalesOverview();
-    const doc = (salesOverviewData?.quotes || []).find((x: any) => x.id === id);
+    let doc = (salesOverviewData?.quotes || []).find((x: any) => x.id === id);
+    if (!doc && hasPerm('sales_view')) {
+      await loadSalesOverview();
+      doc = (salesOverviewData?.quotes || []).find((x: any) => x.id === id);
+    }
     if (!doc) { bodyEl.innerHTML = `<div class="p-4 text-xs text-[var(--error)]">견적서를 찾을 수 없습니다.</div>`; return; }
     editDocState = {
       kind, id,
@@ -9908,7 +9922,11 @@ async function renderEditErpDocDrawer(
     drawEditDocForm(bodyEl, focusField);
   } else if (kind === 'PO') {
     if (!purchOverviewData) await loadPurchasingOverview();
-    const doc = (purchOverviewData?.pos || []).find((x: any) => x.id === id);
+    let doc = (purchOverviewData?.pos || []).find((x: any) => x.id === id);
+    if (!doc && hasPerm('purch_view')) {
+      await loadPurchasingOverview();
+      doc = (purchOverviewData?.pos || []).find((x: any) => x.id === id);
+    }
     if (!doc) { bodyEl.innerHTML = `<div class="p-4 text-xs text-[var(--error)]">발주서를 찾을 수 없습니다.</div>`; return; }
     editDocState = {
       kind, id,
@@ -9925,7 +9943,11 @@ async function renderEditErpDocDrawer(
     drawEditDocForm(bodyEl, focusField);
   } else if (kind === 'WO') {
     if (!prodOverviewData) await loadProductionOverview();
-    const doc = (prodOverviewData?.workOrders || []).find((x: any) => x.id === id);
+    let doc = (prodOverviewData?.workOrders || []).find((x: any) => x.id === id);
+    if (!doc && hasPerm('prod_view')) {
+      await loadProductionOverview();
+      doc = (prodOverviewData?.workOrders || []).find((x: any) => x.id === id);
+    }
     if (!doc) { bodyEl.innerHTML = `<div class="p-4 text-xs text-[var(--error)]">작업지시를 찾을 수 없습니다.</div>`; return; }
     editDocState = {
       kind, id, partnerCode: '', dateVal: doc.dueDate || '', currency: 'KRW', note: doc.note || '',
@@ -10002,8 +10024,12 @@ async function renderEditErpDocDrawer(
       </div>
     </div>`;
   } else if (kind === 'PARTNER') {
-    const res = await apiGet<any>('/api/mdm/summary');
-    const p = (res.partners || []).find((x: any) => String(x.id) === String(id));
+    await ensurePickerCatalogLoaded(true);
+    let p = erpPickerCatalog.partners.find((x: any) => String(x.id) === String(id));
+    if (!p && hasPerm('mdm_view')) {
+      const res = await apiGet<any>('/api/mdm/summary');
+      p = (res.partners || []).find((x: any) => String(x.id) === String(id));
+    }
     if (!p) { bodyEl.innerHTML = `<div class="p-4 text-xs text-[var(--error)]">거래처 기준정보를 찾을 수 없습니다.</div>`; return; }
     editDocState = {
       kind, id: String(p.id), partnerCode: p.partnerCode, dateVal: '', currency: p.currency || 'KRW', note: '', lines: [],
@@ -10028,8 +10054,12 @@ async function renderEditErpDocDrawer(
       </div>
     </div>`;
   } else if (kind === 'ITEM') {
-    const res = await apiGet<any>('/api/mdm/summary');
-    const it = (res.items || []).find((x: any) => String(x.id) === String(id));
+    await ensurePickerCatalogLoaded(true);
+    let it = erpPickerCatalog.items.find((x: any) => String(x.id) === String(id));
+    if (!it && hasPerm('mdm_view')) {
+      const res = await apiGet<any>('/api/mdm/summary');
+      it = (res.items || []).find((x: any) => String(x.id) === String(id));
+    }
     if (!it) { bodyEl.innerHTML = `<div class="p-4 text-xs text-[var(--error)]">품목 기준정보를 찾을 수 없습니다.</div>`; return; }
     editDocState = {
       kind, id: String(it.id), partnerCode: '', dateVal: '', currency: it.currency || 'KRW', note: '', lines: [],
@@ -10229,19 +10259,18 @@ async function submitEditErpDoc(): Promise<void> {
       const contactPhone = (document.getElementById('edit-ptn-phone') as HTMLInputElement | null)?.value.trim() || '';
       const paymentTerms = (document.getElementById('edit-ptn-terms') as HTMLInputElement | null)?.value.trim() || raw.paymentTerms || 'NET30';
       const creditLimit = Number((document.getElementById('edit-ptn-credit') as HTMLInputElement | null)?.value || 0);
-      await apiPut(`/api/mdm/partners/${encodeURIComponent(s.id)}`, {
-        partnerCode: raw.partnerCode,
+      await apiPatch(`/api/erp/quick-partner/${encodeURIComponent(s.id)}`, {
         name,
         bizNo,
-        partnerType: raw.partnerType,
         contactName,
         contactEmail: raw.contactEmail || '',
         contactPhone,
         paymentTerms,
-        currency: raw.currency || 'KRW',
         creditLimit
       });
       if (hasPerm('mdm_view')) await loadMdmSummary();
+      if (hasPerm('sales_view')) void loadSalesOverview();
+      if (hasPerm('purch_view')) void loadPurchasingOverview();
       await ensurePickerCatalogLoaded(true);
     } else if (s.kind === 'ITEM' && s.mdmRaw) {
       const raw = s.mdmRaw;
@@ -10250,23 +10279,21 @@ async function submitEditErpDoc(): Promise<void> {
       const spec = (document.getElementById('edit-itm-spec') as HTMLInputElement | null)?.value.trim() || '';
       const safetyStock = Number((document.getElementById('edit-itm-safety') as HTMLInputElement | null)?.value || 0);
       const leadTimeDays = Number((document.getElementById('edit-itm-lead') as HTMLInputElement | null)?.value || 5);
-      await apiPut(`/api/mdm/items/${encodeURIComponent(s.id)}`, {
-        itemCode: raw.itemCode,
+      await apiPatch(`/api/erp/quick-item/${encodeURIComponent(s.id)}`, {
         name,
-        itemType: raw.itemType,
-        spec,
-        uom: raw.uom || 'EA',
         standardCost,
-        currency: raw.currency || 'KRW',
-        leadTimeDays,
+        spec,
         safetyStock,
-        techmentorPartId: raw.techmentorPartId || '',
-        revLabel: raw.revLabel || 'Rev.A'
+        leadTimeDays
       });
       if (hasPerm('mdm_view')) await loadMdmSummary();
+      if (hasPerm('sales_view')) void loadSalesOverview();
+      if (hasPerm('purch_view')) void loadPurchasingOverview();
+      if (hasPerm('inv_view')) void loadInventoryOverview();
       await ensurePickerCatalogLoaded(true);
     }
     void loadErpDataAlerts();
+    void loadUnifiedNotifications();
     closeKpiDrawer();
     showToast('수정 내용이 저장되었습니다');
   } catch (err: any) {
@@ -10299,6 +10326,7 @@ async function deleteErpDocNow(kind: string, id: string, label: string): Promise
     else if (kind === 'PM') await loadAsPmSchedules();
     else await loadSalesOverview();
     void loadErpDataAlerts();
+    void loadUnifiedNotifications();
     showToast(`${label} 삭제 완료`);
   } catch (err: any) {
     showToast(err?.message || '삭제할 수 없습니다');
@@ -10317,6 +10345,7 @@ async function duplicateErpDocNow(kind: 'SO' | 'PO', id: string): Promise<void> 
       showToast(`${res.order?.soNo || ''} 수주서 복제 등록 완료`);
     }
     void loadErpDataAlerts();
+    void loadUnifiedNotifications();
   } catch (err: any) {
     showToast(err?.message || '문서 복제 실패');
   }
@@ -10378,12 +10407,14 @@ async function jumpToDataAlert(idx: number): Promise<void> {
   if (!al?.action) return;
   const act = al.action;
   closeKpiDrawer();
-  switchTab(act.tab);
-  if (act.tab === 'sales' && act.subTab) setSalesSubTab(act.subTab);
-  else if (act.tab === 'purchasing' && act.subTab) setPurchSubTab(act.subTab);
-  else if (act.tab === 'mdm' && act.subTab) setMdmSubTab(act.subTab);
-  else if (act.tab === 'as' && act.subTab) setAsSubTab(act.subTab);
-  else if (act.tab === 'workflow' && act.subTab) setWorkflowSubTab(act.subTab);
+  if (canAccessTab(act.tab)) {
+    switchTab(act.tab);
+    if (act.tab === 'sales' && act.subTab) setSalesSubTab(act.subTab);
+    else if (act.tab === 'purchasing' && act.subTab) setPurchSubTab(act.subTab);
+    else if (act.tab === 'mdm' && act.subTab) setMdmSubTab(act.subTab);
+    else if (act.tab === 'as' && act.subTab) setAsSubTab(act.subTab);
+    else if (act.tab === 'workflow' && act.subTab) setWorkflowSubTab(act.subTab);
+  }
 
   if (act.editKind === 'WF_BP') {
     openWorkflowBlueprintInStudio(act.entityId);
@@ -10486,12 +10517,14 @@ function jumpToUnifiedNotif(idx: number): void {
   const act = n.action;
   if (act.editKind) {
     closeKpiDrawer();
-    switchTab(act.tab);
-    if (act.tab === 'sales' && act.subTab) setSalesSubTab(act.subTab);
-    else if (act.tab === 'purchasing' && act.subTab) setPurchSubTab(act.subTab);
-    else if (act.tab === 'mdm' && act.subTab) setMdmSubTab(act.subTab);
-    else if (act.tab === 'as' && act.subTab) setAsSubTab(act.subTab);
-    else if (act.tab === 'workflow' && act.subTab) setWorkflowSubTab(act.subTab);
+    if (canAccessTab(act.tab)) {
+      switchTab(act.tab);
+      if (act.tab === 'sales' && act.subTab) setSalesSubTab(act.subTab);
+      else if (act.tab === 'purchasing' && act.subTab) setPurchSubTab(act.subTab);
+      else if (act.tab === 'mdm' && act.subTab) setMdmSubTab(act.subTab);
+      else if (act.tab === 'as' && act.subTab) setAsSubTab(act.subTab);
+      else if (act.tab === 'workflow' && act.subTab) setWorkflowSubTab(act.subTab);
+    }
     if (act.editKind === 'WF_BP') openWorkflowBlueprintInStudio(act.entityId);
     else openEditErpDocDrawer(act.editKind, act.entityId, act.focusField || '');
     return;

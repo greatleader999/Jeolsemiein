@@ -15,6 +15,7 @@ from app.models import (
     ErpPurchaseOrder,
     ErpPurchaseOrderLine,
     ErpPurchaseRequest,
+    ErpVendorPriceList,
     TxLedger,
     User,
 )
@@ -178,7 +179,21 @@ def create_purchase_order(db: Session, payload: dict[str, Any], actor: User) -> 
         qty = float(raw.get("qtyOrdered") if raw.get("qtyOrdered") is not None else (raw.get("qty") or 0.0))
         if qty <= 0:
             raise ValueError(f"{c_code} 발주 수량은 0보다 커야 합니다.")
-        unit_price = float(raw.get("unitPrice") if raw.get("unitPrice") is not None else it.standard_cost)
+        if raw.get("unitPrice") is not None:
+            unit_price = float(raw.get("unitPrice"))
+        else:
+            today_s = datetime.now(timezone.utc).date().isoformat()
+            vp = (
+                db.query(ErpVendorPriceList)
+                .filter(
+                    ErpVendorPriceList.partner_code == partner.partner_code,
+                    ErpVendorPriceList.item_code == c_code,
+                    ErpVendorPriceList.valid_until >= today_s,
+                )
+                .order_by(ErpVendorPriceList.updated_at.desc())
+                .first()
+            )
+            unit_price = float(vp.unit_price) if vp and float(vp.unit_price or 0) > 0 else float(it.standard_cost)
         supply = round(qty * unit_price, 2)
         vat = round(supply * 0.1) if currency == "KRW" else 0.0
         tot_supply += supply

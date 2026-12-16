@@ -12,6 +12,7 @@ from app.models import (
     ErpArPayment,
     ErpBomBaseline,
     ErpCurrencyRate,
+    ErpCustomerPriceList,
     ErpItem,
     ErpPartner,
     ErpSalesOrder,
@@ -24,6 +25,35 @@ from app.models import (
 from app.services.bom_service import compute_baseline_rollup
 from app.services.inventory_service import assert_period_unlocked, record_inventory_txn
 from app.services.workflow_service import create_workflow_case
+
+
+def _resolve_customer_contract_price(
+    db: Session, partner_code: str, item_code: str, currency: str
+) -> float | None:
+    today_s = date.today().isoformat()
+    row = (
+        db.query(ErpCustomerPriceList)
+        .filter(
+            ErpCustomerPriceList.partner_code == partner_code,
+            ErpCustomerPriceList.item_code == item_code,
+            ErpCustomerPriceList.currency == currency,
+            ErpCustomerPriceList.valid_until >= today_s,
+        )
+        .order_by(ErpCustomerPriceList.updated_at.desc())
+        .first()
+    )
+    if not row:
+        row = (
+            db.query(ErpCustomerPriceList)
+            .filter(
+                ErpCustomerPriceList.partner_code == partner_code,
+                ErpCustomerPriceList.item_code == item_code,
+                ErpCustomerPriceList.valid_until >= today_s,
+            )
+            .order_by(ErpCustomerPriceList.updated_at.desc())
+            .first()
+        )
+    return float(row.unit_price) if row and float(row.unit_price or 0) > 0 else None
 
 
 def _item_std_unit_cost(db: Session, item_code: str, fallback: float = 0.0) -> float:
@@ -233,7 +263,11 @@ def create_sales_quote(db: Session, payload: dict[str, Any], actor: User) -> dic
         qty = float(raw.get("qty") or 0.0)
         if qty <= 0:
             raise ValueError("견적 수량은 0보다 커야 합니다.")
-        unit_price = float(raw.get("unitPrice") if raw.get("unitPrice") is not None else round(it.standard_cost * 1.4))
+        if raw.get("unitPrice") is not None:
+            unit_price = float(raw.get("unitPrice"))
+        else:
+            contract_p = _resolve_customer_contract_price(db, partner.partner_code, c_code, currency)
+            unit_price = contract_p if contract_p is not None else float(round(it.standard_cost * 1.4))
         supply = round(qty * unit_price, 2)
         vat = round(supply * 0.1) if currency == "KRW" else 0.0
         std_cost = _item_std_unit_cost(db, c_code, float(it.standard_cost))
@@ -348,7 +382,11 @@ def create_sales_order(db: Session, payload: dict[str, Any], actor: User) -> dic
         qty = float(raw.get("qtyOrdered") if raw.get("qtyOrdered") is not None else (raw.get("qty") or 0.0))
         if qty <= 0:
             raise ValueError("수주 수량은 0보다 커야 합니다.")
-        unit_price = float(raw.get("unitPrice") if raw.get("unitPrice") is not None else round(it.standard_cost * 1.4))
+        if raw.get("unitPrice") is not None:
+            unit_price = float(raw.get("unitPrice"))
+        else:
+            contract_p = _resolve_customer_contract_price(db, partner.partner_code, c_code, currency)
+            unit_price = contract_p if contract_p is not None else float(round(it.standard_cost * 1.4))
         supply = round(qty * unit_price, 2)
         vat = round(supply * 0.1) if currency == "KRW" else 0.0
         tot_supply += supply

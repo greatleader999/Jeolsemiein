@@ -5245,8 +5245,12 @@ let cmdPaletteCtrl: CommandPaletteController | null = null;
 
 function navigateToErpDeepLink(action: ErpDeepLinkAction): void {
   if (!action?.tab) return;
-  switchTab(action.tab);
   const sub = String(action.subTab || '').toUpperCase();
+  if (sub === 'DATA_ALERTS') {
+    openDataAlertsDrawer();
+    return;
+  }
+  switchTab(action.tab);
   if (action.tab === 'workflow') {
     if (sub === 'STUDIO') {
       openWorkflowBlueprintInStudio(action.entityId || '');
@@ -5255,13 +5259,13 @@ function navigateToErpDeepLink(action: ErpDeepLinkAction): void {
     } else if (sub === 'RADAR' || sub === 'MY') {
       setWorkflowSubTab(sub as any);
     }
-  } else if (action.tab === 'mdm' && (sub === 'ITEMS' || sub === 'PARTNERS' || sub === 'PERIOD')) {
+  } else if (action.tab === 'mdm' && (sub === 'ITEMS' || sub === 'PARTNERS' || sub === 'PERIOD' || sub === 'ASSETS' || sub === 'CASHFLOW')) {
     setMdmSubTab(sub);
   } else if (action.tab === 'engineering' && (sub === 'BOM' || sub === 'IMPACT' || sub === 'ECO')) {
     setEngSubTab(sub);
-  } else if (action.tab === 'purchasing' && (sub === 'PO' || sub === 'PR')) {
+  } else if (action.tab === 'purchasing' && (sub === 'PO' || sub === 'PR' || sub === 'AP' || sub === 'VENDOR')) {
     setPurchSubTab(sub);
-  } else if (action.tab === 'inventory' && (sub === 'SUMMARY' || sub === 'LOTS' || sub === 'TXNS')) {
+  } else if (action.tab === 'inventory' && (sub === 'SUMMARY' || sub === 'LOTS' || sub === 'TXNS' || sub === 'COUNT' || sub === 'LEDGER')) {
     setInvSubTab(sub);
     if (sub === 'LOTS' && action.entityId) {
       const traceInput = document.getElementById('inv-trace-lot-input') as HTMLInputElement | null;
@@ -5272,11 +5276,11 @@ function navigateToErpDeepLink(action: ErpDeepLinkAction): void {
     }
   } else if (action.tab === 'sales' && (sub === 'SO' || sub === 'QUOTE' || sub === 'AR')) {
     setSalesSubTab(sub);
-  } else if (action.tab === 'production' && (sub === 'WO' || sub === 'MRP' || sub === 'ROUTING')) {
+  } else if (action.tab === 'production' && (sub === 'WO' || sub === 'MRP' || sub === 'ROUTING' || sub === 'GANTT' || sub === 'SUB')) {
     setProdSubTab(sub);
-  } else if (action.tab === 'quality' && (sub === 'NCR' || sub === 'INSP' || sub === 'GAUGE')) {
+  } else if (action.tab === 'quality' && (sub === 'NCR' || sub === 'INSP' || sub === 'GAUGE' || sub === 'SPC')) {
     setQcSubTab(sub);
-  } else if (action.tab === 'as' && (sub === 'RMA' || sub === 'ASSETS' || sub === 'SBOM')) {
+  } else if (action.tab === 'as' && (sub === 'RMA' || sub === 'ASSETS' || sub === 'SBOM' || sub === 'PM')) {
     setAsSubTab(sub);
   }
   showToast(`${action.label || action.tab} 화면으로 이동했습니다`);
@@ -5319,8 +5323,8 @@ async function askJeolseAi(text: string): Promise<void> {
   const recentHistory = aiMessages
     .slice(1)
     .filter((m) => m.text && (m.role === 'user' || m.role === 'assistant'))
-    .slice(-6)
-    .map((m) => ({ role: m.role, text: String(m.text).slice(0, 600) }));
+    .slice(-12)
+    .map((m) => ({ role: m.role, text: String(m.text).slice(0, 700) }));
   aiMessages.push({ role: 'user', text: q });
   const companyLabel = (companyProfile.name || '기업').trim();
   aiMessages.push({ role: 'assistant', source: '절세AI', text: `${companyLabel} 원장 및 재무 데이터를 조회 중입니다...` });

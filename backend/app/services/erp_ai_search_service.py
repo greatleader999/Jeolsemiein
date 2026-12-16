@@ -1,40 +1,56 @@
-"""Enterprise global ERP search (RBAC-filtered) & cross-module JeolseAI intelligence engine."""
+"""Enterprise global ERP search (RBAC-filtered) & 360° cross-module JeolseAI intelligence engine."""
 
 from __future__ import annotations
 
 import re
 from collections import defaultdict
+from datetime import date
 from typing import Any
 
 from sqlalchemy.orm import Session
 
 from app.models import (
+    ErpApPayment,
     ErpAsAsset,
+    ErpAsPmSchedule,
     ErpAsTicket,
     ErpBomBaseline,
+    ErpCalibrationGauge,
     ErpCapaAction,
+    ErpCurrencyRate,
     ErpEcoChangeOrder,
+    ErpFixedAsset,
     ErpItem,
     ErpNcrReport,
     ErpPartner,
+    ErpPeriodLock,
+    ErpPlmSyncOutbox,
     ErpPurchaseOrder,
+    ErpPurchaseOrderLine,
     ErpPurchaseRequest,
     ErpQcInspection,
+    ErpQcSpec,
+    ErpReturnOrder,
     ErpSalesOrder,
     ErpSalesOrderLine,
     ErpSalesQuote,
+    ErpStockCount,
     ErpStockLot,
+    ErpSubcontractOrder,
+    ErpVendorPriceList,
     ErpWorkOrder,
     ErpWorkflowBlueprint,
     ErpWorkflowCase,
+    GrantMatched,
     MasterEmployee,
     TxLedger,
     User,
 )
+from app.services.erp_crud_service import build_erp_data_alerts
 from app.services.workflow_service import evaluate_case_detail
 
 DOC_CODE_RE = re.compile(
-    r"\b(SO|QT|PO|PR|WO|ECO|ECR|NCR|CAPA|RMA|SN|LOT|WF|PRD|RAW|SEMI|CUS|SUP|TX|INSP)[-_][A-Za-z0-9_-]+\b",
+    r"\b(SO|QT|PO|PR|WO|ECO|ECR|NCR|CAPA|RMA|SN|LOT|WF|PRD|RAW|SEMI|ASM|SVC|PKG|CUS|SUP|TX|INSP|RET|CNT|SUB|FA|PM|GAUGE|SPEC|EMP)[-_][A-Za-z0-9_-]+\b",
     re.IGNORECASE,
 )
 
@@ -48,6 +64,8 @@ STOPWORDS = {
     "분석해줘",
     "요약해줘",
     "설명해줘",
+    "정리해줘",
+    "보여줘",
     "어디",
     "얼마",
     "어떻게",
@@ -60,7 +78,41 @@ STOPWORDS = {
     "이번",
     "다음",
     "기준",
+    "현황",
+    "오늘",
+    "브리핑",
 }
+
+FOLLOWUP_ANAPHORA_MARKERS = (
+    "그 거래처",
+    "해당 거래처",
+    "그 고객",
+    "그 공급사",
+    "그 회사",
+    "그 업체",
+    "그 품목",
+    "해당 품목",
+    "그 제품",
+    "그 자재",
+    "그 부품",
+    "그 직원",
+    "해당 직원",
+    "그 사람",
+    "방금",
+    "위에서",
+    "앞서",
+    "거기",
+    "이어서",
+    "추가로",
+    "더 자세히",
+)
+
+
+def _norm_entity_name(val: str) -> str:
+    s = str(val or "").strip().lower()
+    for token in ("(주)", "㈜", "주식회사", "(유)", "유한회사", " ", "\t", "\n", "-", "."):
+        s = s.replace(token, "")
+    return s
 
 
 def _extract_tokens(query: str) -> tuple[list[str], list[str]]:
@@ -178,7 +230,7 @@ def global_erp_search(
                         _make_item(
                             rec_id=bp.id,
                             domain="workflow",
-                            domain_label="워크플로우 스튜디오",
+                            domain_label="Workflow 편집기",
                             code=bp.blueprint_code,
                             title=bp.name,
                             subtitle=bp.description[:90],
@@ -187,7 +239,7 @@ def global_erp_search(
                             tab="workflow",
                             sub_tab="STUDIO",
                             entity_id=bp.id,
-                            action_label=f"{bp.blueprint_code} 스튜디오 편집",
+                            action_label=f"{bp.blueprint_code} 편집기 열기",
                             score=sc,
                         )
                     )
@@ -234,6 +286,27 @@ def global_erp_search(
                         score=sc,
                     )
                 )
+        if not q_empty:
+            for ret in db.query(ErpReturnOrder).filter(ErpReturnOrder.return_kind == "SALES_RETURN").all():
+                sc = _match_score(tokens, doc_codes, ret.return_no, ret.ref_doc_no, ret.partner_name, ret.item_code, ret.item_name, ret.reason)
+                if sc > 0:
+                    results.append(
+                        _make_item(
+                            rec_id=ret.id,
+                            domain="sales",
+                            domain_label="영업·매출반품",
+                            code=ret.return_no,
+                            title=f"{ret.partner_name} 반품 ({ret.item_code})",
+                            subtitle=f"수량 {ret.qty:g} · 공급가 {int(ret.supply_amt or 0):,}원 · {ret.reason}",
+                            badge=ret.state,
+                            badge_tone="warning",
+                            tab="sales",
+                            sub_tab="SO",
+                            entity_id=ret.return_no,
+                            action_label=f"{ret.return_no} 반품 내역",
+                            score=sc,
+                        )
+                    )
 
     if "purchasing" in allowed_domains:
         for po in db.query(ErpPurchaseOrder).order_by(ErpPurchaseOrder.created_at.desc()).limit(80).all():
@@ -277,6 +350,46 @@ def global_erp_search(
                             score=sc,
                         )
                     )
+            for ret in db.query(ErpReturnOrder).filter(ErpReturnOrder.return_kind == "PURCHASE_RETURN").all():
+                sc = _match_score(tokens, doc_codes, ret.return_no, ret.ref_doc_no, ret.partner_name, ret.item_code, ret.item_name, ret.reason)
+                if sc > 0:
+                    results.append(
+                        _make_item(
+                            rec_id=ret.id,
+                            domain="purchasing",
+                            domain_label="구매·매입반품",
+                            code=ret.return_no,
+                            title=f"{ret.partner_name} 매입반품 ({ret.item_code})",
+                            subtitle=f"수량 {ret.qty:g} · 금액 {int(ret.supply_amt or 0):,}원 · {ret.reason}",
+                            badge=ret.state,
+                            badge_tone="warning",
+                            tab="purchasing",
+                            sub_tab="PO",
+                            entity_id=ret.return_no,
+                            action_label=f"{ret.return_no} 매입반품",
+                            score=sc,
+                        )
+                    )
+            for vp in db.query(ErpVendorPriceList).all():
+                sc = _match_score(tokens, doc_codes, vp.partner_code, vp.partner_name, vp.item_code, vp.item_name, "단가표", "계약단가")
+                if sc > 0:
+                    results.append(
+                        _make_item(
+                            rec_id=vp.id,
+                            domain="purchasing",
+                            domain_label="공급사 계약단가",
+                            code=f"{vp.partner_code}/{vp.item_code}",
+                            title=f"{vp.partner_name} · {vp.item_name}",
+                            subtitle=f"단가 {int(vp.unit_price or 0):,} {vp.currency} · MOQ {vp.moq:g} · L/T {vp.lead_time_days}일",
+                            badge=f"~{vp.valid_until}",
+                            badge_tone="primary",
+                            tab="purchasing",
+                            sub_tab="VENDOR",
+                            entity_id=vp.id,
+                            action_label=f"{vp.item_code} 단가표 보기",
+                            score=sc,
+                        )
+                    )
 
     if "inventory" in allowed_domains:
         for lot in db.query(ErpStockLot).limit(100).all():
@@ -300,6 +413,27 @@ def global_erp_search(
                         score=sc,
                     )
                 )
+        if not q_empty:
+            for cnt in db.query(ErpStockCount).order_by(ErpStockCount.created_at.desc()).limit(40).all():
+                sc = _match_score(tokens, doc_codes, cnt.count_no, cnt.item_code, cnt.item_name, cnt.warehouse_code, cnt.lot_no, "재고실사", "실사")
+                if sc > 0:
+                    results.append(
+                        _make_item(
+                            rec_id=cnt.id,
+                            domain="inventory",
+                            domain_label="재고실사",
+                            code=cnt.count_no,
+                            title=f"{cnt.item_name} ({cnt.warehouse_code})",
+                            subtitle=f"장부 {cnt.book_qty:g} vs 실사 {cnt.counted_qty:g} (차이 {cnt.diff_qty:+g})",
+                            badge=cnt.state,
+                            badge_tone="warning" if cnt.diff_qty != 0 else "success",
+                            tab="inventory",
+                            sub_tab="COUNT",
+                            entity_id=cnt.count_no,
+                            action_label=f"{cnt.count_no} 실사 보기",
+                            score=sc,
+                        )
+                    )
 
     if "production" in allowed_domains:
         for wo in db.query(ErpWorkOrder).order_by(ErpWorkOrder.created_at.desc()).limit(80).all():
@@ -322,6 +456,27 @@ def global_erp_search(
                         score=sc,
                     )
                 )
+        if not q_empty:
+            for sub in db.query(ErpSubcontractOrder).order_by(ErpSubcontractOrder.created_at.desc()).limit(40).all():
+                sc = _match_score(tokens, doc_codes, sub.sub_no, sub.partner_name, sub.product_item_code, sub.product_name, "외주", "임가공")
+                if sc > 0:
+                    results.append(
+                        _make_item(
+                            rec_id=sub.id,
+                            domain="production",
+                            domain_label="외주·임가공",
+                            code=sub.sub_no,
+                            title=f"{sub.partner_name} · {sub.product_name}",
+                            subtitle=f"발주 {sub.qty_ordered:g} / 입고 {sub.qty_received:g} · 임가공비 {int(sub.total_fee_krw or 0):,}원",
+                            badge=sub.state,
+                            badge_tone="warning" if sub.state != "COMPLETED" else "success",
+                            tab="production",
+                            sub_tab="SUB",
+                            entity_id=sub.sub_no,
+                            action_label=f"{sub.sub_no} 외주 보기",
+                            score=sc,
+                        )
+                    )
 
     if "engineering" in allowed_domains:
         for eco in db.query(ErpEcoChangeOrder).order_by(ErpEcoChangeOrder.created_at.desc()).limit(60).all():
@@ -362,6 +517,26 @@ def global_erp_search(
                             sub_tab="BOM",
                             entity_id=base.id,
                             action_label=f"{base.product_item_code} BOM 열기",
+                            score=sc,
+                        )
+                    )
+            for ob in db.query(ErpPlmSyncOutbox).order_by(ErpPlmSyncOutbox.created_at.desc()).limit(30).all():
+                sc = _match_score(tokens, doc_codes, ob.event_type, ob.entity_id, ob.direction, ob.state, "plm", "테크멘토", "outbox")
+                if sc > 0:
+                    results.append(
+                        _make_item(
+                            rec_id=ob.id,
+                            domain="engineering",
+                            domain_label="PLM 연계 Outbox",
+                            code=ob.entity_id or ob.event_type,
+                            title=f"[{ob.direction}] {ob.event_type}",
+                            subtitle=f"상태 {ob.state} · 시도 {ob.attempts}회",
+                            badge=ob.state,
+                            badge_tone="warning" if ob.state != "SENT" else "success",
+                            tab="engineering",
+                            sub_tab="BOM",
+                            entity_id=ob.id,
+                            action_label="설계·PLM 연계 보기",
                             score=sc,
                         )
                     )
@@ -425,6 +600,26 @@ def global_erp_search(
                             sub_tab="INSP",
                             entity_id=insp.insp_no,
                             action_label=f"{insp.insp_no} 성적서",
+                            score=sc,
+                        )
+                    )
+            for g in db.query(ErpCalibrationGauge).filter(ErpCalibrationGauge.is_active.is_(True)).all():
+                sc = _match_score(tokens, doc_codes, g.gauge_code, g.name, g.location, g.cert_no, "계측기", "검교정")
+                if sc > 0:
+                    results.append(
+                        _make_item(
+                            rec_id=g.id,
+                            domain="quality",
+                            domain_label="품질·계측기 검교정",
+                            code=g.gauge_code,
+                            title=g.name,
+                            subtitle=f"위치 {g.location or '-'} · 차기교정 {g.next_due_date} · 성적서 {g.cert_no or '-'}",
+                            badge=g.next_due_date,
+                            badge_tone="warning" if g.next_due_date and g.next_due_date < date.today().isoformat() else "success",
+                            tab="quality",
+                            sub_tab="GAUGE",
+                            entity_id=g.gauge_code,
+                            action_label=f"{g.gauge_code} 계측기 보기",
                             score=sc,
                         )
                     )
@@ -512,6 +707,67 @@ def global_erp_search(
                         score=sc,
                     )
                 )
+        if not q_empty:
+            for fa in db.query(ErpFixedAsset).all():
+                sc = _match_score(tokens, doc_codes, fa.asset_code, fa.name, fa.category, fa.location, "고정자산", "감가상각")
+                if sc > 0:
+                    results.append(
+                        _make_item(
+                            rec_id=fa.id,
+                            domain="mdm",
+                            domain_label="고정자산",
+                            code=fa.asset_code,
+                            title=fa.name,
+                            subtitle=f"{fa.category} · 취득가 {int(fa.acquisition_cost_krw or 0):,}원 · 위치 {fa.location or '-'}",
+                            badge=fa.status,
+                            badge_tone="primary",
+                            tab="mdm",
+                            sub_tab="ASSETS",
+                            entity_id=fa.asset_code,
+                            action_label=f"{fa.asset_code} 고정자산",
+                            score=sc,
+                        )
+                    )
+            for pl in db.query(ErpPeriodLock).order_by(ErpPeriodLock.period_ym.desc()).all():
+                sc = _match_score(tokens, doc_codes, pl.period_ym, pl.note, "월마감", "잠금", "마감")
+                if sc > 0:
+                    results.append(
+                        _make_item(
+                            rec_id=pl.period_ym,
+                            domain="mdm",
+                            domain_label="월마감 기간잠금",
+                            code=pl.period_ym,
+                            title=f"{pl.period_ym} 기간 잠금",
+                            subtitle=f"처리자 {pl.locked_by or '-'} · {pl.note or '전기·입출고 통제'}",
+                            badge="LOCKED" if pl.locked else "OPEN",
+                            badge_tone="error" if pl.locked else "success",
+                            tab="mdm",
+                            sub_tab="PERIOD",
+                            entity_id=pl.period_ym,
+                            action_label="월마감·환율 관리",
+                            score=sc,
+                        )
+                    )
+            for fx in db.query(ErpCurrencyRate).all():
+                sc = _match_score(tokens, doc_codes, fx.currency, "환율", "외화", "달러", "유로", "엔화")
+                if sc > 0:
+                    results.append(
+                        _make_item(
+                            rec_id=fx.currency,
+                            domain="mdm",
+                            domain_label="기준환율",
+                            code=fx.currency,
+                            title=f"{fx.currency} / KRW 기준환율",
+                            subtitle=f"1 {fx.currency} = {fx.krw_rate:,.2f}원 (기준일 {fx.effective_date})",
+                            badge=f"{fx.krw_rate:,.1f}원",
+                            badge_tone="primary",
+                            tab="mdm",
+                            sub_tab="PERIOD",
+                            entity_id=fx.currency,
+                            action_label="환율 설정 열기",
+                            score=sc,
+                        )
+                    )
 
     if "ledger" in allowed_domains and not q_empty:
         for tx in db.query(TxLedger).order_by(TxLedger.tx_date.desc()).limit(150).all():
@@ -702,7 +958,7 @@ def _compute_cash_flow_forecast(db: Session, allowed_domains: set[str]) -> dict[
     unpaid_ar = 0.0
     unpaid_so_cnt = 0
     if "sales" in allowed_domains:
-        for so in db.query(ErpSalesOrder).all():
+        for so in db.query(ErpSalesOrder).filter(ErpSalesOrder.state != "CANCELLED").all():
             rem = max(0.0, float(so.total_krw or 0) - float(so.paid_krw or 0))
             if rem > 0:
                 unpaid_ar += rem
@@ -731,6 +987,495 @@ def _compute_cash_flow_forecast(db: Session, allowed_domains: set[str]) -> dict[
         "estMonthlyPayrollKrw": monthly_payroll_krw,
         "projectedNet30dKrw": net_30d,
         "liquidityRisk": risk,
+    }
+
+
+def _build_enterprise_pulse(db: Session, allowed_domains: set[str]) -> dict[str, Any]:
+    """Always-on compact RBAC-filtered enterprise KPI snapshot for open-ended executive queries."""
+    today_s = date.today().isoformat()
+    alerts_ov = build_erp_data_alerts(db, allowed_domains)
+    pulse: dict[str, Any] = {
+        "dataAlerts": {
+            "totalCount": alerts_ov["totalCount"],
+            "errorCount": alerts_ov["errorCount"],
+            "warningCount": alerts_ov["warningCount"],
+            "topAlerts": [
+                {
+                    "docCode": a["docCode"],
+                    "title": a["title"],
+                    "missingField": a["missingField"],
+                    "domainLabel": a["domainLabel"],
+                }
+                for a in alerts_ov["alerts"][:5]
+            ],
+        }
+    }
+
+    if "sales" in allowed_domains:
+        sos = db.query(ErpSalesOrder).filter(ErpSalesOrder.state != "CANCELLED").all()
+        quotes = db.query(ErpSalesQuote).filter(ErpSalesQuote.state == "OPEN").all()
+        s_rets = db.query(ErpReturnOrder).filter(ErpReturnOrder.return_kind == "SALES_RETURN").all()
+        pulse["sales"] = {
+            "openSoCount": sum(1 for s in sos if s.state in {"HOLD_CREDIT", "CONFIRMED", "PARTIAL_SHIPPED"}),
+            "holdCreditCount": sum(1 for s in sos if s.state == "HOLD_CREDIT"),
+            "totalSalesKrw": round(sum(float(s.total_krw or 0) for s in sos)),
+            "unpaidArKrw": round(sum(max(0.0, float(s.total_krw or 0) - float(s.paid_krw or 0)) for s in sos)),
+            "openQuoteCount": len(quotes),
+            "salesReturnsCount": len(s_rets),
+            "salesReturnsKrw": round(sum(float(r.supply_amt or 0) for r in s_rets)),
+        }
+
+    if "purchasing" in allowed_domains:
+        pos = db.query(ErpPurchaseOrder).filter(ErpPurchaseOrder.state != "CANCELLED").all()
+        prs = db.query(ErpPurchaseRequest).filter(ErpPurchaseRequest.state == "OPEN").all()
+        p_rets = db.query(ErpReturnOrder).filter(ErpReturnOrder.return_kind == "PURCHASE_RETURN").all()
+        ap_paid = sum(float(p.amount_krw or 0) for p in db.query(ErpApPayment).all())
+        po_tot_krw = sum((float(p.total_supply or 0) + float(p.total_vat or 0)) * float(p.exchange_rate or 1.0) for p in pos)
+        pulse["purchasing"] = {
+            "openPoCount": sum(1 for p in pos if p.state not in {"CLOSED", "MATCHED"}),
+            "openPoKrw": round(
+                sum(
+                    (float(p.total_supply or 0) + float(p.total_vat or 0)) * float(p.exchange_rate or 1.0)
+                    for p in pos
+                    if p.state not in {"CLOSED", "MATCHED"}
+                )
+            ),
+            "estApOutstandingKrw": round(max(0.0, po_tot_krw - ap_paid)),
+            "openPrCount": len(prs),
+            "vendorPriceCount": db.query(ErpVendorPriceList).count(),
+            "purchaseReturnsCount": len(p_rets),
+        }
+
+    if "inventory" in allowed_domains:
+        lots = db.query(ErpStockLot).all()
+        avail_by_item: dict[str, float] = defaultdict(float)
+        val_krw = 0.0
+        for lt in lots:
+            av = max(0.0, float(lt.qty_on_hand or 0) - float(lt.qty_reserved or 0))
+            avail_by_item[lt.item_code] += av
+            val_krw += float(lt.qty_on_hand or 0) * float(lt.unit_cost or 0)
+        red_shortages = []
+        for it in db.query(ErpItem).filter(ErpItem.is_active.is_(True), ErpItem.safety_stock > 0).all():
+            av = avail_by_item.get(it.item_code, 0.0)
+            if av < float(it.safety_stock or 0):
+                red_shortages.append(
+                    {
+                        "itemCode": it.item_code,
+                        "name": it.name,
+                        "availableQty": av,
+                        "safetyStock": float(it.safety_stock or 0),
+                    }
+                )
+        cnt_diffs = db.query(ErpStockCount).filter(ErpStockCount.diff_qty != 0).count()
+        pulse["inventory"] = {
+            "lotCount": len(lots),
+            "totalValuationKrw": round(val_krw),
+            "redShortageCount": len(red_shortages),
+            "redShortageItems": red_shortages[:5],
+            "stockCountDiffCount": cnt_diffs,
+        }
+
+    if "production" in allowed_domains:
+        wos = db.query(ErpWorkOrder).all()
+        subs = db.query(ErpSubcontractOrder).all()
+        pulse["production"] = {
+            "activeWoCount": sum(1 for w in wos if w.state in {"PLANNED", "RELEASED", "IN_PROGRESS"}),
+            "completedWoCount": sum(1 for w in wos if w.state == "COMPLETED"),
+            "openSubcontractCount": sum(1 for s in subs if s.state != "COMPLETED"),
+            "subcontractFeeKrw": round(sum(float(s.total_fee_krw or 0) for s in subs if s.state != "COMPLETED")),
+        }
+
+    if "quality" in allowed_domains:
+        overdue_gauges = sum(
+            1
+            for g in db.query(ErpCalibrationGauge).filter(ErpCalibrationGauge.is_active.is_(True)).all()
+            if g.next_due_date and g.next_due_date < today_s
+        )
+        pulse["quality"] = {
+            "openNcrCount": db.query(ErpNcrReport).filter(ErpNcrReport.state == "OPEN").count(),
+            "openCapaCount": db.query(ErpCapaAction).filter(ErpCapaAction.state != "CLOSED").count(),
+            "qcSpecCount": db.query(ErpQcSpec).count(),
+            "overdueGaugeCount": overdue_gauges,
+        }
+
+    if "as" in allowed_domains:
+        overdue_pm = sum(
+            1
+            for pm in db.query(ErpAsPmSchedule).filter(ErpAsPmSchedule.is_active.is_(True)).all()
+            if pm.next_due_date and pm.next_due_date < today_s
+        )
+        pulse["as"] = {
+            "openRmaCount": db.query(ErpAsTicket).filter(ErpAsTicket.state != "CLOSED").count(),
+            "overduePmCount": overdue_pm,
+        }
+
+    if "engineering" in allowed_domains:
+        pulse["engineering"] = {
+            "bomBaselineCount": db.query(ErpBomBaseline).count(),
+            "activeEcoCount": db.query(ErpEcoChangeOrder).filter(ErpEcoChangeOrder.state != "RELEASED").count(),
+            "pendingPlmOutboxCount": db.query(ErpPlmSyncOutbox).filter(ErpPlmSyncOutbox.state != "SENT").count(),
+        }
+
+    if "workflow" in allowed_domains:
+        pulse["workflow"] = {
+            "activeCaseCount": db.query(ErpWorkflowCase).filter(ErpWorkflowCase.state == "ACTIVE").count(),
+            "reworkCaseCount": db.query(ErpWorkflowCase).filter(ErpWorkflowCase.state == "REWORK").count(),
+        }
+
+    if "mdm" in allowed_domains:
+        locks = [p.period_ym for p in db.query(ErpPeriodLock).filter(ErpPeriodLock.locked.is_(True)).order_by(ErpPeriodLock.period_ym.desc()).all()]
+        fx = {r.currency: float(r.krw_rate) for r in db.query(ErpCurrencyRate).all()}
+        pulse["mdmFinance"] = {
+            "partnerCount": db.query(ErpPartner).filter(ErpPartner.is_active.is_(True)).count(),
+            "itemCount": db.query(ErpItem).filter(ErpItem.is_active.is_(True)).count(),
+            "fixedAssetCount": db.query(ErpFixedAsset).filter(ErpFixedAsset.status == "ACTIVE").count(),
+            "lockedPeriods": locks,
+            "fxRates": fx,
+        }
+
+    if "payroll" in allowed_domains:
+        emps = db.query(MasterEmployee).all()
+        active_emps = [e for e in emps if str(e.status or "ACTIVE").upper() == "ACTIVE"]
+        pulse["payroll"] = {
+            "activeEmployeeCount": len(active_emps),
+            "resignedCount": sum(1 for e in emps if str(e.status or "").upper() != "ACTIVE"),
+            "monthlyBaseTotalKrw": sum(int(e.base_salary or 0) for e in active_emps),
+        }
+
+    grants = db.query(GrantMatched).all()
+    applied = [g for g in grants if g.apply_to_sim]
+    pulse["grants"] = {
+        "totalMatched": len(grants),
+        "appliedCount": len(applied),
+        "appliedBenefitKrw": sum(int(g.est_cash_benefit or 0) for g in applied),
+    }
+    return pulse
+
+
+def _resolve_followup_context(
+    db: Session,
+    question: str,
+    history: list[dict[str, str]] | None,
+    allowed_domains: set[str],
+) -> tuple[str, dict[str, Any] | None]:
+    """Resolve Korean follow-up pronouns/ellipsis from up to 6 recent conversation turns (12 messages)."""
+    if not history:
+        return "", None
+    ql = (question or "").lower()
+    has_anaphora = any(m in ql for m in FOLLOWUP_ANAPHORA_MARKERS)
+
+    # Check if the current question already names a partner, item, employee, or explicit doc code
+    doc_codes_now, _ = _extract_tokens(question)
+    if doc_codes_now and not has_anaphora:
+        return "", None
+
+    partners = db.query(ErpPartner).filter(ErpPartner.is_active.is_(True)).all()
+    items = db.query(ErpItem).filter(ErpItem.is_active.is_(True)).all()
+    emps = db.query(MasterEmployee).all() if "payroll" in allowed_domains else []
+
+    q_norm = _norm_entity_name(question)
+    if not has_anaphora:
+        for p in partners:
+            pn = _norm_entity_name(p.name)
+            if (pn and len(pn) >= 2 and pn in q_norm) or p.partner_code.lower() in ql:
+                return "", None
+        for it in items:
+            it_n = _norm_entity_name(it.name)
+            if (it_n and len(it_n) >= 3 and it_n in q_norm) or it.item_code.lower() in ql:
+                return "", None
+        for e in emps:
+            if e.name and len(e.name) >= 2 and e.name in question:
+                return "", None
+
+    short_followup = has_anaphora or (
+        len(question.strip()) <= 26
+        and any(k in ql for k in ("미수", "재고", "원가", "단가", "납기", "급여", "이력", "as", "자세히", "상태", "여신"))
+    )
+    if not short_followup:
+        return "", None
+
+    recent = [h for h in history[-12:] if isinstance(h, dict) and str(h.get("text") or "").strip()]
+    for msg in reversed(recent):
+        txt = str(msg.get("text") or "")
+        txt_l = txt.lower()
+        txt_norm = _norm_entity_name(txt)
+
+        for p in partners:
+            pn = _norm_entity_name(p.name)
+            if (pn and len(pn) >= 2 and pn in txt_norm) or p.partner_code.lower() in txt_l:
+                return f"{p.partner_code} {p.name}", {
+                    "type": "partner",
+                    "code": p.partner_code,
+                    "name": p.name,
+                }
+        for it in items:
+            it_n = _norm_entity_name(it.name)
+            if (it_n and len(it_n) >= 3 and it_n in txt_norm) or it.item_code.lower() in txt_l:
+                return f"{it.item_code} {it.name}", {
+                    "type": "item",
+                    "code": it.item_code,
+                    "name": it.name,
+                }
+        for e in emps:
+            if e.name and len(e.name) >= 2 and e.name in txt:
+                return f"{e.emp_id} {e.name}", {
+                    "type": "employee",
+                    "code": e.emp_id,
+                    "name": e.name,
+                }
+        m_code = DOC_CODE_RE.search(txt)
+        if m_code:
+            c = m_code.group(0).upper()
+            return c, {"type": "code", "code": c, "name": c}
+
+    return "", None
+
+
+def _build_partner_360(
+    db: Session,
+    allowed_domains: set[str],
+    search_text: str,
+    doc_codes: list[str],
+) -> list[dict[str, Any]]:
+    partners = db.query(ErpPartner).filter(ErpPartner.is_active.is_(True)).all()
+    if not partners:
+        return []
+    q_l = search_text.lower()
+    q_norm = _norm_entity_name(search_text)
+
+    matched: list[ErpPartner] = []
+    for p in partners:
+        pn = _norm_entity_name(p.name)
+        if p.partner_code.upper() in doc_codes or p.partner_code.lower() in q_l or (pn and len(pn) >= 2 and pn in q_norm):
+            matched.append(p)
+    if not matched:
+        return []
+
+    out: list[dict[str, Any]] = []
+    for p in matched[:2]:
+        entry: dict[str, Any] = {
+            "master": {
+                "partnerCode": p.partner_code,
+                "name": p.name,
+                "partnerType": p.partner_type,
+                "bizNo": p.biz_no or "미입력",
+                "paymentTerms": p.payment_terms,
+                "currency": p.currency,
+                "creditLimitKrw": int(p.credit_limit or 0),
+                "contactName": p.contact_name,
+            }
+        }
+        p_norm = _norm_entity_name(p.name)
+
+        if "sales" in allowed_domains:
+            sos = db.query(ErpSalesOrder).filter(ErpSalesOrder.partner_code == p.partner_code).order_by(ErpSalesOrder.created_at.desc()).all()
+            valid_sos = [s for s in sos if s.state != "CANCELLED"]
+            quotes = db.query(ErpSalesQuote).filter(ErpSalesQuote.partner_code == p.partner_code).all()
+            s_rets = db.query(ErpReturnOrder).filter(ErpReturnOrder.partner_code == p.partner_code, ErpReturnOrder.return_kind == "SALES_RETURN").all()
+            entry["sales"] = {
+                "soCount": len(valid_sos),
+                "totalSalesKrw": round(sum(float(s.total_krw or 0) for s in valid_sos)),
+                "paidKrw": round(sum(float(s.paid_krw or 0) for s in valid_sos)),
+                "unpaidArKrw": round(sum(max(0.0, float(s.total_krw or 0) - float(s.paid_krw or 0)) for s in valid_sos)),
+                "quoteCount": len(quotes),
+                "returnsCount": len(s_rets),
+                "returnsKrw": round(sum(float(r.supply_amt or 0) for r in s_rets)),
+                "recentOrders": [
+                    {"soNo": s.so_no, "state": s.state, "totalKrw": round(float(s.total_krw or 0)), "dueDate": s.due_date}
+                    for s in valid_sos[:5]
+                ],
+            }
+
+        if "purchasing" in allowed_domains:
+            pos = db.query(ErpPurchaseOrder).filter(ErpPurchaseOrder.partner_code == p.partner_code).all()
+            valid_pos = [po for po in pos if po.state != "CANCELLED"]
+            ap_paid = sum(float(ap.amount_krw or 0) for ap in db.query(ErpApPayment).filter(ErpApPayment.partner_code == p.partner_code).all())
+            v_prices = db.query(ErpVendorPriceList).filter(ErpVendorPriceList.partner_code == p.partner_code).all()
+            p_rets = db.query(ErpReturnOrder).filter(ErpReturnOrder.partner_code == p.partner_code, ErpReturnOrder.return_kind == "PURCHASE_RETURN").all()
+            entry["purchasing"] = {
+                "poCount": len(valid_pos),
+                "totalPoKrw": round(sum((float(po.total_supply or 0) + float(po.total_vat or 0)) * float(po.exchange_rate or 1.0) for po in valid_pos)),
+                "apPaidKrw": round(ap_paid),
+                "vendorPriceCount": len(v_prices),
+                "returnsCount": len(p_rets),
+            }
+
+        if "production" in allowed_domains:
+            subs = db.query(ErpSubcontractOrder).filter(ErpSubcontractOrder.partner_code == p.partner_code).all()
+            if subs:
+                entry["production"] = {
+                    "subcontractCount": len(subs),
+                    "subcontractFeeKrw": round(sum(float(s.total_fee_krw or 0) for s in subs)),
+                }
+
+        if "as" in allowed_domains:
+            assets = db.query(ErpAsAsset).filter(ErpAsAsset.partner_code == p.partner_code).all()
+            tickets = db.query(ErpAsTicket).filter(ErpAsTicket.partner_code == p.partner_code).all()
+            entry["as"] = {
+                "assetCount": len(assets),
+                "rmaCount": len(tickets),
+                "openRmaCount": sum(1 for t in tickets if t.state != "CLOSED"),
+            }
+
+        if "ledger" in allowed_domains:
+            txs = [
+                t
+                for t in db.query(TxLedger).all()
+                if p_norm and p_norm in _norm_entity_name(t.vendor)
+            ]
+            entry["ledger"] = {
+                "txCount": len(txs),
+                "salesSupplyKrw": sum(int(t.supply_amt or 0) for t in txs if t.tx_type == "매출"),
+                "expenseSupplyKrw": sum(int(t.supply_amt or 0) for t in txs if t.tx_type != "매출"),
+            }
+
+        out.append(entry)
+    return out
+
+
+def _build_item_360(
+    db: Session,
+    allowed_domains: set[str],
+    search_text: str,
+    doc_codes: list[str],
+) -> list[dict[str, Any]]:
+    items = db.query(ErpItem).filter(ErpItem.is_active.is_(True)).all()
+    if not items:
+        return []
+    q_l = search_text.lower()
+    q_norm = _norm_entity_name(search_text)
+
+    matched: list[ErpItem] = []
+    for it in items:
+        it_n = _norm_entity_name(it.name)
+        if it.item_code.upper() in doc_codes or it.item_code.lower() in q_l or (it_n and len(it_n) >= 3 and it_n in q_norm):
+            matched.append(it)
+    if not matched:
+        return []
+
+    out: list[dict[str, Any]] = []
+    for it in matched[:2]:
+        c = it.item_code
+        entry: dict[str, Any] = {
+            "master": {
+                "itemCode": c,
+                "name": it.name,
+                "itemType": it.item_type,
+                "spec": it.spec,
+                "uom": it.uom,
+                "standardCostKrw": int(it.standard_cost or 0),
+                "safetyStock": float(it.safety_stock or 0),
+                "leadTimeDays": int(it.lead_time_days or 0),
+                "revLabel": it.rev_label,
+            }
+        }
+        if "inventory" in allowed_domains:
+            lots = db.query(ErpStockLot).filter(ErpStockLot.item_code == c).all()
+            on_hand = sum(float(l.qty_on_hand or 0) for l in lots)
+            reserved = sum(float(l.qty_reserved or 0) for l in lots)
+            entry["inventory"] = {
+                "onHandQty": on_hand,
+                "reservedQty": reserved,
+                "availableQty": max(0.0, on_hand - reserved),
+                "lotCount": len(lots),
+                "warehouses": sorted({l.warehouse_code for l in lots}),
+            }
+        if "engineering" in allowed_domains:
+            entry["engineering"] = {
+                "bomCount": db.query(ErpBomBaseline).filter(ErpBomBaseline.product_item_code == c).count(),
+                "activeEcoCount": db.query(ErpEcoChangeOrder).filter(ErpEcoChangeOrder.target_item_code == c, ErpEcoChangeOrder.state != "RELEASED").count(),
+            }
+        if "sales" in allowed_domains:
+            so_lines = db.query(ErpSalesOrderLine).filter(ErpSalesOrderLine.item_code == c).all()
+            entry["sales"] = {
+                "orderedQty": sum(float(ln.qty_ordered or 0) for ln in so_lines),
+                "shippedQty": sum(float(ln.qty_shipped or 0) for ln in so_lines),
+                "salesRevenueKrw": round(sum(float(ln.supply_amt or 0) for ln in so_lines)),
+            }
+        if "purchasing" in allowed_domains:
+            po_lines = db.query(ErpPurchaseOrderLine).filter(ErpPurchaseOrderLine.item_code == c).all()
+            v_prices = db.query(ErpVendorPriceList).filter(ErpVendorPriceList.item_code == c).all()
+            entry["purchasing"] = {
+                "poOrderedQty": sum(float(ln.qty_ordered or 0) for ln in po_lines),
+                "vendorPrices": [{"partnerName": v.partner_name, "unitPrice": v.unit_price, "currency": v.currency} for v in v_prices[:3]],
+            }
+        if "production" in allowed_domains:
+            wos = db.query(ErpWorkOrder).filter(ErpWorkOrder.product_item_code == c).all()
+            entry["production"] = {
+                "activeWoCount": sum(1 for w in wos if w.state in {"PLANNED", "RELEASED", "IN_PROGRESS"}),
+                "totalGoodQty": sum(float(w.qty_good or 0) for w in wos),
+            }
+        if "quality" in allowed_domains:
+            entry["quality"] = {
+                "ncrCount": db.query(ErpNcrReport).filter(ErpNcrReport.item_code == c).count(),
+                "qcSpecCount": db.query(ErpQcSpec).filter(ErpQcSpec.item_code == c).count(),
+            }
+        if "as" in allowed_domains:
+            entry["as"] = {
+                "deployedAssetCount": db.query(ErpAsAsset).filter(ErpAsAsset.product_item_code == c).count(),
+                "rmaCount": db.query(ErpAsTicket).filter(ErpAsTicket.product_item_code == c).count(),
+            }
+        out.append(entry)
+    return out
+
+
+def _build_employee_360(
+    db: Session,
+    allowed_domains: set[str],
+    search_text: str,
+    raw_question: str,
+) -> dict[str, Any] | None:
+    if "payroll" not in allowed_domains:
+        return None
+    emps = db.query(MasterEmployee).all()
+    if not emps:
+        return None
+
+    ql = raw_question.lower()
+    matched = [
+        e
+        for e in emps
+        if (e.name and len(e.name) >= 2 and e.name in search_text) or (e.emp_id.lower() in search_text.lower())
+    ]
+    is_formula_only = any(k in ql for k in ("계산식", "원리", "세법상")) and not matched
+    wants_hr = bool(matched) or (
+        not is_formula_only
+        and any(k in ql for k in ("임직원", "직원 현황", "직원 목록", "인원", "입사", "퇴사", "급여 현황", "월 급여", "임원"))
+    )
+    if not wants_hr:
+        return None
+
+    active = [e for e in emps if str(e.status or "ACTIVE").upper() == "ACTIVE"]
+    resigned = [e for e in emps if str(e.status or "").upper() != "ACTIVE"]
+    by_type: dict[str, int] = defaultdict(int)
+    for e in active:
+        by_type[e.employment_type] += 1
+
+    def _ser_emp(e: MasterEmployee) -> dict[str, Any]:
+        non_tax = int(e.non_tax_meal or 0) + int(e.non_tax_car or 0) + int(e.non_tax_childcare or 0) + int(e.non_tax_research or 0)
+        return {
+            "empId": e.emp_id,
+            "name": e.name,
+            "employmentType": e.employment_type,
+            "hireDate": e.hire_date,
+            "resignDate": e.resign_date,
+            "isYouth": e.is_youth == "Y",
+            "baseSalaryKrw": int(e.base_salary or 0),
+            "nonTaxTotalKrw": non_tax,
+            "customBonusKrw": int(e.custom_bonus or 0),
+            "status": e.status,
+        }
+
+    return {
+        "headcount": {
+            "total": len(emps),
+            "active": len(active),
+            "resigned": len(resigned),
+            "youth": sum(1 for e in active if str(e.is_youth or "N").upper() == "Y"),
+            "byType": dict(by_type),
+        },
+        "monthlyBaseTotalKrw": sum(int(e.base_salary or 0) for e in active),
+        "matchedEmployees": [_ser_emp(e) for e in (matched[:5] if matched else active[:6])],
     }
 
 
@@ -764,46 +1509,44 @@ def build_erp_ai_intelligence(
     user: User,
     question: str,
     allowed_domains: set[str],
+    history: list[dict[str, str]] | None = None,
 ) -> dict[str, Any]:
     q_raw = (question or "").strip()
     ql = q_raw.lower()
-    doc_codes, tokens = _extract_tokens(q_raw)
 
-    search_res = global_erp_search(db, user, q_raw, allowed_domains, limit=12) if (doc_codes or tokens) else {"results": []}
-    matched_records = [r for r in search_res["results"] if r["domain"] not in {"ledger", "payroll"}] if doc_codes or any(
-        k in ql
-        for k in (
-            "수주",
-            "견적",
-            "발주",
-            "구매",
-            "재고",
-            "자재",
-            "lot",
-            "작업지시",
-            "생산",
-            "bom",
-            "eco",
-            "ecr",
-            "ncr",
-            "capa",
-            "rma",
-            "시리얼",
-            "보증",
-            "진마진",
-            "수익성",
-            "원가",
-            "자금수지",
-            "유동성",
-            "미수금",
-            "미지급",
-            "병목",
-            "워크플로우",
-        )
-    ) else []
+    inherited_text, inherited_entity = _resolve_followup_context(db, q_raw, history, allowed_domains)
+    combined_query = f"{q_raw} {inherited_text}".strip()
+    combined_lower = combined_query.lower()
+    doc_codes, tokens = _extract_tokens(combined_query)
 
+    enterprise_pulse = _build_enterprise_pulse(db, allowed_domains)
+
+    # 360 entity profilers (both explicit & inherited multi-turn targets)
+    partner_360 = _build_partner_360(db, allowed_domains, combined_query, doc_codes)
+    item_360 = _build_item_360(db, allowed_domains, combined_query, doc_codes)
+    employee_360 = _build_employee_360(db, allowed_domains, combined_query, q_raw)
+
+    erp_keywords = (
+        "수주", "견적", "발주", "구매", "재고", "자재", "lot", "작업지시", "생산",
+        "bom", "eco", "ecr", "ncr", "capa", "rma", "시리얼", "보증", "진마진",
+        "수익성", "원가", "자금수지", "유동성", "미수금", "미지급", "병목", "워크플로우",
+        "반품", "실사", "외주", "임가공", "월마감", "잠금", "환율", "외화", "단가표",
+        "계약단가", "계측기", "검교정", "plm", "테크멘토", "입력점검", "누락",
+    )
+    search_res = (
+        global_erp_search(db, user, combined_query, allowed_domains, limit=12)
+        if (doc_codes or tokens)
+        else {"results": []}
+    )
+    matched_records = (
+        [r for r in search_res["results"] if r["domain"] not in {"ledger", "payroll"}]
+        if (doc_codes or partner_360 or item_360 or any(k in combined_lower for k in erp_keywords))
+        else []
+    )
+
+    want_briefing = any(k in ql for k in ("브리핑", "전사 현황", "전사 요약", "시급한 리스크", "우선순위", "오늘 할", "종합 현황", "전체 리스크"))
     want_margin = any(k in ql for k in ("진마진", "수익성", "공헌이익", "마진", "실원가"))
-    want_serial = any(k in ql for k in ("sn-", "시리얼", "rma", "보증", "as이력", "as 이력")) or any(
+    want_serial = any(k in combined_lower for k in ("sn-", "시리얼", "rma", "보증", "as이력", "as 이력")) or any(
         c.startswith("SN-") for c in doc_codes
     )
     want_cash = any(k in ql for k in ("자금수지", "자금 부족", "현금흐름", "유동성", "미수금", "미지급", "캐시플로", "13주"))
@@ -811,13 +1554,22 @@ def build_erp_ai_intelligence(
     want_fa = any(k in ql for k in ("고정자산", "감가상각", "장부가액"))
     want_ap = any(k in ql for k in ("매입채무", "ap", "외상매입", "지급대금"))
     want_vendor = any(k in ql for k in ("공급사 평가", "벤더", "scorecard", "협력사 평가"))
-    want_crp = any(k in ql for k in ("설비부하", "간트", "crp", "외주", "임가공"))
+    want_crp = any(k in ql for k in ("설비부하", "간트", "crp"))
+    want_subcontract = any(k in ql for k in ("외주", "임가공", "하청")) or any(c.startswith("SUB-") for c in doc_codes)
     want_cpk = any(k in ql for k in ("cpk", "공정능력", "파레토", "검사기준", "lsl", "usl"))
     want_pm = any(k in ql for k in ("정기점검", "예방보전", "pm", "점검일정"))
+    want_returns = any(k in ql for k in ("반품", "리턴", "환불")) or any(c.startswith("RET-") for c in doc_codes)
+    want_counts = any(k in ql for k in ("재고실사", "실사", "재고조사", "재고차이")) or any(c.startswith("CNT-") for c in doc_codes)
+    want_locks = any(k in ql for k in ("월마감", "마감 잠금", "기간 잠금", "기간잠금", "잠금 현황"))
+    want_fx = any(k in ql for k in ("환율", "외화", "달러", "유로", "usd", "eur", "jpy"))
+    want_vendor_price = any(k in ql for k in ("계약단가", "단가표", "moq"))
+    want_gauges = any(k in ql for k in ("계측기", "검교정", "교정")) or any(c.startswith("GAUGE-") for c in doc_codes)
+    want_plm = any(k in ql for k in ("plm", "테크멘토", "outbox", "동기화"))
+    want_alerts = any(k in ql for k in ("입력점검", "누락", "미입력", "오류 데이터", "보완 필요"))
 
     product_codes = [c for c in doc_codes if c.startswith(("PRD-", "SEMI-"))]
-    profitability = _compute_product_profitability(db, allowed_domains, product_codes) if (want_margin or product_codes) else []
-    serial_timelines = _trace_serial_timelines(db, allowed_domains, doc_codes, ql) if want_serial else []
+    profitability = _compute_product_profitability(db, allowed_domains, product_codes) if (want_margin or (product_codes and not item_360)) else []
+    serial_timelines = _trace_serial_timelines(db, allowed_domains, doc_codes, combined_lower) if want_serial else []
     cash_forecast = _compute_cash_flow_forecast(db, allowed_domains) if want_cash else None
 
     bottleneck_summary: list[dict[str, Any]] = []
@@ -846,7 +1598,367 @@ def build_erp_ai_intelligence(
                 )
 
     action_candidates: list[dict[str, Any]] = list(matched_records)
+    domain_insights: dict[str, Any] = {}
+    answer_sections: list[str] = []
+    has_high_specificity_match = False
+
+    if inherited_entity:
+        answer_sections.append(f"> 대화 맥락 자동 연결: **`{inherited_entity['name']}` (`{inherited_entity['code']}`)** 기준으로 조회했습니다.")
+
+    # 1) Partner 360°
+    if partner_360:
+        has_high_specificity_match = True
+        for p3 in partner_360:
+            m = p3["master"]
+            lines = [
+                f"**거래처 360° 통합 현황: {m['name']} (`{m['partnerCode']}`)**",
+                f"• **기준정보**: {m['partnerType']} · 사업자번호 {m['bizNo']} · 조건 {m['paymentTerms']} ({m['currency']}) · 여신한도 {m['creditLimitKrw']:,}원",
+            ]
+            if "sales" in p3:
+                s = p3["sales"]
+                lines.append(
+                    f"• **영업·수주**: 수주 {s['soCount']}건(총 {s['totalSalesKrw']:,}원) · 수금 {s['paidKrw']:,}원 · **미수금 {s['unpaidArKrw']:,}원** · 견적 {s['quoteCount']}건 · 매출반품 {s['returnsCount']}건({s['returnsKrw']:,}원)"
+                )
+                action_candidates.append(
+                    _make_item(
+                        rec_id=f"P360-SO-{m['partnerCode']}",
+                        domain="sales",
+                        domain_label="영업·수주",
+                        code=m["partnerCode"],
+                        title=f"{m['name']} 수주·미수",
+                        subtitle=f"미수 {s['unpaidArKrw']:,}원",
+                        badge=f"수주 {s['soCount']}건",
+                        badge_tone="warning" if s["unpaidArKrw"] > 0 else "success",
+                        tab="sales",
+                        sub_tab="AR" if s["unpaidArKrw"] > 0 else "SO",
+                        entity_id=m["partnerCode"],
+                        action_label=f"{m['name']} 수주·미수 보기",
+                    )
+                )
+            if "purchasing" in p3 and (p3["purchasing"]["poCount"] > 0 or p3["purchasing"]["vendorPriceCount"] > 0):
+                pu = p3["purchasing"]
+                lines.append(
+                    f"• **구매·발주**: 발주 {pu['poCount']}건(총 {pu['totalPoKrw']:,}원) · 지급 {pu['apPaidKrw']:,}원 · 계약단가 {pu['vendorPriceCount']}건 · 매입반품 {pu['returnsCount']}건"
+                )
+                action_candidates.append(
+                    _make_item(
+                        rec_id=f"P360-PO-{m['partnerCode']}",
+                        domain="purchasing",
+                        domain_label="구매·발주",
+                        code=m["partnerCode"],
+                        title=f"{m['name']} 발주",
+                        subtitle=f"발주 {pu['poCount']}건",
+                        badge="PO",
+                        badge_tone="primary",
+                        tab="purchasing",
+                        sub_tab="PO",
+                        entity_id=m["partnerCode"],
+                        action_label=f"{m['name']} 발주 보기",
+                    )
+                )
+            if "as" in p3 and (p3["as"]["assetCount"] > 0 or p3["as"]["rmaCount"] > 0):
+                as_d = p3["as"]
+                lines.append(
+                    f"• **AS·시리얼**: 납품장비 {as_d['assetCount']}대 · RMA 클레임 {as_d['rmaCount']}건(미결 {as_d['openRmaCount']}건)"
+                )
+            if "ledger" in p3 and p3["ledger"]["txCount"] > 0:
+                lg = p3["ledger"]
+                lines.append(
+                    f"• **회계 원장**: 전표 {lg['txCount']}건 · 매출 {lg['salesSupplyKrw']:,}원 · 매입/비용 {lg['expenseSupplyKrw']:,}원"
+                )
+            answer_sections.append("\n".join(lines))
+
+    # 2) Item 360°
+    if item_360:
+        has_high_specificity_match = True
+        for i3 in item_360:
+            m = i3["master"]
+            lines = [
+                f"**품목 360° 통합 현황: {m['name']} (`{m['itemCode']}`)**",
+                f"• **마스터**: {m['itemType']} · 규격 {m['spec'] or '-'} · 표준원가 {m['standardCostKrw']:,}원/{m['uom']} · 안전재고 {m['safetyStock']:g} · L/T {m['leadTimeDays']}일",
+            ]
+            if "inventory" in i3:
+                inv = i3["inventory"]
+                lines.append(
+                    f"• **현재고**: 총 재고 {inv['onHandQty']:g} · 예약 {inv['reservedQty']:g} · **가용재고 {inv['availableQty']:g}** (Lot {inv['lotCount']}개, 창고 {', '.join(inv['warehouses']) or '-'})"
+                )
+                action_candidates.append(
+                    _make_item(
+                        rec_id=f"I360-INV-{m['itemCode']}",
+                        domain="inventory",
+                        domain_label="자재·재고",
+                        code=m["itemCode"],
+                        title=f"{m['name']} 재고",
+                        subtitle=f"가용 {inv['availableQty']:g}",
+                        badge=f"Lot {inv['lotCount']}",
+                        badge_tone="warning" if inv["availableQty"] < m["safetyStock"] else "success",
+                        tab="inventory",
+                        sub_tab="SUMMARY",
+                        entity_id=m["itemCode"],
+                        action_label=f"{m['itemCode']} 재고 현황",
+                    )
+                )
+            if "engineering" in i3:
+                eng = i3["engineering"]
+                lines.append(f"• **설계·BOM**: 기준선 {eng['bomCount']}건 · 진행 ECO {eng['activeEcoCount']}건")
+            if "sales" in i3 and i3["sales"]["orderedQty"] > 0:
+                sal = i3["sales"]
+                lines.append(f"• **영업·수주**: 누적 수주 {sal['orderedQty']:g} (출하 {sal['shippedQty']:g}) · 매출 {sal['salesRevenueKrw']:,}원")
+            if "purchasing" in i3 and (i3["purchasing"]["poOrderedQty"] > 0 or i3["purchasing"]["vendorPrices"]):
+                pu = i3["purchasing"]
+                vp_txt = ", ".join(f"{v['partnerName']} {int(v['unitPrice']):,}{v['currency']}" for v in pu["vendorPrices"])
+                lines.append(f"• **구매·계약단가**: 누적 발주 {pu['poOrderedQty']:g}" + (f" · 단가표({vp_txt})" if vp_txt else ""))
+            if "production" in i3 and (i3["production"]["activeWoCount"] > 0 or i3["production"]["totalGoodQty"] > 0):
+                pr = i3["production"]
+                lines.append(f"• **생산**: 진행 작업지시 {pr['activeWoCount']}건 · 누적 양품 {pr['totalGoodQty']:g}")
+            if "quality" in i3 or "as" in i3:
+                qc = i3.get("quality", {})
+                as_d = i3.get("as", {})
+                lines.append(
+                    f"• **품질·AS**: NCR {qc.get('ncrCount', 0)}건 · Cpk규격 {qc.get('qcSpecCount', 0)}건 · 납품장비 {as_d.get('deployedAssetCount', 0)}대 · RMA {as_d.get('rmaCount', 0)}건"
+                )
+            answer_sections.append("\n".join(lines))
+
+    # 3) Employee 360° (RBAC-strict payroll)
+    if employee_360:
+        has_high_specificity_match = True
+        hc = employee_360["headcount"]
+        by_type_str = ", ".join(f"{k} {v}명" for k, v in hc["byType"].items())
+        lines = [
+            "**임직원 · 급여 360° 현황**",
+            f"• **재직 인원**: {hc['active']}명 (퇴사 {hc['resigned']}명 · 청년 {hc['youth']}명 · {by_type_str}) · **월 기본급 합계 {employee_360['monthlyBaseTotalKrw']:,}원**",
+        ]
+        for emp in employee_360["matchedEmployees"]:
+            resign_txt = f" · 퇴사 {emp['resignDate']}" if emp["resignDate"] else ""
+            lines.append(
+                f"• **{emp['name']}** (`{emp['empId']}`, {emp['employmentType']}, {emp['status']}): 월급 {emp['baseSalaryKrw']:,}원 · 비과세 {emp['nonTaxTotalKrw']:,}원 · 개별상여 {emp['customBonusKrw']:,}원 · 입사 {emp['hireDate']}{resign_txt}"
+            )
+        answer_sections.append("\n".join(lines))
+        action_candidates.append(
+            _make_item(
+                rec_id="EMP360",
+                domain="payroll",
+                domain_label="급여·보너스",
+                code="PAYROLL",
+                title="급여·임직원 관리",
+                subtitle=f"재직 {hc['active']}명",
+                badge=f"{hc['active']}명",
+                badge_tone="primary",
+                tab="payroll",
+                sub_tab="",
+                entity_id="PAYROLL",
+                action_label="급여·보너스 열기",
+            )
+        )
+
+    # 4) Open-ended Executive Briefing from Always-On Enterprise Pulse
+    if want_briefing:
+        has_high_specificity_match = True
+        lines = ["**전사 통합 현황 브리핑 · 우선 점검 리스크**"]
+        if "sales" in enterprise_pulse:
+            s = enterprise_pulse["sales"]
+            lines.append(f"• **영업·채권**: 진행 수주 {s['openSoCount']}건(여신보류 {s['holdCreditCount']}건) · **미수금 {s['unpaidArKrw']:,}원** · 진행 견적 {s['openQuoteCount']}건")
+        if "purchasing" in enterprise_pulse:
+            pu = enterprise_pulse["purchasing"]
+            lines.append(f"• **구매·채무**: 미마감 발주 {pu['openPoCount']}건({pu['openPoKrw']:,}원) · 미지급 AP 추정 {pu['estApOutstandingKrw']:,}원 · 미전환 PR {pu['openPrCount']}건")
+        if "inventory" in enterprise_pulse:
+            inv = enterprise_pulse["inventory"]
+            red_names = ", ".join(r["itemCode"] for r in inv["redShortageItems"]) or "없음"
+            lines.append(f"• **재고·DDMRP**: 총 재고가치 {inv['totalValuationKrw']:,}원 · **안전재고 미달(RED) {inv['redShortageCount']}건** ({red_names})")
+        if "production" in enterprise_pulse:
+            pr = enterprise_pulse["production"]
+            lines.append(f"• **생산·외주**: 진행 작업지시 {pr['activeWoCount']}건 · 미완료 외주 {pr['openSubcontractCount']}건({pr['subcontractFeeKrw']:,}원)")
+        if "quality" in enterprise_pulse or "as" in enterprise_pulse:
+            qc = enterprise_pulse.get("quality", {})
+            as_d = enterprise_pulse.get("as", {})
+            lines.append(
+                f"• **품질·AS**: 미결 NCR {qc.get('openNcrCount', 0)}건 · 계측기 교정기한 초과 {qc.get('overdueGaugeCount', 0)}건 · 미결 RMA {as_d.get('openRmaCount', 0)}건 · 지연 PM {as_d.get('overduePmCount', 0)}건"
+            )
+        if "workflow" in enterprise_pulse:
+            wf = enterprise_pulse["workflow"]
+            lines.append(f"• **워크플로우**: 진행 결재 {wf['activeCaseCount']}건 · 반려/재작업 {wf['reworkCaseCount']}건")
+        da = enterprise_pulse["dataAlerts"]
+        lines.append(f"• **데이터 입력점검**: 보완 필요 **{da['totalCount']}건** (오류 {da['errorCount']} · 주의 {da['warningCount']})")
+        answer_sections.append("\n".join(lines))
+        if da["totalCount"] > 0:
+            action_candidates.append(
+                _make_item(
+                    rec_id="PULSE-ALERTS",
+                    domain="dashboard",
+                    domain_label="입력점검",
+                    code="ALERTS",
+                    title="누락·오류 입력점검",
+                    subtitle=f"{da['totalCount']}건 보완 필요",
+                    badge=f"{da['totalCount']}건",
+                    badge_tone="error" if da["errorCount"] > 0 else "warning",
+                    tab="dashboard",
+                    sub_tab="DATA_ALERTS",
+                    entity_id="DATA_ALERTS",
+                    action_label="입력점검 바로 수정",
+                )
+            )
+
+    # 5) 7 Missing Domains + Data Alerts dedicated insights
+    if want_returns and ({"sales", "purchasing"} & allowed_domains):
+        has_high_specificity_match = True
+        ret_q = db.query(ErpReturnOrder).order_by(ErpReturnOrder.created_at.desc()).all()
+        visible_rets = [
+            r
+            for r in ret_q
+            if (r.return_kind == "SALES_RETURN" and "sales" in allowed_domains)
+            or (r.return_kind == "PURCHASE_RETURN" and "purchasing" in allowed_domains)
+        ]
+        domain_insights["returns"] = {
+            "count": len(visible_rets),
+            "salesReturnKrw": round(sum(float(r.supply_amt or 0) for r in visible_rets if r.return_kind == "SALES_RETURN")),
+            "purchaseReturnKrw": round(sum(float(r.supply_amt or 0) for r in visible_rets if r.return_kind == "PURCHASE_RETURN")),
+        }
+        lines = [f"**매출·매입 반품 현황 (총 {len(visible_rets)}건)**"]
+        for r in visible_rets[:5]:
+            kind_lbl = "매출반품" if r.return_kind == "SALES_RETURN" else "매입반품"
+            lines.append(f"• `{r.return_no}` **[{kind_lbl}] {r.partner_name}** · `{r.item_code}` {r.qty:g}개 · {int(r.supply_amt or 0):,}원 ({r.reason})")
+        if not visible_rets:
+            lines.append("• 등록된 매출·매입 반품 내역이 없습니다.")
+        answer_sections.append("\n".join(lines))
+
+    if want_counts and "inventory" in allowed_domains:
+        has_high_specificity_match = True
+        cnts = db.query(ErpStockCount).order_by(ErpStockCount.created_at.desc()).all()
+        domain_insights["stockCounts"] = {"count": len(cnts), "diffCount": sum(1 for c in cnts if c.diff_qty != 0)}
+        lines = [f"**재고실사 · 차이조정 현황 ({len(cnts)}건)**"]
+        for c in cnts[:5]:
+            lines.append(f"• `{c.count_no}` **{c.item_name}** ({c.warehouse_code}): 장부 {c.book_qty:g} / 실사 {c.counted_qty:g} (차이 {c.diff_qty:+g}, 금액 {int(c.diff_value_krw or 0):+,}원) · {c.state}")
+        if not cnts:
+            lines.append("• 등록된 재고실사 이력이 없습니다.")
+        answer_sections.append("\n".join(lines))
+        action_candidates.append(
+            _make_item(
+                rec_id="INV-COUNT", domain="inventory", domain_label="재고실사", code="COUNT",
+                title="재고실사 관리", subtitle=f"{len(cnts)}건", badge="INV-01", badge_tone="primary",
+                tab="inventory", sub_tab="COUNT", entity_id="COUNT", action_label="재고실사 화면 열기",
+            )
+        )
+
+    if want_subcontract and "production" in allowed_domains:
+        has_high_specificity_match = True
+        subs = db.query(ErpSubcontractOrder).order_by(ErpSubcontractOrder.created_at.desc()).all()
+        domain_insights["subcontracts"] = {"count": len(subs), "totalFeeKrw": round(sum(float(s.total_fee_krw or 0) for s in subs))}
+        lines = [f"**외주 · 임가공 발주 현황 ({len(subs)}건)**"]
+        for s in subs[:5]:
+            lines.append(f"• `{s.sub_no}` **{s.partner_name}** · `{s.product_item_code}` ({s.qty_ordered:g}개, 입고 {s.qty_received:g}) · 임가공비 {int(s.total_fee_krw or 0):,}원 · {s.state}")
+        if not subs:
+            lines.append("• 등록된 외주 임가공 발주가 없습니다.")
+        answer_sections.append("\n".join(lines))
+        action_candidates.append(
+            _make_item(
+                rec_id="PROD-SUB", domain="production", domain_label="외주·임가공", code="SUB",
+                title="외주 임가공 관리", subtitle=f"{len(subs)}건", badge="SUB", badge_tone="primary",
+                tab="production", sub_tab="SUB", entity_id="SUB", action_label="외주·임가공 열기",
+            )
+        )
+
+    if want_locks and "mdm" in allowed_domains:
+        has_high_specificity_match = True
+        locks = db.query(ErpPeriodLock).order_by(ErpPeriodLock.period_ym.desc()).all()
+        domain_insights["periodLocks"] = [{"periodYm": p.period_ym, "locked": bool(p.locked), "lockedBy": p.locked_by} for p in locks]
+        lines = [f"**월마감 기간잠금 현황 ({len(locks)}개월)**"]
+        for p in locks[:6]:
+            lines.append(f"• `{p.period_ym}`: **{'잠금(LOCKED)' if p.locked else '열림(OPEN)'}** · 처리자 {p.locked_by or '-'} · {p.note or ''}")
+        if not locks:
+            lines.append("• 등록된 월마감 잠금 이력이 없습니다.")
+        answer_sections.append("\n".join(lines))
+        action_candidates.append(
+            _make_item(
+                rec_id="MDM-PERIOD", domain="mdm", domain_label="월마감 잠금", code="PERIOD",
+                title="월마감·환율 관리", subtitle=f"잠금 {sum(1 for p in locks if p.locked)}건", badge="PERIOD", badge_tone="primary",
+                tab="mdm", sub_tab="PERIOD", entity_id="PERIOD", action_label="월마감·환율 열기",
+            )
+        )
+
+    if want_fx and "mdm" in allowed_domains:
+        has_high_specificity_match = True
+        fxs = db.query(ErpCurrencyRate).all()
+        domain_insights["fxRates"] = [{"currency": r.currency, "krwRate": float(r.krw_rate), "effectiveDate": r.effective_date} for r in fxs]
+        lines = ["**적용 중인 기준환율 (외화 → 원화)**"]
+        for r in fxs:
+            lines.append(f"• **{r.currency}**: {float(r.krw_rate):,.2f}원 (기준일 {r.effective_date})")
+        answer_sections.append("\n".join(lines))
+
+    if want_vendor_price and "purchasing" in allowed_domains:
+        has_high_specificity_match = True
+        vps = db.query(ErpVendorPriceList).all()
+        domain_insights["vendorPrices"] = {"count": len(vps)}
+        lines = [f"**공급사 계약단가표 ({len(vps)}건)**"]
+        for v in vps[:6]:
+            lines.append(f"• **{v.partner_name}** · `{v.item_code}` ({v.item_name}): **{int(v.unit_price or 0):,} {v.currency}** · MOQ {v.moq:g} · L/T {v.lead_time_days}일 (유효 ~{v.valid_until})")
+        if not vps:
+            lines.append("• 등록된 공급사 계약단가가 없습니다.")
+        answer_sections.append("\n".join(lines))
+        action_candidates.append(
+            _make_item(
+                rec_id="PURCH-VENDOR", domain="purchasing", domain_label="계약단가표", code="VENDOR",
+                title="공급사 평가·계약단가표", subtitle=f"{len(vps)}건", badge="VENDOR", badge_tone="primary",
+                tab="purchasing", sub_tab="VENDOR", entity_id="VENDOR", action_label="계약단가표 열기",
+            )
+        )
+
+    if want_gauges and "quality" in allowed_domains:
+        has_high_specificity_match = True
+        gs = db.query(ErpCalibrationGauge).filter(ErpCalibrationGauge.is_active.is_(True)).all()
+        today_s = date.today().isoformat()
+        domain_insights["gauges"] = {"count": len(gs), "overdueCount": sum(1 for g in gs if g.next_due_date and g.next_due_date < today_s)}
+        lines = [f"**계측기 검교정 현황 ({len(gs)}대)**"]
+        for g in gs[:6]:
+            ov_tag = " [기한초과]" if g.next_due_date and g.next_due_date < today_s else ""
+            lines.append(f"• `{g.gauge_code}` **{g.name}** ({g.location or '-'}): 차기교정 `{g.next_due_date}`{ov_tag} · 주기 {g.cycle_months}개월")
+        if not gs:
+            lines.append("• 등록된 계측기가 없습니다.")
+        answer_sections.append("\n".join(lines))
+        action_candidates.append(
+            _make_item(
+                rec_id="QC-GAUGE", domain="quality", domain_label="계측기 검교정", code="GAUGE",
+                title="계측기 검교정 관리", subtitle=f"{len(gs)}대", badge="GAUGE", badge_tone="primary",
+                tab="quality", sub_tab="GAUGE", entity_id="GAUGE", action_label="계측기 검교정 열기",
+            )
+        )
+
+    if want_plm and "engineering" in allowed_domains:
+        has_high_specificity_match = True
+        obs = db.query(ErpPlmSyncOutbox).order_by(ErpPlmSyncOutbox.created_at.desc()).all()
+        domain_insights["plmOutbox"] = {
+            "total": len(obs),
+            "pending": sum(1 for o in obs if o.state != "SENT"),
+        }
+        lines = [f"**TechMentor PLM 양방향 동기화 Outbox ({len(obs)}건)**"]
+        for o in obs[:5]:
+            lines.append(f"• `{o.entity_id or o.event_type}` [{o.direction}] {o.event_type}: **{o.state}** (재시도 {o.attempts}회)")
+        if not obs:
+            lines.append("• 대기 중인 PLM 동기화 이벤트가 없습니다.")
+        answer_sections.append("\n".join(lines))
+
+    if want_alerts:
+        has_high_specificity_match = True
+        da_full = build_erp_data_alerts(db, allowed_domains)
+        domain_insights["dataAlerts"] = {"totalCount": da_full["totalCount"], "errorCount": da_full["errorCount"], "warningCount": da_full["warningCount"]}
+        lines = [f"**입력점검 · 누락/오류 데이터 ({da_full['totalCount']}건 · 오류 {da_full['errorCount']} / 주의 {da_full['warningCount']})**"]
+        for a in da_full["alerts"][:6]:
+            lines.append(f"• **[{a['domainLabel']}] `{a['docCode']}` {a['title']}** ({a['missingField']}) — {a['detail']}")
+        if not da_full["alerts"]:
+            lines.append("• 현재 보완이 필요한 누락/오류 입력 데이터가 없습니다.")
+        answer_sections.append("\n".join(lines))
+        action_candidates.append(
+            _make_item(
+                rec_id="DATA-ALERTS", domain="dashboard", domain_label="입력점검", code="DATA_ALERTS",
+                title="누락·오류 입력점검", subtitle=f"{da_full['totalCount']}건",
+                badge=f"{da_full['totalCount']}건",
+                badge_tone="error" if da_full["errorCount"] > 0 else "warning",
+                tab="dashboard", sub_tab="DATA_ALERTS", entity_id="DATA_ALERTS", action_label="입력점검 목록 열기",
+            )
+        )
+
+    # Existing analytics & deep-links
     if profitability:
+        has_high_specificity_match = True
         top_p = profitability[0]
         action_candidates.append(
             _make_item(
@@ -864,130 +1976,6 @@ def build_erp_ai_intelligence(
                 action_label=f"{top_p['itemCode']} 원가·마스터 열기",
             )
         )
-    if cash_forecast:
-        action_candidates.append(
-            _make_item(
-                rec_id="AR",
-                domain="sales",
-                domain_label="미수금",
-                code="AR",
-                title="수주 미수금 현황",
-                subtitle=f"미수금 {cash_forecast['unpaidArKrw']:,}원",
-                badge=cash_forecast["liquidityRisk"],
-                badge_tone="error" if cash_forecast["liquidityRisk"] == "위험" else "primary",
-                tab="sales",
-                sub_tab="AR",
-                entity_id="AR",
-                action_label="미수금·수주 정산 열기",
-            )
-        )
-        action_candidates.append(
-            _make_item(
-                rec_id="PO",
-                domain="purchasing",
-                domain_label="발주 예정 지급",
-                code="PO",
-                title="미마감 발주 약정액",
-                subtitle=f"{cash_forecast['openPoCommitmentKrw']:,}원",
-                badge=f"{cash_forecast['openPurchaseOrders']}건",
-                badge_tone="warning",
-                tab="purchasing",
-                sub_tab="PO",
-                entity_id="PO",
-                action_label="구매 발주(PO) 보기",
-            )
-        )
-    for b in bottleneck_summary:
-        action_candidates.append(
-            _make_item(
-                rec_id=b["id"],
-                domain="workflow",
-                domain_label="병목 그래프",
-                code=b["caseNo"],
-                title=b["title"],
-                subtitle=f"병목점수 {b['maxScore']}점",
-                badge="BOTTLENECK",
-                badge_tone="error",
-                tab="workflow",
-                sub_tab="GRAPH",
-                entity_id=b["id"],
-                action_label=f"{b['caseNo']} 그래프 열기",
-            )
-        )
-
-    crp_summary = None
-    cpk_summary = None
-    pm_summary = None
-    if want_crp and "production" in allowed_domains:
-        from app.services.erp_mfg_ops_service import get_production_schedule_crp, list_subcontract_orders
-
-        crp_ov = get_production_schedule_crp(db)
-        sub_ov = list_subcontract_orders(db)
-        crp_summary = {"kpis": crp_ov["kpis"], "workCenters": crp_ov["workCenters"], "subcontracts": len(sub_ov["subcontracts"])}
-        action_candidates.append(
-            _make_item(
-                rec_id="PROD-GANTT",
-                domain="production",
-                domain_label="생산 간트·CRP",
-                code="CRP",
-                title="설비부하(CRP) · 생산 간트",
-                subtitle=f"평균 부하율 {crp_ov['kpis']['avgCrpLoadPct']}% · 과부하 {crp_ov['kpis']['overloadWorkCenters']}개소",
-                badge=f"외주 {len(sub_ov['subcontracts'])}건",
-                badge_tone="warning" if crp_ov["kpis"]["overloadWorkCenters"] > 0 else "primary",
-                tab="production",
-                sub_tab="GANTT",
-                entity_id="GANTT",
-                action_label="생산 간트·CRP 열기",
-            )
-        )
-    if want_cpk and "quality" in allowed_domains:
-        from app.services.erp_mfg_ops_service import get_quality_analytics
-
-        qc_an = get_quality_analytics(db)
-        cpk_summary = qc_an["kpis"]
-        action_candidates.append(
-            _make_item(
-                rec_id="QC-SPC",
-                domain="quality",
-                domain_label="품질 SPC·Cpk",
-                code="SPC",
-                title="검사기준(LSL/USL) · Cpk",
-                subtitle=f"평균 Cpk {qc_an['kpis']['avgCpk']} · 관리미달 {qc_an['kpis']['lowCpkCount']}건",
-                badge=f"{qc_an['kpis']['specCount']}개 규격",
-                badge_tone="error" if qc_an["kpis"]["lowCpkCount"] > 0 else "success",
-                tab="quality",
-                sub_tab="SPC",
-                entity_id="SPC",
-                action_label="품질 Cpk·파레토 열기",
-            )
-        )
-    if want_pm and "as" in allowed_domains:
-        from app.services.erp_mfg_ops_service import list_as_pm_schedules
-
-        pm_ov = list_as_pm_schedules(db)
-        pm_summary = pm_ov["kpis"]
-        action_candidates.append(
-            _make_item(
-                rec_id="AS-PM",
-                domain="as",
-                domain_label="AS 정기점검(PM)",
-                code="PM",
-                title="예방보전(PM) 점검 일정",
-                subtitle=f"지연 {pm_ov['kpis']['overdueCount']}건 · 14일내 도래 {pm_ov['kpis']['dueSoonCount']}건",
-                badge=f"총 {pm_ov['kpis']['totalCount']}건",
-                badge_tone="warning" if pm_ov["kpis"]["overdueCount"] > 0 else "primary",
-                tab="as",
-                sub_tab="PM",
-                entity_id="PM",
-                action_label="AS 정기점검(PM) 열기",
-            )
-        )
-
-    actions = _dedupe_actions(action_candidates)
-
-    # Compose deterministic SQL-grounded Markdown answer for offline / fallback accuracy
-    answer_sections: list[str] = []
-    if profitability:
         lines = ["**제품별 교차 수익성 분석 (매출 - 제조원가 - 무상 AS 비용)**"]
         for p in profitability[:5]:
             lines.append(
@@ -997,6 +1985,7 @@ def build_erp_ai_intelligence(
         answer_sections.append("\n".join(lines))
 
     if serial_timelines:
+        has_high_specificity_match = True
         for tl in serial_timelines:
             lines = [
                 f"**시리얼 통합 이력 추적 ({tl['serialNo']} · {tl['productName']})**",
@@ -1012,17 +2001,30 @@ def build_erp_ai_intelligence(
             else:
                 lines.append("• **RMA 접수**: 등록된 고장/수리 이력 없음")
             if tl["linkedNcrs"]:
-                lines.append(
-                    "• **연계 NCR**: " + ", ".join(f"`{n['ncrNo']}`({n['severity']}/{n['state']})" for n in tl["linkedNcrs"])
-                )
+                lines.append("• **연계 NCR**: " + ", ".join(f"`{n['ncrNo']}`({n['severity']}/{n['state']})" for n in tl["linkedNcrs"]))
             if tl["linkedCapas"]:
-                lines.append(
-                    "• **연계 CAPA 8D**: " + ", ".join(f"`{c['capaNo']}`({c['state']})" for c in tl["linkedCapas"])
-                )
+                lines.append("• **연계 CAPA 8D**: " + ", ".join(f"`{c['capaNo']}`({c['state']})" for c in tl["linkedCapas"]))
             answer_sections.append("\n".join(lines))
 
     if cash_forecast:
         cf = cash_forecast
+        action_candidates.append(
+            _make_item(
+                rec_id="AR", domain="sales", domain_label="미수금", code="AR",
+                title="수주 미수금 현황", subtitle=f"미수금 {cf['unpaidArKrw']:,}원",
+                badge=cf["liquidityRisk"],
+                badge_tone="error" if cf["liquidityRisk"] == "위험" else "primary",
+                tab="sales", sub_tab="AR", entity_id="AR", action_label="미수금·수주 정산 열기",
+            )
+        )
+        action_candidates.append(
+            _make_item(
+                rec_id="PO", domain="purchasing", domain_label="발주 예정 지급", code="PO",
+                title="미마감 발주 약정액", subtitle=f"{cf['openPoCommitmentKrw']:,}원",
+                badge=f"{cf['openPurchaseOrders']}건", badge_tone="warning",
+                tab="purchasing", sub_tab="PO", entity_id="PO", action_label="구매 발주(PO) 보기",
+            )
+        )
         answer_sections.append(
             "\n".join(
                 [
@@ -1035,10 +2037,78 @@ def build_erp_ai_intelligence(
             )
         )
 
-    if matched_records and not answer_sections and not want_bn:
-        lines = [f"**전사 ERP 통합 검색 결과 ({len(matched_records)}건)**"]
-        for r in matched_records[:8]:
-            lines.append(f"• **[{r['domainLabel']}] `{r['code']}` {r['title']}** ({r['badge']}) — {r['subtitle']}")
+    for b in bottleneck_summary:
+        action_candidates.append(
+            _make_item(
+                rec_id=b["id"], domain="workflow", domain_label="병목 그래프", code=b["caseNo"],
+                title=b["title"], subtitle=f"병목점수 {b['maxScore']}점",
+                badge="BOTTLENECK", badge_tone="error",
+                tab="workflow", sub_tab="GRAPH", entity_id=b["id"], action_label=f"{b['caseNo']} 그래프 열기",
+            )
+        )
+
+    crp_summary = None
+    cpk_summary = None
+    pm_summary = None
+    if want_crp and "production" in allowed_domains:
+        from app.services.erp_mfg_ops_service import get_production_schedule_crp, list_subcontract_orders
+
+        crp_ov = get_production_schedule_crp(db)
+        sub_ov = list_subcontract_orders(db)
+        crp_summary = {"kpis": crp_ov["kpis"], "workCenters": crp_ov["workCenters"], "subcontracts": len(sub_ov["subcontracts"])}
+        action_candidates.append(
+            _make_item(
+                rec_id="PROD-GANTT", domain="production", domain_label="생산 간트·CRP", code="CRP",
+                title="설비부하(CRP) · 생산 간트",
+                subtitle=f"평균 부하율 {crp_ov['kpis']['avgCrpLoadPct']}% · 과부하 {crp_ov['kpis']['overloadWorkCenters']}개소",
+                badge=f"외주 {len(sub_ov['subcontracts'])}건",
+                badge_tone="warning" if crp_ov["kpis"]["overloadWorkCenters"] > 0 else "primary",
+                tab="production", sub_tab="GANTT", entity_id="GANTT", action_label="생산 간트·CRP 열기",
+            )
+        )
+        lines = [f"**설비부하(CRP) · 생산 간트 현황** (평균 부하율 {crp_summary['kpis']['avgCrpLoadPct']}% · 외주 {crp_summary['subcontracts']}건)"]
+        for w in crp_summary["workCenters"][:4]:
+            lines.append(f"• `{w['code']}` **{w['name']}**: 배정 {w['scheduledHours']}h / 가용 {w['horizonCapacityHrs']}h (**{w['loadPct']}% · {w['status']}**)")
+        answer_sections.append("\n".join(lines))
+
+    if want_cpk and "quality" in allowed_domains:
+        from app.services.erp_mfg_ops_service import get_quality_analytics
+
+        qc_an = get_quality_analytics(db)
+        cpk_summary = qc_an["kpis"]
+        action_candidates.append(
+            _make_item(
+                rec_id="QC-SPC", domain="quality", domain_label="품질 SPC·Cpk", code="SPC",
+                title="검사기준(LSL/USL) · Cpk",
+                subtitle=f"평균 Cpk {qc_an['kpis']['avgCpk']} · 관리미달 {qc_an['kpis']['lowCpkCount']}건",
+                badge=f"{qc_an['kpis']['specCount']}개 규격",
+                badge_tone="error" if qc_an["kpis"]["lowCpkCount"] > 0 else "success",
+                tab="quality", sub_tab="SPC", entity_id="SPC", action_label="품질 Cpk·파레토 열기",
+            )
+        )
+        lines = [f"**품질 공정능력(Cpk) · 불량 파레토 분석** (평균 Cpk **{cpk_summary['avgCpk']}** · Cpk<1.0 개선필요 {cpk_summary['lowCpkCount']}건)"]
+        for sp in qc_an["specs"][:4]:
+            lines.append(f"• `{sp['specCode']}` **{sp['checkItem']}** ({sp['itemCode']}): LSL {sp['lsl']} ~ USL {sp['usl']} {sp['unit']} → **Cpk {sp['cpk']} ({sp['grade']})**")
+        answer_sections.append("\n".join(lines))
+
+    if want_pm and "as" in allowed_domains:
+        from app.services.erp_mfg_ops_service import list_as_pm_schedules
+
+        pm_ov = list_as_pm_schedules(db)
+        pm_summary = pm_ov["kpis"]
+        action_candidates.append(
+            _make_item(
+                rec_id="AS-PM", domain="as", domain_label="AS 정기점검(PM)", code="PM",
+                title="예방보전(PM) 점검 일정",
+                subtitle=f"지연 {pm_ov['kpis']['overdueCount']}건 · 14일내 도래 {pm_ov['kpis']['dueSoonCount']}건",
+                badge=f"총 {pm_ov['kpis']['totalCount']}건",
+                badge_tone="warning" if pm_ov["kpis"]["overdueCount"] > 0 else "primary",
+                tab="as", sub_tab="PM", entity_id="PM", action_label="AS 정기점검(PM) 열기",
+            )
+        )
+        lines = [f"**AS 정기점검(PM) 현황** (총 {pm_summary['totalCount']}건 · 지연 {pm_summary['overdueCount']}건 · 임박 {pm_summary['dueSoonCount']}건)"]
+        for pm in pm_ov["schedules"][:4]:
+            lines.append(f"• `{pm['pmNo']}` **{pm['serialNo']}** ({pm['partnerName']}): {pm['title']} · 예정일 {pm['nextDueDate']} ({pm['status']})")
         answer_sections.append("\n".join(lines))
 
     fa_summary = None
@@ -1046,6 +2116,7 @@ def build_erp_ai_intelligence(
     vendor_summary = None
     if want_fa and "mdm" in allowed_domains:
         from app.services.erp_finance_ops_service import list_fixed_assets
+
         fa_ov = list_fixed_assets(db)
         fa_summary = fa_ov["kpis"]
         lines = [
@@ -1058,6 +2129,7 @@ def build_erp_ai_intelligence(
         answer_sections.append("\n".join(lines))
     if want_ap and "purchasing" in allowed_domains:
         from app.services.erp_finance_ops_service import get_ap_overview
+
         ap_ov = get_ap_overview(db)
         ap_summary = ap_ov["kpis"]
         answer_sections.append(
@@ -1065,41 +2137,30 @@ def build_erp_ai_intelligence(
         )
     if want_vendor and "purchasing" in allowed_domains:
         from app.services.erp_finance_ops_service import get_vendor_scorecard
+
         sc_ov = get_vendor_scorecard(db)
         vendor_summary = sc_ov["scorecards"][:5]
         lines = ["**공급사 평가표 (품질40 · 납기35 · 단가25)**"]
         for s in vendor_summary:
             lines.append(f"• **{s['partnerName']}** ({s['partnerCode']}): **{s['totalScore']}점 ({s['grade']}등급)** — 품질 {s['qualityScore']} / 납기 {s['deliveryScore']} / 단가 {s['priceScore']}")
         answer_sections.append("\n".join(lines))
-    if crp_summary:
-        lines = [
-            f"**설비부하(CRP) · 생산 간트 및 외주 현황** (평균 부하율 {crp_summary['kpis']['avgCrpLoadPct']}% · 외주 {crp_summary['subcontracts']}건)",
-        ]
-        for w in crp_summary["workCenters"][:4]:
-            lines.append(f"• `{w['code']}` **{w['name']}**: 배정 {w['scheduledHours']}h / 가용 {w['horizonCapacityHrs']}h (**{w['loadPct']}% · {w['status']}**)")
-        answer_sections.append("\n".join(lines))
-    if cpk_summary:
-        from app.services.erp_mfg_ops_service import get_quality_analytics
 
-        qc_det = get_quality_analytics(db)
-        lines = [
-            f"**품질 공정능력(Cpk) · 불량 파레토 분석** (평균 Cpk **{cpk_summary['avgCpk']}** · Cpk<1.0 개선필요 {cpk_summary['lowCpkCount']}건)",
-        ]
-        for sp in qc_det["specs"][:4]:
-            lines.append(f"• `{sp['specCode']}` **{sp['checkItem']}** ({sp['itemCode']}): LSL {sp['lsl']} ~ USL {sp['usl']} {sp['unit']} → **Cpk {sp['cpk']} ({sp['grade']})**")
+    if matched_records and not has_high_specificity_match and not want_cash and not want_bn:
+        lines = [f"**전사 ERP 통합 검색 결과 ({len(matched_records)}건)**"]
+        for r in matched_records[:8]:
+            lines.append(f"• **[{r['domainLabel']}] `{r['code']}` {r['title']}** ({r['badge']}) — {r['subtitle']}")
         answer_sections.append("\n".join(lines))
-    if pm_summary:
-        from app.services.erp_mfg_ops_service import list_as_pm_schedules
 
-        pm_det = list_as_pm_schedules(db)
-        lines = [
-            f"**AS 정기점검(PM) 현황** (총 {pm_summary['totalCount']}건 · 지연 {pm_summary['overdueCount']}건 · 임박 {pm_summary['dueSoonCount']}건)",
-        ]
-        for pm in pm_det["schedules"][:4]:
-            lines.append(f"• `{pm['pmNo']}` **{pm['serialNo']}** ({pm['partnerName']}): {pm['title']} · 예정일 {pm['nextDueDate']} ({pm['status']})")
-        answer_sections.append("\n".join(lines))
+    actions = _dedupe_actions(action_candidates)
 
     return {
+        "enterprisePulse": enterprise_pulse,
+        "inheritedEntity": inherited_entity,
+        "partner360": partner_360,
+        "item360": item_360,
+        "employee360": employee_360,
+        "domainInsights": domain_insights,
+        "hasHighSpecificityAnswer": has_high_specificity_match,
         "matchedRecords": matched_records[:10],
         "productProfitability": profitability[:8],
         "serialTimelines": serial_timelines,

@@ -2003,7 +2003,13 @@ async def ai_chat(
         enriched_context["erpPhase4"] = erp_p4
 
     allowed_domains = _user_allowed_search_domains(db, _user)
-    enriched_context["erpIntelligence"] = build_erp_ai_intelligence(db, _user, req.question, allowed_domains)
+    enriched_context["erpIntelligence"] = build_erp_ai_intelligence(
+        db,
+        _user,
+        req.question,
+        allowed_domains,
+        history=req.history,
+    )
 
     merged = _merge_runtime_ai_config(db, req.aiConfig)
     return await answer_jeolse_ai(req.question, enriched_context, merged, history=req.history)

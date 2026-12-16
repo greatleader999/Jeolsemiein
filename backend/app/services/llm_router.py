@@ -7,6 +7,7 @@ import logging
 import re
 import time
 from collections import defaultdict
+from contextvars import ContextVar
 from datetime import date
 from typing import Any
 from urllib.parse import urlparse
@@ -23,6 +24,7 @@ DEFAULT_MODELS = {
     "openai": "gpt-4.1-mini",
     "custom": "gpt-4.1-mini",
 }
+_ACTIVE_HISTORY_TURNS: ContextVar[list[dict[str, str]]] = ContextVar("_active_history_turns", default=[])
 
 
 def _extract_http_error_detail(exc: Exception) -> str:
@@ -354,6 +356,10 @@ def _builtin_jeolse_answer(question: str, context: dict[str, Any] | None = None)
     draft_rates = ctx.get("draftRates") or []
     grants = ctx.get("grants") or []
     report = ctx.get("report") or {}
+    erp_intel = ctx.get("erpIntelligence") or {}
+
+    if erp_intel.get("hasHighSpecificityAnswer") and erp_intel.get("deterministicAnswer"):
+        return str(erp_intel["deterministicAnswer"])
 
     if any(k in q for k in ["접대비", "차량", "승용차", "한도", "조정"]):
         return (
@@ -545,6 +551,26 @@ def _extract_gemini_text(payload: dict[str, Any]) -> str:
     raise ValueError("Empty Gemini response text")
 
 
+def _normalize_history_turns(history: list[dict[str, str]] | None) -> list[dict[str, str]]:
+    turns: list[dict[str, str]] = []
+    for h in (history or [])[-12:]:
+        if not isinstance(h, dict):
+            continue
+        role_raw = str(h.get("role") or "user").strip().lower()
+        role = "assistant" if role_raw in {"assistant", "model"} else "user"
+        txt = str(h.get("text") or "").strip()[:800]
+        if not txt:
+            continue
+        if turns and turns[-1]["role"] == role:
+            turns[-1]["text"] = f"{turns[-1]['text']}\n{txt}"
+        else:
+            turns.append({"role": role, "text": txt})
+    # Ensure conversation alternates cleanly starting with a user turn when needed (Claude requirement)
+    while turns and turns[0]["role"] != "user":
+        turns.pop(0)
+    return turns
+
+
 async def _call_single_provider(
     client: httpx.AsyncClient,
     provider: str,
@@ -554,14 +580,24 @@ async def _call_single_provider(
     sys_prompt: str,
     user_prompt: str,
 ) -> tuple[str, str]:
+    turns = list(_ACTIVE_HISTORY_TURNS.get() or [])
+
     if provider == "gemini":
         model = model_override or DEFAULT_MODELS["gemini"]
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
+        contents: list[dict[str, Any]] = [
+            {
+                "role": "model" if t["role"] == "assistant" else "user",
+                "parts": [{"text": t["text"]}],
+            }
+            for t in turns
+        ]
+        contents.append({"role": "user", "parts": [{"text": user_prompt}]})
         resp = await client.post(
             url,
             json={
                 "systemInstruction": {"parts": [{"text": sys_prompt}]},
-                "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
+                "contents": contents,
             },
         )
         resp.raise_for_status()
@@ -570,6 +606,14 @@ async def _call_single_provider(
 
     if provider == "claude":
         model = model_override or DEFAULT_MODELS["claude"]
+        claude_msgs: list[dict[str, str]] = [
+            {"role": "assistant" if t["role"] == "assistant" else "user", "content": t["text"]}
+            for t in turns
+        ]
+        if claude_msgs and claude_msgs[-1]["role"] == "user":
+            claude_msgs[-1]["content"] = f"{claude_msgs[-1]['content']}\n\n{user_prompt}"
+        else:
+            claude_msgs.append({"role": "user", "content": user_prompt})
         resp = await client.post(
             "https://api.anthropic.com/v1/messages",
             headers={
@@ -581,7 +625,7 @@ async def _call_single_provider(
                 "model": model,
                 "max_tokens": 1800,
                 "system": sys_prompt,
-                "messages": [{"role": "user", "content": user_prompt}],
+                "messages": claude_msgs,
             },
         )
         resp.raise_for_status()
@@ -593,15 +637,16 @@ async def _call_single_provider(
 
     endpoint = _validate_custom_endpoint(endpoint_override or "https://api.openai.com/v1/chat/completions")
     model = model_override or DEFAULT_MODELS["openai"]
+    oai_msgs: list[dict[str, str]] = [{"role": "system", "content": sys_prompt}]
+    for t in turns:
+        oai_msgs.append({"role": "assistant" if t["role"] == "assistant" else "user", "content": t["text"]})
+    oai_msgs.append({"role": "user", "content": user_prompt})
     resp = await client.post(
         endpoint,
         headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
         json={
             "model": model,
-            "messages": [
-                {"role": "system", "content": sys_prompt},
-                {"role": "user", "content": user_prompt},
-            ],
+            "messages": oai_msgs,
         },
     )
     resp.raise_for_status()
@@ -708,40 +753,42 @@ async def answer_jeolse_ai(
         "당신은 한국 중소기업·자영업자 통합 ERP & 관리회계 솔루션 '절세미인'의 AI 코파일럿 '절세AI'입니다. "
         "제공된 [현재 시스템 컨텍스트]의 `liveLedger`(PostgreSQL 원장 실시간 집계: `quarterlyBreakdown`, `annualSummary`, "
         "`focusedPeriod.byCostGroup`, `focusedPeriod.byAccount`, `focusedPeriod.adminExpenseSummary`, `focusedPeriod.matchedTransactions`, `focusedPeriod.topVendors`)와 "
-        "`erpIntelligence`(전사 ERP 통합 조회·교차분석: `matchedRecords`, `productProfitability`, `serialTimelines`, `cashFlowForecast`, `bottleneckImpact`) 및 "
+        "`erpIntelligence`(`enterprisePulse`, `partner360`, `item360`, `employee360`, `domainInsights`, `inheritedEntity`, `matchedRecords`, `productProfitability`, `serialTimelines`, `cashFlowForecast`, `bottleneckImpact`) 및 "
         "재무·세율·지원사업 데이터를 최우선 근거로 삼아 한국어로 정확하고 구조화해 답변하세요. "
         "`liveLedger` 또는 `erpIntelligence`에 실제 레코드·수치가 제공된 경우 절대로 '자료가 없다'고 답하지 말고, "
         "문서번호, 품목코드, 계정과목명, 금액(원), 비중(%), 상태/병목 수치를 구체적으로 제시하세요. "
-        "'관리비' 질문 시에는 `focusedPeriod.adminExpenseSummary`를 활용해 순수 `관리비` 계정 내역과 `일반관리비·지급수수료` 그룹 내역을 구분해 설명하세요."
+        "'관리비' 질문 시에는 `focusedPeriod.adminExpenseSummary`를 활용해 순수 `관리비` 계정 내역과 `일반관리비·지급수수료` 그룹 내역을 구분해 설명하고, "
+        "후속 질문(대명사) 시 대화 이력과 `inheritedEntity`의 엔티티를 자연스럽게 이어서 답변하세요."
     )
-    compact_ctx = json.dumps(context or {}, ensure_ascii=False)[:24000]
-    history_lines: list[str] = []
-    for h in (history or [])[-6:]:
-        if not isinstance(h, dict):
-            continue
-        role_label = "사용자" if h.get("role") == "user" else "절세AI"
-        txt = str(h.get("text") or "").strip()[:500]
-        if txt:
-            history_lines.append(f"- {role_label}: {txt}")
+    compact_ctx = json.dumps(context or {}, ensure_ascii=False)[:32000]
+    history_turns = _normalize_history_turns(history)
+    history_lines = [
+        f"- {'사용자' if t['role'] == 'user' else '절세AI'}: {t['text'][:500]}"
+        for t in history_turns
+    ]
     history_block = ("\n[최근 대화 맥락]\n" + "\n".join(history_lines) + "\n") if history_lines else ""
     user_prompt = f"[현재 시스템 컨텍스트]\n{compact_ctx}{history_block}\n[사용자 질문]\n{question}"
     endpoint_override = str(rt.get("endpoint") or settings.ai_endpoint or "").strip()
 
     last_exc: Exception | None = None
     timeout = httpx.Timeout(connect=10.0, read=60.0, write=15.0, pool=10.0)
-    async with httpx.AsyncClient(timeout=timeout) as client:
-        for prov, mod, is_fb, api_key in active_candidates:
-            try:
-                source, text = await _call_single_provider(
-                    client, prov, api_key, mod, endpoint_override, sys_prompt, user_prompt
-                )
-                if is_fb:
-                    source = f"{source} [폴백]"
-                logger.info("JeolseAI answered via %s", source)
-                return {"source": source, "answer": text, "actions": actions}
-            except Exception as exc:
-                last_exc = exc
-                logger.warning("JeolseAI candidate %s (%s) failed: %s", prov, mod or "default", _extract_http_error_detail(exc))
+    token = _ACTIVE_HISTORY_TURNS.set(history_turns)
+    try:
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            for prov, mod, is_fb, api_key in active_candidates:
+                try:
+                    source, text = await _call_single_provider(
+                        client, prov, api_key, mod, endpoint_override, sys_prompt, user_prompt
+                    )
+                    if is_fb:
+                        source = f"{source} [폴백]"
+                    logger.info("JeolseAI answered via %s", source)
+                    return {"source": source, "answer": text, "actions": actions}
+                except Exception as exc:
+                    last_exc = exc
+                    logger.warning("JeolseAI candidate %s (%s) failed: %s", prov, mod or "default", _extract_http_error_detail(exc))
+    finally:
+        _ACTIVE_HISTORY_TURNS.reset(token)
 
     fallback = _builtin_jeolse_answer(question, context)
     detail = _extract_http_error_detail(last_exc) if last_exc else "Unknown error"

@@ -206,6 +206,17 @@ from app.services.erp_doc_import_service import (
     commit_erp_doc_import,
     preview_erp_doc_import,
 )
+from app.services.erp_enterprise_ops_service import (
+    delete_customer_price,
+    get_export_doc_payload,
+    get_inventory_aging_analysis,
+    get_unified_notifications,
+    list_audit_logs,
+    list_customer_prices,
+    lookup_customer_price,
+    record_audit_log,
+    upsert_customer_price,
+)
 from app.services.auth_service import (
     ADMIN_ROLES,
     ASSIGNABLE_PERMISSIONS,
@@ -3079,7 +3090,19 @@ def post_erp_quick_partner(
 ):
     _require_any_permission(db, current_user, ["mdm_edit", "sales_edit", "purch_edit", "as_edit"], "거래처 즉시 등록")
     try:
-        return quick_create_partner(db, req.model_dump())
+        res = quick_create_partner(db, req.model_dump())
+        ptn = res["partner"]
+        record_audit_log(
+            db,
+            actor_email=current_user.email,
+            actor_name=current_user.name,
+            module="MDM",
+            action="QUICK_CREATE_PARTNER",
+            entity_type="PARTNER",
+            entity_id=ptn["partnerCode"],
+            summary=f"거래처 빠른 등록: {ptn['name']} ({ptn['partnerCode']})",
+        )
+        return res
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -3094,7 +3117,19 @@ def post_erp_quick_item(
         db, current_user, ["mdm_edit", "sales_edit", "purch_edit", "eng_edit", "inv_edit"], "품목 즉시 등록"
     )
     try:
-        return quick_create_item(db, req.model_dump())
+        res = quick_create_item(db, req.model_dump())
+        it = res["item"]
+        record_audit_log(
+            db,
+            actor_email=current_user.email,
+            actor_name=current_user.name,
+            module="MDM",
+            action="QUICK_CREATE_ITEM",
+            entity_type="ITEM",
+            entity_id=it["itemCode"],
+            summary=f"품목 빠른 등록: {it['name']} ({it['itemCode']})",
+        )
+        return res
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -3106,6 +3141,113 @@ def get_erp_data_alerts(
 ):
     allowed = _user_allowed_search_domains(db, current_user)
     return build_erp_data_alerts(db, allowed)
+
+
+@router.get("/erp/notifications")
+def get_erp_unified_notifications(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    allowed = _user_allowed_search_domains(db, current_user)
+    return get_unified_notifications(db, current_user, allowed)
+
+
+@router.get("/erp/audit-logs")
+def get_erp_audit_logs(
+    module: str = Query(default=""),
+    action: str = Query(default=""),
+    q: str = Query(default=""),
+    limit: int = Query(default=100, ge=1, le=500),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_admin_user(db, current_user, "전사 감사로그는 관리자만 조회할 수 있습니다.")
+    return list_audit_logs(db, module=module, action=action, q=q, limit=limit)
+
+
+class CustomerPriceUpsertRequest(BaseModel):
+    partnerCode: str
+    itemCode: str
+    unitPrice: float = Field(gt=0)
+    currency: str = "KRW"
+    minQty: float = Field(gt=0, default=1.0)
+    discountPct: float = Field(ge=0, le=100, default=0.0)
+    validFrom: str = "2026-01-01"
+    validUntil: str = "2027-12-31"
+    note: str = ""
+
+
+@router.get("/sales/customer-prices")
+def get_sales_customer_prices(
+    partnerCode: str = Query(default=""),
+    itemCode: str = Query(default=""),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "sales_view", "고객사 계약단가표 조회")
+    return list_customer_prices(db, partner_code=partnerCode, item_code=itemCode)
+
+
+@router.get("/sales/customer-prices/lookup")
+def get_sales_customer_price_lookup(
+    partnerCode: str = Query(default=""),
+    itemCode: str = Query(default=""),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "sales_view", "고객사 계약단가 조회")
+    return lookup_customer_price(db, partnerCode, itemCode)
+
+
+@router.post("/sales/customer-prices")
+def post_sales_customer_price(
+    req: CustomerPriceUpsertRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "sales_edit", "고객사 계약단가 등록")
+    try:
+        return upsert_customer_price(
+            db, req.model_dump(), actor_email=current_user.email, actor_name=current_user.name
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.delete("/sales/customer-prices/{price_id}")
+def del_sales_customer_price(
+    price_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "sales_edit", "고객사 계약단가 삭제")
+    try:
+        return delete_customer_price(db, price_id, actor_email=current_user.email, actor_name=current_user.name)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/sales/orders/{so_id}/export-doc")
+def get_sales_order_export_doc(
+    so_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "sales_view", "수출 영문 송장·포장명세 조회")
+    try:
+        return get_export_doc_payload(db, so_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.get("/inventory/aging")
+def get_inv_aging(
+    thresholdDays: int = Query(default=90, ge=1, le=3650),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "inv_view", "장기체화·불용 재고 분석")
+    return get_inventory_aging_analysis(db, threshold_days=thresholdDays)
 
 
 class ErpDocImportCommitRequest(BaseModel):
@@ -3150,7 +3292,7 @@ def post_erp_import_commit(
     else:
         _require_permission(db, current_user, "sales_edit", "영업 수주·견적 파일 일괄 등록")
     try:
-        return commit_erp_doc_import(
+        res = commit_erp_doc_import(
             db,
             req.docKind,
             req.rows,
@@ -3158,6 +3300,17 @@ def post_erp_import_commit(
             req.allowIncompleteWarnings,
             current_user,
         )
+        record_audit_log(
+            db,
+            actor_email=current_user.email,
+            actor_name=current_user.name,
+            module="IMPORT",
+            action="BULK_DOC_IMPORT",
+            entity_type=req.docKind,
+            entity_id=f"{res.get('createdCount', 0)}건",
+            summary=f"{req.docKind} 파일 일괄 등록 {res.get('createdCount', 0)}건 (신규 거래처 {len(res.get('autoCreatedPartners') or [])}, 품목 {len(res.get('autoCreatedItems') or [])})",
+        )
+        return res
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -3190,7 +3343,19 @@ def patch_sales_order(
 ):
     _require_permission(db, current_user, "sales_edit", "수주서 수정")
     try:
-        return update_sales_order(db, so_id, req.model_dump(exclude_none=True))
+        res = update_sales_order(db, so_id, req.model_dump(exclude_none=True))
+        so_info = res.get("order") or res.get("so") or {}
+        record_audit_log(
+            db,
+            actor_email=current_user.email,
+            actor_name=current_user.name,
+            module="SALES",
+            action="UPDATE_SO",
+            entity_type="SALES_ORDER",
+            entity_id=so_info.get("soNo") or so_id,
+            summary=f"수주서 수정: {so_info.get('soNo') or so_id}",
+        )
+        return res
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -3203,7 +3368,18 @@ def del_sales_order(
 ):
     _require_permission(db, current_user, "sales_edit", "수주서 삭제")
     try:
-        return delete_sales_order(db, so_id)
+        res = delete_sales_order(db, so_id)
+        record_audit_log(
+            db,
+            actor_email=current_user.email,
+            actor_name=current_user.name,
+            module="SALES",
+            action="DELETE_SO",
+            entity_type="SALES_ORDER",
+            entity_id=so_id,
+            summary=f"수주서 삭제: {so_id}",
+        )
+        return res
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -3257,7 +3433,19 @@ def patch_purchasing_po(
 ):
     _require_permission(db, current_user, "purch_edit", "발주서 수정")
     try:
-        return update_purchase_order(db, po_id, req.model_dump(exclude_none=True))
+        res = update_purchase_order(db, po_id, req.model_dump(exclude_none=True))
+        po_info = res.get("po") or {}
+        record_audit_log(
+            db,
+            actor_email=current_user.email,
+            actor_name=current_user.name,
+            module="PURCHASING",
+            action="UPDATE_PO",
+            entity_type="PURCHASE_ORDER",
+            entity_id=po_info.get("poNo") or po_id,
+            summary=f"발주서 수정: {po_info.get('poNo') or po_id}",
+        )
+        return res
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -3270,7 +3458,18 @@ def del_purchasing_po(
 ):
     _require_permission(db, current_user, "purch_edit", "발주서 삭제")
     try:
-        return delete_purchase_order(db, po_id)
+        res = delete_purchase_order(db, po_id)
+        record_audit_log(
+            db,
+            actor_email=current_user.email,
+            actor_name=current_user.name,
+            module="PURCHASING",
+            action="DELETE_PO",
+            entity_type="PURCHASE_ORDER",
+            entity_id=po_id,
+            summary=f"발주서 삭제: {po_id}",
+        )
+        return res
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -3606,6 +3805,16 @@ def toggle_mdm_period_lock(
         db.add(row)
     db.commit()
     db.refresh(row)
+    record_audit_log(
+        db,
+        actor_email=current_user.email,
+        actor_name=current_user.name,
+        module="MDM",
+        action="PERIOD_LOCK" if row.locked else "PERIOD_UNLOCK",
+        entity_type="PERIOD_LOCK",
+        entity_id=row.period_ym,
+        summary=f"{row.period_ym} 기간 {'마감 잠금' if row.locked else '잠금 해제'} ({row.note or '-'})",
+    )
     return {
         "periodLock": {
             "periodYm": row.period_ym,

@@ -4037,6 +4037,12 @@ function renderKpiDrawerContent(type: string): void {
     document.getElementById('drawer-period-badge')!.textContent = '입력점검';
     renderDataAlertsDrawer(bodyEl);
     return;
+  } else if (type === 'NOTIF_CENTER') {
+    titleEl.textContent = '전사 ERP 통합 알림센터';
+    subEl.textContent = '입력점검 · 결재병목 · 재고부족 · 장기체화 · 여신 · 품질 · 정기점검 현황';
+    document.getElementById('drawer-period-badge')!.textContent = '알림센터';
+    renderNotificationCenterDrawer(bodyEl);
+    return;
   } else if (type.startsWith('SERIAL_TIMELINE:')) {
     const serialNo = type.slice(16).trim();
     titleEl.textContent = `시리얼 생애주기 타임라인 (${serialNo})`;
@@ -5259,13 +5265,13 @@ function navigateToErpDeepLink(action: ErpDeepLinkAction): void {
     } else if (sub === 'RADAR' || sub === 'MY') {
       setWorkflowSubTab(sub as any);
     }
-  } else if (action.tab === 'mdm' && (sub === 'ITEMS' || sub === 'PARTNERS' || sub === 'PERIOD' || sub === 'ASSETS' || sub === 'CASHFLOW')) {
+  } else if (action.tab === 'mdm' && (sub === 'ITEMS' || sub === 'PARTNERS' || sub === 'PERIOD' || sub === 'ASSETS' || sub === 'CASHFLOW' || sub === 'AUDIT')) {
     setMdmSubTab(sub);
   } else if (action.tab === 'engineering' && (sub === 'BOM' || sub === 'IMPACT' || sub === 'ECO')) {
     setEngSubTab(sub);
   } else if (action.tab === 'purchasing' && (sub === 'PO' || sub === 'PR' || sub === 'AP' || sub === 'VENDOR')) {
     setPurchSubTab(sub);
-  } else if (action.tab === 'inventory' && (sub === 'SUMMARY' || sub === 'LOTS' || sub === 'TXNS' || sub === 'COUNT' || sub === 'LEDGER')) {
+  } else if (action.tab === 'inventory' && (sub === 'SUMMARY' || sub === 'LOTS' || sub === 'TXNS' || sub === 'COUNT' || sub === 'LEDGER' || sub === 'AGING')) {
     setInvSubTab(sub);
     if (sub === 'LOTS' && action.entityId) {
       const traceInput = document.getElementById('inv-trace-lot-input') as HTMLInputElement | null;
@@ -5274,7 +5280,7 @@ function navigateToErpDeepLink(action: ErpDeepLinkAction): void {
         void searchInventoryLotTrace();
       }
     }
-  } else if (action.tab === 'sales' && (sub === 'SO' || sub === 'QUOTE' || sub === 'AR')) {
+  } else if (action.tab === 'sales' && (sub === 'SO' || sub === 'QUOTE' || sub === 'AR' || sub === 'PRICES')) {
     setSalesSubTab(sub);
   } else if (action.tab === 'production' && (sub === 'WO' || sub === 'MRP' || sub === 'ROUTING' || sub === 'GANTT' || sub === 'SUB')) {
     setProdSubTab(sub);
@@ -6000,8 +6006,8 @@ function openWorkflowResubmitModal(): void {
 // ---------- MDM · 기준정보 · 월마감 잠금 ----------
 let mdmData: any = { items: [], partners: [], currencies: [], periodLocks: [] };
 
-function setMdmSubTab(tab: 'ITEMS' | 'PARTNERS' | 'PERIOD' | 'ASSETS' | 'CASHFLOW'): void {
-  (['ITEMS', 'PARTNERS', 'PERIOD', 'ASSETS', 'CASHFLOW'] as const).forEach((t) => {
+function setMdmSubTab(tab: 'ITEMS' | 'PARTNERS' | 'PERIOD' | 'ASSETS' | 'CASHFLOW' | 'AUDIT'): void {
+  (['ITEMS', 'PARTNERS', 'PERIOD', 'ASSETS', 'CASHFLOW', 'AUDIT'] as const).forEach((t) => {
     const btn = document.getElementById('mdm-sub-' + t);
     const view = document.getElementById('mdm-view-' + t);
     const on = t === tab;
@@ -6013,6 +6019,7 @@ function setMdmSubTab(tab: 'ITEMS' | 'PARTNERS' | 'PERIOD' | 'ASSETS' | 'CASHFLO
   });
   if (tab === 'ASSETS') void loadFixedAssets();
   else if (tab === 'CASHFLOW') void loadCashflow13w();
+  else if (tab === 'AUDIT') void loadAuditLogs();
 }
 
 async function loadMdmSummary(): Promise<void> {
@@ -6357,6 +6364,7 @@ async function loadAuthenticatedApp(): Promise<void> {
   setInvSubTab('SUMMARY');
   void loadPickerCatalog();
   void loadErpDataAlerts();
+  void loadUnifiedNotifications();
   setSalesSubTab('SO');
   setProdSubTab('WO');
   setQcSubTab('NCR');
@@ -6977,17 +6985,18 @@ async function loadAuthenticatedAppDataRefreshLedger(): Promise<void> {
 }
 
 // ==================== 자재 · 재고 · DDMRP ====================
-function setInvSubTab(sub: 'SUMMARY' | 'LOTS' | 'TXNS' | 'COUNT' | 'LEDGER'): void {
+function setInvSubTab(sub: 'SUMMARY' | 'LOTS' | 'TXNS' | 'COUNT' | 'LEDGER' | 'AGING'): void {
   document.querySelectorAll<HTMLElement>('.inv-sub-btn').forEach((btn) => {
     const active = btn.id === `inv-sub-${sub}`;
     btn.style.background = active ? 'var(--primary)' : 'var(--content)';
     btn.style.color = active ? 'var(--primary-foreground)' : 'var(--muted-foreground)';
   });
-  (['SUMMARY', 'LOTS', 'TXNS', 'COUNT', 'LEDGER'] as const).forEach((k) => {
+  (['SUMMARY', 'LOTS', 'TXNS', 'COUNT', 'LEDGER', 'AGING'] as const).forEach((k) => {
     document.getElementById(`inv-view-${k}`)?.classList.toggle('hidden', k !== sub);
   });
   if (sub === 'COUNT') void loadStockCounts();
   else if (sub === 'LEDGER') void loadMonthlyStockLedger();
+  else if (sub === 'AGING') void loadInventoryAging();
 }
 
 async function loadInventoryOverview(): Promise<void> {
@@ -7148,15 +7157,16 @@ let salesOverviewData: any = null;
 let prodOverviewData: any = null;
 let prodMrpData: any = null;
 
-function setSalesSubTab(sub: 'SO' | 'QUOTE' | 'AR'): void {
+function setSalesSubTab(sub: 'SO' | 'QUOTE' | 'AR' | 'PRICES'): void {
   document.querySelectorAll<HTMLElement>('.sal-sub-btn').forEach((btn) => {
     const active = btn.id === `sal-sub-${sub}`;
     btn.style.background = active ? 'var(--primary)' : 'var(--content)';
     btn.style.color = active ? 'var(--primary-foreground)' : 'var(--muted-foreground)';
   });
-  (['SO', 'QUOTE', 'AR'] as const).forEach((k) => {
+  (['SO', 'QUOTE', 'AR', 'PRICES'] as const).forEach((k) => {
     document.getElementById(`sal-view-${k}`)?.classList.toggle('hidden', k !== sub);
   });
+  if (sub === 'PRICES') void loadCustomerPriceList();
 }
 
 async function loadSalesOverview(): Promise<void> {
@@ -7165,6 +7175,7 @@ async function loadSalesOverview(): Promise<void> {
     salesOverviewData = await apiGet<any>('/api/sales/overview');
     renderSalesOverview();
     void loadErpReturns();
+    void loadCustomerPriceList();
   } catch (err: any) {
     showToast(err?.message || '영업·수주 데이터를 불러오지 못했습니다');
   }
@@ -7234,6 +7245,7 @@ function renderSalesOverview(): void {
                   ${canEdit && so.state !== 'CANCELLED' ? `<button type="button" onclick="openEditErpDocDrawer('SO', '${escHtml(so.id)}')" class="btn-secondary h-7 px-2 rounded">수정</button><button type="button" onclick="duplicateErpDocNow('SO', '${escHtml(so.id)}')" class="btn-secondary h-7 px-2 rounded">복제</button>` : ''}
                   <button type="button" onclick="openDocumentFlowDrawer('SO', '${escHtml(so.id)}')" class="btn-secondary h-7 px-2 rounded">흐름</button>
                   <button type="button" onclick="printErpDocById('SO', '${escHtml(so.id)}')" class="btn-secondary h-7 px-2 rounded">PDF</button>
+                  ${so.state !== 'CANCELLED' ? `<button type="button" onclick="printExportDocById('CI', '${escHtml(so.id)}')" class="btn-secondary h-7 px-2 rounded">CI</button><button type="button" onclick="printExportDocById('PL', '${escHtml(so.id)}')" class="btn-secondary h-7 px-2 rounded">PL</button>` : ''}
                   ${canCancel ? `<button type="button" onclick="cancelErpDocument('SO', '${escHtml(so.id)}')" class="btn-secondary h-7 px-2 rounded text-[var(--error)]">취소</button><button type="button" onclick="deleteErpDocNow('SO', '${escHtml(so.id)}', '${escHtml(so.soNo)}')" class="btn-secondary h-7 px-2 rounded text-[var(--error)]">삭제</button>` : ''}
                 </td>
               </tr>`;
@@ -8469,6 +8481,15 @@ Object.assign(window, {
   jumpToDataAlert,
   loadErpDataAlerts,
   openErpDocImportDrawer,
+  openNotificationCenterDrawer,
+  setNotifCategoryFilter,
+  jumpToUnifiedNotif,
+  loadCustomerPriceList,
+  submitCustomerPrice,
+  deleteCustomerPrice,
+  printExportDocById,
+  loadInventoryAging,
+  loadAuditLogs,
   showToast
 });
 
@@ -9662,9 +9683,23 @@ let editDocState: { kind: string; id: string; partnerCode: string; dateVal: stri
 
 function autofillItemUnitPrice(itemCode: string, priceInputId: string, mode: 'SO' | 'QUOTE' | 'PO'): void {
   const code = (itemCode || '').trim().toUpperCase();
-  const it = erpPickerCatalog.items.find((x) => x.itemCode === code);
   const priceEl = document.getElementById(priceInputId) as HTMLInputElement | null;
-  if (!it || !priceEl) return;
+  if (!code || !priceEl) return;
+
+  if (mode === 'SO' || mode === 'QUOTE') {
+    const partnerSel = document.getElementById(mode === 'SO' ? 'sal-so-partner' : 'sal-qt-partner') as HTMLSelectElement | null;
+    const pCode = (partnerSel?.value || '').trim().toUpperCase();
+    const contract = customerPricesCache.find((cp) => cp.partnerCode === pCode && cp.itemCode === code);
+    if (contract && Number(contract.unitPrice) > 0) {
+      priceEl.value = String(contract.unitPrice);
+      const currSel = document.getElementById(mode === 'SO' ? 'sal-so-currency' : '') as HTMLSelectElement | null;
+      if (currSel && contract.currency) currSel.value = contract.currency;
+      return;
+    }
+  }
+
+  const it = erpPickerCatalog.items.find((x) => x.itemCode === code);
+  if (!it) return;
   const suggested = mode === 'PO' ? Number(it.standardCost || 0) : Math.round(Number(it.standardCost || 0) * 1.38);
   if (suggested > 0) priceEl.value = String(suggested);
 }
@@ -10356,6 +10391,272 @@ async function jumpToDataAlert(idx: number): Promise<void> {
   }
   if (['SO', 'QUOTE', 'PO', 'WO', 'FIXED_ASSET', 'PM', 'PARTNER', 'ITEM'].includes(act.editKind)) {
     openEditErpDocDrawer(act.editKind, act.entityId, act.focusField || '');
+  }
+}
+
+// ==================== Sprint 4-5 Helpers: Unified Notification Center, Customer Prices, CI/PL, Aging & Audit ====================
+let unifiedNotifsCache: any = { totalCount: 0, errorCount: 0, warningCount: 0, infoCount: 0, categoryCounts: {}, notifications: [] };
+let notifCategoryFilter = 'ALL';
+let customerPricesCache: any[] = [];
+
+async function loadUnifiedNotifications(): Promise<void> {
+  try {
+    const res = await apiGet<any>('/api/erp/notifications');
+    unifiedNotifsCache = res;
+    const badge = document.getElementById('header-notif-badge');
+    const dot = document.getElementById('header-notif-dot');
+    const cnt = Number(res.totalCount || 0);
+    if (badge) badge.textContent = `${cnt}건`;
+    if (dot) {
+      dot.className = `w-2 h-2 rounded-full ${
+        Number(res.errorCount || 0) > 0 ? 'bg-[var(--error)]' : cnt > 0 ? 'bg-[var(--warning)]' : 'bg-[var(--success)]'
+      }`;
+    }
+  } catch {
+    // non-fatal
+  }
+}
+
+function openNotificationCenterDrawer(): void {
+  void loadUnifiedNotifications().then(() => openKpiDrawer('NOTIF_CENTER'));
+}
+
+function setNotifCategoryFilter(cat: string): void {
+  notifCategoryFilter = cat || 'ALL';
+  const bodyEl = document.getElementById('drawer-body');
+  if (bodyEl) renderNotificationCenterDrawer(bodyEl);
+}
+
+function renderNotificationCenterDrawer(bodyEl: HTMLElement): void {
+  const allNotifs: any[] = unifiedNotifsCache?.notifications || [];
+  const counts: Record<string, number> = unifiedNotifsCache?.categoryCounts || {};
+  const cats: Array<{ key: string; label: string }> = [
+    { key: 'ALL', label: `전체 (${allNotifs.length})` },
+    { key: 'DATA_ALERT', label: `입력점검 (${counts.DATA_ALERT || 0})` },
+    { key: 'WORKFLOW', label: `결재·병목 (${counts.WORKFLOW || 0})` },
+    { key: 'INVENTORY', label: `재고·체화 (${counts.INVENTORY || 0})` },
+    { key: 'SALES', label: `여신·연체 (${counts.SALES || 0})` },
+    { key: 'QUALITY', label: `품질·계측 (${counts.QUALITY || 0})` },
+    { key: 'AS', label: `AS·PM (${counts.AS || 0})` }
+  ];
+  const filtered =
+    notifCategoryFilter === 'ALL'
+      ? allNotifs.map((n, idx) => ({ n, idx }))
+      : allNotifs.map((n, idx) => ({ n, idx })).filter(({ n }) => n.category === notifCategoryFilter);
+
+  bodyEl.innerHTML = `<div class="space-y-3 text-xs">
+    <div class="flex flex-wrap gap-1.5">
+      ${cats
+        .map(
+          (c) =>
+            `<button type="button" onclick="setNotifCategoryFilter('${c.key}')" class="${
+              notifCategoryFilter === c.key ? 'btn-primary' : 'btn-secondary'
+            } h-7 px-2.5 rounded-lg text-[11px]">${escHtml(c.label)}</button>`
+        )
+        .join('')}
+    </div>
+    ${
+      filtered.length === 0
+        ? `<div class="p-6 text-center rounded-xl bg-[var(--content)] border border-[var(--border)] text-[var(--muted-foreground)]">표시할 알림이 없습니다.</div>`
+        : `<div class="space-y-2">${filtered
+            .map(
+              ({ n, idx }) => `<button type="button" onclick="jumpToUnifiedNotif(${idx})" class="w-full text-left p-3 rounded-xl bg-[var(--card)] border border-[var(--border)] hover:border-[var(--primary)] transition-colors space-y-1">
+                <div class="flex items-center justify-between gap-2">
+                  <span class="font-semibold">[${escHtml(n.categoryLabel)}] <span class="font-mono">${escHtml(n.docCode)}</span></span>
+                  <span class="px-1.5 py-0.5 rounded text-[10px] font-semibold ${
+                    n.severity === 'error'
+                      ? 'bg-[var(--error)]/15 text-[var(--error)]'
+                      : n.severity === 'warning'
+                        ? 'bg-[var(--warning)]/15 text-[var(--warning)]'
+                        : 'bg-[var(--primary)]/15 text-[var(--primary)]'
+                  }">${escHtml(n.badge)}</span>
+                </div>
+                <div class="font-medium">${escHtml(n.title)}</div>
+                <div class="text-[11px] text-[var(--muted-foreground)]">${escHtml(n.detail)}</div>
+              </button>`
+            )
+            .join('')}</div>`
+    }
+  </div>`;
+}
+
+function jumpToUnifiedNotif(idx: number): void {
+  const n = (unifiedNotifsCache?.notifications || [])[idx];
+  if (!n?.action) return;
+  const act = n.action;
+  if (act.editKind) {
+    closeKpiDrawer();
+    switchTab(act.tab);
+    if (act.tab === 'sales' && act.subTab) setSalesSubTab(act.subTab);
+    else if (act.tab === 'purchasing' && act.subTab) setPurchSubTab(act.subTab);
+    else if (act.tab === 'mdm' && act.subTab) setMdmSubTab(act.subTab);
+    else if (act.tab === 'as' && act.subTab) setAsSubTab(act.subTab);
+    else if (act.tab === 'workflow' && act.subTab) setWorkflowSubTab(act.subTab);
+    if (act.editKind === 'WF_BP') openWorkflowBlueprintInStudio(act.entityId);
+    else openEditErpDocDrawer(act.editKind, act.entityId, act.focusField || '');
+    return;
+  }
+  closeKpiDrawer();
+  navigateToErpDeepLink({
+    label: n.title || n.docCode,
+    subtitle: n.detail || '',
+    badge: n.badge || '',
+    badgeTone: n.severity || 'primary',
+    tab: act.tab,
+    subTab: act.subTab || '',
+    entityId: act.entityId || ''
+  });
+}
+
+async function loadCustomerPriceList(): Promise<void> {
+  if (!hasPerm('sales_view')) return;
+  try {
+    const res = await apiGet<any>('/api/sales/customer-prices');
+    customerPricesCache = res.prices || [];
+    const partnerSel = document.getElementById('sal-cp-partner') as HTMLSelectElement | null;
+    if (partnerSel && erpPickerCatalog.partners.length > 0) {
+      const custs = erpPickerCatalog.partners.filter((p) => p.partnerType === 'CUSTOMER' || p.partnerType === 'BOTH');
+      if (custs.length > 0) {
+        const prev = partnerSel.value;
+        partnerSel.innerHTML = custs.map((p) => `<option value="${escHtml(p.partnerCode)}">${escHtml(p.name)} (${escHtml(p.partnerCode)})</option>`).join('');
+        if (prev && custs.some((c) => c.partnerCode === prev)) partnerSel.value = prev;
+      }
+    }
+    const tbody = document.getElementById('sal-cp-tbody');
+    if (!tbody) return;
+    const canEdit = hasPerm('sales_edit');
+    tbody.innerHTML =
+      customerPricesCache.length === 0
+        ? `<tr><td colspan="6" class="py-6 text-center text-[var(--muted-foreground)]">등록된 고객사 계약단가가 없습니다.</td></tr>`
+        : customerPricesCache
+            .map(
+              (cp) => `<tr class="hover:bg-[var(--content)]/50">
+                <td class="py-2.5 px-3"><div class="font-medium">${escHtml(cp.partnerName)}</div><div class="font-mono text-[11px] text-[var(--muted-foreground)]">${escHtml(cp.partnerCode)}</div></td>
+                <td class="py-2.5 px-3"><div class="font-medium">${escHtml(cp.itemName)}</div><div class="font-mono text-[11px] text-[var(--muted-foreground)]">${escHtml(cp.itemCode)}</div></td>
+                <td class="py-2.5 px-3 text-right tabular-nums font-semibold">${Number(cp.unitPrice || 0).toLocaleString('ko-KR')} ${escHtml(cp.currency)}</td>
+                <td class="py-2.5 px-3 text-right tabular-nums">${cp.minQty} EA · ${cp.discountPct}%</td>
+                <td class="py-2.5 px-3 text-[11px] text-[var(--muted-foreground)]">${escHtml(cp.validFrom)} ~ ${escHtml(cp.validUntil)}</td>
+                <td class="py-2.5 px-3 text-right">${canEdit ? `<button type="button" onclick="deleteCustomerPrice('${escHtml(cp.id)}')" class="btn-secondary h-7 px-2 rounded text-[var(--error)]">삭제</button>` : '-'}</td>
+              </tr>`
+            )
+            .join('');
+  } catch {
+    // non-fatal
+  }
+}
+
+async function submitCustomerPrice(): Promise<void> {
+  const partnerCode = (document.getElementById('sal-cp-partner') as HTMLSelectElement | null)?.value || '';
+  const itemCode = (document.getElementById('sal-cp-item') as HTMLInputElement | null)?.value.trim().toUpperCase() || '';
+  const unitPrice = Number((document.getElementById('sal-cp-price') as HTMLInputElement | null)?.value || 0);
+  const currency = (document.getElementById('sal-cp-currency') as HTMLSelectElement | null)?.value || 'KRW';
+  const discountPct = Number((document.getElementById('sal-cp-discount') as HTMLInputElement | null)?.value || 0);
+  const validUntil = (document.getElementById('sal-cp-until') as HTMLInputElement | null)?.value || '2027-12-31';
+  try {
+    await apiPost('/api/sales/customer-prices', { partnerCode, itemCode, unitPrice, currency, minQty: 1, discountPct, validUntil });
+    await loadCustomerPriceList();
+    showToast(`${partnerCode} / ${itemCode} 고객 계약단가 저장 완료`);
+  } catch (err: any) {
+    showToast(err?.message || '계약단가 저장 실패');
+  }
+}
+
+async function deleteCustomerPrice(priceId: string): Promise<void> {
+  try {
+    await apiDelete(`/api/sales/customer-prices/${encodeURIComponent(priceId)}`);
+    await loadCustomerPriceList();
+    showToast('고객 계약단가를 삭제했습니다');
+  } catch (err: any) {
+    showToast(err?.message || '계약단가 삭제 실패');
+  }
+}
+
+async function printExportDocById(kind: 'CI' | 'PL', soId: string): Promise<void> {
+  try {
+    const doc = await apiGet<any>(`/api/sales/orders/${encodeURIComponent(soId)}/export-doc`);
+    printOfficialErpDocument(kind, doc, companyProfile);
+  } catch (err: any) {
+    showToast(err?.message || '수출 서류 출력 실패');
+  }
+}
+
+async function loadInventoryAging(): Promise<void> {
+  if (!hasPerm('inv_view')) return;
+  const threshold = Number((document.getElementById('inv-aging-threshold') as HTMLSelectElement | null)?.value || 90);
+  try {
+    const res = await apiGet<any>(`/api/inventory/aging?thresholdDays=${threshold}`);
+    const k = res.kpis || {};
+    document.getElementById('inv-aging-total')!.textContent = fmt(k.totalValuationKrw || 0);
+    document.getElementById('inv-aging-dead')!.textContent = fmt(k.deadStockValueKrw || 0);
+    document.getElementById('inv-aging-ratio')!.textContent = `${k.deadStockRatioPct || 0}%`;
+    document.getElementById('inv-aging-180')!.textContent = fmt(k.obsolete180ValueKrw || 0);
+
+    const bBox = document.getElementById('inv-aging-buckets');
+    if (bBox) {
+      bBox.innerHTML = (res.buckets || [])
+        .map(
+          (b: any) => `<div class="p-3 rounded-lg bg-[var(--content)] border border-[var(--border)]">
+            <div class="text-[11px] text-[var(--muted-foreground)]">${escHtml(b.label)}</div>
+            <div class="text-sm font-semibold tabular-nums mt-1">${fmt(b.valueKrw || 0)}</div>
+            <div class="text-[11px] text-[var(--muted-foreground)]">${b.lotCount || 0}개 Lot</div>
+          </div>`
+        )
+        .join('');
+    }
+    const tbody = document.getElementById('inv-aging-tbody');
+    if (tbody) {
+      const lots: any[] = res.lots || [];
+      tbody.innerHTML =
+        lots.length === 0
+          ? `<tr><td colspan="6" class="py-6 text-center text-[var(--muted-foreground)]">재고 Lot 데이터가 없습니다.</td></tr>`
+          : lots
+              .map(
+                (l) => `<tr class="hover:bg-[var(--content)]/50">
+                  <td class="py-2.5 px-3"><div class="font-mono font-semibold">${escHtml(l.lotNo)}</div><div class="text-[11px] text-[var(--muted-foreground)]">${escHtml(l.warehouseCode)}</div></td>
+                  <td class="py-2.5 px-3"><div class="font-medium">${escHtml(l.itemName)}</div><div class="font-mono text-[11px] text-[var(--muted-foreground)]">${escHtml(l.itemCode)}</div></td>
+                  <td class="py-2.5 px-3 text-right tabular-nums">${l.qtyOnHand} ${escHtml(l.uom)}</td>
+                  <td class="py-2.5 px-3 text-right tabular-nums font-semibold">${fmt(l.stockValueKrw)}</td>
+                  <td class="py-2.5 px-3 tabular-nums">${escHtml(l.lastMoveDate)} (<strong>${l.idleDays}일</strong> 경과)</td>
+                  <td class="py-2.5 px-3"><span class="px-2 py-0.5 rounded text-[11px] font-semibold ${
+                    l.status === 'OBSOLETE'
+                      ? 'bg-[var(--error)]/15 text-[var(--error)]'
+                      : l.status === 'SLOW_MOVING'
+                        ? 'bg-[var(--warning)]/15 text-[var(--warning)]'
+                        : 'bg-[var(--success)]/15 text-[var(--success)]'
+                  }">${escHtml(l.status)}</span></td>
+                </tr>`
+              )
+              .join('');
+    }
+  } catch (err: any) {
+    showToast(err?.message || '장기체화 재고 분석 실패');
+  }
+}
+
+async function loadAuditLogs(): Promise<void> {
+  const tbody = document.getElementById('mdm-audit-tbody');
+  if (!tbody) return;
+  const mod = (document.getElementById('audit-filter-module') as HTMLSelectElement | null)?.value || '';
+  const q = (document.getElementById('audit-filter-q') as HTMLInputElement | null)?.value.trim() || '';
+  try {
+    const res = await apiGet<any>(`/api/erp/audit-logs?module=${encodeURIComponent(mod)}&q=${encodeURIComponent(q)}&limit=100`);
+    const logs: any[] = res.logs || [];
+    tbody.innerHTML =
+      logs.length === 0
+        ? `<tr><td colspan="5" class="py-6 text-center text-[var(--muted-foreground)]">감사로그 내역이 없습니다.</td></tr>`
+        : logs
+            .map(
+              (lg) => `<tr class="hover:bg-[var(--content)]/50">
+                <td class="py-2 px-3 font-mono text-[11px] whitespace-nowrap">${escHtml(String(lg.createdAt || '').slice(0, 19).replace('T', ' '))}</td>
+                <td class="py-2 px-3 whitespace-nowrap"><div class="font-medium">${escHtml(lg.actorName || '-')}</div><div class="text-[11px] text-[var(--muted-foreground)]">${escHtml(lg.actorEmail)}</div></td>
+                <td class="py-2 px-3 whitespace-nowrap"><span class="px-1.5 py-0.5 rounded bg-[var(--content)] border border-[var(--border)] font-mono text-[11px]">${escHtml(lg.module)} · ${escHtml(lg.action)}</span></td>
+                <td class="py-2 px-3 font-mono text-[11px] whitespace-nowrap">${escHtml(lg.entityId || '-')}</td>
+                <td class="py-2 px-3">${escHtml(lg.summary)}</td>
+              </tr>`
+            )
+            .join('');
+  } catch (err: any) {
+    tbody.innerHTML = `<tr><td colspan="5" class="py-6 text-center text-[var(--error)]">${escHtml(err?.message || '관리자 전용 감사로그입니다.')}</td></tr>`;
   }
 }
 

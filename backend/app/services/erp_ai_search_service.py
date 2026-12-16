@@ -1562,7 +1562,10 @@ def build_erp_ai_intelligence(
     want_counts = any(k in ql for k in ("재고실사", "실사", "재고조사", "재고차이")) or any(c.startswith("CNT-") for c in doc_codes)
     want_locks = any(k in ql for k in ("월마감", "마감 잠금", "기간 잠금", "기간잠금", "잠금 현황"))
     want_fx = any(k in ql for k in ("환율", "외화", "달러", "유로", "usd", "eur", "jpy"))
-    want_vendor_price = any(k in ql for k in ("계약단가", "단가표", "moq"))
+    want_customer_price = any(k in ql for k in ("고객사 단가", "고객 계약단가", "매출 단가표", "고객단가", "고객사 계약단가"))
+    want_vendor_price = (not want_customer_price) and any(k in ql for k in ("계약단가", "단가표", "moq"))
+    want_dead_stock = any(k in ql for k in ("장기체화", "체화재고", "불용재고", "재고 에이징", "에이징", "장기 재고"))
+    want_audit = any(k in ql for k in ("감사로그", "변경이력", "작업이력", "audit"))
     want_gauges = any(k in ql for k in ("계측기", "검교정", "교정")) or any(c.startswith("GAUGE-") for c in doc_codes)
     want_plm = any(k in ql for k in ("plm", "테크멘토", "outbox", "동기화"))
     want_alerts = any(k in ql for k in ("입력점검", "누락", "미입력", "오류 데이터", "보완 필요"))
@@ -1953,6 +1956,64 @@ def build_erp_ai_intelligence(
                 badge=f"{da_full['totalCount']}건",
                 badge_tone="error" if da_full["errorCount"] > 0 else "warning",
                 tab="dashboard", sub_tab="DATA_ALERTS", entity_id="DATA_ALERTS", action_label="입력점검 목록 열기",
+            )
+        )
+
+    if want_customer_price and "sales" in allowed_domains:
+        has_high_specificity_match = True
+        from app.services.erp_enterprise_ops_service import list_customer_prices
+
+        cp_ov = list_customer_prices(db)
+        cps = cp_ov["prices"]
+        domain_insights["customerPrices"] = {"count": len(cps)}
+        lines = [f"**고객사별 계약단가표 ({len(cps)}건)**"]
+        for c in cps[:6]:
+            lines.append(f"• **{c['partnerName']}** (`{c['partnerCode']}`) · `{c['itemCode']}`: **{c['unitPrice']:,.2f} {c['currency']}** (할인 {c['discountPct']}%, 최소 {c['minQty']:g}, ~{c['validUntil']})")
+        answer_sections.append("\n".join(lines))
+        action_candidates.append(
+            _make_item(
+                rec_id="SAL-PRICES", domain="sales", domain_label="고객 계약단가표", code="PRICES",
+                title="고객사 계약단가표", subtitle=f"{len(cps)}건", badge="PRICES", badge_tone="primary",
+                tab="sales", sub_tab="PRICES", entity_id="PRICES", action_label="고객 계약단가표 열기",
+            )
+        )
+
+    if want_dead_stock and "inventory" in allowed_domains:
+        has_high_specificity_match = True
+        from app.services.erp_enterprise_ops_service import get_inventory_aging_analysis
+
+        ag = get_inventory_aging_analysis(db, threshold_days=90)
+        domain_insights["inventoryAging"] = ag["kpis"]
+        lines = [
+            f"**장기체화 · 불용재고 분석 (90일+ {ag['kpis']['deadStockLotCount']}건 · 체화금액 {ag['kpis']['deadStockValueKrw']:,}원 / 비중 {ag['kpis']['deadStockRatioPct']}%)**",
+        ]
+        for b in ag["buckets"]:
+            lines.append(f"• **{b['label']}**: {b['lotCount']}개 Lot · {b['valueKrw']:,}원")
+        answer_sections.append("\n".join(lines))
+        action_candidates.append(
+            _make_item(
+                rec_id="INV-AGING", domain="inventory", domain_label="장기체화 재고", code="AGING",
+                title="장기체화 · 불용재고", subtitle=f"체화 {ag['kpis']['deadStockValueKrw']:,}원",
+                badge=f"{ag['kpis']['deadStockLotCount']}건", badge_tone="warning" if ag["kpis"]["deadStockLotCount"] > 0 else "success",
+                tab="inventory", sub_tab="AGING", entity_id="AGING", action_label="장기체화 재고 열기",
+            )
+        )
+
+    if want_audit and "mdm" in allowed_domains:
+        has_high_specificity_match = True
+        from app.services.erp_enterprise_ops_service import list_audit_logs
+
+        au = list_audit_logs(db, limit=6)
+        domain_insights["auditLogs"] = {"totalCount": au["totalCount"]}
+        lines = [f"**전사 감사로그 최근 내역 (누적 {au['totalCount']}건)**"]
+        for lg in au["logs"]:
+            lines.append(f"• **[{lg['module']} · {lg['action']}]** `{lg['entityId']}` — {lg['summary']} ({lg['actorName'] or lg['actorEmail']})")
+        answer_sections.append("\n".join(lines))
+        action_candidates.append(
+            _make_item(
+                rec_id="MDM-AUDIT", domain="mdm", domain_label="전사 감사로그", code="AUDIT",
+                title="전사 감사로그", subtitle=f"총 {au['totalCount']}건", badge="AUDIT", badge_tone="primary",
+                tab="mdm", sub_tab="AUDIT", entity_id="AUDIT", action_label="전사 감사로그 열기",
             )
         )
 

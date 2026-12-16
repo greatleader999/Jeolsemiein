@@ -948,3 +948,39 @@ class ErpAsPmSchedule(Base):
     completed_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+# ==================== Sprint 4-5: Customer Contract Price List & Enterprise Audit Log ====================
+
+
+class ErpCustomerPriceList(Base):
+    __tablename__ = "erp_customer_price_lists"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    partner_code: Mapped[str] = mapped_column(String(40), nullable=False, index=True)
+    partner_name: Mapped[str] = mapped_column(String(160), nullable=False, default="")
+    item_code: Mapped[str] = mapped_column(String(40), nullable=False, index=True)
+    item_name: Mapped[str] = mapped_column(String(160), nullable=False, default="")
+    unit_price: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    currency: Mapped[str] = mapped_column(String(8), nullable=False, default="KRW")
+    min_qty: Mapped[float] = mapped_column(Float, nullable=False, default=1.0)
+    discount_pct: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    valid_from: Mapped[str] = mapped_column(String(10), nullable=False, default="2026-01-01")
+    valid_until: Mapped[str] = mapped_column(String(10), nullable=False, default="2027-12-31")
+    note: Mapped[str] = mapped_column(String(160), nullable=False, default="")
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class ErpAuditLog(Base):
+    __tablename__ = "erp_audit_logs"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    actor_email: Mapped[str] = mapped_column(String(255), nullable=False, index=True, default="")
+    actor_name: Mapped[str] = mapped_column(String(100), nullable=False, default="")
+    module: Mapped[str] = mapped_column(String(24), nullable=False, index=True, default="SYSTEM")
+    action: Mapped[str] = mapped_column(String(32), nullable=False, index=True, default="UPDATE")
+    entity_type: Mapped[str] = mapped_column(String(40), nullable=False, default="")
+    entity_id: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    summary: Mapped[str] = mapped_column(String(300), nullable=False, default="")
+    diff_json: Mapped[dict] = mapped_column(PortableJSON, nullable=False, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)

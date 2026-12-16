@@ -3,7 +3,7 @@
  * Generates clean A4 print-ready documents with company branding, logo, and signatures.
  */
 
-export type OfficialPrintKind = 'QUOTE' | 'SO' | 'PO' | 'WO' | 'INSP' | 'RMA';
+export type OfficialPrintKind = 'QUOTE' | 'SO' | 'PO' | 'WO' | 'INSP' | 'RMA' | 'CI' | 'PL';
 
 export interface PrintCompanyMeta {
   name?: string;
@@ -46,6 +46,8 @@ export function printOfficialErpDocument(
     WO: '작 업 지 시 서 (WORK ORDER)',
     INSP: '품질검사 성적서 (INSPECTION REPORT)',
     RMA: 'AS 수리 명세서 (SERVICE REPORT)',
+    CI: 'COMMERCIAL INVOICE',
+    PL: 'PACKING LIST',
   };
 
   let docNo = '';
@@ -53,7 +55,62 @@ export function printOfficialErpDocument(
   let partnerLabel = '';
   let bodyHtml = '';
 
-  if (kind === 'QUOTE' || kind === 'SO' || kind === 'PO') {
+  if (kind === 'CI' || kind === 'PL') {
+    const isCi = kind === 'CI';
+    docNo = isCi ? (doc.invoiceNo || `CI-${doc.soNo || '-'}`) : (doc.packingListNo || `PL-${doc.soNo || '-'}`);
+    docDate = doc.orderDate || '-';
+    const seller = doc.seller || {};
+    const consignee = doc.consignee || {};
+    const lines: any[] = Array.isArray(doc.lines) ? doc.lines : [];
+    const totals = doc.totals || {};
+    const currency = doc.currency || 'USD';
+
+    bodyHtml = `
+      <div class="meta-grid">
+        <div><span>Shipper / Exporter:</span> <strong>${esc(seller.name || company.name || '-')}</strong><br/><span style="font-size:10px;">${esc(seller.address || company.address || 'Republic of Korea')} · Reg: ${esc(seller.bizNo || company.bizNo || '-')}</span></div>
+        <div><span>Consignee / Buyer:</span> <strong>${esc(consignee.name || '-')} (${esc(consignee.partnerCode || '-')})</strong><br/><span style="font-size:10px;">Attn: ${esc(consignee.contactName || '-')} · ${esc(consignee.contactEmail || '-')}</span></div>
+        <div><span>Ref. Sales Order / Date:</span> <strong>${esc(doc.soNo || '-')} / ${esc(doc.orderDate || '-')}</strong></div>
+        <div><span>Port of Loading / Terms:</span> <strong>${esc(doc.portOfLoading || 'BUSAN, KOREA')} · ${esc(doc.incoterms || 'FOB BUSAN')}</strong></div>
+        <div><span>Origin / ETD:</span> <strong>${esc(doc.countryOfOrigin || 'REPUBLIC OF KOREA')} · ${esc(doc.dueDate || '-')}</strong></div>
+        <div><span>Payment Terms / Currency:</span> <strong>${esc(doc.paymentTerms || 'T/T 30 DAYS')} (${esc(currency)})</strong></div>
+      </div>
+      <table>
+        <thead>
+          ${
+            isCi
+              ? `<tr><th>#</th><th>Item / HS Code</th><th>Description &amp; Spec</th><th class="num">Qty</th><th class="num">Unit Price (${esc(currency)})</th><th class="num">Amount (${esc(currency)})</th></tr>`
+              : `<tr><th>#</th><th>Item Code</th><th>Package Description</th><th class="num">Qty</th><th class="num">Cartons</th><th class="num">Net Wt (kg)</th><th class="num">Gross Wt (kg)</th><th class="num">CBM</th></tr>`
+          }
+        </thead>
+        <tbody>
+          ${
+            lines.length
+              ? lines
+                  .map((ln, i) =>
+                    isCi
+                      ? `<tr><td>${i + 1}</td><td class="mono">${esc(ln.itemCode)}<div style="font-size:10px;color:#64748b;">HS ${esc(ln.hsCode || '8537.10')}</div></td><td><strong>${esc(ln.itemName)}</strong><div style="font-size:10px;color:#64748b;">${esc(ln.spec || '')}</div></td><td class="num">${fmtAmt(ln.qty)} ${esc(ln.uom || 'EA')}</td><td class="num">${Number(ln.unitPrice || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td><td class="num">${Number(ln.amount || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td></tr>`
+                      : `<tr><td>${i + 1}</td><td class="mono">${esc(ln.itemCode)}</td><td><strong>${esc(ln.itemName)}</strong></td><td class="num">${fmtAmt(ln.qty)} ${esc(ln.uom || 'EA')}</td><td class="num">${ln.cartons || 1} CTN</td><td class="num">${Number(ln.netWeightKg || 0).toFixed(2)}</td><td class="num">${Number(ln.grossWeightKg || 0).toFixed(2)}</td><td class="num">${Number(ln.cbm || 0).toFixed(3)}</td></tr>`
+                  )
+                  .join('')
+              : `<tr><td colspan="${isCi ? 6 : 8}" style="text-align:center;color:#64748b;">No export line items.</td></tr>`
+          }
+        </tbody>
+      </table>
+      <div class="totals">
+        ${
+          isCi
+            ? `<div><span>Total Quantity</span><strong>${fmtAmt(totals.totalQty)} PCS</strong></div>
+               <div><span>KRW Equivalent</span><strong>${fmtAmt(totals.totalKrw)} KRW</strong></div>
+               <div class="grand"><span>TOTAL ${esc(doc.incoterms || 'FOB')}</span><strong>${Number(totals.totalAmount || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${esc(currency)}</strong></div>`
+            : `<div><span>Total Cartons</span><strong>${totals.totalCartons || 0} CTNS</strong></div>
+               <div><span>Total Net / Gross Weight</span><strong>${Number(totals.totalNetKg || 0).toFixed(2)} / ${Number(totals.totalGrossKg || 0).toFixed(2)} kg</strong></div>
+               <div class="grand"><span>TOTAL VOLUME</span><strong>${Number(totals.totalCbm || 0).toFixed(3)} CBM</strong></div>`
+        }
+      </div>
+      <div style="margin-top:16px;font-size:10px;color:#475569;border-top:1px dashed #cbd5e1;padding-top:8px;">
+        We hereby certify that the goods mentioned above are of Republic of Korea origin and all particulars declared in this ${isCi ? 'Commercial Invoice' : 'Packing List'} are true and correct.
+      </div>`;
+  } else if (kind === 'QUOTE' || kind === 'SO' || kind === 'PO') {
     docNo = doc.quoteNo || doc.soNo || doc.poNo || '-';
     docDate = doc.quoteDate || doc.orderDate || '-';
     partnerLabel = `${doc.partnerName || '-'} (${doc.partnerCode || '-'})`;

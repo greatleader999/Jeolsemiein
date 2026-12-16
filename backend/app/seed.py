@@ -12,11 +12,13 @@ from app.models import (
     ErpAsAsset,
     ErpAsPmSchedule,
     ErpAsTicket,
+    ErpAuditLog,
     ErpBomBaseline,
     ErpBomOccurrence,
     ErpCalibrationGauge,
     ErpCapaAction,
     ErpCurrencyRate,
+    ErpCustomerPriceList,
     ErpEcoChangeOrder,
     ErpFixedAsset,
     ErpInvTxn,
@@ -1015,6 +1017,70 @@ def seed_sprint35_erp_data(db: Session) -> None:
                     checklist_note="SMPS 리플 측정, 팬 베어링 소음 점검",
                     completed_count=2,
                     is_active=True,
+                ),
+            ]
+        )
+        db.flush()
+
+    if db.query(ErpCustomerPriceList).count() == 0:
+        db.add_all(
+            [
+                ErpCustomerPriceList(
+                    id=str(uuid4()),
+                    partner_code="CUS-001",
+                    partner_name="(주)한빛솔루션",
+                    item_code="PRD-CTRL-01",
+                    item_name="차세대 스마트 제어기 본체",
+                    unit_price=475000.0,
+                    currency="KRW",
+                    min_qty=5.0,
+                    discount_pct=5.0,
+                    valid_from="2026-01-01",
+                    valid_until="2027-12-31",
+                    note="연간 기본 납품 계약 단가",
+                ),
+                ErpCustomerPriceList(
+                    id=str(uuid4()),
+                    partner_code="CUS-002",
+                    partner_name="K-Robotics GmbH",
+                    item_code="PRD-CTRL-01",
+                    item_name="차세대 스마트 제어기 본체",
+                    unit_price=340.0,
+                    currency="EUR",
+                    min_qty=10.0,
+                    discount_pct=3.0,
+                    valid_from="2026-01-01",
+                    valid_until="2027-12-31",
+                    note="EU 수출 FOB 계약 단가",
+                ),
+            ]
+        )
+        db.flush()
+
+    if db.query(ErpAuditLog).count() == 0:
+        db.add_all(
+            [
+                ErpAuditLog(
+                    id=str(uuid4()),
+                    actor_email="system@jeolsemiein.local",
+                    actor_name="시스템 초기화",
+                    module="MDM",
+                    action="SEED_BASELINE",
+                    entity_type="ERP_MASTER",
+                    entity_id="PRD-CTRL-01",
+                    summary="표준 ERP 기준정보 · 워크플로우 · 고객 계약단가 초기 시드 완료",
+                    diff_json={"itemsSeeded": True, "customerPricesSeeded": 2},
+                ),
+                ErpAuditLog(
+                    id=str(uuid4()),
+                    actor_email="admin@jeolsemiein.local",
+                    actor_name="관리자",
+                    module="SECURITY",
+                    action="AUDIT_ENABLED",
+                    entity_type="SYSTEM",
+                    entity_id="AUDIT_LOG",
+                    summary="전사 주요 전표·기준정보·마감 변경 감사 추적 활성화",
+                    diff_json={"retention": "PERMANENT"},
                 ),
             ]
         )

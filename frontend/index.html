@@ -372,6 +372,12 @@
             <span class="font-medium">입력점검</span>
             <span id="header-data-alerts-badge" class="px-1.5 py-0.5 rounded bg-[var(--card)] border border-[var(--card-border)] text-[10px] font-semibold tabular-nums">0건</span>
           </button>
+          <button type="button" id="header-notif-btn" onclick="openNotificationCenterDrawer()" data-tip-title="통합 알림센터" data-tip="입력점검·결재병목·재고부족·장기체화·여신·품질·정기점검 알림을 한곳에서 보고 클릭 즉시 이동합니다."
+            class="h-8 sm:h-9 px-2.5 sm:px-3 rounded-lg bg-[var(--content)] border border-[var(--border)] hover:border-[var(--primary)] inline-flex items-center gap-1.5 text-xs text-[var(--muted-foreground)] hover:text-[var(--foreground)] transition-colors focus-ring">
+            <span class="w-2 h-2 rounded-full bg-[var(--success)]" id="header-notif-dot"></span>
+            <span class="font-medium">알림센터</span>
+            <span id="header-notif-badge" class="px-1.5 py-0.5 rounded bg-[var(--card)] border border-[var(--card-border)] text-[10px] font-semibold tabular-nums">0건</span>
+          </button>
           <button type="button" onclick="openCommandPalette()" data-tip-title="전사 ERP 통합 검색 (Ctrl+K)" data-tip="수주·발주·작업지시·ECO·NCR·RMA·Lot·시리얼·거래처·품목·전표를 즉시 검색합니다."
             class="h-8 sm:h-9 px-2.5 sm:px-3 rounded-lg bg-[var(--content)] border border-[var(--border)] hover:border-[var(--primary)] inline-flex items-center gap-2 text-xs text-[var(--muted-foreground)] hover:text-[var(--foreground)] transition-colors focus-ring">
             <span class="font-medium">통합 검색</span>
@@ -975,6 +981,7 @@
               <button type="button" id="mdm-sub-PERIOD" onclick="setMdmSubTab('PERIOD')" class="mdm-sub-btn px-3 py-1.5 rounded-lg font-medium transition-colors">다중 통화 · 회계 월마감 잠금</button>
               <button type="button" id="mdm-sub-ASSETS" onclick="setMdmSubTab('ASSETS')" class="mdm-sub-btn px-3 py-1.5 rounded-lg font-medium transition-colors">고정자산 · 감가상각 대장</button>
               <button type="button" id="mdm-sub-CASHFLOW" onclick="setMdmSubTab('CASHFLOW')" class="mdm-sub-btn px-3 py-1.5 rounded-lg font-medium transition-colors">13주 통합 현금흐름 예측</button>
+              <button type="button" id="mdm-sub-AUDIT" onclick="setMdmSubTab('AUDIT')" class="mdm-sub-btn px-3 py-1.5 rounded-lg font-medium transition-colors">전사 감사로그</button>
             </div>
             <button type="button" onclick="loadMdmSummary()" class="btn-secondary h-8 px-3 rounded-lg inline-flex items-center gap-1.5 font-medium">
               <span data-icon="refresh"></span><span>동기화</span>
@@ -1120,6 +1127,34 @@
                   </tr>
                 </thead>
                 <tbody id="cf-13w-tbody" class="divide-y divide-[var(--card-border)]"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div id="mdm-view-AUDIT" class="hidden space-y-4">
+            <div class="p-4 rounded-xl bg-[var(--card)] border border-[var(--border)] flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div class="font-semibold">전사 ERP 감사 추적 로그 (관리자 전용 · Audit Trail)</div>
+                <div class="text-[11px] text-[var(--muted-foreground)]">계약단가 변경·수주/발주 수정·일괄 업로드·월마감 잠금 등 핵심 변경 이력을 자동 보존합니다.</div>
+              </div>
+              <div class="flex flex-wrap items-center gap-2">
+                <select id="audit-filter-module" onchange="loadAuditLogs()" class="px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]">
+                  <option value="">전체 모듈</option><option value="SALES">SALES</option><option value="PURCHASING">PURCHASING</option>
+                  <option value="IMPORT">IMPORT</option><option value="MDM">MDM</option><option value="SECURITY">SECURITY</option>
+                </select>
+                <input id="audit-filter-q" type="text" placeholder="작성자·코드·요약 검색..." onkeydown="if(event.key==='Enter')loadAuditLogs()" class="px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" />
+                <button type="button" onclick="loadAuditLogs()" class="btn-primary h-8 px-3 rounded-lg font-medium">조회</button>
+              </div>
+            </div>
+            <div class="rounded-xl bg-[var(--card)] border border-[var(--border)] overflow-x-auto">
+              <table class="w-full text-left border-collapse">
+                <thead class="bg-[var(--content)] text-[var(--muted-foreground)]">
+                  <tr>
+                    <th class="py-2 px-3 font-medium">일시</th><th class="py-2 px-3 font-medium">수행자</th><th class="py-2 px-3 font-medium">모듈 · 행위</th>
+                    <th class="py-2 px-3 font-medium">대상 코드</th><th class="py-2 px-3 font-medium">변경 요약</th>
+                  </tr>
+                </thead>
+                <tbody id="mdm-audit-tbody" class="divide-y divide-[var(--card-border)]"></tbody>
               </table>
             </div>
           </div>
@@ -1431,6 +1466,7 @@
               <button type="button" id="inv-sub-TXNS" onclick="setInvSubTab('TXNS')" class="inv-sub-btn px-3 py-1.5 rounded-lg font-medium transition-colors">입출고 · 이동 · 폐기 수불</button>
               <button type="button" id="inv-sub-COUNT" onclick="setInvSubTab('COUNT')" class="inv-sub-btn px-3 py-1.5 rounded-lg font-medium transition-colors">재고 실사 (INV-01)</button>
               <button type="button" id="inv-sub-LEDGER" onclick="setInvSubTab('LEDGER')" class="inv-sub-btn px-3 py-1.5 rounded-lg font-medium transition-colors">월별 수불부 명세</button>
+              <button type="button" id="inv-sub-AGING" onclick="setInvSubTab('AGING')" class="inv-sub-btn px-3 py-1.5 rounded-lg font-medium transition-colors">장기체화 재고</button>
             </div>
             <div class="flex flex-wrap items-center gap-1.5">
               <button type="button" id="btn-inv-auto-pr" onclick="generateAutoPrsFromInventory()" class="btn-primary h-8 px-3 rounded-lg font-medium">부족자재 PR 일괄생성</button>
@@ -1558,6 +1594,35 @@
               </table>
             </div>
           </div>
+
+          <div id="inv-view-AGING" class="hidden space-y-4">
+            <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
+              <div class="p-4 rounded-xl bg-[var(--card)] border border-[var(--border)]"><div class="text-[var(--muted-foreground)]">전체 재고 자산가액</div><div id="inv-aging-total" class="text-xl font-semibold tabular-nums mt-1">0원</div></div>
+              <div class="p-4 rounded-xl bg-[var(--card)] border border-[var(--border)]"><div class="text-[var(--muted-foreground)]">기준일 초과 체화금액</div><div id="inv-aging-dead" class="text-xl font-semibold tabular-nums mt-1 text-[var(--warning)]">0원</div></div>
+              <div class="p-4 rounded-xl bg-[var(--card)] border border-[var(--border)]"><div class="text-[var(--muted-foreground)]">체화 재고 비중</div><div id="inv-aging-ratio" class="text-xl font-semibold tabular-nums mt-1">0%</div></div>
+              <div class="p-4 rounded-xl bg-[var(--card)] border border-[var(--border)]"><div class="text-[var(--muted-foreground)]">180일+ 불용위험 금액</div><div id="inv-aging-180" class="text-xl font-semibold tabular-nums mt-1 text-[var(--error)]">0원</div></div>
+            </div>
+            <div class="p-4 rounded-xl bg-[var(--card)] border border-[var(--border)] space-y-3">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <span class="font-semibold">체화 구간별 분포 (최종 입출고 경과일 기준)</span>
+                <div class="flex items-center gap-2">
+                  <label class="text-[var(--muted-foreground)]">체화 기준:</label>
+                  <select id="inv-aging-threshold" onchange="loadInventoryAging()" class="px-2.5 py-1 rounded-lg bg-[var(--content)] border border-[var(--border)]">
+                    <option value="60">60일 이상</option><option value="90" selected>90일 이상</option><option value="180">180일 이상</option>
+                  </select>
+                </div>
+              </div>
+              <div id="inv-aging-buckets" class="grid grid-cols-2 lg:grid-cols-4 gap-2.5"></div>
+            </div>
+            <div class="rounded-xl bg-[var(--card)] border border-[var(--border)] overflow-x-auto">
+              <table class="w-full text-left border-collapse">
+                <thead class="bg-[var(--content)] text-[var(--muted-foreground)]">
+                  <tr><th class="py-2 px-3 font-medium">Lot 번호 · 창고</th><th class="py-2 px-3 font-medium">품목</th><th class="py-2 px-3 text-right font-medium">보유수량</th><th class="py-2 px-3 text-right font-medium">재고금액</th><th class="py-2 px-3 font-medium">최종변동 · 경과일</th><th class="py-2 px-3 font-medium">체화상태</th></tr>
+                </thead>
+                <tbody id="inv-aging-tbody" class="divide-y divide-[var(--card-border)]"></tbody>
+              </table>
+            </div>
+          </div>
         </section>
 
         <!-- ==================== ERP Phase 3-A. 영업 · 견적 · 수주 · 매출채권 (SD) ==================== -->
@@ -1574,6 +1639,7 @@
               <button type="button" id="sal-sub-SO" onclick="setSalesSubTab('SO')" class="sal-sub-btn px-3 py-1.5 rounded-lg font-medium transition-colors">수주 (SO) · 출하 · 매출확정</button>
               <button type="button" id="sal-sub-QUOTE" onclick="setSalesSubTab('QUOTE')" class="sal-sub-btn px-3 py-1.5 rounded-lg font-medium transition-colors">견적 (Quote) · ATP 가용재고</button>
               <button type="button" id="sal-sub-AR" onclick="setSalesSubTab('AR')" class="sal-sub-btn px-3 py-1.5 rounded-lg font-medium transition-colors">매출채권 (AR) · 경과일수 · 수금</button>
+              <button type="button" id="sal-sub-PRICES" onclick="setSalesSubTab('PRICES')" class="sal-sub-btn px-3 py-1.5 rounded-lg font-medium transition-colors">고객사 계약단가표</button>
             </div>
             <button type="button" onclick="loadSalesOverview()" class="btn-secondary h-8 px-3 rounded-lg inline-flex items-center gap-1.5 font-medium"><span data-icon="refresh"></span><span>새로고침</span></button>
           </div>
@@ -1691,6 +1757,33 @@
                   <tr><th class="py-2 px-3 font-medium">반품번호 · 구분</th><th class="py-2 px-3 font-medium">원전표 · 거래처</th><th class="py-2 px-3 font-medium">품목 · 수량</th><th class="py-2 px-3 text-right font-medium">공급가+VAT</th><th class="py-2 px-3 font-medium">회계전표</th></tr>
                 </thead>
                 <tbody id="erp-returns-tbody" class="divide-y divide-[var(--card-border)]"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div id="sal-view-PRICES" class="hidden space-y-4">
+            <div class="p-4 rounded-xl bg-[var(--card)] border border-[var(--border)] space-y-3">
+              <div class="font-semibold">고객사별 계약단가표 등록·수정 (수주·견적 입력 시 자동 단가 적용)</div>
+              <div class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2.5 items-end">
+                <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">고객사</span>
+                  <select id="sal-cp-partner" class="w-full px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]">
+                    <option value="CUS-001">(주)한빛솔루션</option><option value="CUS-002">K-Robotics GmbH</option>
+                  </select>
+                </label>
+                <label class="sm:col-span-2 space-y-1 block"><span class="text-[var(--muted-foreground)]">품목코드</span><input id="sal-cp-item" list="erp-dl-items" type="text" value="PRD-CTRL-01" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] uppercase" /></label>
+                <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">계약단가</span><input id="sal-cp-price" type="number" min="1" step="any" value="475000" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] text-right tabular-nums" /></label>
+                <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">통화</span><select id="sal-cp-currency" class="w-full px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]"><option value="KRW">KRW</option><option value="USD">USD</option><option value="EUR">EUR</option></select></label>
+                <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">할인율(%)</span><input id="sal-cp-discount" type="number" min="0" max="100" step="0.1" value="5" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] text-right tabular-nums" /></label>
+                <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">유효기한</span><input id="sal-cp-until" type="date" value="2027-12-31" class="w-full px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" /></label>
+                <button type="button" onclick="submitCustomerPrice()" class="btn-primary h-8 px-3 rounded-lg font-medium">단가 저장</button>
+              </div>
+            </div>
+            <div class="rounded-xl bg-[var(--card)] border border-[var(--border)] overflow-x-auto">
+              <table class="w-full text-left border-collapse">
+                <thead class="bg-[var(--content)] text-[var(--muted-foreground)]">
+                  <tr><th class="py-2 px-3 font-medium">고객사</th><th class="py-2 px-3 font-medium">품목</th><th class="py-2 px-3 text-right font-medium">계약단가</th><th class="py-2 px-3 text-right font-medium">최소수량 · 할인</th><th class="py-2 px-3 font-medium">유효기간</th><th class="py-2 px-3 text-right font-medium">관리</th></tr>
+                </thead>
+                <tbody id="sal-cp-tbody" class="divide-y divide-[var(--card-border)]"></tbody>
               </table>
             </div>
           </div>

@@ -582,19 +582,21 @@
             <div id="dash-erp-ops-grid" class="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-8 gap-2.5"></div>
           </div>
 
-          <!-- 권한별 워크플로우 실시간 그래픽 진행상태 모니터 -->
+          <!-- 업무진행 현황판 (참여 계정 스코프 · 3건 페이지네이션 · 완료 1개월 노출) -->
           <div id="dash-wf-progress-card" class="hidden p-4 rounded-xl bg-[var(--card)] border border-[var(--border)] space-y-3 text-xs">
             <div class="flex flex-wrap items-center justify-between gap-2">
               <div class="flex flex-wrap items-center gap-2">
-                <h2 class="text-sm font-semibold">권한별 워크플로우 진행상태 모니터</h2>
+                <h2 class="text-sm font-semibold">업무진행 현황판</h2>
                 <span id="dash-wf-scope-badge" class="px-2 py-0.5 rounded bg-[var(--content)] border border-[var(--card-border)] text-[11px] text-[var(--muted-foreground)]">-</span>
               </div>
               <div class="flex flex-wrap items-center gap-2">
                 <div id="dash-wf-kpi-pills" class="flex flex-wrap items-center gap-1.5"></div>
+                <button type="button" onclick="switchTab('workflow'); setWorkflowSubTab('COMPLETED');" class="btn-secondary h-7 px-2.5 rounded-lg font-medium">완료된 Workflow</button>
                 <button type="button" onclick="switchTab('workflow'); setWorkflowSubTab('GRAPH');" class="btn-secondary h-7 px-2.5 rounded-lg font-medium">그래픽 전체보기</button>
               </div>
             </div>
             <div id="dash-wf-pipelines" class="space-y-2.5"></div>
+            <div id="dash-wf-pagination" class="pt-1 flex flex-wrap items-center justify-center gap-1.5 text-xs"></div>
           </div>
 
           <!-- 재무보고서 -->
@@ -1311,6 +1313,7 @@
               <button type="button" id="wf-sub-GRAPH" onclick="setWorkflowSubTab('GRAPH')" class="wf-sub-btn px-3 py-1.5 rounded-lg font-medium transition-colors">그래픽 DAG 뷰어</button>
               <button type="button" id="wf-sub-MY" onclick="setWorkflowSubTab('MY')" class="wf-sub-btn px-3 py-1.5 rounded-lg font-medium transition-colors">내 할 일 · 블루프린트</button>
               <button type="button" id="wf-sub-STUDIO" onclick="setWorkflowSubTab('STUDIO')" class="wf-sub-btn px-3 py-1.5 rounded-lg font-medium transition-colors">Workflow 편집기</button>
+              <button type="button" id="wf-sub-COMPLETED" onclick="setWorkflowSubTab('COMPLETED')" class="wf-sub-btn px-3 py-1.5 rounded-lg font-medium transition-colors">완료된 Workflow</button>
             </div>
             <div class="flex flex-wrap items-center gap-2">
               <button type="button" onclick="loadWorkflowRadar()" class="btn-secondary h-8 px-3 rounded-lg inline-flex items-center gap-1.5 font-medium focus-ring">
@@ -1447,6 +1450,94 @@
           <!-- 서브뷰 4: Workflow 편집기 (TechMentor 호환) -->
           <div id="wf-view-STUDIO" class="hidden space-y-4">
             <div id="wf-studio-root"></div>
+          </div>
+
+          <!-- 서브뷰 5: 완료된 Workflow 보관함 (1개월 경과 이관 · 상세검색 · 계정 열람 / 관리자 편집·삭제) -->
+          <div id="wf-view-COMPLETED" class="hidden space-y-4 text-xs">
+            <div class="p-4 rounded-xl bg-[var(--card)] border border-[var(--border)] space-y-3">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="flex flex-wrap items-center gap-2">
+                  <h2 class="text-sm font-semibold">완료된 Workflow 보관함 (상용 ERP 아카이브)</h2>
+                  <span id="wf-comp-scope-badge" class="px-2 py-0.5 rounded bg-[var(--content)] border border-[var(--card-border)] text-[11px] text-[var(--muted-foreground)]">-</span>
+                </div>
+                <span id="wf-comp-summary-badge" class="px-2.5 py-1 rounded-md bg-[var(--content)] border border-[var(--card-border)] tabular-nums text-[11px]">완료 0건</span>
+              </div>
+              <div class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-2 items-end">
+                <label class="sm:col-span-2 space-y-1 block">
+                  <span class="text-[var(--muted-foreground)]">통합 검색 (번호·제목·기안자·본문·담당자)</span>
+                  <input id="wf-comp-q" type="text" placeholder="검색어 입력 후 Enter..." onkeydown="if (event.key === 'Enter') loadCompletedWorkflows(1)" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" />
+                </label>
+                <label class="space-y-1 block">
+                  <span class="text-[var(--muted-foreground)]">보관 기간 구분</span>
+                  <select id="wf-comp-archive" onchange="loadCompletedWorkflows(1)" class="w-full px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]">
+                    <option value="ALL">전체 완료 Workflow</option>
+                    <option value="OVER_1M">1개월 초과 이관건만</option>
+                    <option value="RECENT_1M">최근 1개월 내 완료</option>
+                  </select>
+                </label>
+                <label class="space-y-1 block">
+                  <span class="text-[var(--muted-foreground)]">완료 상태</span>
+                  <select id="wf-comp-status" onchange="loadCompletedWorkflows(1)" class="w-full px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]">
+                    <option value="ALL">전체 상태</option>
+                    <option value="SUCCEEDED">승인 완료 (SUCCEEDED)</option>
+                    <option value="REJECTED">반려 종료 (REJECTED)</option>
+                    <option value="CANCELLED">취소 (CANCELLED)</option>
+                  </select>
+                </label>
+                <label class="space-y-1 block">
+                  <span class="text-[var(--muted-foreground)]">완료일(시작~종료)</span>
+                  <div class="flex items-center gap-1">
+                    <input id="wf-comp-from" type="date" class="w-1/2 px-1.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" />
+                    <input id="wf-comp-to" type="date" class="w-1/2 px-1.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" />
+                  </div>
+                </label>
+                <button type="button" onclick="loadCompletedWorkflows(1)" class="btn-primary h-8 px-3 rounded-lg font-medium">보관함 검색</button>
+              </div>
+            </div>
+
+            <div class="rounded-xl bg-[var(--card)] border border-[var(--border)] overflow-x-auto">
+              <table class="w-full text-left border-collapse">
+                <thead class="bg-[var(--content)] text-[var(--muted-foreground)]">
+                  <tr>
+                    <th class="py-2.5 px-3 font-medium">케이스 · 완료일</th>
+                    <th class="py-2.5 px-3 font-medium">제목 · 블루프린트 · 기안자</th>
+                    <th class="py-2.5 px-3 font-medium">처리 단계 · 참여자</th>
+                    <th class="py-2.5 px-3 font-medium">상태 · 보관메모</th>
+                    <th class="py-2.5 px-3 text-right font-medium">열람 · 관리</th>
+                  </tr>
+                </thead>
+                <tbody id="wf-comp-tbody" class="divide-y divide-[var(--card-border)]"></tbody>
+              </table>
+            </div>
+            <div id="wf-comp-pagination" class="flex flex-wrap items-center justify-center gap-1.5 text-xs"></div>
+          </div>
+
+          <!-- 완료된 Workflow 상세 열람 & 관리자 편집 모달 -->
+          <div id="wf-completed-modal" class="hidden fixed inset-0 z-50 bg-black/65 flex items-center justify-center p-4" onclick="if (event.target === this) closeCompletedWorkflowModal()">
+            <div class="w-full max-w-2xl max-h-[88vh] overflow-y-auto rounded-2xl bg-[var(--card)] border border-[var(--border)] p-5 space-y-4 text-xs shadow-2xl">
+              <div class="flex items-center justify-between gap-2 pb-2 border-b border-[var(--card-border)]">
+                <div>
+                  <h3 id="wf-comp-modal-title" class="text-sm font-semibold">완료 Workflow 상세</h3>
+                  <div id="wf-comp-modal-meta" class="text-[11px] text-[var(--muted-foreground)] mt-0.5"></div>
+                </div>
+                <button type="button" onclick="closeCompletedWorkflowModal()" class="btn-secondary h-7 px-3 rounded-lg">닫기</button>
+              </div>
+              <div id="wf-comp-modal-body" class="space-y-3"></div>
+              <div id="wf-comp-edit-section" class="hidden pt-3 border-t border-[var(--card-border)] space-y-3">
+                <div class="font-semibold text-[var(--primary)]">관리자 보관함 편집 (수정 · 삭제)</div>
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <label class="sm:col-span-3 space-y-1 block"><span class="text-[var(--muted-foreground)]">워크플로우 제목</span><input id="wf-comp-edit-title" type="text" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" /></label>
+                  <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">완료 상태</span><select id="wf-comp-edit-state" class="w-full px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]"><option value="SUCCEEDED">승인 완료 (SUCCEEDED)</option><option value="REJECTED">반려 종료 (REJECTED)</option><option value="CANCELLED">취소 (CANCELLED)</option></select></label>
+                  <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">우선순위</span><select id="wf-comp-edit-priority" class="w-full px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]"><option value="LOW">LOW</option><option value="NORMAL">NORMAL</option><option value="HIGH">HIGH</option><option value="URGENT">URGENT</option></select></label>
+                  <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">보관함 메모</span><input id="wf-comp-edit-note" type="text" placeholder="사후 감사 메모" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" /></label>
+                  <label class="sm:col-span-3 space-y-1 block"><span class="text-[var(--muted-foreground)]">기안 본문 · 사후 정리 내용</span><textarea id="wf-comp-edit-body" rows="3" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]"></textarea></label>
+                </div>
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <button type="button" id="wf-comp-edit-delete-btn" class="btn-secondary h-8 px-3 rounded-lg text-[var(--error)]">완료 이력 삭제</button>
+                  <button type="button" onclick="saveCompletedWorkflowEdit()" class="btn-primary h-8 px-4 rounded-lg font-semibold">수정 내용 저장</button>
+                </div>
+              </div>
+            </div>
           </div>
         </section>
 

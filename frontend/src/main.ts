@@ -6140,7 +6140,7 @@ function navigateToErpDeepLink(action: ErpDeepLinkAction): void {
       openWorkflowBlueprintInStudio(action.entityId || '');
     } else if (sub === 'GRAPH' && action.entityId) {
       openWorkflowCaseGraph(action.entityId);
-    } else if (sub === 'RADAR' || sub === 'MY') {
+    } else if (sub === 'RADAR' || sub === 'MY' || sub === 'COMPLETED') {
       setWorkflowSubTab(sub as any);
     }
   } else if (action.tab === 'mdm' && (sub === 'ITEMS' || sub === 'PARTNERS' || sub === 'PERIOD' || sub === 'ASSETS' || sub === 'CASHFLOW' || sub === 'BUDGET' || sub === 'PROJECT' || sub === 'AUDIT')) {
@@ -6455,9 +6455,57 @@ async function ensureWorkflowDirectory(): Promise<void> {
   }
 }
 
-function setWorkflowSubTab(tab: 'RADAR' | 'GRAPH' | 'MY' | 'STUDIO'): void {
-  workflowSubTab = tab;
-  (['RADAR', 'GRAPH', 'MY', 'STUDIO'] as const).forEach((t) => {
+const DASH_WF_PAGE_SIZE = 3;
+let dashWfPage = 1;
+let completedWfPage = 1;
+let cachedCompletedWfItems: any[] = [];
+let editingCompletedCaseId = '';
+
+function renderTechMentorPagination(
+  currentPage: number,
+  totalPages: number,
+  totalItems: number,
+  pageSize: number,
+  handlerName: string
+): string {
+  if (totalItems <= 0) return '';
+  const cur = Math.max(1, Math.min(totalPages, currentPage));
+  const startItem = (cur - 1) * pageSize + 1;
+  const endItem = Math.min(totalItems, cur * pageSize);
+
+  const navBtn = (label: string, target: number, disabled: boolean) =>
+    `<button type="button" ${disabled ? 'disabled' : `onclick="${handlerName}(${target})"`} class="px-1.5 py-0.5 rounded transition-colors ${disabled ? 'opacity-35 cursor-default text-[var(--muted-foreground)]' : 'text-[var(--primary)] hover:bg-[var(--content)] font-medium cursor-pointer'}">${label}</button>`;
+
+  const pages: number[] = [];
+  const winStart = Math.max(1, cur - 2);
+  const winEnd = Math.min(totalPages, winStart + 4);
+  for (let p = Math.max(1, winEnd - 4); p <= winEnd; p++) pages.push(p);
+
+  const pageBtns = pages
+    .map(
+      (p) =>
+        `<button type="button" onclick="${handlerName}(${p})" class="px-2 py-0.5 rounded transition-colors tabular-nums ${p === cur ? 'text-[var(--primary)] font-bold bg-[var(--primary)]/10 border border-[var(--primary)]/40' : 'text-[var(--muted-foreground)] hover:text-[var(--foreground)] hover:bg-[var(--content)]'}">${p}</button>`
+    )
+    .join('');
+
+  return `<div class="inline-flex flex-wrap items-center justify-center gap-1 select-none">
+    ${navBtn('&lt;&lt;', 1, cur <= 1)}
+    ${navBtn('&lt;', Math.max(1, cur - 1), cur <= 1)}
+    ${pageBtns}
+    ${navBtn('&gt;', Math.min(totalPages, cur + 1), cur >= totalPages)}
+    ${navBtn('&gt;&gt;', totalPages, cur >= totalPages)}
+    <span class="ml-2 text-[11px] text-[var(--muted-foreground)] tabular-nums">${startItem}-${endItem} / 전체 ${totalItems}건</span>
+  </div>`;
+}
+
+function setDashWfPage(page: number): void {
+  dashWfPage = Math.max(1, page);
+  renderDashboardWorkflowProgress();
+}
+
+function setWorkflowSubTab(tab: 'RADAR' | 'GRAPH' | 'MY' | 'STUDIO' | 'COMPLETED'): void {
+  workflowSubTab = tab as any;
+  (['RADAR', 'GRAPH', 'MY', 'STUDIO', 'COMPLETED'] as const).forEach((t) => {
     const btn = document.getElementById('wf-sub-' + t);
     const view = document.getElementById('wf-view-' + t);
     const on = t === tab;
@@ -6474,6 +6522,8 @@ function setWorkflowSubTab(tab: 'RADAR' | 'GRAPH' | 'MY' | 'STUDIO'): void {
     renderWorkflowGraphView();
   } else if (tab === 'STUDIO') {
     void getWorkflowStudio().mount();
+  } else if (tab === 'COMPLETED') {
+    void loadCompletedWorkflows(1);
   }
 }
 
@@ -6528,6 +6578,7 @@ async function loadWorkflowRadar(): Promise<void> {
 function renderDashboardWorkflowProgress(): void {
   const card = document.getElementById('dash-wf-progress-card');
   const grid = document.getElementById('dash-wf-pipelines');
+  const pager = document.getElementById('dash-wf-pagination');
   if (!card || !grid) return;
   if (!hasPerm('workflow_use') || !workflowRadarData) {
     card.classList.add('hidden');
@@ -6535,9 +6586,12 @@ function renderDashboardWorkflowProgress(): void {
   }
   const cases: any[] = workflowRadarData.cases || [];
   const kpis = workflowRadarData.kpis || {};
-  const scope = workflowRadarData.visibilityScope === 'ADMIN_ALL' ? '전사 전체 · 관리자' : '내 권한 · 담당 스코프';
+  const scope = workflowRadarData.visibilityScope === 'ADMIN_ALL' ? '전사 전체 · 관리자' : '내 참여 업무만 표시';
   const scopeEl = document.getElementById('dash-wf-scope-badge');
-  if (scopeEl) scopeEl.textContent = `${scope} (${cases.length}건)`;
+  if (scopeEl) {
+    const archTxt = Number(kpis.archivedCompletedCount || 0) > 0 ? ` · 완료보관 ${kpis.archivedCompletedCount}건` : '';
+    scopeEl.textContent = `${scope} (${cases.length}건 · 완료 1개월 노출${archTxt})`;
+  }
   const pillsEl = document.getElementById('dash-wf-kpi-pills');
   if (pillsEl) {
     pillsEl.innerHTML = [
@@ -6548,11 +6602,21 @@ function renderDashboardWorkflowProgress(): void {
   }
   card.classList.remove('hidden');
   if (cases.length === 0) {
-    grid.innerHTML = `<div class="p-3 rounded-lg bg-[var(--content)] text-center text-[var(--muted-foreground)]">현재 계정 권한 범위 내 표시할 워크플로우가 없습니다.</div>`;
+    grid.innerHTML = `<div class="p-3 rounded-lg bg-[var(--content)] text-center text-[var(--muted-foreground)]">현재 계정이 참여 중인 진행·최근 1개월 내 완료 워크플로우가 없습니다.</div>`;
+    if (pager) pager.innerHTML = '';
     return;
   }
-  const sorted = [...cases].sort((a, b) => Number(Boolean(b.hasBottleneck)) - Number(Boolean(a.hasBottleneck))).slice(0, 4);
-  grid.innerHTML = sorted
+  const sorted = [...cases].sort((a, b) => {
+    const aDone = a.state === 'SUCCEEDED' || a.state === 'REJECTED' || a.state === 'CANCELLED' ? 1 : 0;
+    const bDone = b.state === 'SUCCEEDED' || b.state === 'REJECTED' || b.state === 'CANCELLED' ? 1 : 0;
+    if (aDone !== bDone) return aDone - bDone;
+    return Number(Boolean(b.hasBottleneck)) - Number(Boolean(a.hasBottleneck));
+  });
+  const totalPages = Math.max(1, Math.ceil(sorted.length / DASH_WF_PAGE_SIZE));
+  if (dashWfPage > totalPages) dashWfPage = totalPages;
+  const pageSlice = sorted.slice((dashWfPage - 1) * DASH_WF_PAGE_SIZE, dashWfPage * DASH_WF_PAGE_SIZE);
+
+  grid.innerHTML = pageSlice
     .map((c) => {
       const nodes: any[] = (c.nodes || []).slice(0, 6);
       const chain = nodes
@@ -6589,6 +6653,185 @@ function renderDashboardWorkflowProgress(): void {
       </div>`;
     })
     .join('');
+
+  if (pager) {
+    pager.innerHTML = renderTechMentorPagination(dashWfPage, totalPages, sorted.length, DASH_WF_PAGE_SIZE, 'setDashWfPage');
+  }
+}
+
+async function loadCompletedWorkflows(page = 1): Promise<void> {
+  if (!hasPerm('workflow_use')) return;
+  completedWfPage = Math.max(1, page);
+  const q = (document.getElementById('wf-comp-q') as HTMLInputElement | null)?.value.trim() || '';
+  const archiveScope = (document.getElementById('wf-comp-archive') as HTMLSelectElement | null)?.value || 'ALL';
+  const status = (document.getElementById('wf-comp-status') as HTMLSelectElement | null)?.value || 'ALL';
+  const dateFrom = (document.getElementById('wf-comp-from') as HTMLInputElement | null)?.value || '';
+  const dateTo = (document.getElementById('wf-comp-to') as HTMLInputElement | null)?.value || '';
+
+  const qs = new URLSearchParams({
+    q,
+    archiveScope,
+    status,
+    dateFrom,
+    dateTo,
+    page: String(completedWfPage),
+    pageSize: '8',
+  });
+  try {
+    const res = await apiGet<any>(`/api/workflow/completed?${qs.toString()}`);
+    cachedCompletedWfItems = res.items || [];
+    const scopeEl = document.getElementById('wf-comp-scope-badge');
+    if (scopeEl) {
+      scopeEl.textContent = res.isAdmin
+        ? '관리자 전사 완료 보관함 (수정·삭제 권한)'
+        : '내 참여 완료 보관함 (열람 전용)';
+    }
+    const sumEl = document.getElementById('wf-comp-summary-badge');
+    if (sumEl) {
+      sumEl.textContent = `검색 ${res.total || 0}건 (1개월 초과 ${res.over1MonthCount || 0}건 · 최근 1개월 ${res.recent1MonthCount || 0}건)`;
+    }
+    const tbody = document.getElementById('wf-comp-tbody');
+    if (tbody) {
+      tbody.innerHTML =
+        cachedCompletedWfItems.length === 0
+          ? `<tr><td colspan="5" class="py-8 text-center text-[var(--muted-foreground)]">조건에 해당하는 완료된 워크플로우가 없습니다.</td></tr>`
+          : cachedCompletedWfItems
+              .map((c) => {
+                const compDay = String(c.completedAt || c.updatedAt || '').slice(0, 10) || '-';
+                const nodesTxt = (c.nodes || [])
+                  .slice(0, 4)
+                  .map((n: any) => `${n.title}(${n.assigneeName || '미배정'})`)
+                  .join(' → ');
+                const archBadge = c.isArchivedOver1Month
+                  ? `<span class="px-1.5 py-0.5 rounded bg-[var(--content)] border border-[var(--card-border)] text-[10px] text-[var(--muted-foreground)]">1개월 초과 이관</span>`
+                  : `<span class="px-1.5 py-0.5 rounded bg-[var(--success)]/15 text-[var(--success)] text-[10px]">최근 1개월</span>`;
+                const stateCls =
+                  c.state === 'SUCCEEDED'
+                    ? 'bg-[var(--success)]/15 text-[var(--success)]'
+                    : c.state === 'REJECTED'
+                      ? 'bg-[var(--error)]/15 text-[var(--error)]'
+                      : 'bg-[var(--warning)]/15 text-[var(--warning)]';
+                const adminBtns = res.isAdmin
+                  ? `<button type="button" onclick="openCompletedWorkflowModal('${escHtml(c.id)}', true)" class="btn-secondary h-6 px-2 rounded text-[10px]">수정</button><button type="button" onclick="deleteCompletedWorkflowRow('${escHtml(c.id)}', '${escHtml(c.caseNo)}')" class="btn-secondary h-6 px-2 rounded text-[10px] text-[var(--error)]">삭제</button>`
+                  : '';
+                return `<tr class="hover:bg-[var(--content)]/50">
+                  <td class="py-2.5 px-3 whitespace-nowrap"><div class="font-mono font-semibold text-[var(--primary)]">${escHtml(c.caseNo)}</div><div class="text-[10px] text-[var(--muted-foreground)] tabular-nums">${escHtml(compDay)}</div></td>
+                  <td class="py-2.5 px-3"><div class="font-medium">${escHtml(c.title)}</div><div class="text-[10px] text-[var(--muted-foreground)]">${escHtml(c.blueprintCode)} · 기안 ${escHtml(c.authorName || '-')} · v${c.version || 1}</div></td>
+                  <td class="py-2.5 px-3 max-w-xs truncate text-[11px] text-[var(--muted-foreground)]" title="${escHtml(nodesTxt)}">${escHtml(nodesTxt || '-')}</td>
+                  <td class="py-2.5 px-3"><div class="flex flex-wrap items-center gap-1"><span class="px-1.5 py-0.5 rounded text-[10px] font-semibold ${stateCls}">${escHtml(c.state)}</span>${archBadge}</div>${c.archiveNote ? `<div class="text-[10px] text-[var(--muted-foreground)] mt-0.5 truncate max-w-[200px]">${escHtml(c.archiveNote)}</div>` : ''}</td>
+                  <td class="py-2.5 px-3 text-right space-x-1 whitespace-nowrap"><button type="button" onclick="openCompletedWorkflowModal('${escHtml(c.id)}', false)" class="btn-secondary h-6 px-2 rounded text-[10px]">열람</button>${adminBtns}</td>
+                </tr>`;
+              })
+              .join('');
+    }
+    const pager = document.getElementById('wf-comp-pagination');
+    if (pager) {
+      pager.innerHTML = renderTechMentorPagination(res.page || 1, res.totalPages || 1, res.total || 0, res.pageSize || 8, 'loadCompletedWorkflows');
+    }
+  } catch (err: any) {
+    showToast(err?.message || '완료된 워크플로우 조회 실패');
+  }
+}
+
+function closeCompletedWorkflowModal(): void {
+  editingCompletedCaseId = '';
+  document.getElementById('wf-completed-modal')?.classList.add('hidden');
+}
+
+function openCompletedWorkflowModal(caseId: string, editMode = false): void {
+  const c = cachedCompletedWfItems.find((x) => x.id === caseId);
+  if (!c) return;
+  editingCompletedCaseId = c.id;
+  const modal = document.getElementById('wf-completed-modal');
+  const titleEl = document.getElementById('wf-comp-modal-title');
+  const metaEl = document.getElementById('wf-comp-modal-meta');
+  const bodyEl = document.getElementById('wf-comp-modal-body');
+  const editSec = document.getElementById('wf-comp-edit-section');
+  if (!modal || !bodyEl) return;
+
+  if (titleEl) titleEl.textContent = `[${c.caseNo}] ${c.title}`;
+  if (metaEl) metaEl.textContent = `${c.blueprintCode} · 기안자 ${c.authorName || '-'} · 완료 ${String(c.completedAt || '').slice(0, 16).replace('T', ' ')} · ${c.state}`;
+
+  const stepsHtml = (c.nodes || [])
+    .map(
+      (n: any) => `<div class="p-2 rounded-lg bg-[var(--content)] border border-[var(--card-border)] flex items-center justify-between gap-2">
+        <div><span class="font-medium">${escHtml(n.title)}</span> <span class="text-[var(--muted-foreground)]">(${escHtml(n.dept || '')} · ${escHtml(n.assigneeName || '미배정')})</span></div>
+        <span class="px-1.5 py-0.5 rounded bg-[var(--card)] border border-[var(--card-border)] text-[10px]">${escHtml(n.state)}</span>
+      </div>`
+    )
+    .join('');
+  const eventsHtml = (c.events || [])
+    .slice(-8)
+    .map(
+      (e: any) => `<div class="text-[11px] flex items-center justify-between gap-2 py-1 border-b border-[var(--card-border)]/60">
+        <span><strong>${escHtml(e.actorName || '-')}</strong> · ${escHtml(e.action)} ${e.comment ? `— ${escHtml(e.comment)}` : ''}</span>
+        <span class="text-[10px] text-[var(--muted-foreground)] tabular-nums">${escHtml(String(e.createdAt || '').slice(0, 16).replace('T', ' '))}</span>
+      </div>`
+    )
+    .join('');
+
+  bodyEl.innerHTML = `
+    <div class="p-3 rounded-xl bg-[var(--content)] border border-[var(--card-border)] space-y-1">
+      <div class="text-[11px] text-[var(--muted-foreground)]">기안 내용 · 보관 메모</div>
+      <div class="whitespace-pre-wrap">${escHtml(c.body || '기록된 본문이 없습니다.')}</div>
+      ${c.archiveNote ? `<div class="pt-1 text-[11px] text-[var(--primary)]">보관 메모: ${escHtml(c.archiveNote)}</div>` : ''}
+    </div>
+    <div class="space-y-1.5"><div class="font-semibold">결재 단계 이력</div>${stepsHtml}</div>
+    <div class="space-y-1"><div class="font-semibold">감사 타임라인</div>${eventsHtml || '<div class="text-[var(--muted-foreground)]">이력이 없습니다.</div>'}</div>
+  `;
+
+  const canEdit = Boolean(isCurrentUserAdmin);
+  if (editSec) {
+    editSec.classList.toggle('hidden', !canEdit);
+    if (canEdit) {
+      const tIn = document.getElementById('wf-comp-edit-title') as HTMLInputElement | null;
+      const sIn = document.getElementById('wf-comp-edit-state') as HTMLSelectElement | null;
+      const pIn = document.getElementById('wf-comp-edit-priority') as HTMLSelectElement | null;
+      const nIn = document.getElementById('wf-comp-edit-note') as HTMLInputElement | null;
+      const bIn = document.getElementById('wf-comp-edit-body') as HTMLTextAreaElement | null;
+      const delBtn = document.getElementById('wf-comp-edit-delete-btn');
+      if (tIn) tIn.value = c.title || '';
+      if (sIn) sIn.value = c.state || 'SUCCEEDED';
+      if (pIn) pIn.value = c.priority || 'NORMAL';
+      if (nIn) nIn.value = c.archiveNote || '';
+      if (bIn) bIn.value = c.body || '';
+      if (delBtn) delBtn.onclick = () => void deleteCompletedWorkflowRow(c.id, c.caseNo);
+      if (editMode && tIn) setTimeout(() => tIn.focus(), 50);
+    }
+  }
+  modal.classList.remove('hidden');
+}
+
+async function saveCompletedWorkflowEdit(): Promise<void> {
+  if (!editingCompletedCaseId) return;
+  try {
+    await apiPut(`/api/workflow/completed/${encodeURIComponent(editingCompletedCaseId)}`, {
+      title: (document.getElementById('wf-comp-edit-title') as HTMLInputElement | null)?.value.trim() || '',
+      state: (document.getElementById('wf-comp-edit-state') as HTMLSelectElement | null)?.value || 'SUCCEEDED',
+      priority: (document.getElementById('wf-comp-edit-priority') as HTMLSelectElement | null)?.value || 'NORMAL',
+      archiveNote: (document.getElementById('wf-comp-edit-note') as HTMLInputElement | null)?.value.trim() || '',
+      body: (document.getElementById('wf-comp-edit-body') as HTMLTextAreaElement | null)?.value || '',
+    });
+    closeCompletedWorkflowModal();
+    await loadCompletedWorkflows(completedWfPage);
+    await loadWorkflowRadar();
+    showToast('완료된 워크플로우 내용을 수정했습니다.');
+  } catch (err: any) {
+    showToast(err?.message || '완료 워크플로우 수정 실패');
+  }
+}
+
+async function deleteCompletedWorkflowRow(caseId: string, caseNo: string): Promise<void> {
+  if (!confirm(`[${caseNo}] 완료된 워크플로우 이력을 삭제하시겠습니까?`)) return;
+  try {
+    await apiDelete(`/api/workflow/completed/${encodeURIComponent(caseId)}`);
+    closeCompletedWorkflowModal();
+    await loadCompletedWorkflows(completedWfPage);
+    await loadWorkflowRadar();
+    showToast(`[${caseNo}] 완료 워크플로우가 삭제되었습니다.`);
+  } catch (err: any) {
+    showToast(err?.message || '완료 워크플로우 삭제 실패');
+  }
 }
 
 function renderWorkflowRadarView(): void {
@@ -12006,6 +12249,12 @@ Object.assign(window, {
   toggleErpNavGroup,
   switchTab,
   setWorkflowSubTab,
+  setDashWfPage,
+  loadCompletedWorkflows,
+  openCompletedWorkflowModal,
+  closeCompletedWorkflowModal,
+  saveCompletedWorkflowEdit,
+  deleteCompletedWorkflowRow,
   zoomWorkflowGraph,
   filterWorkflowByDept,
   loadWorkflowRadar,

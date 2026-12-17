@@ -1658,7 +1658,19 @@ def evaluate_case_detail(db: Session, case: ErpWorkflowCase, now: datetime | Non
     done_cnt = sum(1 for n in non_cc if n["state"] == "APPROVED")
     progress_pct = round((done_cnt / len(non_cc)) * 100) if non_cc else 0
     created_utc = _as_utc(case.created_at) or ref_now
+    updated_utc = _as_utc(case.updated_at) or created_utc
     total_age_h = round(max(0.1, (ref_now - created_utc).total_seconds() / 3600.0), 1)
+
+    is_completed_state = str(case.state or "").upper() in {"SUCCEEDED", "REJECTED", "CANCELLED"}
+    completed_dt: datetime | None = None
+    if is_completed_state:
+        task_done_times = [_as_utc(t.completed_at) for t in tasks if getattr(t, "completed_at", None)]
+        valid_done_times = [dt for dt in task_done_times if dt is not None]
+        completed_dt = max(valid_done_times) if valid_done_times else updated_utc
+    is_archived_over_1m = bool(
+        is_completed_state and completed_dt and (ref_now - completed_dt) > timedelta(days=30)
+    )
+    facts_dict = dict(cycle_row.facts_json) if (cycle_row and isinstance(cycle_row.facts_json, dict)) else {}
 
     return {
         "id": case.id,
@@ -1676,7 +1688,8 @@ def evaluate_case_detail(db: Session, case: ErpWorkflowCase, now: datetime | Non
         "externalNodeKey": case.external_node_key,
         "manifestHash": case.manifest_hash,
         "body": cycle_row.body if cycle_row else "",
-        "facts": cycle_row.facts_json if cycle_row else {},
+        "facts": facts_dict,
+        "archiveNote": str(facts_dict.get("archiveNote") or ""),
         "requiredDocuments": req_docs,
         "progressPct": progress_pct,
         "doneCount": done_cnt,
@@ -1687,9 +1700,11 @@ def evaluate_case_detail(db: Session, case: ErpWorkflowCase, now: datetime | Non
         "bottleneckNodes": bottleneck_nodes,
         "criticalEdges": critical_edges,
         "nodes": node_items,
+        "eventActorIds": [int(e.actor_id or 0) for e in events if getattr(e, "actor_id", None)],
         "events": [
             {
                 "id": e.id,
+                "actorId": int(e.actor_id or 0),
                 "actorName": e.actor_name,
                 "action": e.action,
                 "comment": e.comment,
@@ -1699,6 +1714,9 @@ def evaluate_case_detail(db: Session, case: ErpWorkflowCase, now: datetime | Non
             for e in events
         ],
         "createdAt": created_utc.isoformat(),
+        "updatedAt": updated_utc.isoformat(),
+        "completedAt": completed_dt.isoformat() if completed_dt else "",
+        "isArchivedOver1Month": is_archived_over_1m,
     }
 
 
@@ -1717,23 +1735,34 @@ def _blueprint_domain(bp_code: str) -> str:
     }.get(prefix, "")
 
 
+COMPLETED_WORKFLOW_STATES = {"SUCCEEDED", "REJECTED", "CANCELLED"}
+COMPLETED_ACTIVE_WINDOW_DAYS = 30
+
+
 def is_workflow_case_visible(
     case_detail: dict[str, Any],
     current_user: User | None,
     allowed_domains: set[str] | None = None,
     is_admin: bool = False,
 ) -> bool:
+    """Enforce strict participation-based visibility for non-admin accounts; admins see all."""
+    _ = allowed_domains
     if current_user is None or is_admin:
         return True
-    if case_detail.get("authorId") == current_user.id:
+    uid = getattr(current_user, "id", None)
+    uname = str(getattr(current_user, "name", "") or "").strip()
+    if uid is not None and case_detail.get("authorId") == uid:
+        return True
+    if uname and str(case_detail.get("authorName") or "").strip() == uname:
         return True
     for n in case_detail.get("nodes") or []:
-        if n.get("assigneeId") == current_user.id:
+        if uid is not None and n.get("assigneeId") == uid:
             return True
-    if allowed_domains:
-        dom = _blueprint_domain(str(case_detail.get("blueprintCode") or ""))
-        if dom and dom in allowed_domains:
+        aname = str(n.get("assigneeName") or "").strip()
+        if uname and aname and aname != "미배정" and aname == uname:
             return True
+    if uid is not None and uid in (case_detail.get("eventActorIds") or []):
+        return True
     return False
 
 
@@ -1746,11 +1775,15 @@ def build_workflow_radar(
     now = datetime.now(timezone.utc)
     cases = db.query(ErpWorkflowCase).order_by(ErpWorkflowCase.updated_at.desc()).all()
     all_details = [evaluate_case_detail(db, c, now=now) for c in cases]
-    details = [
+    visible_details = [
         d
         for d in all_details
         if is_workflow_case_visible(d, current_user, allowed_domains=allowed_domains, is_admin=is_admin)
     ]
+    archived_completed = [d for d in visible_details if d.get("isArchivedOver1Month")]
+    completed_total = [d for d in visible_details if d.get("state") in COMPLETED_WORKFLOW_STATES]
+    # Show active cases + recently completed cases within 1 month (30 days)
+    details = [d for d in visible_details if not d.get("isArchivedOver1Month")]
 
     active_cnt = sum(1 for d in details if d["state"] in {"ACTIVE", "REWORK"})
     bottleneck_cases = [d for d in details if d["hasBottleneck"] and d["state"] != "SUCCEEDED"]
@@ -1822,6 +1855,8 @@ def build_workflow_radar(
             "slaCompliancePct": sla_compliance_pct,
             "totalCases": len(details),
             "myPendingCount": len(my_tasks),
+            "archivedCompletedCount": len(archived_completed),
+            "completedTotalCount": len(completed_total),
         },
         "deptRanking": dept_ranking,
         "cases": details,
@@ -1830,3 +1865,173 @@ def build_workflow_radar(
         "visibilityScope": "ADMIN_ALL" if (current_user is None or is_admin) else "USER_SCOPED",
         "visibleCaseCount": len(details),
     }
+
+
+# ==================== Completed Workflow Archive (Commercial ERP Lifecycle) ====================
+
+
+def list_completed_workflows(
+    db: Session,
+    current_user: User | None,
+    *,
+    is_admin: bool = False,
+    q: str = "",
+    status_filter: str = "ALL",
+    archive_scope: str = "ALL",
+    blueprint_code: str = "",
+    date_from: str = "",
+    date_to: str = "",
+    page: int = 1,
+    page_size: int = 10,
+) -> dict[str, Any]:
+    """List & search completed workflows (>1 month archive & recent completed) scoped strictly by participation/admin."""
+    now = datetime.now(timezone.utc)
+    rows = (
+        db.query(ErpWorkflowCase)
+        .filter(ErpWorkflowCase.state.in_(list(COMPLETED_WORKFLOW_STATES)))
+        .order_by(ErpWorkflowCase.updated_at.desc())
+        .all()
+    )
+    visible = [
+        d
+        for d in (evaluate_case_detail(db, c, now=now) for c in rows)
+        if is_workflow_case_visible(d, current_user, is_admin=is_admin)
+    ]
+
+    over_1m_cnt = sum(1 for d in visible if d.get("isArchivedOver1Month"))
+    recent_1m_cnt = len(visible) - over_1m_cnt
+
+    ql = q.strip().lower()
+    st_f = status_filter.strip().upper()
+    ar_f = archive_scope.strip().upper()
+    bp_f = blueprint_code.strip().upper()
+    df = date_from.strip()[:10]
+    dt = date_to.strip()[:10]
+
+    filtered: list[dict[str, Any]] = []
+    for d in visible:
+        if ar_f == "OVER_1M" and not d.get("isArchivedOver1Month"):
+            continue
+        if ar_f == "RECENT_1M" and d.get("isArchivedOver1Month"):
+            continue
+        if st_f and st_f != "ALL" and str(d.get("state") or "").upper() != st_f:
+            continue
+        if bp_f and str(d.get("blueprintCode") or "").upper() != bp_f:
+            continue
+        comp_day = str(d.get("completedAt") or d.get("createdAt") or "")[:10]
+        if df and comp_day and comp_day < df:
+            continue
+        if dt and comp_day and comp_day > dt:
+            continue
+        if ql:
+            haystack = " ".join(
+                [
+                    str(d.get("caseNo") or ""),
+                    str(d.get("title") or ""),
+                    str(d.get("blueprintCode") or ""),
+                    str(d.get("authorName") or ""),
+                    str(d.get("body") or ""),
+                    str(d.get("archiveNote") or ""),
+                    " ".join(
+                        f"{n.get('title', '')} {n.get('dept', '')} {n.get('assigneeName', '')}"
+                        for n in (d.get("nodes") or [])
+                    ),
+                    " ".join(f"{e.get('actorName', '')} {e.get('comment', '')}" for e in (d.get("events") or [])),
+                ]
+            ).lower()
+            if ql not in haystack:
+                continue
+        filtered.append(d)
+
+    filtered.sort(key=lambda x: str(x.get("completedAt") or x.get("updatedAt") or ""), reverse=True)
+    psize = max(1, min(50, int(page_size or 10)))
+    total = len(filtered)
+    total_pages = max(1, (total + psize - 1) // psize)
+    cur_page = max(1, min(total_pages, int(page or 1)))
+    start = (cur_page - 1) * psize
+    return {
+        "items": filtered[start : start + psize],
+        "total": total,
+        "page": cur_page,
+        "pageSize": psize,
+        "totalPages": total_pages,
+        "over1MonthCount": over_1m_cnt,
+        "recent1MonthCount": recent_1m_cnt,
+        "isAdmin": is_admin,
+        "visibilityScope": "ADMIN_ALL" if is_admin else "USER_SCOPED",
+    }
+
+
+def update_completed_workflow_admin(
+    db: Session,
+    case_id: str,
+    payload: dict[str, Any],
+    actor: User,
+) -> dict[str, Any]:
+    """Admin-only edit for archived/completed workflow metadata, outcome state, and archive notes."""
+    case = db.query(ErpWorkflowCase).filter(ErpWorkflowCase.id == case_id).first()
+    if not case:
+        raise ValueError("완료된 워크플로우 케이스를 찾을 수 없습니다.")
+    if str(case.state or "").upper() not in COMPLETED_WORKFLOW_STATES:
+        raise ValueError("완료 상태(SUCCEEDED/REJECTED/CANCELLED)인 워크플로우만 완료 보관함에서 수정할 수 있습니다.")
+
+    new_title = str(payload.get("title") or "").strip()
+    if new_title:
+        case.title = new_title[:200]
+    new_prio = str(payload.get("priority") or "").strip().upper()
+    if new_prio in {"LOW", "NORMAL", "HIGH", "URGENT"}:
+        case.priority = new_prio
+    new_state = str(payload.get("state") or "").strip().upper()
+    if new_state in COMPLETED_WORKFLOW_STATES:
+        case.state = new_state
+
+    cycle_row = (
+        db.query(ErpWorkflowCaseCycle)
+        .filter(ErpWorkflowCaseCycle.case_id == case.id)
+        .order_by(ErpWorkflowCaseCycle.cycle.desc())
+        .first()
+    )
+    if cycle_row:
+        if "body" in payload and payload["body"] is not None:
+            cycle_row.body = str(payload["body"])
+        if "archiveNote" in payload and payload["archiveNote"] is not None:
+            facts = dict(cycle_row.facts_json) if isinstance(cycle_row.facts_json, dict) else {}
+            facts["archiveNote"] = str(payload["archiveNote"]).strip()[:500]
+            cycle_row.facts_json = facts
+            flag_modified(cycle_row, "facts_json")
+
+    case.version = int(case.version or 1) + 1
+    db.add(
+        ErpWorkflowCaseEvent(
+            id=str(uuid4()),
+            case_id=case.id,
+            cycle_id=cycle_row.id if cycle_row else "",
+            actor_id=int(getattr(actor, "id", 0) or 0),
+            actor_name=str(getattr(actor, "name", "") or getattr(actor, "email", "관리자")),
+            action="ADMIN_ARCHIVE_EDIT",
+            comment=f"완료 보관함 관리자 수정 ({str(payload.get('archiveNote') or case.title)[:120]})",
+            case_version=case.version,
+        )
+    )
+    db.commit()
+    db.refresh(case)
+    return {"ok": True, "case": evaluate_case_detail(db, case)}
+
+
+def delete_completed_workflow_admin(db: Session, case_id: str, actor: User) -> dict[str, Any]:
+    """Admin-only deletion of a completed/archived workflow case and its cycle/tasks/events."""
+    _ = actor
+    case = db.query(ErpWorkflowCase).filter(ErpWorkflowCase.id == case_id).first()
+    if not case:
+        raise ValueError("완료된 워크플로우 케이스를 찾을 수 없습니다.")
+    if str(case.state or "").upper() not in COMPLETED_WORKFLOW_STATES:
+        raise ValueError("진행 중인 워크플로우는 삭제할 수 없습니다. 완료 상태인 케이스만 삭제 가능합니다.")
+
+    case_no = case.case_no
+    title = case.title
+    db.query(ErpWorkflowCaseEvent).filter(ErpWorkflowCaseEvent.case_id == case.id).delete()
+    db.query(ErpWorkflowCaseTask).filter(ErpWorkflowCaseTask.case_id == case.id).delete()
+    db.query(ErpWorkflowCaseCycle).filter(ErpWorkflowCaseCycle.case_id == case.id).delete()
+    db.delete(case)
+    db.commit()
+    return {"ok": True, "caseNo": case_no, "title": title}

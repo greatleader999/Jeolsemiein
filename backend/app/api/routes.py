@@ -70,10 +70,12 @@ from app.services.workflow_service import (
     create_blueprint,
     create_workflow_case,
     delete_blueprint,
+    delete_completed_workflow_admin,
     evaluate_case_detail,
     insert_case_adhoc_node,
     is_workflow_case_visible,
     list_blueprints,
+    list_completed_workflows,
     list_workflow_directory,
     publish_blueprint,
     remove_case_node,
@@ -81,6 +83,7 @@ from app.services.workflow_service import (
     retire_blueprint,
     return_case_to_node,
     update_blueprint_draft,
+    update_completed_workflow_admin,
 )
 from app.services.bom_service import (
     compare_baselines,
@@ -2088,7 +2091,7 @@ async def ai_chat(
         )
 
     if _is_admin_user(db, _user) or user_has_permission(db, _user, "workflow_use"):
-        radar = build_workflow_radar(db, _user)
+        radar = build_workflow_radar(db, _user, is_admin=_is_admin_user(db, _user))
         bottleneck_list = [
             {
                 "caseNo": c["caseNo"],
@@ -2497,6 +2500,84 @@ def delete_workflow_blueprint(
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.get("/workflow/completed")
+def get_completed_workflows_archive_route(
+    q: str = Query(default=""),
+    status: str = Query(default="ALL"),
+    archiveScope: str = Query(default="ALL"),
+    blueprintCode: str = Query(default=""),
+    dateFrom: str = Query(default=""),
+    dateTo: str = Query(default=""),
+    page: int = Query(default=1, ge=1),
+    pageSize: int = Query(default=10, ge=1, le=50),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "workflow_use", "완료된 워크플로우 보관함 열람")
+    return list_completed_workflows(
+        db,
+        current_user,
+        is_admin=_is_admin_user(db, current_user),
+        q=q,
+        status_filter=status,
+        archive_scope=archiveScope,
+        blueprint_code=blueprintCode,
+        date_from=dateFrom,
+        date_to=dateTo,
+        page=page,
+        page_size=pageSize,
+    )
+
+
+@router.put("/workflow/completed/{case_id}")
+def put_completed_workflow_archive_route(
+    case_id: str,
+    payload: dict[str, Any],
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_admin_user(db, current_user, "완료된 워크플로우 편집은 관리자만 가능합니다.")
+    try:
+        res = update_completed_workflow_admin(db, case_id, payload, current_user)
+        record_audit_log(
+            db,
+            actor_email=current_user.email,
+            actor_name=current_user.name,
+            module="WORKFLOW_ARCHIVE",
+            action="UPDATE",
+            entity_type="WORKFLOW_CASE",
+            entity_id=res["case"]["caseNo"],
+            summary=f"완료 보관함 관리자 수정 ({res['case']['title']} · {res['case']['state']})",
+        )
+        return res
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.delete("/workflow/completed/{case_id}")
+def delete_completed_workflow_archive_route(
+    case_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_admin_user(db, current_user, "완료된 워크플로우 삭제는 관리자만 가능합니다.")
+    try:
+        res = delete_completed_workflow_admin(db, case_id, current_user)
+        record_audit_log(
+            db,
+            actor_email=current_user.email,
+            actor_name=current_user.name,
+            module="WORKFLOW_ARCHIVE",
+            action="DELETE",
+            entity_type="WORKFLOW_CASE",
+            entity_id=res["caseNo"],
+            summary=f"완료 보관함 관리자 삭제 ({res['title']})",
+        )
+        return res
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.get("/workflow/cases/{case_id}")

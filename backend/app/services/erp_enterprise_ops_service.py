@@ -659,6 +659,44 @@ def get_unified_notifications(db: Session, user: User, allowed_domains: set[str]
                 }
             )
 
+    # 7) Sprint 5-3: Budget overruns & pending Expense Claims
+    if "mdm" in allowed_domains or "ledger" in allowed_domains:
+        from app.services.enterprise_ops_v5_service import list_budgets_bva, list_expense_claims
+
+        bva = list_budgets_bva(db, today.year)
+        for b in bva["budgets"]:
+            if b["status"] == "OVER":
+                cat_counts["DATA_ALERT"] += 1
+                items.append(
+                    {
+                        "id": f"notif-budget-{b['id']}",
+                        "category": "DATA_ALERT",
+                        "categoryLabel": "예산 초과",
+                        "severity": "error",
+                        "docCode": b["accountCode"],
+                        "title": f"{b['dept']} · {b['accountCode']} 예산 초과 ({b['utilizationPct']}%)",
+                        "detail": f"예산 {b['annualBudgetKrw']:,}원 대비 실적 {b['actualKrw']:,}원",
+                        "badge": f"{b['utilizationPct']}%",
+                        "action": {"tab": "mdm", "subTab": "BUDGET", "entityId": b["id"]},
+                    }
+                )
+        for clm in list_expense_claims(db)["claims"]:
+            if clm["state"] == "SUBMITTED":
+                cat_counts["WORKFLOW"] += 1
+                items.append(
+                    {
+                        "id": f"notif-exp-{clm['id']}",
+                        "category": "WORKFLOW",
+                        "categoryLabel": "지출결의",
+                        "severity": "warning",
+                        "docCode": clm["claimNo"],
+                        "title": f"{clm['empName']} 경비 지출결의 승인 대기 ({clm['supplyAmt']:,}원)",
+                        "detail": f"{clm['vendor']} · {clm['accountCode']}",
+                        "badge": "승인대기",
+                        "action": {"tab": "payroll", "subTab": "EXPENSE", "entityId": clm["id"]},
+                    }
+                )
+
     sev_rank = {"error": 0, "warning": 1, "info": 2}
     items.sort(key=lambda x: (sev_rank.get(x["severity"], 9), x["category"], x["docCode"]))
     return {

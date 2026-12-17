@@ -6031,8 +6031,10 @@ function navigateToErpDeepLink(action: ErpDeepLinkAction): void {
     } else if (sub === 'RADAR' || sub === 'MY') {
       setWorkflowSubTab(sub as any);
     }
-  } else if (action.tab === 'mdm' && (sub === 'ITEMS' || sub === 'PARTNERS' || sub === 'PERIOD' || sub === 'ASSETS' || sub === 'CASHFLOW' || sub === 'AUDIT')) {
+  } else if (action.tab === 'mdm' && (sub === 'ITEMS' || sub === 'PARTNERS' || sub === 'PERIOD' || sub === 'ASSETS' || sub === 'CASHFLOW' || sub === 'BUDGET' || sub === 'PROJECT' || sub === 'AUDIT')) {
     setMdmSubTab(sub);
+  } else if (action.tab === 'payroll' && (sub === 'PAYROLL' || sub === 'ATTEND' || sub === 'EXPENSE')) {
+    setPayrollSubTab(sub);
   } else if (action.tab === 'engineering' && (sub === 'BOM' || sub === 'IMPACT' || sub === 'ECO')) {
     setEngSubTab(sub);
   } else if (action.tab === 'purchasing' && (sub === 'PO' || sub === 'PR' || sub === 'AP' || sub === 'VENDOR')) {
@@ -6909,8 +6911,8 @@ function openWorkflowResubmitModal(): void {
 // ---------- MDM · 기준정보 · 월마감 잠금 ----------
 let mdmData: any = { items: [], partners: [], currencies: [], periodLocks: [] };
 
-function setMdmSubTab(tab: 'ITEMS' | 'PARTNERS' | 'PERIOD' | 'ASSETS' | 'CASHFLOW' | 'AUDIT'): void {
-  (['ITEMS', 'PARTNERS', 'PERIOD', 'ASSETS', 'CASHFLOW', 'AUDIT'] as const).forEach((t) => {
+function setMdmSubTab(tab: 'ITEMS' | 'PARTNERS' | 'PERIOD' | 'ASSETS' | 'CASHFLOW' | 'BUDGET' | 'PROJECT' | 'AUDIT'): void {
+  (['ITEMS', 'PARTNERS', 'PERIOD', 'ASSETS', 'CASHFLOW', 'BUDGET', 'PROJECT', 'AUDIT'] as const).forEach((t) => {
     const btn = document.getElementById('mdm-sub-' + t);
     const view = document.getElementById('mdm-view-' + t);
     const on = t === tab;
@@ -6922,7 +6924,390 @@ function setMdmSubTab(tab: 'ITEMS' | 'PARTNERS' | 'PERIOD' | 'ASSETS' | 'CASHFLO
   });
   if (tab === 'ASSETS') void loadFixedAssets();
   else if (tab === 'CASHFLOW') void loadCashflow13w();
+  else if (tab === 'BUDGET') void loadBudgetBva();
+  else if (tab === 'PROJECT') void loadProjectsPnl();
   else if (tab === 'AUDIT') void loadAuditLogs();
+}
+
+function setPayrollSubTab(tab: 'PAYROLL' | 'ATTEND' | 'EXPENSE'): void {
+  (['PAYROLL', 'ATTEND', 'EXPENSE'] as const).forEach((t) => {
+    const btn = document.getElementById('pay-sub-' + t);
+    const view = document.getElementById('pay-view-' + t);
+    const on = t === tab;
+    if (btn) {
+      btn.style.background = on ? 'var(--primary)' : 'var(--content)';
+      btn.style.color = on ? 'var(--primary-foreground)' : 'var(--muted-foreground)';
+    }
+    view?.classList.toggle('hidden', !on);
+  });
+  if (tab === 'ATTEND') void loadHrAttendance();
+  else if (tab === 'EXPENSE') void loadExpenseClaims();
+}
+
+function populatePayrollEmployeeSelectors(): void {
+  const opts = employeesSample
+    .map((e) => `<option value="${escHtml(e.id)}">${escHtml(e.name)} (${escHtml(e.id)})</option>`)
+    .join('');
+  ['hr-att-emp', 'hr-lv-emp', 'exp-emp'].forEach((id) => {
+    const sel = document.getElementById(id) as HTMLSelectElement | null;
+    if (sel && opts) {
+      const prev = sel.value;
+      sel.innerHTML = opts;
+      if (prev) sel.value = prev;
+    }
+  });
+}
+
+async function loadHrAttendance(): Promise<void> {
+  if (!hasPerm('payroll_view')) return;
+  populatePayrollEmployeeSelectors();
+  const ym = (document.getElementById('hr-work-ym') as HTMLInputElement | null)?.value || '2026-12';
+  try {
+    const res = await apiGet<any>(`/api/payroll/attendance?workYm=${encodeURIComponent(ym)}`);
+    const sumEl = document.getElementById('hr-ot-summary');
+    if (sumEl) sumEl.textContent = `총 연장수당 ${fmt(res.kpis?.totalOvertimePayKrw || 0)} · 승인대기 ${res.kpis?.pendingLeaveCount || 0}건`;
+
+    const attBody = document.getElementById('hr-att-tbody');
+    if (attBody) {
+      const emps: any[] = res.employees || [];
+      attBody.innerHTML =
+        emps.length === 0
+          ? `<tr><td colspan="6" class="py-6 text-center text-[var(--muted-foreground)]">등록된 직원이 없습니다.</td></tr>`
+          : emps
+              .map(
+                (e) => `<tr class="hover:bg-[var(--content)]/50">
+                  <td class="p-2.5"><div class="font-medium">${escHtml(e.empName)}</div><div class="text-[10px] text-[var(--muted-foreground)]">${escHtml(e.empId)} · ${escHtml(e.employmentType)}</div></td>
+                  <td class="p-2.5 text-right tabular-nums">${e.workDays}일</td>
+                  <td class="p-2.5 text-right tabular-nums">${e.overtimeHours}h / ${e.nightHours}h / ${e.holidayHours}h</td>
+                  <td class="p-2.5 text-right tabular-nums font-semibold text-[var(--primary)]">${fmt(e.overtimePayKrw)}</td>
+                  <td class="p-2.5 text-right tabular-nums">${e.annualQuotaDays}일</td>
+                  <td class="p-2.5 text-right tabular-nums">${e.usedLeaveDays}일 / <strong class="text-[var(--success)]">${e.remainingLeaveDays}일</strong></td>
+                </tr>`
+              )
+              .join('');
+    }
+
+    const lvBody = document.getElementById('hr-lv-tbody');
+    if (lvBody) {
+      const canDecide = hasPerm('payroll_edit');
+      const leaves: any[] = res.leaves || [];
+      lvBody.innerHTML =
+        leaves.length === 0
+          ? `<tr><td colspan="6" class="py-6 text-center text-[var(--muted-foreground)]">휴가 신청 이력이 없습니다.</td></tr>`
+          : leaves
+              .map((lv) => {
+                const badgeCls =
+                  lv.state === 'APPROVED'
+                    ? 'bg-[var(--success)]/15 text-[var(--success)]'
+                    : lv.state === 'REJECTED'
+                      ? 'bg-[var(--error)]/15 text-[var(--error)]'
+                      : 'bg-[var(--warning)]/15 text-[var(--warning)]';
+                return `<tr class="hover:bg-[var(--content)]/50">
+                  <td class="p-2.5 font-mono">${escHtml(lv.requestNo)}</td>
+                  <td class="p-2.5 font-medium">${escHtml(lv.empName)}</td>
+                  <td class="p-2.5">${escHtml(lv.leaveType)} · ${escHtml(lv.startDate)} (${lv.days}일)</td>
+                  <td class="p-2.5 text-[var(--muted-foreground)]">${escHtml(lv.reason || '-')}</td>
+                  <td class="p-2.5"><span class="px-1.5 py-0.5 rounded text-[10px] font-semibold ${badgeCls}">${escHtml(lv.state)}</span></td>
+                  <td class="p-2.5 text-right space-x-1">${
+                    lv.state === 'PENDING' && canDecide
+                      ? `<button type="button" onclick="decideLeaveRequest('${escHtml(lv.id)}','APPROVE')" class="btn-primary h-6 px-2 rounded text-[10px]">승인</button><button type="button" onclick="decideLeaveRequest('${escHtml(lv.id)}','REJECT')" class="btn-secondary h-6 px-2 rounded text-[10px] text-[var(--error)]">반려</button>`
+                      : '-'
+                  }</td>
+                </tr>`;
+              })
+              .join('');
+    }
+  } catch (err: any) {
+    showToast(err?.message || '근태·연차 조회 실패');
+  }
+}
+
+async function saveAttendanceRow(): Promise<void> {
+  const empId = (document.getElementById('hr-att-emp') as HTMLSelectElement | null)?.value || '';
+  const workYm = (document.getElementById('hr-work-ym') as HTMLInputElement | null)?.value || '2026-12';
+  const workDays = Number((document.getElementById('hr-att-days') as HTMLInputElement | null)?.value || 22);
+  const overtimeHours = Number((document.getElementById('hr-att-ot') as HTMLInputElement | null)?.value || 0);
+  const nightHours = Number((document.getElementById('hr-att-night') as HTMLInputElement | null)?.value || 0);
+  const holidayHours = Number((document.getElementById('hr-att-hol') as HTMLInputElement | null)?.value || 0);
+  const note = (document.getElementById('hr-att-note') as HTMLInputElement | null)?.value.trim() || '';
+  try {
+    const res = await apiPost<any>('/api/payroll/attendance', {
+      empId,
+      workYm,
+      workDays,
+      overtimeHours,
+      nightHours,
+      holidayHours,
+      note
+    });
+    await loadHrAttendance();
+    showToast(`근태 저장 완료 (산정 연장수당 ${fmt(res.overtimePayKrw || 0)})`);
+  } catch (err: any) {
+    showToast(err?.message || '근태 저장 실패');
+  }
+}
+
+async function submitLeaveRequest(): Promise<void> {
+  const empId = (document.getElementById('hr-lv-emp') as HTMLSelectElement | null)?.value || '';
+  const leaveType = (document.getElementById('hr-lv-type') as HTMLSelectElement | null)?.value || 'ANNUAL';
+  const days = Number((document.getElementById('hr-lv-days') as HTMLInputElement | null)?.value || 1);
+  const startDate = (document.getElementById('hr-lv-start') as HTMLInputElement | null)?.value || '';
+  const endDate = (document.getElementById('hr-lv-end') as HTMLInputElement | null)?.value || startDate;
+  const reason = (document.getElementById('hr-lv-reason') as HTMLInputElement | null)?.value.trim() || '';
+  try {
+    const res = await apiPost<any>('/api/payroll/leaves', { empId, leaveType, days, startDate, endDate, reason });
+    await loadHrAttendance();
+    showToast(`휴가 신청 등록 (${res.leave?.requestNo || ''})`);
+  } catch (err: any) {
+    showToast(err?.message || '휴가 신청 실패');
+  }
+}
+
+async function decideLeaveRequest(reqId: string, decision: 'APPROVE' | 'REJECT'): Promise<void> {
+  try {
+    await apiPost(`/api/payroll/leaves/${encodeURIComponent(reqId)}/decide`, { decision });
+    await loadHrAttendance();
+    showToast(decision === 'APPROVE' ? '휴가가 승인되어 연차가 차감되었습니다.' : '휴가 신청이 반려되었습니다.');
+  } catch (err: any) {
+    showToast(err?.message || '휴가 결재 실패');
+  }
+}
+
+async function loadExpenseClaims(): Promise<void> {
+  populatePayrollEmployeeSelectors();
+  try {
+    const res = await apiGet<any>('/api/payroll/expenses');
+    const sumEl = document.getElementById('exp-kpi-summary');
+    if (sumEl) {
+      sumEl.textContent = `승인대기 ${res.kpis?.submittedCount || 0}건 · 승인누계 ${fmt(res.kpis?.approvedAmountKrw || 0)}`;
+    }
+    const tbody = document.getElementById('exp-claims-tbody');
+    if (!tbody) return;
+    const canApprove = hasPerm('ledger_edit') || hasPerm('payroll_edit');
+    const claims: any[] = res.claims || [];
+    tbody.innerHTML =
+      claims.length === 0
+        ? `<tr><td colspan="7" class="py-6 text-center text-[var(--muted-foreground)]">등록된 경비 지출결의가 없습니다.</td></tr>`
+        : claims
+            .map((c) => {
+              const badgeCls =
+                c.state === 'APPROVED'
+                  ? 'bg-[var(--success)]/15 text-[var(--success)]'
+                  : c.state === 'REJECTED'
+                    ? 'bg-[var(--error)]/15 text-[var(--error)]'
+                    : 'bg-[var(--warning)]/15 text-[var(--warning)]';
+              return `<tr class="hover:bg-[var(--content)]/50">
+                <td class="p-2.5"><div class="font-mono font-semibold">${escHtml(c.claimNo)}</div><div class="text-[10px] text-[var(--muted-foreground)] tabular-nums">${escHtml(c.claimDate)}</div></td>
+                <td class="p-2.5"><div class="font-medium">${escHtml(c.empName)}</div><div class="text-[10px] font-mono text-[var(--primary)]">${escHtml(c.projectCode || '-')}</div></td>
+                <td class="p-2.5"><div class="font-medium">${escHtml(c.vendor)}</div><div class="text-[10px] text-[var(--muted-foreground)]">${escHtml(c.description || '-')}</div></td>
+                <td class="p-2.5">${escHtml(c.accountCode)}</td>
+                <td class="p-2.5 text-right tabular-nums font-semibold">${fmt((c.supplyAmt || 0) + (c.vatAmt || 0))}</td>
+                <td class="p-2.5"><span class="px-1.5 py-0.5 rounded text-[10px] font-semibold ${badgeCls}">${escHtml(c.state)}</span>${c.linkedTxId ? `<div class="font-mono text-[10px] text-[var(--muted-foreground)] mt-0.5">${escHtml(c.linkedTxId)}</div>` : ''}</td>
+                <td class="p-2.5 text-right space-x-1">${
+                  c.state === 'SUBMITTED' && canApprove
+                    ? `<button type="button" onclick="decideExpenseClaim('${escHtml(c.id)}','APPROVE')" class="btn-primary h-6 px-2 rounded text-[10px]">승인·전기</button><button type="button" onclick="decideExpenseClaim('${escHtml(c.id)}','REJECT')" class="btn-secondary h-6 px-2 rounded text-[10px] text-[var(--error)]">반려</button>`
+                    : '-'
+                }</td>
+              </tr>`;
+            })
+            .join('');
+  } catch (err: any) {
+    showToast(err?.message || '지출결의 조회 실패');
+  }
+}
+
+async function submitExpenseClaim(): Promise<void> {
+  const empId = (document.getElementById('exp-emp') as HTMLSelectElement | null)?.value || '';
+  const claimDate = (document.getElementById('exp-date') as HTMLInputElement | null)?.value || '';
+  const vendor = (document.getElementById('exp-vendor') as HTMLInputElement | null)?.value.trim() || '';
+  const supplyAmt = Number((document.getElementById('exp-supply') as HTMLInputElement | null)?.value || 0);
+  const vatAmt = Number((document.getElementById('exp-vat') as HTMLInputElement | null)?.value || 0);
+  const accountCode = (document.getElementById('exp-acct') as HTMLSelectElement | null)?.value || '관리비';
+  const projectCode = (document.getElementById('exp-project') as HTMLInputElement | null)?.value.trim().toUpperCase() || '';
+  const description = (document.getElementById('exp-desc') as HTMLInputElement | null)?.value.trim() || '';
+  try {
+    const res = await apiPost<any>('/api/payroll/expenses', {
+      empId,
+      claimDate,
+      vendor,
+      supplyAmt,
+      vatAmt,
+      accountCode,
+      projectCode,
+      description
+    });
+    await loadExpenseClaims();
+    const warnMsg = res.budgetCheck?.isOver
+      ? ` (주의: ${accountCode} 예산 ${res.budgetCheck.utilizationPct}% 초과!)`
+      : '';
+    showToast(`지출결의 ${res.claim?.claimNo || ''} 상신 완료${warnMsg}`);
+    void loadUnifiedNotifications();
+  } catch (err: any) {
+    showToast(err?.message || '지출결의 상신 실패');
+  }
+}
+
+async function decideExpenseClaim(claimId: string, decision: 'APPROVE' | 'REJECT'): Promise<void> {
+  try {
+    const res = await apiPost<any>(`/api/payroll/expenses/${encodeURIComponent(claimId)}/decide`, { decision });
+    if (res.ledgerRow) {
+      ledgerRows.unshift(res.ledgerRow);
+      renderLedger();
+      renderDashboard(false);
+    }
+    await loadExpenseClaims();
+    void loadUnifiedNotifications();
+    showToast(
+      decision === 'APPROVE'
+        ? `승인 완료 · 원장 전표(${res.ledgerRow?.id || ''}) 자동 전기`
+        : '지출결의가 반려되었습니다.'
+    );
+  } catch (err: any) {
+    showToast(err?.message || '지출결의 결재 실패');
+  }
+}
+
+async function loadBudgetBva(): Promise<void> {
+  const yr = Number((document.getElementById('bva-year-sel') as HTMLSelectElement | null)?.value || 2026);
+  try {
+    const res = await apiGet<any>(`/api/erp/budgets?year=${yr}`);
+    const kpiEl = document.getElementById('mdm-budget-kpis');
+    if (kpiEl) {
+      const k = res.kpis || {};
+      kpiEl.innerHTML = `
+        <div class="p-3.5 rounded-xl bg-[var(--card)] border border-[var(--border)]"><div class="text-[var(--muted-foreground)]">${yr}년 총 편성 예산</div><div class="text-xl font-semibold tabular-nums mt-1">${fmt(k.totalBudgetKrw || 0)}</div></div>
+        <div class="p-3.5 rounded-xl bg-[var(--card)] border border-[var(--border)]"><div class="text-[var(--muted-foreground)]">누적 집행 실적</div><div class="text-xl font-semibold tabular-nums mt-1 text-[var(--primary)]">${fmt(k.totalActualKrw || 0)}</div></div>
+        <div class="p-3.5 rounded-xl bg-[var(--card)] border border-[var(--border)]"><div class="text-[var(--muted-foreground)]">집행률 (BVA)</div><div class="text-xl font-semibold tabular-nums mt-1">${k.overallPct || 0}%</div></div>
+        <div class="p-3.5 rounded-xl bg-[var(--card)] border border-[var(--border)]"><div class="text-[var(--muted-foreground)]">주의 · 초과 항목</div><div class="text-xl font-semibold tabular-nums mt-1 ${k.overCount > 0 ? 'text-[var(--error)]' : 'text-[var(--success)]'}">${k.overCount || 0}초과 / ${k.warnCount || 0}주의</div></div>
+      `;
+    }
+    const tbody = document.getElementById('mdm-budget-tbody');
+    if (!tbody) return;
+    const canEdit = hasPerm('ledger_edit') || hasPerm('mdm_edit');
+    const rows: any[] = res.budgets || [];
+    tbody.innerHTML =
+      rows.length === 0
+        ? `<tr><td colspan="8" class="py-6 text-center text-[var(--muted-foreground)]">편성된 예산이 없습니다.</td></tr>`
+        : rows
+            .map((b) => {
+              const colorVar = b.status === 'OVER' ? 'var(--error)' : b.status === 'WARN' ? 'var(--warning)' : 'var(--success)';
+              const pctW = Math.min(100, Math.max(0, Number(b.utilizationPct || 0)));
+              return `<tr class="hover:bg-[var(--content)]/50">
+                <td class="p-2.5 font-medium">${escHtml(b.dept)}</td>
+                <td class="p-2.5">${escHtml(b.accountCode)}</td>
+                <td class="p-2.5 text-right tabular-nums">${fmt(b.annualBudgetKrw)}</td>
+                <td class="p-2.5 text-right tabular-nums font-medium">${fmt(b.actualKrw)}</td>
+                <td class="p-2.5 text-right tabular-nums ${b.remainingKrw < 0 ? 'text-[var(--error)] font-semibold' : ''}">${fmt(b.remainingKrw)}</td>
+                <td class="p-2.5">
+                  <div class="flex items-center gap-2">
+                    <div class="flex-1 h-2 rounded-full bg-[var(--content)] overflow-hidden"><div class="h-full rounded-full" style="width:${pctW}%; background:${colorVar}"></div></div>
+                    <span class="tabular-nums text-[11px] font-semibold w-12 text-right">${b.utilizationPct}%</span>
+                  </div>
+                </td>
+                <td class="p-2.5"><span class="px-1.5 py-0.5 rounded text-[10px] font-semibold" style="color:${colorVar}; background:var(--content)">${b.status === 'OVER' ? '초과' : b.status === 'WARN' ? '주의' : '안정'}</span></td>
+                <td class="p-2.5 text-right">${canEdit ? `<button type="button" onclick="deleteBudgetRow('${escHtml(b.id)}')" class="btn-secondary h-6 px-2 rounded text-[10px] text-[var(--error)]">삭제</button>` : '-'}</td>
+              </tr>`;
+            })
+            .join('');
+  } catch (err: any) {
+    showToast(err?.message || '예산 현황 조회 실패');
+  }
+}
+
+async function saveBudgetRow(): Promise<void> {
+  const budgetYear = Number((document.getElementById('bva-year-sel') as HTMLSelectElement | null)?.value || 2026);
+  const dept = (document.getElementById('bva-dept') as HTMLInputElement | null)?.value.trim() || '전사공통';
+  const accountCode = (document.getElementById('bva-acct') as HTMLSelectElement | null)?.value || '관리비';
+  const annualBudgetKrw = Number((document.getElementById('bva-amt') as HTMLInputElement | null)?.value || 0);
+  const warnThresholdPct = Number((document.getElementById('bva-warn') as HTMLInputElement | null)?.value || 85);
+  try {
+    await apiPost('/api/erp/budgets', { budgetYear, dept, accountCode, annualBudgetKrw, warnThresholdPct });
+    await loadBudgetBva();
+    void loadUnifiedNotifications();
+    showToast(`${dept} · ${accountCode} 예산이 저장되었습니다.`);
+  } catch (err: any) {
+    showToast(err?.message || '예산 저장 실패');
+  }
+}
+
+async function deleteBudgetRow(budgetId: string): Promise<void> {
+  try {
+    await apiDelete(`/api/erp/budgets/${encodeURIComponent(budgetId)}`);
+    await loadBudgetBva();
+    showToast('예산 항목이 삭제되었습니다.');
+  } catch (err: any) {
+    showToast(err?.message || '예산 삭제 실패');
+  }
+}
+
+async function loadProjectsPnl(): Promise<void> {
+  try {
+    const res = await apiGet<any>('/api/erp/projects');
+    const kpiEl = document.getElementById('mdm-project-kpis');
+    if (kpiEl) {
+      const k = res.kpis || {};
+      kpiEl.innerHTML = `
+        <div class="p-3.5 rounded-xl bg-[var(--card)] border border-[var(--border)]"><div class="text-[var(--muted-foreground)]">진행 프로젝트</div><div class="text-xl font-semibold tabular-nums mt-1">${k.projectCount || 0}건</div></div>
+        <div class="p-3.5 rounded-xl bg-[var(--card)] border border-[var(--border)]"><div class="text-[var(--muted-foreground)]">누적 프로젝트 매출</div><div class="text-xl font-semibold tabular-nums mt-1">${fmt(k.totalRevenueKrw || 0)}</div></div>
+        <div class="p-3.5 rounded-xl bg-[var(--card)] border border-[var(--border)]"><div class="text-[var(--muted-foreground)]">총 투입원가·경비</div><div class="text-xl font-semibold tabular-nums mt-1">${fmt(k.totalCostKrw || 0)}</div></div>
+        <div class="p-3.5 rounded-xl bg-[var(--card)] border border-[var(--border)]"><div class="text-[var(--muted-foreground)]">평균 프로젝트 순마진</div><div class="text-xl font-semibold tabular-nums mt-1 text-[var(--primary)]">${k.avgMarginPct || 0}%</div></div>
+      `;
+    }
+    const tbody = document.getElementById('mdm-project-tbody');
+    if (!tbody) return;
+    const canEdit = hasPerm('sales_edit') || hasPerm('mdm_edit') || hasPerm('ledger_edit');
+    const prjs: any[] = res.projects || [];
+    tbody.innerHTML =
+      prjs.length === 0
+        ? `<tr><td colspan="8" class="py-6 text-center text-[var(--muted-foreground)]">등록된 프로젝트가 없습니다.</td></tr>`
+        : prjs
+            .map((p) => {
+              const stCls =
+                p.status === 'LOSS'
+                  ? 'bg-[var(--error)]/15 text-[var(--error)]'
+                  : p.status === 'LOW_MARGIN'
+                    ? 'bg-[var(--warning)]/15 text-[var(--warning)]'
+                    : 'bg-[var(--success)]/15 text-[var(--success)]';
+              return `<tr class="hover:bg-[var(--content)]/50">
+                <td class="p-2.5"><div class="font-mono font-semibold">${escHtml(p.projectCode)}</div><div class="font-medium">${escHtml(p.name)}</div></td>
+                <td class="p-2.5"><div>${escHtml(p.projectType)}</div><div class="text-[10px] font-mono text-[var(--muted-foreground)]">${escHtml(p.linkedSoNo || '-')}</div></td>
+                <td class="p-2.5 text-right tabular-nums">${fmt(p.revenueKrw)}</td>
+                <td class="p-2.5 text-right tabular-nums">${fmt(p.woCostKrw)}</td>
+                <td class="p-2.5 text-right tabular-nums">${fmt(p.directExpKrw)}</td>
+                <td class="p-2.5 text-right tabular-nums font-semibold ${p.grossProfitKrw < 0 ? 'text-[var(--error)]' : 'text-[var(--primary)]'}">${fmt(p.grossProfitKrw)} (${p.marginPct}%)</td>
+                <td class="p-2.5"><span class="px-1.5 py-0.5 rounded text-[10px] font-semibold ${stCls}">${escHtml(p.status)}</span></td>
+                <td class="p-2.5 text-right">${canEdit ? `<button type="button" onclick="deleteProjectRow('${escHtml(p.id)}')" class="btn-secondary h-6 px-2 rounded text-[10px] text-[var(--error)]">삭제</button>` : '-'}</td>
+              </tr>`;
+            })
+            .join('');
+  } catch (err: any) {
+    showToast(err?.message || '프로젝트 손익 조회 실패');
+  }
+}
+
+async function saveProjectRow(): Promise<void> {
+  const projectCode = (document.getElementById('prj-code') as HTMLInputElement | null)?.value.trim().toUpperCase() || '';
+  const name = (document.getElementById('prj-name') as HTMLInputElement | null)?.value.trim() || '';
+  const projectType = (document.getElementById('prj-type') as HTMLSelectElement | null)?.value || 'CUSTOMER_ORDER';
+  const linkedSoNo = (document.getElementById('prj-so') as HTMLInputElement | null)?.value.trim().toUpperCase() || '';
+  const budgetCostKrw = Number((document.getElementById('prj-budget') as HTMLInputElement | null)?.value || 0);
+  try {
+    const res = await apiPost<any>('/api/erp/projects', { projectCode, name, projectType, linkedSoNo, budgetCostKrw });
+    await loadProjectsPnl();
+    showToast(`프로젝트 ${res.project?.projectCode || ''} 저장 완료`);
+  } catch (err: any) {
+    showToast(err?.message || '프로젝트 저장 실패');
+  }
+}
+
+async function deleteProjectRow(projectId: string): Promise<void> {
+  try {
+    await apiDelete(`/api/erp/projects/${encodeURIComponent(projectId)}`);
+    await loadProjectsPnl();
+    showToast('프로젝트가 삭제되었습니다.');
+  } catch (err: any) {
+    showToast(err?.message || '프로젝트 삭제 실패');
+  }
 }
 
 async function loadMdmSummary(): Promise<void> {
@@ -7256,6 +7641,7 @@ async function loadAuthenticatedApp(): Promise<void> {
   applyAccessControlUi();
   switchTab(canAccessTab('dashboard') ? 'dashboard' : TABS.find((t) => canAccessTab(t.id))?.id || 'settings');
   setLedgerFilter('ALL');
+  setPayrollSubTab('PAYROLL');
   setPayrollMonth(12);
   renderGrants();
   renderDashboard();
@@ -10103,6 +10489,20 @@ async function deleteEliminationNow(elimId: string): Promise<void> {
 }
 
 Object.assign(window, {
+  setPayrollSubTab,
+  loadHrAttendance,
+  saveAttendanceRow,
+  submitLeaveRequest,
+  decideLeaveRequest,
+  loadExpenseClaims,
+  submitExpenseClaim,
+  decideExpenseClaim,
+  loadBudgetBva,
+  saveBudgetRow,
+  deleteBudgetRow,
+  loadProjectsPnl,
+  saveProjectRow,
+  deleteProjectRow,
   toggleLedgerRowCheck,
   toggleAllLedgerChecks,
   runLedgerBulkAction,

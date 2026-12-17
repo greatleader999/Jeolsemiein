@@ -1,0 +1,620 @@
+"""Sprint 5-3 Service: Budgeting & BVA, Project Job Costing P&L, HR Attendance/Annual Leave, Expense Claims."""
+
+from __future__ import annotations
+
+from datetime import date, datetime, timezone
+from typing import Any
+from uuid import uuid4
+
+from fastapi import HTTPException
+from sqlalchemy.orm import Session
+
+from app.models import (
+    ErpAttendanceLog,
+    ErpBudget,
+    ErpExpenseClaim,
+    ErpLeaveRequest,
+    ErpProject,
+    ErpSalesOrder,
+    ErpWorkOrder,
+    MasterEmployee,
+    TxLedger,
+    User,
+)
+from app.services.erp_crud_service import next_doc_no
+from app.services.inventory_service import assert_period_unlocked
+from app.services.ledger_service import add_ledger_entry
+
+
+# ==================== 1. Budget vs Actual (BVA) ====================
+
+
+def list_budgets_bva(db: Session, year: int = 2026) -> dict[str, Any]:
+    yr_s = f"{int(year):04d}"
+    budgets = (
+        db.query(ErpBudget)
+        .filter(ErpBudget.budget_year == int(year))
+        .order_by(ErpBudget.dept.asc(), ErpBudget.account_code.asc())
+        .all()
+    )
+    ledger_rows = (
+        db.query(TxLedger)
+        .filter(TxLedger.tx_date.like(f"{yr_s}-%"), TxLedger.tx_type != "매출")
+        .all()
+    )
+    actual_by_acct: dict[str, int] = {}
+    for row in ledger_rows:
+        acct = str(row.account_code or "관리비").strip()
+        actual_by_acct[acct] = actual_by_acct.get(acct, 0) + int(row.supply_amt or 0)
+
+    items: list[dict[str, Any]] = []
+    tot_budget = 0
+    tot_actual = 0
+    over_cnt = 0
+    warn_cnt = 0
+    for b in budgets:
+        b_amt = int(b.annual_budget_krw or 0)
+        act_amt = int(actual_by_acct.get(b.account_code, 0))
+        rem_amt = b_amt - act_amt
+        pct = round((act_amt / b_amt) * 100.0, 1) if b_amt > 0 else (100.0 if act_amt > 0 else 0.0)
+        if b_amt > 0 and pct >= 100.0:
+            st = "OVER"
+            over_cnt += 1
+        elif b_amt > 0 and pct >= float(b.warn_threshold_pct or 85.0):
+            st = "WARN"
+            warn_cnt += 1
+        else:
+            st = "OK"
+        tot_budget += b_amt
+        tot_actual += act_amt
+        items.append(
+            {
+                "id": b.id,
+                "budgetYear": int(b.budget_year),
+                "dept": b.dept,
+                "accountCode": b.account_code,
+                "annualBudgetKrw": b_amt,
+                "actualKrw": act_amt,
+                "remainingKrw": rem_amt,
+                "utilizationPct": pct,
+                "warnThresholdPct": float(b.warn_threshold_pct or 85.0),
+                "blockOverBudget": bool(b.block_over_budget),
+                "status": st,
+                "note": b.note,
+            }
+        )
+
+    overall_pct = round((tot_actual / tot_budget) * 100.0, 1) if tot_budget > 0 else 0.0
+    return {
+        "year": int(year),
+        "kpis": {
+            "totalBudgetKrw": tot_budget,
+            "totalActualKrw": tot_actual,
+            "remainingKrw": tot_budget - tot_actual,
+            "overallPct": overall_pct,
+            "overCount": over_cnt,
+            "warnCount": warn_cnt,
+        },
+        "budgets": items,
+    }
+
+
+def upsert_budget(db: Session, payload: dict[str, Any], actor: User) -> dict[str, Any]:
+    yr = int(payload.get("budgetYear") or 2026)
+    dept = str(payload.get("dept") or "전사공통").strip() or "전사공통"
+    acct = str(payload.get("accountCode") or "").strip()
+    if not acct:
+        raise ValueError("예산 계정과목을 선택하세요.")
+    amt = int(round(float(payload.get("annualBudgetKrw") or 0)))
+    if amt < 0:
+        raise ValueError("연간 예산은 0원 이상이어야 합니다.")
+    warn_pct = max(1.0, min(100.0, float(payload.get("warnThresholdPct") or 85.0)))
+    block_over = bool(payload.get("blockOverBudget", False))
+    note = str(payload.get("note") or "").strip()
+
+    row = (
+        db.query(ErpBudget)
+        .filter(ErpBudget.budget_year == yr, ErpBudget.dept == dept, ErpBudget.account_code == acct)
+        .first()
+    )
+    if row:
+        row.annual_budget_krw = amt
+        row.warn_threshold_pct = warn_pct
+        row.block_over_budget = block_over
+        row.note = note
+        row.updated_at = datetime.now(timezone.utc)
+    else:
+        row = ErpBudget(
+            id=str(uuid4()),
+            budget_year=yr,
+            dept=dept,
+            account_code=acct,
+            annual_budget_krw=amt,
+            warn_threshold_pct=warn_pct,
+            block_over_budget=block_over,
+            note=note,
+            created_by=actor.email,
+        )
+        db.add(row)
+    db.commit()
+    return {"budget": next((x for x in list_budgets_bva(db, yr)["budgets"] if x["id"] == row.id), None)}
+
+
+def delete_budget(db: Session, budget_id: str) -> dict[str, Any]:
+    row = db.query(ErpBudget).filter(ErpBudget.id == budget_id).first()
+    if not row:
+        raise ValueError("예산 항목을 찾을 수 없습니다.")
+    db.delete(row)
+    db.commit()
+    return {"deleted": True, "id": budget_id}
+
+
+def check_budget_status(db: Session, year: int, account_code: str, add_amt_krw: int = 0) -> dict[str, Any] | None:
+    b = (
+        db.query(ErpBudget)
+        .filter(ErpBudget.budget_year == int(year), ErpBudget.account_code == account_code)
+        .first()
+    )
+    if not b or int(b.annual_budget_krw or 0) <= 0:
+        return None
+    bva = list_budgets_bva(db, int(year))["budgets"]
+    matched = next((x for x in bva if x["id"] == b.id), None)
+    cur_actual = int(matched["actualKrw"]) if matched else 0
+    proj_actual = cur_actual + int(add_amt_krw or 0)
+    b_amt = int(b.annual_budget_krw)
+    pct = round((proj_actual / b_amt) * 100.0, 1)
+    return {
+        "accountCode": account_code,
+        "dept": b.dept,
+        "annualBudgetKrw": b_amt,
+        "projectedActualKrw": proj_actual,
+        "utilizationPct": pct,
+        "isOver": proj_actual > b_amt,
+        "isWarn": pct >= float(b.warn_threshold_pct or 85.0),
+    }
+
+
+# ==================== 2. Project / Job Costing P&L ====================
+
+
+def list_projects_pnl(db: Session) -> dict[str, Any]:
+    projects = db.query(ErpProject).order_by(ErpProject.project_code.asc()).all()
+    sos_by_no = {s.so_no: s for s in db.query(ErpSalesOrder).all()}
+    wos = db.query(ErpWorkOrder).filter(ErpWorkOrder.state != "CANCELLED").all()
+    txns = db.query(TxLedger).filter(TxLedger.project_code != "").all()
+    claims = db.query(ErpExpenseClaim).filter(ErpExpenseClaim.project_code != "", ErpExpenseClaim.state == "APPROVED").all()
+
+    rows_out: list[dict[str, Any]] = []
+    tot_rev = 0
+    tot_cost = 0
+    for p in projects:
+        linked_so = sos_by_no.get(p.linked_so_no) if p.linked_so_no else None
+        so_rev = round(float(linked_so.total_krw or 0)) if linked_so else 0
+        wo_cost = 0
+        if p.linked_so_no:
+            for w in wos:
+                if w.so_no == p.linked_so_no:
+                    act_sum = round(float(w.actual_material_cost or 0) + float(w.actual_labor_cost or 0))
+                    std_sum = round(float(w.std_material_cost or 0) + float(w.std_labor_cost or 0))
+                    wo_cost += act_sum if act_sum > 0 else std_sum
+
+        ledger_rev = 0
+        ledger_exp = 0
+        seen_tx_ids: set[str] = set()
+        for t in txns:
+            if t.project_code == p.project_code:
+                seen_tx_ids.add(t.tx_id)
+                if t.tx_type == "매출":
+                    ledger_rev += int(t.supply_amt or 0)
+                else:
+                    ledger_exp += int(t.supply_amt or 0)
+
+        claim_exp = 0
+        for c in claims:
+            if c.project_code == p.project_code and (not c.linked_tx_id or c.linked_tx_id not in seen_tx_ids):
+                claim_exp += int(c.supply_amt or 0)
+
+        rev = max(so_rev + ledger_rev, int(p.contract_amt_krw or 0) if (so_rev == 0 and ledger_rev == 0 and p.project_type == "RND_GRANT") else (so_rev + ledger_rev))
+        direct_exp = ledger_exp + claim_exp
+        cost = wo_cost + direct_exp
+        gp = rev - cost
+        margin = round((gp / rev) * 100.0, 1) if rev > 0 else 0.0
+        b_cost = int(p.budget_cost_krw or 0)
+        budget_used_pct = round((cost / b_cost) * 100.0, 1) if b_cost > 0 else 0.0
+        status = "LOSS" if gp < 0 else ("LOW_MARGIN" if margin < 15.0 else "PROFIT")
+        tot_rev += rev
+        tot_cost += cost
+        rows_out.append(
+            {
+                "id": p.id,
+                "projectCode": p.project_code,
+                "name": p.name,
+                "projectType": p.project_type,
+                "partnerCode": p.partner_code,
+                "linkedSoNo": p.linked_so_no,
+                "contractAmtKrw": int(p.contract_amt_krw or 0),
+                "budgetCostKrw": b_cost,
+                "revenueKrw": rev,
+                "woCostKrw": wo_cost,
+                "directExpKrw": direct_exp,
+                "totalCostKrw": cost,
+                "grossProfitKrw": gp,
+                "marginPct": margin,
+                "budgetUsedPct": budget_used_pct,
+                "progressPct": float(p.progress_pct or 0),
+                "state": p.state,
+                "managerName": p.manager_name,
+                "status": status,
+                "note": p.note,
+            }
+        )
+
+    tot_gp = tot_rev - tot_cost
+    return {
+        "kpis": {
+            "projectCount": len(rows_out),
+            "totalRevenueKrw": tot_rev,
+            "totalCostKrw": tot_cost,
+            "totalProfitKrw": tot_gp,
+            "avgMarginPct": round((tot_gp / tot_rev) * 100.0, 1) if tot_rev > 0 else 0.0,
+        },
+        "projects": rows_out,
+    }
+
+
+def upsert_project(db: Session, payload: dict[str, Any]) -> dict[str, Any]:
+    code = str(payload.get("projectCode") or "").strip().upper()
+    if not code:
+        code = next_doc_no(db, ErpProject, ErpProject.project_code, "PRJ")
+    name = str(payload.get("name") or "").strip()
+    if not name:
+        raise ValueError("프로젝트명을 입력하세요.")
+    row = db.query(ErpProject).filter(ErpProject.project_code == code).first()
+    if not row:
+        row = ErpProject(id=str(uuid4()), project_code=code, name=name)
+        db.add(row)
+    row.name = name
+    row.project_type = str(payload.get("projectType") or row.project_type or "CUSTOMER_ORDER").strip().upper()
+    row.partner_code = str(payload.get("partnerCode") or "").strip().upper()
+    row.linked_so_no = str(payload.get("linkedSoNo") or "").strip().upper()
+    row.contract_amt_krw = int(round(float(payload.get("contractAmtKrw") or 0)))
+    row.budget_cost_krw = int(round(float(payload.get("budgetCostKrw") or 0)))
+    row.start_date = str(payload.get("startDate") or row.start_date or "")[:10]
+    row.end_date = str(payload.get("endDate") or row.end_date or "")[:10]
+    row.progress_pct = max(0.0, min(100.0, float(payload.get("progressPct") or 0.0)))
+    row.state = str(payload.get("state") or row.state or "ACTIVE").strip().upper()
+    row.manager_name = str(payload.get("managerName") or "").strip()
+    row.note = str(payload.get("note") or "").strip()
+    row.updated_at = datetime.now(timezone.utc)
+    db.commit()
+    return {"project": next((x for x in list_projects_pnl(db)["projects"] if x["projectCode"] == code), None)}
+
+
+def delete_project(db: Session, project_id: str) -> dict[str, Any]:
+    row = db.query(ErpProject).filter(ErpProject.id == project_id).first()
+    if not row:
+        raise ValueError("프로젝트를 찾을 수 없습니다.")
+    db.delete(row)
+    db.commit()
+    return {"deleted": True, "id": project_id}
+
+
+# ==================== 3. HR Lite: Attendance, Annual Leave & Expense Claims ====================
+
+
+def calc_legal_annual_leave(hire_date_str: str, ref_year: int = 2026) -> float:
+    """Korean Labor Standards Act Art. 60: <1yr up to 11 days; >=1yr 15 + floor((yrs-1)/2) max 25."""
+    try:
+        hd = date.fromisoformat(str(hire_date_str or "2026-01-01")[:10])
+    except ValueError:
+        return 15.0
+    ref_end = date(int(ref_year), 12, 31)
+    if hd > ref_end:
+        return 0.0
+    completed_months = (ref_end.year - hd.year) * 12 + (ref_end.month - hd.month)
+    if completed_months < 12:
+        return float(max(0, min(11, completed_months)))
+    years = max(1, completed_months // 12)
+    return float(min(25, 15 + max(0, (years - 1) // 2)))
+
+
+def calc_overtime_pay_krw(base_salary: int, overtime_hours: float, night_hours: float, holiday_hours: float) -> int:
+    hourly = max(0.0, float(base_salary or 0) / 209.0)
+    pay = hourly * (float(overtime_hours) * 1.5 + float(night_hours) * 0.5 + float(holiday_hours) * 1.5)
+    return round(pay)
+
+
+def get_hr_attendance_overview(db: Session, work_ym: str = "") -> dict[str, Any]:
+    ym = str(work_ym or date.today().isoformat()[:7])[:7]
+    ref_year = int(ym[:4]) if ym[:4].isdigit() else 2026
+    emps = db.query(MasterEmployee).filter(MasterEmployee.status == "ACTIVE").order_by(MasterEmployee.emp_id.asc()).all()
+    logs = db.query(ErpAttendanceLog).filter(ErpAttendanceLog.work_ym == ym).all()
+    log_by_emp = {l.emp_id: l for l in logs}
+    leaves = (
+        db.query(ErpLeaveRequest)
+        .filter(ErpLeaveRequest.start_date.like(f"{ref_year:04d}-%"))
+        .order_by(ErpLeaveRequest.created_at.desc())
+        .all()
+    )
+
+    used_annual_by_emp: dict[str, float] = {}
+    for lv in leaves:
+        if lv.state == "APPROVED" and lv.leave_type in {"ANNUAL", "HALF_AM", "HALF_PM"}:
+            used_annual_by_emp[lv.emp_id] = used_annual_by_emp.get(lv.emp_id, 0.0) + float(lv.days or 0.0)
+
+    emp_rows: list[dict[str, Any]] = []
+    tot_ot_pay = 0
+    for e in emps:
+        lg = log_by_emp.get(e.emp_id)
+        quota = calc_legal_annual_leave(e.hire_date, ref_year)
+        used = round(used_annual_by_emp.get(e.emp_id, 0.0), 1)
+        remain = max(0.0, round(quota - used, 1))
+        ot_pay = int(lg.overtime_pay_krw) if lg else 0
+        tot_ot_pay += ot_pay
+        emp_rows.append(
+            {
+                "empId": e.emp_id,
+                "empName": e.name,
+                "employmentType": e.employment_type,
+                "baseSalary": int(e.base_salary or 0),
+                "workYm": ym,
+                "workDays": float(lg.work_days) if lg else 22.0,
+                "overtimeHours": float(lg.overtime_hours) if lg else 0.0,
+                "nightHours": float(lg.night_hours) if lg else 0.0,
+                "holidayHours": float(lg.holiday_hours) if lg else 0.0,
+                "lateCount": int(lg.late_count) if lg else 0,
+                "overtimePayKrw": ot_pay,
+                "annualQuotaDays": quota,
+                "usedLeaveDays": used,
+                "remainingLeaveDays": remain,
+                "note": lg.note if lg else "",
+            }
+        )
+
+    return {
+        "workYm": ym,
+        "kpis": {
+            "employeeCount": len(emp_rows),
+            "totalOvertimePayKrw": tot_ot_pay,
+            "pendingLeaveCount": sum(1 for lv in leaves if lv.state == "PENDING"),
+        },
+        "employees": emp_rows,
+        "leaves": [
+            {
+                "id": lv.id,
+                "requestNo": lv.request_no,
+                "empId": lv.emp_id,
+                "empName": lv.emp_name,
+                "leaveType": lv.leave_type,
+                "startDate": lv.start_date,
+                "endDate": lv.end_date,
+                "days": float(lv.days or 0),
+                "reason": lv.reason,
+                "state": lv.state,
+                "approvedBy": lv.approved_by,
+            }
+            for lv in leaves
+        ],
+    }
+
+
+def upsert_attendance_log(db: Session, payload: dict[str, Any]) -> dict[str, Any]:
+    emp_id = str(payload.get("empId") or "").strip().upper()
+    emp = db.query(MasterEmployee).filter(MasterEmployee.emp_id == emp_id).first()
+    if not emp:
+        raise ValueError(f"직원({emp_id})을 찾을 수 없습니다.")
+    ym = str(payload.get("workYm") or date.today().isoformat()[:7])[:7]
+    work_days = max(0.0, min(31.0, float(payload.get("workDays") or 22.0)))
+    ot_h = max(0.0, float(payload.get("overtimeHours") or 0.0))
+    night_h = max(0.0, float(payload.get("nightHours") or 0.0))
+    hol_h = max(0.0, float(payload.get("holidayHours") or 0.0))
+    late = max(0, int(payload.get("lateCount") or 0))
+    ot_pay = calc_overtime_pay_krw(int(emp.base_salary or 0), ot_h, night_h, hol_h)
+
+    row = (
+        db.query(ErpAttendanceLog)
+        .filter(ErpAttendanceLog.emp_id == emp_id, ErpAttendanceLog.work_ym == ym)
+        .first()
+    )
+    if not row:
+        row = ErpAttendanceLog(id=str(uuid4()), emp_id=emp_id, emp_name=emp.name, work_ym=ym)
+        db.add(row)
+    row.emp_name = emp.name
+    row.work_days = work_days
+    row.overtime_hours = ot_h
+    row.night_hours = night_h
+    row.holiday_hours = hol_h
+    row.late_count = late
+    row.overtime_pay_krw = ot_pay
+    row.note = str(payload.get("note") or "").strip()
+    row.updated_at = datetime.now(timezone.utc)
+    db.commit()
+    return {"overtimePayKrw": ot_pay, "overview": get_hr_attendance_overview(db, ym)}
+
+
+def create_leave_request(db: Session, payload: dict[str, Any]) -> dict[str, Any]:
+    emp_id = str(payload.get("empId") or "").strip().upper()
+    emp = db.query(MasterEmployee).filter(MasterEmployee.emp_id == emp_id).first()
+    if not emp:
+        raise ValueError(f"직원({emp_id})을 찾을 수 없습니다.")
+    ltype = str(payload.get("leaveType") or "ANNUAL").strip().upper()
+    if ltype not in {"ANNUAL", "HALF_AM", "HALF_PM", "SICK", "SPECIAL"}:
+        raise ValueError("휴가 유형이 올바르지 않습니다.")
+    start_d = str(payload.get("startDate") or date.today().isoformat())[:10]
+    end_d = str(payload.get("endDate") or start_d)[:10]
+    days = 0.5 if ltype.startswith("HALF_") else max(0.5, float(payload.get("days") or 1.0))
+    req_no = next_doc_no(db, ErpLeaveRequest, ErpLeaveRequest.request_no, "LVE")
+
+    row = ErpLeaveRequest(
+        id=str(uuid4()),
+        request_no=req_no,
+        emp_id=emp.emp_id,
+        emp_name=emp.name,
+        leave_type=ltype,
+        start_date=start_d,
+        end_date=end_d,
+        days=days,
+        reason=str(payload.get("reason") or "").strip(),
+        state="PENDING",
+    )
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    return {"leave": {"id": row.id, "requestNo": row.request_no, "state": row.state, "days": float(row.days)}}
+
+
+def decide_leave_request(db: Session, req_id: str, decision: str, actor: User) -> dict[str, Any]:
+    row = db.query(ErpLeaveRequest).filter(ErpLeaveRequest.id == req_id).first()
+    if not row:
+        raise ValueError("휴가 신청 건을 찾을 수 없습니다.")
+    dec = str(decision or "").strip().upper()
+    if dec not in {"APPROVE", "REJECT"}:
+        raise ValueError("APPROVE 또는 REJECT 를 지정하세요.")
+    if row.state != "PENDING":
+        raise ValueError(f"이미 처리된 휴가 신청입니다({row.state}).")
+    if dec == "APPROVE":
+        if row.leave_type in {"ANNUAL", "HALF_AM", "HALF_PM"}:
+            ym = (row.start_date or date.today().isoformat())[:7]
+            ov = get_hr_attendance_overview(db, ym)
+            emp_row = next((e for e in ov["employees"] if e["empId"] == row.emp_id), None)
+            if emp_row and float(row.days) > float(emp_row["remainingLeaveDays"]) + 1e-6:
+                raise ValueError(
+                    f"{row.emp_name}의 잔여 연차({emp_row['remainingLeaveDays']}일)가 부족합니다(요청 {row.days}일)."
+                )
+        row.state = "APPROVED"
+    else:
+        row.state = "REJECTED"
+    row.approved_by = actor.email
+    row.updated_at = datetime.now(timezone.utc)
+    db.commit()
+    return {"id": row.id, "requestNo": row.request_no, "state": row.state}
+
+
+def list_expense_claims(db: Session) -> dict[str, Any]:
+    rows = db.query(ErpExpenseClaim).order_by(ErpExpenseClaim.created_at.desc()).all()
+    return {
+        "kpis": {
+            "totalCount": len(rows),
+            "submittedCount": sum(1 for r in rows if r.state == "SUBMITTED"),
+            "approvedAmountKrw": sum(int(r.supply_amt or 0) + int(r.vat_amt or 0) for r in rows if r.state == "APPROVED"),
+        },
+        "claims": [
+            {
+                "id": r.id,
+                "claimNo": r.claim_no,
+                "claimDate": r.claim_date,
+                "empId": r.emp_id,
+                "empName": r.emp_name,
+                "dept": r.dept,
+                "projectCode": r.project_code,
+                "vendor": r.vendor,
+                "description": r.description,
+                "accountCode": r.account_code,
+                "evidenceType": r.evidence_type,
+                "supplyAmt": int(r.supply_amt or 0),
+                "vatAmt": int(r.vat_amt or 0),
+                "state": r.state,
+                "linkedTxId": r.linked_tx_id,
+                "rejectReason": r.reject_reason,
+                "approvedBy": r.approved_by,
+            }
+            for r in rows
+        ],
+    }
+
+
+def create_expense_claim(db: Session, payload: dict[str, Any], actor: User) -> dict[str, Any]:
+    vendor = str(payload.get("vendor") or "").strip()
+    if not vendor:
+        raise ValueError("가맹점·거래처명을 입력하세요.")
+    supply = int(round(float(payload.get("supplyAmt") or 0)))
+    if supply <= 0:
+        raise ValueError("공급가액은 0보다 커야 합니다.")
+    vat = int(round(float(payload.get("vatAmt") or 0)))
+    emp_id = str(payload.get("empId") or "").strip().upper()
+    emp = db.query(MasterEmployee).filter(MasterEmployee.emp_id == emp_id).first() if emp_id else None
+    claim_no = next_doc_no(db, ErpExpenseClaim, ErpExpenseClaim.claim_no, "EXP")
+    c_date = str(payload.get("claimDate") or date.today().isoformat())[:10]
+
+    row = ErpExpenseClaim(
+        id=str(uuid4()),
+        claim_no=claim_no,
+        claim_date=c_date,
+        emp_id=emp.emp_id if emp else emp_id,
+        emp_name=str(payload.get("empName") or (emp.name if emp else actor.name)).strip(),
+        dept=str(payload.get("dept") or "전사공통").strip(),
+        project_code=str(payload.get("projectCode") or "").strip().upper(),
+        vendor=vendor,
+        description=str(payload.get("description") or "").strip(),
+        account_code=str(payload.get("accountCode") or "관리비").strip(),
+        evidence_type=str(payload.get("evidenceType") or "법인카드").strip(),
+        supply_amt=supply,
+        vat_amt=vat,
+        deduct="N" if str(payload.get("deduct") or "Y").upper() == "N" else "Y",
+        state="SUBMITTED",
+    )
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    yr = int(c_date[:4]) if c_date[:4].isdigit() else 2026
+    budget_chk = check_budget_status(db, yr, row.account_code, add_amt_krw=supply)
+    return {"claim": next(c for c in list_expense_claims(db)["claims"] if c["id"] == row.id), "budgetCheck": budget_chk}
+
+
+def decide_expense_claim(
+    db: Session,
+    claim_id: str,
+    decision: str,
+    actor: User,
+    reject_reason: str = "",
+) -> dict[str, Any]:
+    row = db.query(ErpExpenseClaim).filter(ErpExpenseClaim.id == claim_id).first()
+    if not row:
+        raise ValueError("경비 지출결의를 찾을 수 없습니다.")
+    dec = str(decision or "").strip().upper()
+    if dec not in {"APPROVE", "REJECT"}:
+        raise ValueError("APPROVE 또는 REJECT 를 지정하세요.")
+    if row.state != "SUBMITTED":
+        raise ValueError(f"이미 처리된 경비 지출결의입니다({row.state}).")
+
+    ledger_row = None
+    budget_warn = None
+    if dec == "APPROVE":
+        assert_period_unlocked(db, row.claim_date)
+        yr = int(row.claim_date[:4]) if row.claim_date[:4].isdigit() else 2026
+        budget_warn = check_budget_status(db, yr, row.account_code, add_amt_krw=int(row.supply_amt or 0))
+        if not row.linked_tx_id:
+            ledger_row = add_ledger_entry(
+                db,
+                {
+                    "date": row.claim_date,
+                    "type": "비용",
+                    "evidence": row.evidence_type,
+                    "vendor": row.vendor,
+                    "desc": f"[{row.claim_no}] {row.emp_name} · {row.description or row.account_code}",
+                    "supply": int(row.supply_amt or 0),
+                    "vat": int(row.vat_amt or 0),
+                    "acct": row.account_code,
+                    "deduct": row.deduct,
+                    "confirmed": "Y",
+                },
+            )
+            tx_obj = db.query(TxLedger).filter(TxLedger.tx_id == ledger_row["id"]).first()
+            if tx_obj:
+                tx_obj.source_doc_type = "EXPENSE_CLAIM"
+                tx_obj.source_doc_id = row.claim_no
+                tx_obj.project_code = row.project_code
+            row.linked_tx_id = ledger_row["id"]
+        row.state = "APPROVED"
+    else:
+        row.state = "REJECTED"
+        row.reject_reason = str(reject_reason or "").strip()
+
+    row.approved_by = actor.email
+    row.updated_at = datetime.now(timezone.utc)
+    db.commit()
+    return {
+        "claim": next(c for c in list_expense_claims(db)["claims"] if c["id"] == row.id),
+        "ledgerRow": ledger_row,
+        "budgetWarning": budget_warn,
+    }

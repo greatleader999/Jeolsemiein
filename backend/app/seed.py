@@ -12,20 +12,25 @@ from app.models import (
     ErpAsAsset,
     ErpAsPmSchedule,
     ErpAsTicket,
+    ErpAttendanceLog,
     ErpAuditLog,
     ErpBomBaseline,
     ErpBomOccurrence,
+    ErpBudget,
     ErpCalibrationGauge,
     ErpCapaAction,
     ErpCurrencyRate,
     ErpCustomerPriceList,
     ErpDocTemplate,
     ErpEcoChangeOrder,
+    ErpExpenseClaim,
     ErpFixedAsset,
     ErpInvTxn,
     ErpItem,
+    ErpLeaveRequest,
     ErpNcrReport,
     ErpPartner,
+    ErpProject,
     ErpPurchaseOrder,
     ErpPurchaseOrderLine,
     ErpPurchaseRequest,
@@ -1170,5 +1175,115 @@ def seed_sprint35_erp_data(db: Session) -> None:
                     created_by="system",
                 ),
             ]
+        )
+        db.flush()
+
+    if db.query(ErpBudget).count() == 0:
+        db.add_all(
+            [
+                ErpBudget(id=str(uuid4()), budget_year=2026, dept="경영지원", account_code="인건비", annual_budget_krw=540_000_000, warn_threshold_pct=90.0, block_over_budget=False, note="임직원 연간 급여·상여 예산", created_by="system"),
+                ErpBudget(id=str(uuid4()), budget_year=2026, dept="경영지원", account_code="관리비", annual_budget_krw=160_000_000, warn_threshold_pct=85.0, block_over_budget=False, note="일반 관리비·운영경비 한도", created_by="system"),
+                ErpBudget(id=str(uuid4()), budget_year=2026, dept="영업팀", account_code="접대비", annual_budget_krw=24_000_000, warn_threshold_pct=80.0, block_over_budget=False, note="법인세 한도 연동 접대비 내부 예산", created_by="system"),
+                ErpBudget(id=str(uuid4()), budget_year=2026, dept="마케팅팀", account_code="판촉비(광고선전비)", annual_budget_krw=36_000_000, warn_threshold_pct=85.0, block_over_budget=False, note="전시회 및 디지털 마케팅 예산", created_by="system"),
+                ErpBudget(id=str(uuid4()), budget_year=2026, dept="영업·기술", account_code="출장비(여비교통비)", annual_budget_krw=18_000_000, warn_threshold_pct=85.0, block_over_budget=False, note="국내외 고객사 방문 여비", created_by="system"),
+            ]
+        )
+        db.flush()
+
+    if db.query(ErpProject).count() == 0:
+        db.add_all(
+            [
+                ErpProject(
+                    id=str(uuid4()),
+                    project_code="PRJ-2026-01",
+                    name="독일 K-Robotics 스마트 제어기 50대 수출 프로젝트",
+                    project_type="CUSTOMER_ORDER",
+                    partner_code="CUS-002",
+                    linked_so_no="SO-2026-002",
+                    contract_amt_krw=26_910_000,
+                    budget_cost_krw=12_500_000,
+                    start_date="2026-12-01",
+                    end_date="2026-12-31",
+                    progress_pct=65.0,
+                    state="ACTIVE",
+                    manager_name="이강민",
+                    note="수주 SO-2026-002 · 작업지시 WO-2026-001 연계 원가 집계",
+                ),
+                ErpProject(
+                    id=str(uuid4()),
+                    project_code="PRJ-2026-02",
+                    name="AI 기반 정밀 제어보드 차세대 R&D 과제",
+                    project_type="RND_GRANT",
+                    partner_code="CUS-001",
+                    linked_so_no="",
+                    contract_amt_krw=120_000_000,
+                    budget_cost_krw=85_000_000,
+                    start_date="2026-03-01",
+                    end_date="2026-12-31",
+                    progress_pct=80.0,
+                    state="ACTIVE",
+                    manager_name="김경숙",
+                    note="정부 R&D 협약 과제 예산·직접비 추적",
+                ),
+            ]
+        )
+        db.flush()
+
+    if db.query(ErpAttendanceLog).count() == 0:
+        db.add(
+            ErpAttendanceLog(
+                id=str(uuid4()),
+                emp_id="EMP002",
+                emp_name="김경숙",
+                work_ym="2026-12",
+                work_days=22.0,
+                overtime_hours=8.0,
+                night_hours=0.0,
+                holiday_hours=0.0,
+                late_count=0,
+                overtime_pay_krw=241_148,
+                note="연말 결산 및 BOM 검수 연장근무",
+            )
+        )
+        db.flush()
+
+    if db.query(ErpLeaveRequest).count() == 0:
+        db.add(
+            ErpLeaveRequest(
+                id=str(uuid4()),
+                request_no="LVE-2026-001",
+                emp_id="EMP002",
+                emp_name="김경숙",
+                leave_type="ANNUAL",
+                start_date="2026-12-24",
+                end_date="2026-12-24",
+                days=1.0,
+                reason="연말 개인 연차 사용",
+                state="APPROVED",
+                approved_by="admin@jeolsemiein.local",
+            )
+        )
+        db.flush()
+
+    if db.query(ErpExpenseClaim).count() == 0:
+        db.add(
+            ErpExpenseClaim(
+                id=str(uuid4()),
+                claim_no="EXP-2026-001",
+                claim_date="2026-12-15",
+                emp_id="EMP002",
+                emp_name="김경숙",
+                dept="영업·기술",
+                project_code="PRJ-2026-01",
+                vendor="코레일 KTX",
+                description="수출 제어기 시제품 검수 부산 출장비",
+                account_code="출장비(여비교통비)",
+                evidence_type="법인카드",
+                supply_amt=119_800,
+                vat_amt=0,
+                deduct="N",
+                state="SUBMITTED",
+                linked_tx_id="",
+            )
         )
         db.flush()

@@ -67,6 +67,7 @@ class TxLedger(Base):
     is_intercompany: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     external_source: Mapped[str] = mapped_column(String(32), nullable=False, default="")
     external_tx_id: Mapped[str] = mapped_column(String(80), nullable=False, default="")
+    project_code: Mapped[str] = mapped_column(String(40), nullable=False, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
@@ -1238,5 +1239,104 @@ class ErpDocTemplate(Base):
     payload_json: Mapped[dict] = mapped_column(PortableJSON, nullable=False, default=dict)
     use_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     created_by: Mapped[str] = mapped_column(String(100), nullable=False, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class ErpBudget(Base):
+    __tablename__ = "erp_budgets"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    budget_year: Mapped[int] = mapped_column(Integer, nullable=False, index=True, default=2026)
+    dept: Mapped[str] = mapped_column(String(60), nullable=False, default="전사공통")
+    account_code: Mapped[str] = mapped_column(String(80), nullable=False, index=True)
+    annual_budget_krw: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    monthly_json: Mapped[list] = mapped_column(PortableJSON, nullable=False, default=list)
+    warn_threshold_pct: Mapped[float] = mapped_column(Float, nullable=False, default=85.0)
+    block_over_budget: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    note: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    created_by: Mapped[str] = mapped_column(String(100), nullable=False, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class ErpProject(Base):
+    __tablename__ = "erp_projects"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    project_code: Mapped[str] = mapped_column(String(40), unique=True, nullable=False, index=True)
+    name: Mapped[str] = mapped_column(String(160), nullable=False)
+    project_type: Mapped[str] = mapped_column(String(24), nullable=False, default="CUSTOMER_ORDER")
+    partner_code: Mapped[str] = mapped_column(String(40), nullable=False, default="")
+    linked_so_no: Mapped[str] = mapped_column(String(40), nullable=False, default="")
+    contract_amt_krw: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    budget_cost_krw: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    start_date: Mapped[str] = mapped_column(String(10), nullable=False, default="")
+    end_date: Mapped[str] = mapped_column(String(10), nullable=False, default="")
+    progress_pct: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    state: Mapped[str] = mapped_column(String(24), nullable=False, default="ACTIVE")
+    manager_name: Mapped[str] = mapped_column(String(80), nullable=False, default="")
+    note: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class ErpAttendanceLog(Base):
+    __tablename__ = "erp_attendance_logs"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    emp_id: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+    emp_name: Mapped[str] = mapped_column(String(80), nullable=False, default="")
+    work_ym: Mapped[str] = mapped_column(String(7), nullable=False, index=True)
+    work_days: Mapped[float] = mapped_column(Float, nullable=False, default=22.0)
+    overtime_hours: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    night_hours: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    holiday_hours: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    late_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    overtime_pay_krw: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    note: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class ErpLeaveRequest(Base):
+    __tablename__ = "erp_leave_requests"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    request_no: Mapped[str] = mapped_column(String(40), unique=True, nullable=False, index=True)
+    emp_id: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+    emp_name: Mapped[str] = mapped_column(String(80), nullable=False, default="")
+    leave_type: Mapped[str] = mapped_column(String(16), nullable=False, default="ANNUAL")
+    start_date: Mapped[str] = mapped_column(String(10), nullable=False, default="")
+    end_date: Mapped[str] = mapped_column(String(10), nullable=False, default="")
+    days: Mapped[float] = mapped_column(Float, nullable=False, default=1.0)
+    reason: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    state: Mapped[str] = mapped_column(String(16), nullable=False, default="PENDING")
+    approved_by: Mapped[str] = mapped_column(String(100), nullable=False, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class ErpExpenseClaim(Base):
+    __tablename__ = "erp_expense_claims"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    claim_no: Mapped[str] = mapped_column(String(40), unique=True, nullable=False, index=True)
+    claim_date: Mapped[str] = mapped_column(String(10), nullable=False, default="")
+    emp_id: Mapped[str] = mapped_column(String(32), nullable=False, default="")
+    emp_name: Mapped[str] = mapped_column(String(80), nullable=False, default="")
+    dept: Mapped[str] = mapped_column(String(60), nullable=False, default="전사공통")
+    project_code: Mapped[str] = mapped_column(String(40), nullable=False, default="")
+    vendor: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    description: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    account_code: Mapped[str] = mapped_column(String(80), nullable=False, default="관리비")
+    evidence_type: Mapped[str] = mapped_column(String(64), nullable=False, default="법인카드")
+    supply_amt: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    vat_amt: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    deduct: Mapped[str] = mapped_column(String(1), nullable=False, default="Y")
+    state: Mapped[str] = mapped_column(String(16), nullable=False, default="SUBMITTED")
+    linked_tx_id: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    reject_reason: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    approved_by: Mapped[str] = mapped_column(String(100), nullable=False, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)

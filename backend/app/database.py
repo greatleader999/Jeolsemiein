@@ -100,6 +100,7 @@ def init_db() -> None:
             "is_intercompany": "BOOLEAN NOT NULL DEFAULT FALSE",
             "external_source": "VARCHAR(32) NOT NULL DEFAULT ''",
             "external_tx_id": "VARCHAR(80) NOT NULL DEFAULT ''",
+            "project_code": "VARCHAR(40) NOT NULL DEFAULT ''",
         },
         "erp_bom_baselines": {
             "parent_source_hash": "VARCHAR(64) NOT NULL DEFAULT ''",

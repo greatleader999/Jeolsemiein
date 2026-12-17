@@ -687,8 +687,17 @@
           </div>
         </section>
 
-        <!-- ==================== 3. 급여·보너스 시뮬레이터 ==================== -->
+        <!-- ==================== 3. 급여·보너스 · 근태·연차 · 경비 지출결의 ==================== -->
         <section id="tab-payroll" class="tab-panel hidden space-y-5">
+          <div class="p-3 rounded-xl bg-[var(--card)] border border-[var(--border)] flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div class="flex flex-wrap items-center gap-1.5">
+              <button type="button" id="pay-sub-PAYROLL" onclick="setPayrollSubTab('PAYROLL')" class="pay-sub-btn px-3 py-1.5 rounded-lg font-medium transition-colors">급여 · 보너스 명세서</button>
+              <button type="button" id="pay-sub-ATTEND" onclick="setPayrollSubTab('ATTEND')" class="pay-sub-btn px-3 py-1.5 rounded-lg font-medium transition-colors">근태 · 연차 · 연장수당</button>
+              <button type="button" id="pay-sub-EXPENSE" onclick="setPayrollSubTab('EXPENSE')" class="pay-sub-btn px-3 py-1.5 rounded-lg font-medium transition-colors">경비 지출결의</button>
+            </div>
+          </div>
+
+          <div id="pay-view-PAYROLL" class="space-y-5">
           <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
             <div class="lg:col-span-5 p-5 rounded-xl bg-[var(--card)] border border-[var(--border)] space-y-4">
               <div class="flex flex-wrap items-center justify-between gap-2">
@@ -834,6 +843,97 @@
               </thead>
               <tbody id="payroll-tbody" class="divide-y divide-[var(--card-border)]"></tbody>
             </table>
+          </div>
+          </div>
+
+          <!-- 근태 · 법정 연차 · 연장수당 관리 -->
+          <div id="pay-view-ATTEND" class="hidden space-y-4 text-xs">
+            <div class="p-4 rounded-xl bg-[var(--card)] border border-[var(--border)] flex flex-wrap items-center justify-between gap-3">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="font-semibold">근태 · 연차 기준월</span>
+                <input id="hr-work-ym" type="month" value="2026-12" onchange="loadHrAttendance()" class="px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" />
+                <span id="hr-ot-summary" class="px-2.5 py-1 rounded-md bg-[var(--primary)]/10 text-[var(--primary)] font-semibold tabular-nums">총 연장수당 0원</span>
+              </div>
+              <button type="button" onclick="loadHrAttendance()" class="btn-secondary h-8 px-3 rounded-lg inline-flex items-center gap-1.5"><span data-icon="refresh"></span><span>새로고침</span></button>
+            </div>
+
+            <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
+              <div class="lg:col-span-4 p-4 rounded-xl bg-[var(--card)] border border-[var(--border)] space-y-3">
+                <div class="font-semibold">월 근태 · 연장근로 입력</div>
+                <div class="grid grid-cols-2 gap-2">
+                  <label class="col-span-2 space-y-1 block"><span class="text-[var(--muted-foreground)]">직원</span><select id="hr-att-emp" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]"></select></label>
+                  <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">출근일수</span><input id="hr-att-days" type="number" step="0.5" value="22" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] tabular-nums text-right" /></label>
+                  <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">연장근무(h)</span><input id="hr-att-ot" type="number" step="0.5" value="0" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] tabular-nums text-right" /></label>
+                  <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">야간(h)</span><input id="hr-att-night" type="number" step="0.5" value="0" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] tabular-nums text-right" /></label>
+                  <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">휴일(h)</span><input id="hr-att-hol" type="number" step="0.5" value="0" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] tabular-nums text-right" /></label>
+                  <label class="col-span-2 space-y-1 block"><span class="text-[var(--muted-foreground)]">비고</span><input id="hr-att-note" type="text" placeholder="근태 특이사항" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" /></label>
+                </div>
+                <button type="button" onclick="saveAttendanceRow()" class="btn-primary w-full h-8 rounded-lg font-medium">근태·연장수당 저장</button>
+              </div>
+
+              <div class="lg:col-span-8 rounded-xl bg-[var(--card)] border border-[var(--border)] overflow-x-auto">
+                <table class="w-full text-left border-collapse">
+                  <thead class="bg-[var(--content)] text-[var(--muted-foreground)]">
+                    <tr><th class="p-2.5">사원</th><th class="p-2.5 text-right">출근일</th><th class="p-2.5 text-right">연장/야간/휴일</th><th class="p-2.5 text-right">산정 연장수당</th><th class="p-2.5 text-right">법정 연차</th><th class="p-2.5 text-right">사용 / 잔여</th></tr>
+                  </thead>
+                  <tbody id="hr-att-tbody" class="divide-y divide-[var(--card-border)]"></tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
+              <div class="lg:col-span-4 p-4 rounded-xl bg-[var(--card)] border border-[var(--border)] space-y-3">
+                <div class="font-semibold">연차 · 반차 휴가 신청</div>
+                <div class="grid grid-cols-2 gap-2">
+                  <label class="col-span-2 space-y-1 block"><span class="text-[var(--muted-foreground)]">신청 직원</span><select id="hr-lv-emp" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]"></select></label>
+                  <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">휴가 구분</span><select id="hr-lv-type" class="w-full px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]"><option value="ANNUAL">연차</option><option value="HALF_AM">오전반차(0.5)</option><option value="HALF_PM">오후반차(0.5)</option><option value="SICK">병가</option><option value="SPECIAL">경조</option></select></label>
+                  <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">일수</span><input id="hr-lv-days" type="number" step="0.5" value="1" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] tabular-nums text-right" /></label>
+                  <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">시작일</span><input id="hr-lv-start" type="date" value="2026-12-24" class="w-full px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" /></label>
+                  <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">종료일</span><input id="hr-lv-end" type="date" value="2026-12-24" class="w-full px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" /></label>
+                  <label class="col-span-2 space-y-1 block"><span class="text-[var(--muted-foreground)]">사유</span><input id="hr-lv-reason" type="text" placeholder="개인 사유 / 병원 진료" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" /></label>
+                </div>
+                <button type="button" onclick="submitLeaveRequest()" class="btn-primary w-full h-8 rounded-lg font-medium">휴가 신청</button>
+              </div>
+
+              <div class="lg:col-span-8 rounded-xl bg-[var(--card)] border border-[var(--border)] overflow-x-auto">
+                <table class="w-full text-left border-collapse">
+                  <thead class="bg-[var(--content)] text-[var(--muted-foreground)]">
+                    <tr><th class="p-2.5">신청번호</th><th class="p-2.5">성명</th><th class="p-2.5">구분 · 기간</th><th class="p-2.5">사유</th><th class="p-2.5">상태</th><th class="p-2.5 text-right">결재</th></tr>
+                  </thead>
+                  <tbody id="hr-lv-tbody" class="divide-y divide-[var(--card-border)]"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+
+          <!-- 임직원 경비 지출결의 (승인 시 원장·예산·프로젝트 자동 연계) -->
+          <div id="pay-view-EXPENSE" class="hidden space-y-4 text-xs">
+            <div class="p-4 rounded-xl bg-[var(--card)] border border-[var(--border)] space-y-3">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="font-semibold">임직원 경비 지출결의 작성 (승인 시 매입·매출·비용 원장 및 프로젝트 손익 자동 전기)</div>
+                <span id="exp-kpi-summary" class="px-2.5 py-1 rounded-md bg-[var(--content)] border border-[var(--card-border)] tabular-nums">대기 0건</span>
+              </div>
+              <div class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2.5 items-end">
+                <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">지출일</span><input id="exp-date" type="date" value="2026-12-16" class="w-full px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" /></label>
+                <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">청구자</span><select id="exp-emp" class="w-full px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]"></select></label>
+                <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">가맹점</span><input id="exp-vendor" type="text" placeholder="코레일 / 거래처" class="w-full px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" /></label>
+                <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">공급가액</span><input id="exp-supply" type="number" min="1" value="50000" class="w-full px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] text-right tabular-nums" /></label>
+                <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">부가세</span><input id="exp-vat" type="number" min="0" value="5000" class="w-full px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] text-right tabular-nums" /></label>
+                <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">계정</span><select id="exp-acct" class="w-full px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]"><option value="출장비(여비교통비)">출장비(여비교통비)</option><option value="직원복지(복리후생비)">직원복지(복리후생비)</option><option value="접대비">접대비</option><option value="판촉비(광고선전비)">판촉비(광고선전비)</option><option value="관리비">관리비</option><option value="소모품비">소모품비</option></select></label>
+                <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">프로젝트코드</span><input id="exp-project" type="text" placeholder="PRJ-2026-01" class="w-full px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] uppercase" /></label>
+                <button type="button" onclick="submitExpenseClaim()" class="btn-primary h-8 px-3 rounded-lg font-medium">결의 상신</button>
+              </div>
+              <input id="exp-desc" type="text" placeholder="지출 사유 (예: 고객사 납품 미팅 출장 여비)" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" />
+            </div>
+
+            <div class="rounded-xl bg-[var(--card)] border border-[var(--border)] overflow-x-auto">
+              <table class="w-full text-left border-collapse">
+                <thead class="bg-[var(--content)] text-[var(--muted-foreground)]">
+                  <tr><th class="p-2.5">결의번호 · 일자</th><th class="p-2.5">청구자 · 프로젝트</th><th class="p-2.5">가맹점 · 적요</th><th class="p-2.5">계정</th><th class="p-2.5 text-right">합계</th><th class="p-2.5">상태 · 원장전표</th><th class="p-2.5 text-right">결재</th></tr>
+                </thead>
+                <tbody id="exp-claims-tbody" class="divide-y divide-[var(--card-border)]"></tbody>
+              </table>
+            </div>
           </div>
         </section>
 
@@ -1049,6 +1149,8 @@
               <button type="button" id="mdm-sub-PERIOD" onclick="setMdmSubTab('PERIOD')" class="mdm-sub-btn px-3 py-1.5 rounded-lg font-medium transition-colors">다중 통화 · 회계 월마감 잠금</button>
               <button type="button" id="mdm-sub-ASSETS" onclick="setMdmSubTab('ASSETS')" class="mdm-sub-btn px-3 py-1.5 rounded-lg font-medium transition-colors">고정자산 · 감가상각 대장</button>
               <button type="button" id="mdm-sub-CASHFLOW" onclick="setMdmSubTab('CASHFLOW')" class="mdm-sub-btn px-3 py-1.5 rounded-lg font-medium transition-colors">13주 통합 현금흐름 예측</button>
+              <button type="button" id="mdm-sub-BUDGET" onclick="setMdmSubTab('BUDGET')" class="mdm-sub-btn px-3 py-1.5 rounded-lg font-medium transition-colors">부서·계정 예산 (BVA)</button>
+              <button type="button" id="mdm-sub-PROJECT" onclick="setMdmSubTab('PROJECT')" class="mdm-sub-btn px-3 py-1.5 rounded-lg font-medium transition-colors">프로젝트 · 수주별 손익</button>
               <button type="button" id="mdm-sub-AUDIT" onclick="setMdmSubTab('AUDIT')" class="mdm-sub-btn px-3 py-1.5 rounded-lg font-medium transition-colors">전사 감사로그</button>
             </div>
             <button type="button" onclick="loadMdmSummary()" class="btn-secondary h-8 px-3 rounded-lg inline-flex items-center gap-1.5 font-medium">
@@ -1223,6 +1325,56 @@
                   </tr>
                 </thead>
                 <tbody id="mdm-audit-tbody" class="divide-y divide-[var(--card-border)]"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- Sprint 5-3: 부서·계정별 예산 통제 (BVA) -->
+          <div id="mdm-view-BUDGET" class="hidden space-y-4">
+            <div class="grid grid-cols-2 lg:grid-cols-4 gap-3" id="mdm-budget-kpis"></div>
+            <div class="p-4 rounded-xl bg-[var(--card)] border border-[var(--border)] space-y-3">
+              <div class="flex items-center justify-between gap-2">
+                <div class="font-semibold">부서 · 계정별 연간 예산 편성 (경고 임계치 및 초과 알림 자동 연계)</div>
+                <select id="bva-year-sel" onchange="loadBudgetBva()" class="px-2.5 py-1 rounded-lg bg-[var(--content)] border border-[var(--border)]"><option value="2026" selected>2026년</option><option value="2025">2025년</option></select>
+              </div>
+              <div class="grid grid-cols-2 sm:grid-cols-6 gap-2.5 items-end">
+                <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">부서</span><input id="bva-dept" type="text" value="영업팀" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" /></label>
+                <label class="sm:col-span-2 space-y-1 block"><span class="text-[var(--muted-foreground)]">계정과목</span><select id="bva-acct" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]"><option value="관리비">관리비</option><option value="인건비">인건비</option><option value="접대비">접대비</option><option value="판촉비(광고선전비)">판촉비(광고선전비)</option><option value="출장비(여비교통비)">출장비(여비교통비)</option><option value="직원복지(복리후생비)">직원복지(복리후생비)</option><option value="소모품비">소모품비</option></select></label>
+                <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">연간 예산(원)</span><input id="bva-amt" type="number" min="0" value="30000000" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] text-right tabular-nums" /></label>
+                <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">경고율(%)</span><input id="bva-warn" type="number" min="10" max="100" value="85" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] text-right tabular-nums" /></label>
+                <button type="button" onclick="saveBudgetRow()" class="btn-primary h-8 px-3 rounded-lg font-medium">예산 저장</button>
+              </div>
+            </div>
+            <div class="rounded-xl bg-[var(--card)] border border-[var(--border)] overflow-x-auto">
+              <table class="w-full text-left border-collapse">
+                <thead class="bg-[var(--content)] text-[var(--muted-foreground)]">
+                  <tr><th class="p-2.5">부서</th><th class="p-2.5">계정과목</th><th class="p-2.5 text-right">연간 예산</th><th class="p-2.5 text-right">누적 실적</th><th class="p-2.5 text-right">잔여 예산</th><th class="p-2.5 w-44">소진율</th><th class="p-2.5">상태</th><th class="p-2.5 text-right">삭제</th></tr>
+                </thead>
+                <tbody id="mdm-budget-tbody" class="divide-y divide-[var(--card-border)]"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- Sprint 5-3: 프로젝트 · 수주별 원가·손익 (Job Costing) -->
+          <div id="mdm-view-PROJECT" class="hidden space-y-4">
+            <div class="grid grid-cols-2 lg:grid-cols-4 gap-3" id="mdm-project-kpis"></div>
+            <div class="p-4 rounded-xl bg-[var(--card)] border border-[var(--border)] space-y-3">
+              <div class="font-semibold">프로젝트 / 수주별 손익 등록 (수주 SO · 작업지시 WO · 경비 지출결의 자동 집계)</div>
+              <div class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2.5 items-end">
+                <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">프로젝트 코드</span><input id="prj-code" type="text" placeholder="자동채번(PRJ-...)" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] uppercase" /></label>
+                <label class="sm:col-span-2 space-y-1 block"><span class="text-[var(--muted-foreground)]">프로젝트명</span><input id="prj-name" type="text" placeholder="예: 스마트 제어기 2차 납품" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" /></label>
+                <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">유형</span><select id="prj-type" class="w-full px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]"><option value="CUSTOMER_ORDER">고객 수주(SO)</option><option value="RND_GRANT">R&D 과제</option><option value="INTERNAL">사내 프로젝트</option></select></label>
+                <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">연결 수주번호</span><input id="prj-so" type="text" placeholder="SO-2026-002" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] uppercase" /></label>
+                <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">예산원가(원)</span><input id="prj-budget" type="number" min="0" value="10000000" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] text-right tabular-nums" /></label>
+                <button type="button" onclick="saveProjectRow()" class="btn-primary h-8 px-3 rounded-lg font-medium">프로젝트 저장</button>
+              </div>
+            </div>
+            <div class="rounded-xl bg-[var(--card)] border border-[var(--border)] overflow-x-auto">
+              <table class="w-full text-left border-collapse">
+                <thead class="bg-[var(--content)] text-[var(--muted-foreground)]">
+                  <tr><th class="p-2.5">코드 · 프로젝트명</th><th class="p-2.5">구분 · 연결수주</th><th class="p-2.5 text-right">집계 매출</th><th class="p-2.5 text-right">작업지시 원가</th><th class="p-2.5 text-right">직접 경비</th><th class="p-2.5 text-right">순손익 (마진율)</th><th class="p-2.5">판정</th><th class="p-2.5 text-right">삭제</th></tr>
+                </thead>
+                <tbody id="mdm-project-tbody" class="divide-y divide-[var(--card-border)]"></tbody>
               </table>
             </div>
           </div>

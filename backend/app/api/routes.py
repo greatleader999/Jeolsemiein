@@ -166,6 +166,21 @@ from app.services.smart_intake_service import (
     list_doc_templates,
     parse_smart_intake,
 )
+from app.services.enterprise_ops_v5_service import (
+    create_expense_claim,
+    create_leave_request,
+    decide_expense_claim,
+    decide_leave_request,
+    delete_budget,
+    delete_project,
+    get_hr_attendance_overview,
+    list_budgets_bva,
+    list_expense_claims,
+    list_projects_pnl,
+    upsert_attendance_log,
+    upsert_budget,
+    upsert_project,
+)
 from app.services.quality_service import (
     calibrate_gauge,
     create_capa_from_ncr,
@@ -6296,6 +6311,207 @@ def post_ai_intake_commit(
             entity_type=res["kind"],
             entity_id=res["docNo"],
             summary=res["message"],
+        )
+        return res
+    except HTTPException:
+        raise
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+# ==================== Sprint 5-3 Routes: Budgeting BVA, Project P&L, HR Attendance/Leave, Expense Claims ====================
+
+
+@router.get("/erp/budgets")
+def get_budgets_route(
+    year: int = Query(default=2026),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_any_permission(db, current_user, ["dashboard", "ledger_view", "mdm_view"], "예산 대비 실적(BVA) 조회")
+    return list_budgets_bva(db, year=year)
+
+
+@router.post("/erp/budgets")
+def post_budget_route(
+    payload: dict[str, Any],
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_any_permission(db, current_user, ["ledger_edit", "mdm_edit"], "부서·계정 예산 편성")
+    try:
+        res = upsert_budget(db, payload, current_user)
+        record_audit_log(
+            db,
+            actor_email=current_user.email,
+            actor_name=current_user.name,
+            module="BUDGET",
+            action="UPSERT",
+            entity_type="ERP_BUDGET",
+            entity_id=str(res["budget"]["id"] if res["budget"] else ""),
+            summary=f"예산 편성 ({payload.get('dept','전사')} · {payload.get('accountCode','')})",
+        )
+        return res
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.delete("/erp/budgets/{budget_id}")
+def delete_budget_route(
+    budget_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_any_permission(db, current_user, ["ledger_edit", "mdm_edit"], "예산 삭제")
+    try:
+        return delete_budget(db, budget_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.get("/erp/projects")
+def get_projects_route(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_any_permission(db, current_user, ["dashboard", "sales_view", "mdm_view", "ledger_view"], "프로젝트 손익 조회")
+    return list_projects_pnl(db)
+
+
+@router.post("/erp/projects")
+def post_project_route(
+    payload: dict[str, Any],
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_any_permission(db, current_user, ["sales_edit", "mdm_edit", "ledger_edit"], "프로젝트 등록·수정")
+    try:
+        res = upsert_project(db, payload)
+        record_audit_log(
+            db,
+            actor_email=current_user.email,
+            actor_name=current_user.name,
+            module="PROJECT",
+            action="UPSERT",
+            entity_type="ERP_PROJECT",
+            entity_id=str(res["project"]["projectCode"] if res["project"] else ""),
+            summary=f"프로젝트 등록/갱신 ({payload.get('name','')})",
+        )
+        return res
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.delete("/erp/projects/{project_id}")
+def delete_project_route(
+    project_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_any_permission(db, current_user, ["sales_edit", "mdm_edit"], "프로젝트 삭제")
+    try:
+        return delete_project(db, project_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.get("/payroll/attendance")
+def get_payroll_attendance_route(
+    workYm: str = Query(default="2026-12"),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "payroll_view", "근태·연차 현황 조회")
+    return get_hr_attendance_overview(db, workYm)
+
+
+@router.post("/payroll/attendance")
+def post_payroll_attendance_route(
+    payload: dict[str, Any],
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "payroll_edit", "월 근태·연장수당 기록")
+    try:
+        return upsert_attendance_log(db, payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/payroll/leaves")
+def post_leave_request_route(
+    payload: dict[str, Any],
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_any_permission(db, current_user, ["payroll_view", "payroll_edit"], "휴가·연차 신청")
+    try:
+        return create_leave_request(db, payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/payroll/leaves/{req_id}/decide")
+def post_decide_leave_route(
+    req_id: str,
+    payload: dict[str, Any],
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "payroll_edit", "휴가·연차 승인/반려")
+    try:
+        return decide_leave_request(db, req_id, str(payload.get("decision") or "APPROVE"), current_user)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/payroll/expenses")
+def get_expense_claims_route(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_any_permission(db, current_user, ["payroll_view", "ledger_view", "dashboard"], "경비 지출결의 조회")
+    return list_expense_claims(db)
+
+
+@router.post("/payroll/expenses")
+def post_expense_claim_route(
+    payload: dict[str, Any],
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_any_permission(db, current_user, ["payroll_view", "payroll_edit", "ledger_view", "ledger_edit"], "경비 지출결의 상신")
+    try:
+        return create_expense_claim(db, payload, current_user)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/payroll/expenses/{claim_id}/decide")
+def post_decide_expense_claim_route(
+    claim_id: str,
+    payload: dict[str, Any],
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_any_permission(db, current_user, ["ledger_edit", "payroll_edit"], "경비 지출결의 승인·원장 전기")
+    try:
+        res = decide_expense_claim(
+            db,
+            claim_id,
+            str(payload.get("decision") or "APPROVE"),
+            current_user,
+            reject_reason=str(payload.get("rejectReason") or ""),
+        )
+        record_audit_log(
+            db,
+            actor_email=current_user.email,
+            actor_name=current_user.name,
+            module="EXPENSE",
+            action=str(payload.get("decision") or "APPROVE").upper(),
+            entity_type="EXPENSE_CLAIM",
+            entity_id=res["claim"]["claimNo"],
+            summary=f"지출결의 {res['claim']['state']} ({res['claim']['vendor']} {res['claim']['supplyAmt']:,}원)",
         )
         return res
     except HTTPException:

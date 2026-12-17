@@ -134,7 +134,10 @@ def resolve_user_permissions(db: Session | None, user: User) -> list[str]:
 def user_has_permission(db: Session | None, user: User, perm: str) -> bool:
     if resolve_access_level(db, user) == "ADMIN":
         return True
-    return perm in resolve_user_permissions(db, user)
+    perms = resolve_user_permissions(db, user)
+    if perm in {"payroll_view", "payroll_edit"} and "payroll" in perms:
+        return True
+    return perm in perms
 
 
 class AuthError(Exception):

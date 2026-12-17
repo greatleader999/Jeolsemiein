@@ -582,6 +582,21 @@
             <div id="dash-erp-ops-grid" class="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-8 gap-2.5"></div>
           </div>
 
+          <!-- 권한별 워크플로우 실시간 그래픽 진행상태 모니터 -->
+          <div id="dash-wf-progress-card" class="hidden p-4 rounded-xl bg-[var(--card)] border border-[var(--border)] space-y-3 text-xs">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex flex-wrap items-center gap-2">
+                <h2 class="text-sm font-semibold">권한별 워크플로우 진행상태 모니터</h2>
+                <span id="dash-wf-scope-badge" class="px-2 py-0.5 rounded bg-[var(--content)] border border-[var(--card-border)] text-[11px] text-[var(--muted-foreground)]">-</span>
+              </div>
+              <div class="flex flex-wrap items-center gap-2">
+                <div id="dash-wf-kpi-pills" class="flex flex-wrap items-center gap-1.5"></div>
+                <button type="button" onclick="switchTab('workflow'); setWorkflowSubTab('GRAPH');" class="btn-secondary h-7 px-2.5 rounded-lg font-medium">그래픽 전체보기</button>
+              </div>
+            </div>
+            <div id="dash-wf-pipelines" class="space-y-2.5"></div>
+          </div>
+
           <!-- 재무보고서 -->
           <div id="dart-report-section" class="rounded-xl bg-[var(--card)] border border-[var(--border)] overflow-hidden">
             <div class="p-4 sm:p-5 border-b border-[var(--card-border)] flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
@@ -908,30 +923,95 @@
             </div>
           </div>
 
-          <!-- 임직원 경비 지출결의 (승인 시 원장·예산·프로젝트 자동 연계) -->
+          <!-- Sprint 6-1: 임직원 계정별 경비 통합 워크벤치 (단건 · 카드 마스터 · 9개 카드사 CSV/엑셀 일괄 · 회사비용 합산) -->
           <div id="pay-view-EXPENSE" class="hidden space-y-4 text-xs">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex items-center gap-2">
+                <span class="font-semibold text-sm">임직원 경비 · 카드 사용 통합 관리</span>
+                <span id="exp-scope-badge" class="px-2 py-0.5 rounded bg-[var(--content)] border border-[var(--card-border)] text-[11px] text-[var(--muted-foreground)]">내 계정</span>
+              </div>
+              <span id="exp-kpi-summary" class="px-2.5 py-1 rounded-md bg-[var(--content)] border border-[var(--card-border)] tabular-nums">대기 0건</span>
+            </div>
+            <div id="exp-v6-kpis" class="grid grid-cols-2 lg:grid-cols-4 gap-3"></div>
+
+            <!-- 등록 카드 관리 -->
+            <div class="p-4 rounded-xl bg-[var(--card)] border border-[var(--border)] space-y-2.5">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="font-semibold">내 등록 카드 (법인카드 · 개인카드)</div>
+                <div class="flex flex-wrap items-end gap-2">
+                  <select id="exp-card-issuer" class="px-2 py-1 rounded-lg bg-[var(--content)] border border-[var(--border)]">
+                    <option value="신한">신한카드</option><option value="삼성">삼성카드</option><option value="현대">현대카드</option>
+                    <option value="KB국민">KB국민</option><option value="롯데">롯데카드</option><option value="하나">하나카드</option>
+                    <option value="우리">우리카드</option><option value="BC">BC카드</option><option value="NH농협">NH농협</option>
+                  </select>
+                  <select id="exp-card-kind" class="px-2 py-1 rounded-lg bg-[var(--content)] border border-[var(--border)]">
+                    <option value="CORP_CARD">법인카드</option><option value="PERSONAL_CARD">개인카드(환급대상)</option>
+                  </select>
+                  <input id="exp-card-last4" type="text" maxlength="4" placeholder="끝 4자리" class="w-20 px-2 py-1 rounded-lg bg-[var(--content)] border border-[var(--border)] text-center font-mono" />
+                  <input id="exp-card-limit" type="number" min="0" step="100000" value="3000000" placeholder="월한도" class="w-28 px-2 py-1 rounded-lg bg-[var(--content)] border border-[var(--border)] text-right tabular-nums" />
+                  <button type="button" onclick="saveExpenseCardRow()" class="btn-secondary h-7 px-2.5 rounded-lg font-medium">카드 등록</button>
+                </div>
+              </div>
+              <div id="exp-cards-list" class="flex flex-wrap gap-2"></div>
+            </div>
+
+            <!-- 카드사 CSV / 엑셀 일괄 업로드 & 편집 워크벤치 -->
             <div class="p-4 rounded-xl bg-[var(--card)] border border-[var(--border)] space-y-3">
               <div class="flex flex-wrap items-center justify-between gap-2">
-                <div class="font-semibold">임직원 경비 지출결의 작성 (승인 시 매입·매출·비용 원장 및 프로젝트 손익 자동 전기)</div>
-                <span id="exp-kpi-summary" class="px-2.5 py-1 rounded-md bg-[var(--content)] border border-[var(--card-border)] tabular-nums">대기 0건</span>
+                <div>
+                  <div class="font-semibold">카드사 CSV · 엑셀(XLS/XLSX) 이용내역 일괄 입력 &amp; 정리 워크벤치</div>
+                  <div class="text-[11px] text-[var(--muted-foreground)]">9개 카드사 이용내역 파일을 올리면 중복 승인건을 걸러내고 가맹점별 계정·부가세 공제를 자동 분류합니다.</div>
+                </div>
               </div>
+              <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 items-end">
+                <label class="sm:col-span-2 space-y-1 block"><span class="text-[var(--muted-foreground)]">카드내역 파일 (.csv, .xls, .xlsx)</span><input id="exp-batch-file" type="file" accept=".csv,.xls,.xlsx,.txt" class="w-full px-2 py-1 rounded-lg bg-[var(--content)] border border-[var(--border)]" /></label>
+                <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">경비 구분</span><select id="exp-batch-kind" class="w-full px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]"><option value="CORP_CARD">법인카드</option><option value="PERSONAL_CARD">개인카드(환급대상)</option><option value="VEHICLE">차량유지비</option><option value="TRIP">출장비</option></select></label>
+                <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">카드 끝4자리</span><input id="exp-batch-last4" type="text" maxlength="4" placeholder="1234" class="w-full px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] font-mono text-center" /></label>
+                <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">기본 프로젝트</span><input id="exp-batch-project" type="text" placeholder="PRJ-..." class="w-full px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] uppercase" /></label>
+                <button type="button" onclick="uploadExpenseCardStatement()" class="btn-primary h-8 px-3 rounded-lg font-medium">업로드·자동분류</button>
+              </div>
+              <div id="exp-batch-workbench" class="hidden space-y-2.5 pt-2 border-t border-[var(--card-border)]">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <span id="exp-batch-meta" class="text-[11px] font-medium text-[var(--primary)]"></span>
+                  <div class="flex flex-wrap items-center gap-2">
+                    <button type="button" onclick="commitActiveExpenseBatch(false)" class="btn-secondary h-7 px-3 rounded-lg font-semibold">선택 건 지출결의 일괄 상신</button>
+                    <button type="button" id="btn-exp-batch-approve" onclick="commitActiveExpenseBatch(true)" class="btn-primary h-7 px-3 rounded-lg font-semibold">일괄 상신 · 즉시 원장전기</button>
+                  </div>
+                </div>
+                <div class="rounded-lg border border-[var(--card-border)] overflow-x-auto max-h-72 overflow-y-auto">
+                  <table class="w-full text-left border-collapse">
+                    <thead class="bg-[var(--content)] text-[var(--muted-foreground)] sticky top-0">
+                      <tr><th class="p-2 w-8"><input type="checkbox" checked onchange="toggleAllExpenseBatchRows(this.checked)" /></th><th class="p-2">이용일 · 상태</th><th class="p-2">가맹점 · 적요</th><th class="p-2">계정과목</th><th class="p-2">공제</th><th class="p-2 text-right">공급가+부가세</th><th class="p-2">프로젝트</th></tr>
+                    </thead>
+                    <tbody id="exp-batch-tbody" class="divide-y divide-[var(--card-border)]"></tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+
+            <!-- 단건 경비 지출결의 직접 입력 -->
+            <div class="p-4 rounded-xl bg-[var(--card)] border border-[var(--border)] space-y-3">
+              <div class="font-semibold">단건 경비 직접 작성 (승인 시 매입·매출·비용 원장에 회사 비용으로 자동 합산)</div>
               <div class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2.5 items-end">
                 <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">지출일</span><input id="exp-date" type="date" value="2026-12-16" class="w-full px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" /></label>
                 <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">청구자</span><select id="exp-emp" class="w-full px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]"></select></label>
+                <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">결제수단</span><select id="exp-category" class="w-full px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]"><option value="CORP_CARD">법인카드</option><option value="PERSONAL_CARD">개인카드(환급)</option><option value="VEHICLE">차량유지비</option><option value="TRIP">출장비</option><option value="CASH_SIMPLE">현금·간이</option></select></label>
                 <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">가맹점</span><input id="exp-vendor" type="text" placeholder="코레일 / 거래처" class="w-full px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" /></label>
                 <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">공급가액</span><input id="exp-supply" type="number" min="1" value="50000" class="w-full px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] text-right tabular-nums" /></label>
                 <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">부가세</span><input id="exp-vat" type="number" min="0" value="5000" class="w-full px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] text-right tabular-nums" /></label>
-                <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">계정</span><select id="exp-acct" class="w-full px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]"><option value="출장비(여비교통비)">출장비(여비교통비)</option><option value="직원복지(복리후생비)">직원복지(복리후생비)</option><option value="접대비">접대비</option><option value="판촉비(광고선전비)">판촉비(광고선전비)</option><option value="관리비">관리비</option><option value="소모품비">소모품비</option></select></label>
-                <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">프로젝트코드</span><input id="exp-project" type="text" placeholder="PRJ-2026-01" class="w-full px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] uppercase" /></label>
+                <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">계정</span><select id="exp-acct" class="w-full px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]"><option value="출장비(여비교통비)">출장비(여비교통비)</option><option value="직원복지(복리후생비)">직원복지(복리후생비)</option><option value="차량유지비">차량유지비</option><option value="접대비">접대비</option><option value="판촉비(광고선전비)">판촉비(광고선전비)</option><option value="관리비">관리비</option><option value="소모품비">소모품비</option></select></label>
                 <button type="button" onclick="submitExpenseClaim()" class="btn-primary h-8 px-3 rounded-lg font-medium">결의 상신</button>
               </div>
-              <input id="exp-desc" type="text" placeholder="지출 사유 (예: 고객사 납품 미팅 출장 여비)" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" />
+              <div class="grid grid-cols-1 sm:grid-cols-4 gap-2">
+                <input id="exp-project" type="text" placeholder="프로젝트코드 (선택: PRJ-2026-01)" class="px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] uppercase" />
+                <input id="exp-desc" type="text" placeholder="지출 사유 (예: 고객사 납품 미팅 출장 여비)" class="sm:col-span-3 px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" />
+              </div>
             </div>
 
             <div class="rounded-xl bg-[var(--card)] border border-[var(--border)] overflow-x-auto">
               <table class="w-full text-left border-collapse">
                 <thead class="bg-[var(--content)] text-[var(--muted-foreground)]">
-                  <tr><th class="p-2.5">결의번호 · 일자</th><th class="p-2.5">청구자 · 프로젝트</th><th class="p-2.5">가맹점 · 적요</th><th class="p-2.5">계정</th><th class="p-2.5 text-right">합계</th><th class="p-2.5">상태 · 원장전표</th><th class="p-2.5 text-right">결재</th></tr>
+                  <tr><th class="p-2.5">결의번호 · 일자</th><th class="p-2.5">계정·청구자 · 구분</th><th class="p-2.5">가맹점 · 적요</th><th class="p-2.5">계정과목 · 공제</th><th class="p-2.5 text-right">합계</th><th class="p-2.5">상태 · 원장·환급</th><th class="p-2.5 text-right">결재</th></tr>
                 </thead>
                 <tbody id="exp-claims-tbody" class="divide-y divide-[var(--card-border)]"></tbody>
               </table>

@@ -133,6 +133,17 @@ def init_db() -> None:
             "is_bom_stale": "BOOLEAN NOT NULL DEFAULT FALSE",
             "row_version": "INTEGER NOT NULL DEFAULT 1",
         },
+        "erp_expense_claims": {
+            "owner_email": "VARCHAR(255) NOT NULL DEFAULT ''",
+            "expense_category": "VARCHAR(32) NOT NULL DEFAULT 'CORP_CARD'",
+            "payment_source": "VARCHAR(32) NOT NULL DEFAULT '법인카드'",
+            "approval_no": "VARCHAR(48) NOT NULL DEFAULT ''",
+            "card_last4": "VARCHAR(8) NOT NULL DEFAULT ''",
+            "dedup_key": "VARCHAR(80) NOT NULL DEFAULT ''",
+            "is_reimbursable": "BOOLEAN NOT NULL DEFAULT FALSE",
+            "reimb_state": "VARCHAR(16) NOT NULL DEFAULT 'NONE'",
+            "batch_id": "VARCHAR(36) NOT NULL DEFAULT ''",
+        },
         "erp_as_assets": {
             "sbom_baseline_id": "VARCHAR(36) NOT NULL DEFAULT ''",
             "mbom_baseline_id": "VARCHAR(36) NOT NULL DEFAULT ''",

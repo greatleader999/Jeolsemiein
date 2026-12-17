@@ -72,6 +72,7 @@ from app.services.workflow_service import (
     delete_blueprint,
     evaluate_case_detail,
     insert_case_adhoc_node,
+    is_workflow_case_visible,
     list_blueprints,
     list_workflow_directory,
     publish_blueprint,
@@ -196,6 +197,16 @@ from app.services.closing_dispatch_service import (
 from app.services.ai_analytics_v5_service import (
     detect_enterprise_anomalies,
     run_what_if_simulation,
+)
+from app.services.expense_v6_service import (
+    commit_expense_batch,
+    delete_expense_card,
+    import_card_statement_batch,
+    list_expense_batches,
+    list_expense_cards,
+    mark_expense_reimbursed,
+    update_expense_batch,
+    upsert_expense_card,
 )
 from app.services.quality_service import (
     calibrate_gauge,
@@ -2355,7 +2366,12 @@ def get_workflow_radar(
     db: Session = Depends(get_db),
 ):
     _require_permission(db, current_user, "workflow_use", "워크플로우 조회·결재")
-    return build_workflow_radar(db, current_user)
+    return build_workflow_radar(
+        db,
+        current_user,
+        allowed_domains=_user_allowed_search_domains(db, current_user),
+        is_admin=_is_admin_user(db, current_user),
+    )
 
 
 @router.get("/workflow/directory")
@@ -2474,7 +2490,15 @@ def get_workflow_case(
     case = db.query(ErpWorkflowCase).filter(ErpWorkflowCase.id == case_id).first()
     if not case:
         raise HTTPException(status_code=404, detail="워크플로우 케이스를 찾을 수 없습니다.")
-    return {"case": evaluate_case_detail(db, case)}
+    detail = evaluate_case_detail(db, case)
+    if not is_workflow_case_visible(
+        detail,
+        current_user,
+        allowed_domains=_user_allowed_search_domains(db, current_user),
+        is_admin=_is_admin_user(db, current_user),
+    ):
+        raise HTTPException(status_code=403, detail="해당 워크플로우 케이스를 조회할 권한이 없습니다.")
+    return {"case": detail}
 
 
 @router.post("/workflow/cases")
@@ -6556,7 +6580,12 @@ def get_expense_claims_route(
     db: Session = Depends(get_db),
 ):
     _require_any_permission(db, current_user, ["payroll_view", "ledger_view", "dashboard"], "경비 지출결의 조회")
-    return list_expense_claims(db)
+    can_view_all = (
+        _is_admin_user(db, current_user)
+        or user_has_permission(db, current_user, "ledger_edit")
+        or user_has_permission(db, current_user, "payroll_edit")
+    )
+    return list_expense_claims(db, current_user=current_user, is_admin=can_view_all)
 
 
 @router.post("/payroll/expenses")
@@ -6565,7 +6594,7 @@ def post_expense_claim_route(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    _require_any_permission(db, current_user, ["payroll_view", "payroll_edit", "ledger_view", "ledger_edit"], "경비 지출결의 상신")
+    _require_any_permission(db, current_user, ["payroll_view", "payroll_edit", "ledger_view", "ledger_edit", "dashboard"], "경비 지출결의 상신")
     try:
         return create_expense_claim(db, payload, current_user)
     except ValueError as exc:
@@ -6612,9 +6641,14 @@ def put_expense_claim_route(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    _require_any_permission(db, current_user, ["payroll_view", "payroll_edit", "ledger_view", "ledger_edit"], "경비 지출결의 수정")
+    _require_any_permission(db, current_user, ["payroll_view", "payroll_edit", "ledger_view", "ledger_edit", "dashboard"], "경비 지출결의 수정")
+    can_manage_all = (
+        _is_admin_user(db, current_user)
+        or user_has_permission(db, current_user, "ledger_edit")
+        or user_has_permission(db, current_user, "payroll_edit")
+    )
     try:
-        res = update_expense_claim(db, claim_id, payload)
+        res = update_expense_claim(db, claim_id, payload, actor=current_user, is_admin=can_manage_all)
         record_audit_log(
             db,
             actor_email=current_user.email,
@@ -6626,6 +6660,8 @@ def put_expense_claim_route(
             summary=f"지출결의 수정 ({res['claim']['vendor']} {res['claim']['supplyAmt']:,}원)",
         )
         return res
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -6636,9 +6672,14 @@ def delete_expense_claim_route(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    _require_any_permission(db, current_user, ["payroll_edit", "ledger_edit", "payroll_view"], "경비 지출결의 삭제")
+    _require_any_permission(db, current_user, ["payroll_edit", "ledger_edit", "payroll_view", "ledger_view", "dashboard"], "경비 지출결의 삭제")
+    can_manage_all = (
+        _is_admin_user(db, current_user)
+        or user_has_permission(db, current_user, "ledger_edit")
+        or user_has_permission(db, current_user, "payroll_edit")
+    )
     try:
-        res = delete_expense_claim(db, claim_id)
+        res = delete_expense_claim(db, claim_id, actor=current_user, is_admin=can_manage_all)
         record_audit_log(
             db,
             actor_email=current_user.email,
@@ -6650,6 +6691,8 @@ def delete_expense_claim_route(
             summary=f"지출결의 삭제 ({res['claimNo']})",
         )
         return res
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -6815,5 +6858,169 @@ def post_ai_what_if_route(
     )
     try:
         return run_what_if_simulation(db, payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+# ==================== Sprint 6-1 Routes: Account-Scoped Cards, CSV/Excel Batches & Reimbursement ====================
+
+
+@router.get("/expenses/cards")
+def get_expense_cards_route(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_any_permission(db, current_user, ["payroll_view", "ledger_view", "dashboard"], "경비 카드 목록 조회")
+    return list_expense_cards(db, current_user, is_admin=_is_admin_user(db, current_user))
+
+
+@router.post("/expenses/cards")
+def post_expense_card_route(
+    payload: dict[str, Any],
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_any_permission(db, current_user, ["payroll_view", "payroll_edit", "ledger_view", "ledger_edit", "dashboard"], "경비 카드 등록")
+    try:
+        return upsert_expense_card(db, payload, current_user, is_admin=_is_admin_user(db, current_user))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.delete("/expenses/cards/{card_id}")
+def delete_expense_card_route(
+    card_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_any_permission(db, current_user, ["payroll_view", "payroll_edit", "ledger_view", "ledger_edit", "dashboard"], "경비 카드 삭제")
+    try:
+        return delete_expense_card(db, card_id, current_user, is_admin=_is_admin_user(db, current_user))
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/expenses/batches")
+def get_expense_batches_route(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_any_permission(db, current_user, ["payroll_view", "ledger_view", "dashboard"], "경비 배치 목록 조회")
+    return list_expense_batches(db, current_user, is_admin=_is_admin_user(db, current_user))
+
+
+@router.post("/expenses/batches/import-file")
+async def post_import_expense_batch_file_route(
+    file: UploadFile = File(...),
+    cardKind: str = Form(default="CORP_CARD"),
+    cardLast4: str = Form(default=""),
+    empId: str = Form(default=""),
+    dept: str = Form(default="전사공통"),
+    projectCode: str = Form(default=""),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_any_permission(db, current_user, ["payroll_view", "payroll_edit", "ledger_view", "ledger_edit", "dashboard"], "카드사 CSV·엑셀 일괄 업로드")
+    content = await file.read()
+    if len(content) > 10 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="파일 크기는 10MB 이하만 지원합니다.")
+    try:
+        return import_card_statement_batch(
+            db,
+            filename=file.filename or "statement.csv",
+            file_bytes=content,
+            actor=current_user,
+            card_kind=cardKind,
+            card_last4=cardLast4,
+            emp_id=empId,
+            dept=dept,
+            project_code=projectCode,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.put("/expenses/batches/{batch_id}")
+def put_expense_batch_route(
+    batch_id: str,
+    payload: dict[str, Any],
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_any_permission(db, current_user, ["payroll_view", "payroll_edit", "ledger_view", "ledger_edit", "dashboard"], "경비 배치 수정")
+    try:
+        items = list(payload.get("items") or [])
+        return update_expense_batch(db, batch_id, items, current_user, is_admin=_is_admin_user(db, current_user))
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/expenses/batches/{batch_id}/commit")
+def post_commit_expense_batch_route(
+    batch_id: str,
+    payload: dict[str, Any],
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_any_permission(db, current_user, ["payroll_view", "payroll_edit", "ledger_view", "ledger_edit", "dashboard"], "경비 배치 지출결의 일괄 상신")
+    can_approve = (
+        _is_admin_user(db, current_user)
+        or user_has_permission(db, current_user, "ledger_edit")
+        or user_has_permission(db, current_user, "payroll_edit")
+    )
+    auto_approve = bool(payload.get("autoApprove", False)) and can_approve
+    try:
+        res = commit_expense_batch(
+            db,
+            batch_id,
+            current_user,
+            is_admin=_is_admin_user(db, current_user),
+            selected_indices=payload.get("selectedIndices"),
+            items_override=payload.get("items"),
+            emp_id=str(payload.get("empId") or ""),
+            dept=str(payload.get("dept") or "전사공통"),
+            auto_approve=auto_approve,
+        )
+        record_audit_log(
+            db,
+            actor_email=current_user.email,
+            actor_name=current_user.name,
+            module="EXPENSE_BATCH",
+            action="COMMIT",
+            entity_type="EXPENSE_BATCH",
+            entity_id=res["batch"]["batchNo"],
+            summary=f"카드내역 일괄 상신 {res['createdCount']}건 (중복건너뜀 {res['skippedDuplicates']}건)",
+        )
+        return res
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/payroll/expenses/{claim_id}/reimburse")
+def post_reimburse_expense_route(
+    claim_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_any_permission(db, current_user, ["ledger_edit", "payroll_edit"], "개인카드 임직원 환급 정산")
+    try:
+        res = mark_expense_reimbursed(db, claim_id, current_user)
+        record_audit_log(
+            db,
+            actor_email=current_user.email,
+            actor_name=current_user.name,
+            module="EXPENSE",
+            action="REIMBURSE",
+            entity_type="EXPENSE_CLAIM",
+            entity_id=res["claim"]["claimNo"],
+            summary=f"개인카드 환급 완료 ({res['claim']['empName']} {res['claim']['supplyAmt']:,}원)",
+        )
+        return res
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

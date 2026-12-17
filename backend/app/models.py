@@ -1338,6 +1338,15 @@ class ErpExpenseClaim(Base):
     linked_tx_id: Mapped[str] = mapped_column(String(64), nullable=False, default="")
     reject_reason: Mapped[str] = mapped_column(Text, nullable=False, default="")
     approved_by: Mapped[str] = mapped_column(String(100), nullable=False, default="")
+    owner_email: Mapped[str] = mapped_column(String(255), nullable=False, default="", index=True)
+    expense_category: Mapped[str] = mapped_column(String(32), nullable=False, default="CORP_CARD")
+    payment_source: Mapped[str] = mapped_column(String(32), nullable=False, default="법인카드")
+    approval_no: Mapped[str] = mapped_column(String(48), nullable=False, default="")
+    card_last4: Mapped[str] = mapped_column(String(8), nullable=False, default="")
+    dedup_key: Mapped[str] = mapped_column(String(80), nullable=False, default="", index=True)
+    is_reimbursable: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    reimb_state: Mapped[str] = mapped_column(String(16), nullable=False, default="NONE")
+    batch_id: Mapped[str] = mapped_column(String(36), nullable=False, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
@@ -1361,3 +1370,59 @@ class ErpDocDispatchLog(Base):
     error_message: Mapped[str] = mapped_column(Text, nullable=False, default="")
     sent_by: Mapped[str] = mapped_column(String(100), nullable=False, default="")
     sent_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+
+
+# ==================== Sprint 6-1: Account-Scoped Expense Cards, Batches & Receipts ====================
+
+
+class ErpCorporateCard(Base):
+    __tablename__ = "erp_corporate_cards"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    card_no_masked: Mapped[str] = mapped_column(String(32), nullable=False, default="")
+    card_last4: Mapped[str] = mapped_column(String(8), nullable=False, default="", index=True)
+    card_issuer: Mapped[str] = mapped_column(String(32), nullable=False, default="신한")
+    card_kind: Mapped[str] = mapped_column(String(24), nullable=False, default="CORP_CARD")  # CORP_CARD|PERSONAL_CARD
+    owner_email: Mapped[str] = mapped_column(String(255), nullable=False, default="", index=True)
+    owner_emp_id: Mapped[str] = mapped_column(String(32), nullable=False, default="")
+    owner_name: Mapped[str] = mapped_column(String(80), nullable=False, default="")
+    default_dept: Mapped[str] = mapped_column(String(60), nullable=False, default="전사공통")
+    monthly_limit_krw: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class ErpExpenseBatch(Base):
+    __tablename__ = "erp_expense_batches"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    batch_no: Mapped[str] = mapped_column(String(40), unique=True, nullable=False, index=True)
+    source_kind: Mapped[str] = mapped_column(String(24), nullable=False, default="CSV_EXCEL")  # CSV_EXCEL|IMAGE_OCR|SCAN_PDF
+    card_issuer: Mapped[str] = mapped_column(String(32), nullable=False, default="기타")
+    filename: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    owner_email: Mapped[str] = mapped_column(String(255), nullable=False, default="", index=True)
+    uploaded_by: Mapped[str] = mapped_column(String(100), nullable=False, default="")
+    total_rows: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    parsed_rows: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    duplicate_rows: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    items_json: Mapped[list] = mapped_column(PortableJSON, nullable=False, default=list)
+    state: Mapped[str] = mapped_column(String(20), nullable=False, default="DRAFT")  # DRAFT|COMMITTED
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class ErpExpenseReceipt(Base):
+    __tablename__ = "erp_expense_receipts"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    batch_id: Mapped[str] = mapped_column(String(36), nullable=False, default="", index=True)
+    card_id: Mapped[str] = mapped_column(String(36), nullable=False, default="")
+    owner_email: Mapped[str] = mapped_column(String(255), nullable=False, default="", index=True)
+    dedup_key: Mapped[str] = mapped_column(String(80), nullable=False, default="", index=True)
+    file_path: Mapped[str] = mapped_column(String(300), nullable=False, default="")
+    mime_type: Mapped[str] = mapped_column(String(80), nullable=False, default="")
+    ocr_engine: Mapped[str] = mapped_column(String(32), nullable=False, default="TABULAR_MAPPER")
+    confidence: Mapped[float] = mapped_column(Float, nullable=False, default=1.0)
+    extracted_json: Mapped[dict] = mapped_column(PortableJSON, nullable=False, default=dict)
+    claim_id: Mapped[str] = mapped_column(String(36), nullable=False, default="", index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

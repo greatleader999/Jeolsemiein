@@ -1702,10 +1702,55 @@ def evaluate_case_detail(db: Session, case: ErpWorkflowCase, now: datetime | Non
     }
 
 
-def build_workflow_radar(db: Session, current_user: User | None = None) -> dict[str, Any]:
+def _blueprint_domain(bp_code: str) -> str:
+    prefix = str(bp_code or "").split("-", 1)[0].strip().upper()
+    return {
+        "ENG": "engineering",
+        "SAL": "sales",
+        "PUR": "purchasing",
+        "INV": "inventory",
+        "PRD": "production",
+        "QC": "quality",
+        "AS": "as",
+        "FIN": "ledger",
+        "EXP": "ledger",
+    }.get(prefix, "")
+
+
+def is_workflow_case_visible(
+    case_detail: dict[str, Any],
+    current_user: User | None,
+    allowed_domains: set[str] | None = None,
+    is_admin: bool = False,
+) -> bool:
+    if current_user is None or is_admin:
+        return True
+    if case_detail.get("authorId") == current_user.id:
+        return True
+    for n in case_detail.get("nodes") or []:
+        if n.get("assigneeId") == current_user.id:
+            return True
+    if allowed_domains:
+        dom = _blueprint_domain(str(case_detail.get("blueprintCode") or ""))
+        if dom and dom in allowed_domains:
+            return True
+    return False
+
+
+def build_workflow_radar(
+    db: Session,
+    current_user: User | None = None,
+    allowed_domains: set[str] | None = None,
+    is_admin: bool = True,
+) -> dict[str, Any]:
     now = datetime.now(timezone.utc)
     cases = db.query(ErpWorkflowCase).order_by(ErpWorkflowCase.updated_at.desc()).all()
-    details = [evaluate_case_detail(db, c, now=now) for c in cases]
+    all_details = [evaluate_case_detail(db, c, now=now) for c in cases]
+    details = [
+        d
+        for d in all_details
+        if is_workflow_case_visible(d, current_user, allowed_domains=allowed_domains, is_admin=is_admin)
+    ]
 
     active_cnt = sum(1 for d in details if d["state"] in {"ACTIVE", "REWORK"})
     bottleneck_cases = [d for d in details if d["hasBottleneck"] and d["state"] != "SUCCEEDED"]
@@ -1782,4 +1827,6 @@ def build_workflow_radar(db: Session, current_user: User | None = None) -> dict[
         "cases": details,
         "myTasks": my_tasks,
         "blueprints": list_blueprints(db),
+        "visibilityScope": "ADMIN_ALL" if (current_user is None or is_admin) else "USER_SCOPED",
+        "visibleCaseCount": len(details),
     }

@@ -491,36 +491,66 @@ def decide_leave_request(db: Session, req_id: str, decision: str, actor: User) -
     return {"id": row.id, "requestNo": row.request_no, "state": row.state}
 
 
-def list_expense_claims(db: Session) -> dict[str, Any]:
-    rows = db.query(ErpExpenseClaim).order_by(ErpExpenseClaim.created_at.desc()).all()
+def _serialize_expense_claim(r: ErpExpenseClaim) -> dict[str, Any]:
+    return {
+        "id": r.id,
+        "claimNo": r.claim_no,
+        "claimDate": r.claim_date,
+        "empId": r.emp_id,
+        "empName": r.emp_name,
+        "dept": r.dept,
+        "projectCode": r.project_code,
+        "vendor": r.vendor,
+        "description": r.description,
+        "accountCode": r.account_code,
+        "evidenceType": r.evidence_type,
+        "supplyAmt": int(r.supply_amt or 0),
+        "vatAmt": int(r.vat_amt or 0),
+        "deduct": r.deduct,
+        "state": r.state,
+        "linkedTxId": r.linked_tx_id,
+        "rejectReason": r.reject_reason,
+        "approvedBy": r.approved_by,
+        "ownerEmail": getattr(r, "owner_email", "") or "",
+        "expenseCategory": getattr(r, "expense_category", "CORP_CARD") or "CORP_CARD",
+        "paymentSource": getattr(r, "payment_source", "법인카드") or "법인카드",
+        "approvalNo": getattr(r, "approval_no", "") or "",
+        "cardLast4": getattr(r, "card_last4", "") or "",
+        "isReimbursable": bool(getattr(r, "is_reimbursable", False)),
+        "reimbState": getattr(r, "reimb_state", "NONE") or "NONE",
+        "batchId": getattr(r, "batch_id", "") or "",
+    }
+
+
+def list_expense_claims(
+    db: Session,
+    current_user: User | None = None,
+    is_admin: bool = True,
+) -> dict[str, Any]:
+    q = db.query(ErpExpenseClaim)
+    if current_user is not None and not is_admin:
+        q = q.filter(ErpExpenseClaim.owner_email == current_user.email)
+    rows = q.order_by(ErpExpenseClaim.created_at.desc()).all()
+    corp_krw = sum(
+        int(r.supply_amt or 0) + int(r.vat_amt or 0)
+        for r in rows
+        if r.state != "REJECTED" and (getattr(r, "expense_category", "CORP_CARD") or "CORP_CARD") == "CORP_CARD"
+    )
+    personal_unpaid_krw = sum(
+        int(r.supply_amt or 0) + int(r.vat_amt or 0)
+        for r in rows
+        if r.state == "APPROVED" and bool(getattr(r, "is_reimbursable", False)) and (getattr(r, "reimb_state", "NONE") or "NONE") == "UNPAID"
+    )
     return {
         "kpis": {
             "totalCount": len(rows),
             "submittedCount": sum(1 for r in rows if r.state == "SUBMITTED"),
             "approvedAmountKrw": sum(int(r.supply_amt or 0) + int(r.vat_amt or 0) for r in rows if r.state == "APPROVED"),
+            "corpCardKrw": corp_krw,
+            "personalUnpaidKrw": personal_unpaid_krw,
+            "scopeMode": "ADMIN_ALL" if (current_user is None or is_admin) else "PERSONAL",
         },
-        "claims": [
-            {
-                "id": r.id,
-                "claimNo": r.claim_no,
-                "claimDate": r.claim_date,
-                "empId": r.emp_id,
-                "empName": r.emp_name,
-                "dept": r.dept,
-                "projectCode": r.project_code,
-                "vendor": r.vendor,
-                "description": r.description,
-                "accountCode": r.account_code,
-                "evidenceType": r.evidence_type,
-                "supplyAmt": int(r.supply_amt or 0),
-                "vatAmt": int(r.vat_amt or 0),
-                "state": r.state,
-                "linkedTxId": r.linked_tx_id,
-                "rejectReason": r.reject_reason,
-                "approvedBy": r.approved_by,
-            }
-            for r in rows
-        ],
+        "claims": [_serialize_expense_claim(r) for r in rows],
     }
 
 
@@ -533,9 +563,32 @@ def create_expense_claim(db: Session, payload: dict[str, Any], actor: User) -> d
         raise ValueError("공급가액은 0보다 커야 합니다.")
     vat = int(round(float(payload.get("vatAmt") or 0)))
     emp_id = str(payload.get("empId") or "").strip().upper()
-    emp = db.query(MasterEmployee).filter(MasterEmployee.emp_id == emp_id).first() if emp_id else None
+    emp = None
+    if emp_id:
+        emp = db.query(MasterEmployee).filter(MasterEmployee.emp_id == emp_id).first()
+    elif getattr(actor, "email", ""):
+        emp = db.query(MasterEmployee).filter(MasterEmployee.email == actor.email).first()
     claim_no = next_doc_no(db, ErpExpenseClaim, ErpExpenseClaim.claim_no, "EXP")
     c_date = str(payload.get("claimDate") or date.today().isoformat())[:10]
+
+    cat = str(payload.get("expenseCategory") or "CORP_CARD").strip().upper()
+    if cat not in {"CORP_CARD", "PERSONAL_CARD", "VEHICLE", "TRIP", "CASH_SIMPLE"}:
+        cat = "CORP_CARD"
+    pay_src_default = {
+        "CORP_CARD": "법인카드",
+        "PERSONAL_CARD": "개인카드",
+        "VEHICLE": "차량유지비",
+        "TRIP": "출장비",
+        "CASH_SIMPLE": "현금·간이",
+    }.get(cat, "법인카드")
+    pay_src = str(payload.get("paymentSource") or pay_src_default).strip()
+    ev_default = "법인카드" if cat == "CORP_CARD" else ("간이영수증·현금" if cat == "CASH_SIMPLE" else pay_src_default)
+    evidence_type = str(payload.get("evidenceType") or ev_default).strip()
+    is_reimb = bool(payload.get("isReimbursable", cat == "PERSONAL_CARD" or "개인" in pay_src))
+    reimb_state = "UNPAID" if is_reimb else "NONE"
+    card_last4 = str(payload.get("cardLast4") or "").strip()[-4:]
+    approval_no = str(payload.get("approvalNo") or "").strip()[:48]
+    dedup_key = str(payload.get("dedupKey") or "").strip()
 
     row = ErpExpenseClaim(
         id=str(uuid4()),
@@ -548,18 +601,27 @@ def create_expense_claim(db: Session, payload: dict[str, Any], actor: User) -> d
         vendor=vendor,
         description=str(payload.get("description") or "").strip(),
         account_code=str(payload.get("accountCode") or "관리비").strip(),
-        evidence_type=str(payload.get("evidenceType") or "법인카드").strip(),
+        evidence_type=evidence_type,
         supply_amt=supply,
         vat_amt=vat,
         deduct="N" if str(payload.get("deduct") or "Y").upper() == "N" else "Y",
         state="SUBMITTED",
+        owner_email=str(payload.get("ownerEmail") or actor.email or "").strip(),
+        expense_category=cat,
+        payment_source=pay_src,
+        approval_no=approval_no,
+        card_last4=card_last4,
+        dedup_key=dedup_key,
+        is_reimbursable=is_reimb,
+        reimb_state=reimb_state,
+        batch_id=str(payload.get("batchId") or "").strip(),
     )
     db.add(row)
     db.commit()
     db.refresh(row)
     yr = int(c_date[:4]) if c_date[:4].isdigit() else 2026
     budget_chk = check_budget_status(db, yr, row.account_code, add_amt_krw=supply)
-    return {"claim": next(c for c in list_expense_claims(db)["claims"] if c["id"] == row.id), "budgetCheck": budget_chk}
+    return {"claim": _serialize_expense_claim(row), "budgetCheck": budget_chk}
 
 
 def decide_expense_claim(
@@ -621,10 +683,18 @@ def decide_expense_claim(
     }
 
 
-def update_expense_claim(db: Session, claim_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+def update_expense_claim(
+    db: Session,
+    claim_id: str,
+    payload: dict[str, Any],
+    actor: User | None = None,
+    is_admin: bool = True,
+) -> dict[str, Any]:
     row = db.query(ErpExpenseClaim).filter(ErpExpenseClaim.id == claim_id).first()
     if not row:
         raise ValueError("수정할 경비 지출결의를 찾을 수 없습니다.")
+    if actor is not None and not is_admin and row.owner_email and row.owner_email != actor.email:
+        raise PermissionError("본인이 작성한 경비 지출결의만 수정할 수 있습니다.")
     if row.state == "APPROVED":
         raise ValueError("승인·원장 전기된 경비 지출결의는 수정할 수 없습니다.")
     if "vendor" in payload and payload["vendor"] is not None:
@@ -653,15 +723,28 @@ def update_expense_claim(db: Session, claim_id: str, payload: dict[str, Any]) ->
             row.deduct = dv
     if "evidenceType" in payload and payload["evidenceType"] is not None:
         row.evidence_type = str(payload["evidenceType"]).strip() or "법인카드"
+    if "expenseCategory" in payload and payload["expenseCategory"] is not None:
+        cat = str(payload["expenseCategory"]).strip().upper()
+        if cat in {"CORP_CARD", "PERSONAL_CARD", "VEHICLE", "TRIP", "CASH_SIMPLE"}:
+            row.expense_category = cat
+            row.is_reimbursable = cat == "PERSONAL_CARD"
+            row.reimb_state = "UNPAID" if row.is_reimbursable else "NONE"
     row.updated_at = datetime.now(timezone.utc)
     db.commit()
-    return {"claim": next(c for c in list_expense_claims(db)["claims"] if c["id"] == row.id)}
+    return {"claim": _serialize_expense_claim(row)}
 
 
-def delete_expense_claim(db: Session, claim_id: str) -> dict[str, Any]:
+def delete_expense_claim(
+    db: Session,
+    claim_id: str,
+    actor: User | None = None,
+    is_admin: bool = True,
+) -> dict[str, Any]:
     row = db.query(ErpExpenseClaim).filter(ErpExpenseClaim.id == claim_id).first()
     if not row:
         raise ValueError("삭제할 경비 지출결의를 찾을 수 없습니다.")
+    if actor is not None and not is_admin and row.owner_email and row.owner_email != actor.email:
+        raise PermissionError("본인이 작성한 경비 지출결의만 삭제할 수 있습니다.")
     if row.state == "APPROVED":
         raise ValueError("승인·원장 전기된 경비 지출결의는 삭제할 수 없습니다.")
     cno = row.claim_no

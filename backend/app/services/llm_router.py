@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import logging
 import re
@@ -793,3 +794,164 @@ async def answer_jeolse_ai(
     fallback = _builtin_jeolse_answer(question, context)
     detail = _extract_http_error_detail(last_exc) if last_exc else "Unknown error"
     return {"source": "절세AI 내장 엔진 (API 폴백)", "answer": f"[외부 API 연결 실패: {detail}]\n\n{fallback}", "actions": actions}
+
+
+def _extract_json_object(raw_text: str) -> dict[str, Any] | None:
+    txt = str(raw_text or "").strip()
+    if not txt:
+        return None
+    fenced = re.search(r"```(?:json)?\s*(\{[\s\S]*?\})\s*```", txt, flags=re.IGNORECASE)
+    if fenced:
+        txt = fenced.group(1).strip()
+    else:
+        brace = re.search(r"(\{[\s\S]*\})", txt)
+        if brace:
+            txt = brace.group(1).strip()
+    try:
+        parsed = json.loads(txt)
+        return parsed if isinstance(parsed, dict) else None
+    except Exception:
+        return None
+
+
+async def extract_receipt_with_vision_llm(
+    image_bytes: bytes,
+    mime_type: str,
+    runtime_ai: dict[str, Any] | None = None,
+    hint_text: str = "",
+) -> dict[str, Any] | None:
+    """Extract structured Korean receipt/card-slip fields via configured Vision LLM (Gemini/Claude/OpenAI)."""
+    if not image_bytes:
+        return None
+    settings = get_settings()
+    rt = runtime_ai or {}
+    keys = rt.get("keys") or {}
+    primary_provider = str(rt.get("provider") or settings.ai_default_provider or "gemini").lower()
+    fallback_provider = str(rt.get("fallback") or settings.ai_fallback_provider or "").lower()
+    primary_model = str(rt.get("model") or settings.ai_model or "").strip()
+    fallback_model = str(rt.get("fallbackModel") or "").strip()
+
+    candidates: list[tuple[str, str]] = [(primary_provider, primary_model)]
+    if fallback_provider and (
+        fallback_provider != primary_provider or (fallback_model and fallback_model != primary_model)
+    ):
+        candidates.append((fallback_provider, fallback_model))
+
+    active = [
+        (prov, mod, _resolve_api_key(prov, keys, settings))
+        for prov, mod in candidates
+    ]
+    active = [c for c in active if c[2]]
+    if not active:
+        return None
+
+    b64 = base64.b64encode(image_bytes).decode("ascii")
+    clean_mime = (mime_type or "image/jpeg").split(";")[0].strip().lower()
+    if clean_mime == "image/jpg":
+        clean_mime = "image/jpeg"
+    endpoint_override = str(rt.get("endpoint") or settings.ai_endpoint or "").strip()
+
+    hint_note = f"\n추가 힌트 텍스트:\n{hint_text.strip()[:500]}" if hint_text.strip() else ""
+    prompt = (
+        "당신은 한국 법인카드·개인카드 영수증/거래명세서 OCR 판독기입니다. "
+        "첨부 이미지에서 경비 정산 필드를 추출해 순수 JSON 객체 하나만 응답하세요.\n"
+        "필수 키: vendor(가맹점명), bizNo(사업자번호 XXX-XX-XXXXX 또는 빈문자열), "
+        "claimDate(YYYY-MM-DD 또는 빈문자열), claimTime(HH:MM 또는 빈문자열), "
+        "totalAmt(총합계 정수 원), supplyAmt(공급가액 정수 원), vatAmt(부가세 정수 원), "
+        "approvalNo(승인번호 문자열), cardLast4(카드 끝4자리), cardIssuer(카드사명), "
+        "description(적요/품목 요약), confidence(0.0~1.0 실수)."
+        f"{hint_note}"
+    )
+
+    timeout = httpx.Timeout(connect=10.0, read=45.0, write=15.0, pool=10.0)
+    async with httpx.AsyncClient(timeout=timeout) as client:
+        for prov, mod, api_key in active:
+            try:
+                if prov == "gemini":
+                    model = mod or DEFAULT_MODELS["gemini"]
+                    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
+                    resp = await client.post(
+                        url,
+                        json={
+                            "contents": [
+                                {
+                                    "role": "user",
+                                    "parts": [
+                                        {"text": prompt},
+                                        {"inline_data": {"mime_type": clean_mime, "data": b64}},
+                                    ],
+                                }
+                            ]
+                        },
+                    )
+                    resp.raise_for_status()
+                    raw_text = _extract_gemini_text(resp.json())
+                    source = f"Gemini ({model})"
+                elif prov == "claude":
+                    model = mod or DEFAULT_MODELS["claude"]
+                    resp = await client.post(
+                        "https://api.anthropic.com/v1/messages",
+                        headers={
+                            "x-api-key": api_key,
+                            "anthropic-version": "2023-06-01",
+                            "content-type": "application/json",
+                        },
+                        json={
+                            "model": model,
+                            "max_tokens": 900,
+                            "messages": [
+                                {
+                                    "role": "user",
+                                    "content": [
+                                        {
+                                            "type": "image",
+                                            "source": {
+                                                "type": "base64",
+                                                "media_type": clean_mime,
+                                                "data": b64,
+                                            },
+                                        },
+                                        {"type": "text", "text": prompt},
+                                    ],
+                                }
+                            ],
+                        },
+                    )
+                    resp.raise_for_status()
+                    blocks = resp.json().get("content") or []
+                    raw_text = "\n".join(str(b.get("text") or "") for b in blocks if isinstance(b, dict))
+                    source = f"Claude ({model})"
+                else:
+                    endpoint = _validate_custom_endpoint(endpoint_override or "https://api.openai.com/v1/chat/completions")
+                    model = mod or DEFAULT_MODELS["openai"]
+                    resp = await client.post(
+                        endpoint,
+                        headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+                        json={
+                            "model": model,
+                            "messages": [
+                                {
+                                    "role": "user",
+                                    "content": [
+                                        {"type": "text", "text": prompt},
+                                        {"type": "image_url", "image_url": {"url": f"data:{clean_mime};base64,{b64}"}},
+                                    ],
+                                }
+                            ],
+                        },
+                    )
+                    resp.raise_for_status()
+                    choices = resp.json().get("choices") or []
+                    raw_content = ((choices[0].get("message") or {}).get("content") if choices else "") or ""
+                    if isinstance(raw_content, list):
+                        raw_text = "\n".join(str(b.get("text") or "") for b in raw_content if isinstance(b, dict))
+                    else:
+                        raw_text = str(raw_content)
+                    source = f"{prov.upper()} ({model})"
+
+                parsed = _extract_json_object(raw_text)
+                if parsed:
+                    return {"engine": f"VISION:{source}", "parsed": parsed}
+            except Exception as exc:
+                logger.warning("Vision OCR failed for %s (%s): %s", prov, mod or "default", _extract_http_error_detail(exc))
+    return None

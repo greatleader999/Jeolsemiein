@@ -403,8 +403,9 @@ def commit_expense_batch(
         if idx_set is None and not it.get("selected", True):
             continue
         sup = int(round(float(it.get("supplyAmt") or 0)))
-        if sup <= 0:
-            continue
+        vendor_txt = str(it.get("vendor") or "").strip()
+        if not vendor_txt or sup <= 0:
+            raise ValueError("선택된 항목 중 가맹점 또는 공급가액이 누락된 행이 있습니다. 편집 후 다시 상신하세요.")
 
         claim_res = create_expense_claim(
             db,
@@ -413,7 +414,7 @@ def commit_expense_batch(
                 "empId": emp_id,
                 "dept": dept,
                 "projectCode": str(it.get("projectCode") or "").strip().upper(),
-                "vendor": str(it.get("vendor") or "").strip(),
+                "vendor": vendor_txt,
                 "description": str(it.get("description") or "").strip(),
                 "accountCode": str(it.get("accountCode") or "관리비").strip(),
                 "supplyAmt": sup,
@@ -430,19 +431,32 @@ def commit_expense_batch(
         )
         clm = claim_res["claim"]
 
-        rec = ErpExpenseReceipt(
-            id=str(uuid4()),
-            batch_id=row.id,
-            owner_email=row.owner_email or actor.email,
-            dedup_key=str(it.get("dedupKey") or ""),
-            file_path=row.filename,
-            mime_type="text/csv",
-            ocr_engine="TABULAR_MAPPER",
-            confidence=float(it.get("confidence") or 0.95),
-            extracted_json=it,
-            claim_id=clm["id"],
+        existing_rec_id = str(it.get("receiptId") or "").strip()
+        existing_rec = (
+            db.query(ErpExpenseReceipt).filter(ErpExpenseReceipt.id == existing_rec_id).first()
+            if existing_rec_id
+            else None
         )
-        db.add(rec)
+        if existing_rec:
+            existing_rec.claim_id = clm["id"]
+            existing_rec.dedup_key = str(it.get("dedupKey") or existing_rec.dedup_key or "")
+            existing_rec.extracted_json = it
+            clm["receiptId"] = existing_rec.id
+            clm["receiptPreviewUrl"] = f"/api/expenses/receipts/{existing_rec.id}/file"
+        else:
+            rec = ErpExpenseReceipt(
+                id=str(uuid4()),
+                batch_id=row.id,
+                owner_email=row.owner_email or actor.email,
+                dedup_key=str(it.get("dedupKey") or ""),
+                file_path=row.filename,
+                mime_type="text/csv",
+                ocr_engine="TABULAR_MAPPER",
+                confidence=float(it.get("confidence") or 0.95),
+                extracted_json=it,
+                claim_id=clm["id"],
+            )
+            db.add(rec)
 
         if auto_approve and is_admin:
             dec = decide_expense_claim(db, clm["id"], "APPROVE", actor)

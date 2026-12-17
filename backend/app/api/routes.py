@@ -15,7 +15,7 @@ from urllib.parse import quote
 from uuid import uuid4
 
 from fastapi import APIRouter, Cookie, Depends, File, Form, Header, HTTPException, Query, Request, Response, UploadFile, status
-from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, RedirectResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -349,6 +349,11 @@ from app.services.ledger_service import (
     import_ledger_file,
     serialize_ledger_row,
     update_ledger_entry,
+)
+from app.services.expense_ocr_service import (
+    get_receipt_file_for_user,
+    reparse_receipt_item,
+    scan_receipt_images_to_batch,
 )
 from app.services.grant_service import (
     get_grant_sync_meta,
@@ -7023,4 +7028,118 @@ def post_reimburse_expense_route(
         )
         return res
     except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+# ==================== Sprint 6-2 Routes: Receipt Camera Capture, Hybrid OCR & Split Viewer ====================
+
+
+@router.post("/expenses/receipts/scan")
+async def post_scan_receipt_images_route(
+    files: list[UploadFile] = File(...),
+    cardKind: str = Form(default="CORP_CARD"),
+    cardLast4: str = Form(default=""),
+    empId: str = Form(default=""),
+    dept: str = Form(default="전사공통"),
+    projectCode: str = Form(default=""),
+    ocrTextHint: str = Form(default=""),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_any_permission(
+        db,
+        current_user,
+        ["payroll_view", "payroll_edit", "ledger_view", "ledger_edit", "dashboard"],
+        "모바일 카메라·영수증 이미지 OCR 스캔",
+    )
+    files_data: list[tuple[str, str, bytes]] = []
+    for f in files:
+        content = await f.read()
+        files_data.append((f.filename or "receipt.jpg", f.content_type or "", content))
+    runtime_ai = _merge_runtime_ai_config(db, None)
+    try:
+        res = await scan_receipt_images_to_batch(
+            db,
+            files_data,
+            current_user,
+            card_kind=cardKind,
+            card_last4=cardLast4,
+            emp_id=empId,
+            dept=dept,
+            project_code=projectCode,
+            ocr_text_hint=ocrTextHint,
+            runtime_ai=runtime_ai,
+        )
+        record_audit_log(
+            db,
+            actor_email=current_user.email,
+            actor_name=current_user.name,
+            module="EXPENSE_OCR",
+            action="SCAN",
+            entity_type="EXPENSE_BATCH",
+            entity_id=res["batch"]["batchNo"],
+            summary=f"영수증 이미지 OCR 분석 {len(res['receipts'])}건",
+        )
+        return res
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/expenses/receipts/{receipt_id}/file")
+def get_receipt_image_file_route(
+    receipt_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_any_permission(
+        db,
+        current_user,
+        ["payroll_view", "payroll_edit", "ledger_view", "ledger_edit", "dashboard"],
+        "영수증 이미지 조회",
+    )
+    can_view_all = (
+        _is_admin_user(db, current_user)
+        or user_has_permission(db, current_user, "ledger_edit")
+        or user_has_permission(db, current_user, "payroll_edit")
+    )
+    try:
+        target, mime_type, _ = get_receipt_file_for_user(db, receipt_id, current_user, is_admin=can_view_all)
+        return FileResponse(path=str(target), media_type=mime_type)
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except (ValueError, FileNotFoundError) as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.post("/expenses/receipts/{receipt_id}/reparse")
+async def post_reparse_receipt_route(
+    receipt_id: str,
+    payload: dict[str, Any],
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_any_permission(
+        db,
+        current_user,
+        ["payroll_view", "payroll_edit", "ledger_view", "ledger_edit", "dashboard"],
+        "영수증 이미지 OCR 재분석",
+    )
+    can_manage_all = (
+        _is_admin_user(db, current_user)
+        or user_has_permission(db, current_user, "ledger_edit")
+        or user_has_permission(db, current_user, "payroll_edit")
+    )
+    runtime_ai = _merge_runtime_ai_config(db, None)
+    try:
+        return await reparse_receipt_item(
+            db,
+            receipt_id,
+            current_user,
+            is_admin=can_manage_all,
+            ocr_text_hint=str(payload.get("ocrTextHint") or ""),
+            runtime_ai=runtime_ai,
+        )
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except (ValueError, FileNotFoundError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

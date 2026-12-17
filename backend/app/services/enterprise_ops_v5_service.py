@@ -13,6 +13,7 @@ from app.models import (
     ErpAttendanceLog,
     ErpBudget,
     ErpExpenseClaim,
+    ErpExpenseReceipt,
     ErpLeaveRequest,
     ErpProject,
     ErpSalesOrder,
@@ -531,6 +532,12 @@ def list_expense_claims(
     if current_user is not None and not is_admin:
         q = q.filter(ErpExpenseClaim.owner_email == current_user.email)
     rows = q.order_by(ErpExpenseClaim.created_at.desc()).all()
+    claim_ids = [r.id for r in rows if r.id]
+    rec_by_claim: dict[str, ErpExpenseReceipt] = {}
+    if claim_ids:
+        for rec in db.query(ErpExpenseReceipt).filter(ErpExpenseReceipt.claim_id.in_(claim_ids)).all():
+            if rec.claim_id and rec.claim_id not in rec_by_claim:
+                rec_by_claim[rec.claim_id] = rec
     corp_krw = sum(
         int(r.supply_amt or 0) + int(r.vat_amt or 0)
         for r in rows
@@ -541,6 +548,17 @@ def list_expense_claims(
         for r in rows
         if r.state == "APPROVED" and bool(getattr(r, "is_reimbursable", False)) and (getattr(r, "reimb_state", "NONE") or "NONE") == "UNPAID"
     )
+    claims_out = []
+    for r in rows:
+        item = _serialize_expense_claim(r)
+        rec = rec_by_claim.get(r.id)
+        if rec and str(rec.mime_type or "").startswith("image/"):
+            item["receiptId"] = rec.id
+            item["receiptPreviewUrl"] = f"/api/expenses/receipts/{rec.id}/file"
+        else:
+            item["receiptId"] = ""
+            item["receiptPreviewUrl"] = ""
+        claims_out.append(item)
     return {
         "kpis": {
             "totalCount": len(rows),
@@ -550,7 +568,7 @@ def list_expense_claims(
             "personalUnpaidKrw": personal_unpaid_krw,
             "scopeMode": "ADMIN_ALL" if (current_user is None or is_admin) else "PERSONAL",
         },
-        "claims": [_serialize_expense_claim(r) for r in rows],
+        "claims": claims_out,
     }
 
 

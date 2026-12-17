@@ -955,21 +955,48 @@
               <div id="exp-cards-list" class="flex flex-wrap gap-2"></div>
             </div>
 
-            <!-- 카드사 CSV / 엑셀 일괄 업로드 & 편집 워크벤치 -->
+            <!-- 카드사 CSV / 엑셀 일괄 업로드 & 모바일 카메라 영수증 OCR + 좌우 대조 편집 워크벤치 -->
             <div class="p-4 rounded-xl bg-[var(--card)] border border-[var(--border)] space-y-3">
               <div class="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <div class="font-semibold">카드사 CSV · 엑셀(XLS/XLSX) 이용내역 일괄 입력 &amp; 정리 워크벤치</div>
-                  <div class="text-[11px] text-[var(--muted-foreground)]">9개 카드사 이용내역 파일을 올리면 중복 승인건을 걸러내고 가맹점별 계정·부가세 공제를 자동 분류합니다.</div>
+                  <div class="font-semibold">경비 자동 입력 &amp; 정리·편집 워크벤치</div>
+                  <div class="text-[11px] text-[var(--muted-foreground)]">9개 카드사 CSV/엑셀 또는 모바일 카메라·영수증 이미지 OCR로 자동 추출한 뒤 좌우 원본 대조 후 일괄 상신합니다.</div>
+                </div>
+                <div class="inline-flex rounded-lg bg-[var(--content)] p-0.5 border border-[var(--card-border)]">
+                  <button type="button" id="btn-exp-mode-csv" onclick="switchExpenseInputMode('csv')" class="px-2.5 py-1 rounded-md text-[11px] font-semibold bg-[var(--primary)] text-[var(--primary-foreground)]">카드사 CSV · 엑셀 일괄</button>
+                  <button type="button" id="btn-exp-mode-ocr" onclick="switchExpenseInputMode('ocr')" class="px-2.5 py-1 rounded-md text-[11px] font-medium text-[var(--muted-foreground)]">영수증 촬영 · 이미지 OCR</button>
                 </div>
               </div>
-              <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 items-end">
+
+              <!-- 모드 1: 카드사 CSV/엑셀 -->
+              <div id="exp-mode-csv" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 items-end">
                 <label class="sm:col-span-2 space-y-1 block"><span class="text-[var(--muted-foreground)]">카드내역 파일 (.csv, .xls, .xlsx)</span><input id="exp-batch-file" type="file" accept=".csv,.xls,.xlsx,.txt" class="w-full px-2 py-1 rounded-lg bg-[var(--content)] border border-[var(--border)]" /></label>
                 <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">경비 구분</span><select id="exp-batch-kind" class="w-full px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]"><option value="CORP_CARD">법인카드</option><option value="PERSONAL_CARD">개인카드(환급대상)</option><option value="VEHICLE">차량유지비</option><option value="TRIP">출장비</option></select></label>
                 <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">카드 끝4자리</span><input id="exp-batch-last4" type="text" maxlength="4" placeholder="1234" class="w-full px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] font-mono text-center" /></label>
                 <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">기본 프로젝트</span><input id="exp-batch-project" type="text" placeholder="PRJ-..." class="w-full px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] uppercase" /></label>
                 <button type="button" onclick="uploadExpenseCardStatement()" class="btn-primary h-8 px-3 rounded-lg font-medium">업로드·자동분류</button>
               </div>
+
+              <!-- 모드 2: 모바일 카메라 촬영 & 다중 영수증 이미지 하이브리드 OCR -->
+              <div id="exp-mode-ocr" class="hidden space-y-2.5">
+                <input id="exp-ocr-camera" type="file" accept="image/*" capture="environment" class="hidden" onchange="uploadExpenseReceipts('exp-ocr-camera')" />
+                <div class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-2 items-end">
+                  <div class="col-span-2 flex flex-wrap items-center gap-2">
+                    <button type="button" onclick="document.getElementById('exp-ocr-camera')?.click()" class="btn-secondary h-8 px-3 rounded-lg font-semibold inline-flex items-center gap-1.5">카메라 촬영</button>
+                    <input id="exp-ocr-files" type="file" accept="image/*" multiple class="flex-1 min-w-[160px] px-2 py-1 rounded-lg bg-[var(--content)] border border-[var(--border)]" />
+                  </div>
+                  <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">경비 구분</span><select id="exp-ocr-kind" class="w-full px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]"><option value="CORP_CARD">법인카드</option><option value="PERSONAL_CARD">개인카드(환급대상)</option><option value="VEHICLE">차량유지비</option><option value="TRIP">출장비</option><option value="CASH_SIMPLE">현금·간이</option></select></label>
+                  <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">카드 끝4자리</span><input id="exp-ocr-last4" type="text" maxlength="4" placeholder="1234" class="w-full px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] font-mono text-center" /></label>
+                  <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">기본 프로젝트</span><input id="exp-ocr-project" type="text" placeholder="PRJ-..." class="w-full px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] uppercase" /></label>
+                  <button type="button" onclick="uploadExpenseReceipts('exp-ocr-files')" class="btn-primary h-8 px-3 rounded-lg font-medium">이미지 OCR 분석</button>
+                </div>
+                <div class="flex flex-wrap items-center gap-2">
+                  <input id="exp-ocr-hint" type="text" placeholder="오프라인/AI 미연동 시 영수증 텍스트 메모 보조 (선택: 예 '스타벅스 강남점 2026-12-16 합계 13,200 승인번호 99881122')" class="flex-1 min-w-[260px] px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] text-[11px]" />
+                  <span class="text-[10px] text-[var(--muted-foreground)]">AI 키 등록 시 Vision 자동 인식 · 미등록 시 로컬 OCR/메모 폴백</span>
+                </div>
+              </div>
+
+              <!-- 중앙 정리·편집 워크벤치 (좌우 원본 대조 Split View) -->
               <div id="exp-batch-workbench" class="hidden space-y-2.5 pt-2 border-t border-[var(--card-border)]">
                 <div class="flex flex-wrap items-center justify-between gap-2">
                   <span id="exp-batch-meta" class="text-[11px] font-medium text-[var(--primary)]"></span>
@@ -978,13 +1005,45 @@
                     <button type="button" id="btn-exp-batch-approve" onclick="commitActiveExpenseBatch(true)" class="btn-primary h-7 px-3 rounded-lg font-semibold">일괄 상신 · 즉시 원장전기</button>
                   </div>
                 </div>
-                <div class="rounded-lg border border-[var(--card-border)] overflow-x-auto max-h-72 overflow-y-auto">
-                  <table class="w-full text-left border-collapse">
-                    <thead class="bg-[var(--content)] text-[var(--muted-foreground)] sticky top-0">
-                      <tr><th class="p-2 w-8"><input type="checkbox" checked onchange="toggleAllExpenseBatchRows(this.checked)" /></th><th class="p-2">이용일 · 상태</th><th class="p-2">가맹점 · 적요</th><th class="p-2">계정과목</th><th class="p-2">공제</th><th class="p-2 text-right">공급가+부가세</th><th class="p-2">프로젝트</th></tr>
-                    </thead>
-                    <tbody id="exp-batch-tbody" class="divide-y divide-[var(--card-border)]"></tbody>
-                  </table>
+                <div class="grid grid-cols-1 lg:grid-cols-12 gap-3 items-start">
+                  <!-- 좌측: 원본 영수증 이미지 대조 뷰어 -->
+                  <div id="exp-receipt-viewer" class="hidden lg:col-span-4 rounded-xl bg-[var(--content)] border border-[var(--card-border)] p-3 space-y-2">
+                    <div class="flex items-center justify-between gap-1">
+                      <span id="exp-viewer-engine" class="px-1.5 py-0.5 rounded bg-[var(--card)] border border-[var(--card-border)] text-[10px] font-mono">OCR</span>
+                      <div class="flex items-center gap-1">
+                        <button type="button" onclick="adjustReceiptViewer(0.2, 0)" class="btn-secondary h-6 px-1.5 rounded text-[10px]">확대+</button>
+                        <button type="button" onclick="adjustReceiptViewer(-0.2, 0)" class="btn-secondary h-6 px-1.5 rounded text-[10px]">축소-</button>
+                        <button type="button" onclick="adjustReceiptViewer(0, 90)" class="btn-secondary h-6 px-1.5 rounded text-[10px]">회전 90°</button>
+                        <button type="button" onclick="adjustReceiptViewer(0, 0, true)" class="btn-secondary h-6 px-1.5 rounded text-[10px]">초기화</button>
+                      </div>
+                    </div>
+                    <div class="h-64 rounded-lg bg-black/30 border border-[var(--border)] overflow-auto flex items-center justify-center p-2">
+                      <img id="exp-viewer-img" alt="원본 영수증 미리보기" class="max-h-full max-w-full object-contain transition-transform duration-150" />
+                    </div>
+                    <div id="exp-viewer-caption" class="text-[11px] text-[var(--muted-foreground)] flex flex-wrap items-center justify-between gap-1"></div>
+                  </div>
+                  <!-- 우측/전체: 편집 그리드 -->
+                  <div id="exp-batch-table-wrap" class="lg:col-span-12 rounded-lg border border-[var(--card-border)] overflow-x-auto max-h-80 overflow-y-auto">
+                    <table class="w-full text-left border-collapse">
+                      <thead class="bg-[var(--content)] text-[var(--muted-foreground)] sticky top-0 z-10">
+                        <tr><th class="p-2 w-8"><input type="checkbox" checked onchange="toggleAllExpenseBatchRows(this.checked)" /></th><th class="p-2">이용일 · 신뢰도</th><th class="p-2">가맹점 · 적요</th><th class="p-2">계정 · 구분</th><th class="p-2">공제</th><th class="p-2 text-right">공급가 · 부가세</th><th class="p-2">프로젝트 · 작업</th></tr>
+                      </thead>
+                      <tbody id="exp-batch-tbody" class="divide-y divide-[var(--card-border)]"></tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- 제출/승인 완료 영수증 미리보기 모달 -->
+            <div id="exp-claim-receipt-modal" class="hidden fixed inset-0 z-50 bg-black/65 flex items-center justify-center p-4" onclick="if (event.target === this) this.classList.add('hidden')">
+              <div class="w-full max-w-lg rounded-2xl bg-[var(--card)] border border-[var(--border)] p-4 space-y-3 shadow-2xl">
+                <div class="flex items-center justify-between">
+                  <span id="exp-modal-title" class="font-semibold text-sm">영수증 원본 증빙</span>
+                  <button type="button" onclick="document.getElementById('exp-claim-receipt-modal')?.classList.add('hidden')" class="btn-secondary h-7 px-2.5 rounded-lg text-xs">닫기</button>
+                </div>
+                <div class="max-h-[65vh] rounded-xl bg-black/30 border border-[var(--card-border)] overflow-auto flex items-center justify-center p-2">
+                  <img id="exp-modal-img" alt="영수증 증빙" class="max-w-full max-h-[60vh] object-contain" />
                 </div>
               </div>
             </div>

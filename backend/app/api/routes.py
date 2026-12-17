@@ -12,6 +12,7 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import quote
+from uuid import uuid4
 
 from fastapi import APIRouter, Cookie, Depends, File, Form, Header, HTTPException, Query, Request, Response, UploadFile, status
 from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse
@@ -21,6 +22,7 @@ from sqlalchemy.orm import Session
 from app.config import get_settings, mask_secret
 from app.database import check_db_health, get_db, get_engine
 from app.models import (
+    AiChatSession,
     CompanyConfig,
     ConfigTaxRate,
     ErpAsAsset,
@@ -5864,3 +5866,175 @@ def get_fin_consolidation_statements(
     _require_any_permission(db, current_user, ["dashboard", "ledger_view"], "다법인 연결·별도 재무제표 조회")
     m_list = [int(x) for x in months.split(",") if x.strip().isdigit()] if months.strip() else None
     return get_consolidated_statements(db, year=year, months=m_list, scope=scope, entity_code=entityCode)
+
+
+# ==================== Sprint 5-1: User-Scoped Persistent AI Chat Sessions ====================
+
+
+class AiChatSessionUpsertRequest(BaseModel):
+    title: str | None = None
+    isPinned: bool | None = None
+    messages: list[dict[str, Any]] | None = None
+
+
+def _derive_chat_title(messages: list[dict[str, Any]], explicit_title: str | None) -> str:
+    t = str(explicit_title or "").strip()
+    if t:
+        return t[:180]
+    for msg in messages:
+        if isinstance(msg, dict) and str(msg.get("role") or "") == "user":
+            txt = re.sub(r"\s+", " ", str(msg.get("text") or "").strip())
+            if txt:
+                return (txt[:42] + "...") if len(txt) > 42 else txt
+    return "새 대화"
+
+
+def _serialize_chat_session(row: AiChatSession, *, include_messages: bool = False) -> dict[str, Any]:
+    msgs = list(row.messages_json or [])
+    preview = ""
+    for msg in reversed(msgs):
+        if isinstance(msg, dict) and str(msg.get("role") or "") == "assistant" and str(msg.get("text") or "").strip():
+            preview = re.sub(r"\s+", " ", str(msg.get("text") or "").strip())[:90]
+            break
+    if not preview:
+        for msg in msgs:
+            if isinstance(msg, dict) and str(msg.get("text") or "").strip():
+                preview = re.sub(r"\s+", " ", str(msg.get("text") or "").strip())[:90]
+                break
+    out: dict[str, Any] = {
+        "id": row.id,
+        "title": row.title,
+        "isPinned": bool(row.is_pinned),
+        "messageCount": int(row.message_count or len(msgs)),
+        "preview": preview,
+        "createdAt": row.created_at.isoformat() if row.created_at else "",
+        "updatedAt": row.updated_at.isoformat() if row.updated_at else "",
+    }
+    if include_messages:
+        out["messages"] = msgs
+    return out
+
+
+@router.get("/ai/sessions")
+def list_ai_sessions(
+    q: str = Query(default=""),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "ai_chat", "절세AI 대화 기록 조회")
+    rows = (
+        db.query(AiChatSession)
+        .filter(AiChatSession.user_email == current_user.email)
+        .order_by(AiChatSession.is_pinned.desc(), AiChatSession.updated_at.desc())
+        .all()
+    )
+    ql = str(q or "").strip().lower()
+    if ql:
+        matched: list[AiChatSession] = []
+        for r in rows:
+            if ql in str(r.title or "").lower():
+                matched.append(r)
+                continue
+            hit_body = any(
+                isinstance(m, dict) and ql in str(m.get("text") or "").lower()
+                for m in (r.messages_json or [])
+            )
+            if hit_body:
+                matched.append(r)
+        rows = matched
+    return {"sessions": [_serialize_chat_session(r, include_messages=False) for r in rows]}
+
+
+@router.get("/ai/sessions/{session_id}")
+def get_ai_session(
+    session_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "ai_chat", "절세AI 대화 불러오기")
+    row = (
+        db.query(AiChatSession)
+        .filter(AiChatSession.id == session_id, AiChatSession.user_email == current_user.email)
+        .first()
+    )
+    if not row:
+        raise HTTPException(status_code=404, detail="저장된 대화를 찾을 수 없습니다.")
+    return {"session": _serialize_chat_session(row, include_messages=True)}
+
+
+@router.post("/ai/sessions")
+def create_ai_session(
+    req: AiChatSessionUpsertRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "ai_chat", "절세AI 대화 저장")
+    msgs = list(req.messages or [])
+    title = _derive_chat_title(msgs, req.title)
+    now = datetime.now(timezone.utc)
+    row = AiChatSession(
+        id=str(uuid4()),
+        user_email=current_user.email,
+        title=title,
+        is_pinned=bool(req.isPinned) if req.isPinned is not None else False,
+        messages_json=msgs,
+        message_count=len(msgs),
+        created_at=now,
+        updated_at=now,
+    )
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    return {"session": _serialize_chat_session(row, include_messages=True)}
+
+
+@router.put("/ai/sessions/{session_id}")
+def update_ai_session(
+    session_id: str,
+    req: AiChatSessionUpsertRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "ai_chat", "절세AI 대화 수정")
+    row = (
+        db.query(AiChatSession)
+        .filter(AiChatSession.id == session_id, AiChatSession.user_email == current_user.email)
+        .first()
+    )
+    if not row:
+        raise HTTPException(status_code=404, detail="수정할 대화를 찾을 수 없습니다.")
+    if req.messages is not None:
+        msgs = list(req.messages)
+        row.messages_json = msgs
+        row.message_count = len(msgs)
+        if not req.title and (row.title == "새 대화" or not row.title):
+            row.title = _derive_chat_title(msgs, None)
+    if req.title is not None:
+        cleaned = str(req.title).strip()
+        if cleaned:
+            row.title = cleaned[:180]
+    if req.isPinned is not None:
+        row.is_pinned = bool(req.isPinned)
+    row.updated_at = datetime.now(timezone.utc)
+    db.commit()
+    db.refresh(row)
+    return {"session": _serialize_chat_session(row, include_messages=True)}
+
+
+@router.delete("/ai/sessions/{session_id}")
+def delete_ai_session(
+    session_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "ai_chat", "절세AI 대화 삭제")
+    row = (
+        db.query(AiChatSession)
+        .filter(AiChatSession.id == session_id, AiChatSession.user_email == current_user.email)
+        .first()
+    )
+    if not row:
+        raise HTTPException(status_code=404, detail="삭제할 대화를 찾을 수 없습니다.")
+    db.delete(row)
+    db.commit()
+    return {"deleted": True, "id": session_id}

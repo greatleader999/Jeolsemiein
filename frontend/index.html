@@ -311,26 +311,29 @@
       </div>
     </aside>
 
-    <!-- 모바일 · 태블릿 상단 헤더 & 가로 탭 바 (< 1024px) -->
+    <!-- 모바일 · 태블릿 상단 헤더 & 접힘/확장 서랍 (< 1024px) -->
     <header class="lg:hidden shrink-0 z-20 bg-[var(--sidebar)] border-b border-[var(--border)]">
-      <div class="px-4 py-2.5 flex items-center justify-between gap-2">
+      <div class="px-3 py-2 flex items-center justify-between gap-2">
         <div class="flex items-center gap-2 min-w-0">
-          <button type="button" onclick="toggleSidebarCollapse('mobile')" data-tip-title="메뉴 접기 / 펼치기" data-tip="절세미인 아이콘을 눌러 하단 메뉴 탭 바를 접거나 펼칩니다."
-            class="flex items-center gap-2 min-w-0 rounded-lg py-0.5 pr-1.5 hover:bg-[var(--card)] transition-colors focus-ring">
-            <svg width="28" height="28" viewBox="0 0 72 72" fill="none" class="shrink-0" aria-hidden="true">
+          <button type="button" onclick="toggleMobileDrawer(true)" data-tip-title="메뉴 열기" data-tip="전체 업무 메뉴와 최근 설정을 서랍으로 엽니다."
+            aria-label="메뉴 열기" class="btn-icon w-8 h-8 shrink-0 focus-ring">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+          </button>
+          <button type="button" onclick="switchTab('dashboard')" class="flex items-center gap-1.5 min-w-0 rounded-lg py-0.5 pr-1 hover:bg-[var(--card)] transition-colors focus-ring">
+            <svg width="24" height="24" viewBox="0 0 72 72" fill="none" class="shrink-0" aria-hidden="true">
               <rect x="4" y="4" width="64" height="64" rx="16" fill="#0F766E" />
               <path d="M23 20V52" stroke="#F0FDFA" stroke-width="4" stroke-linecap="round" />
               <path d="M19 30H27M19 42H27" stroke="#99F6E4" stroke-width="3" stroke-linecap="round" />
               <path d="M32 28L40 44L52 24" stroke="#F0FDFA" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" />
               <path d="M45 24H52V31" stroke="#F0FDFA" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round" />
             </svg>
-            <span class="text-sm font-semibold truncate">절세미인 (節稅美人)</span>
+            <span class="text-xs font-semibold truncate">절세미인</span>
           </button>
           <button type="button" id="mobile-ai-btn" onclick="toggleJeolseAi()"
-            data-tip-title="절세AI 어시스턴트" data-tip="메뉴·용어·계산식·지원사업·세율·실적을 바로 물어보세요."
+            data-tip-title="절세AI 어시스턴트" data-tip="메뉴·용어·계산식·지원사업·세율·실적 및 최근 대화를 바로 엽니다."
             class="shrink-0 h-7 px-2 rounded-full bg-[var(--card)] border border-[var(--primary)]/50 hover:border-[var(--primary)] inline-flex items-center gap-1 text-xs font-semibold focus-ring"
             aria-label="절세AI 챗봇 열기">
-            <svg width="16" height="16" viewBox="0 0 40 40" fill="none" class="shrink-0" aria-hidden="true">
+            <svg width="15" height="15" viewBox="0 0 40 40" fill="none" class="shrink-0" aria-hidden="true">
               <defs>
                 <linearGradient id="jeolseAiGradM" x1="4" y1="4" x2="36" y2="36" gradientUnits="userSpaceOnUse">
                   <stop offset="0%" stop-color="#0D9488"/>
@@ -344,19 +347,58 @@
             <span class="text-[var(--primary)] whitespace-nowrap">절세AI</span>
           </button>
         </div>
-        <div class="flex items-center gap-2 shrink-0">
-          <button id="mobile-draft-btn" onclick="switchTab('taxrates')" data-tip-title="세율 승인 대기" data-tip="검토가 필요한 개정 세율 초안으로 이동합니다." class="flex items-center gap-1.5 h-8 px-2.5 rounded-full bg-[var(--card)] border border-[var(--card-border)] text-xs">
-            <span class="w-1.5 h-1.5 rounded-full bg-[var(--warning)]"></span>
-            <span id="mobile-draft-count" class="tabular-nums">2건</span>
+        <div class="flex items-center gap-1.5 shrink-0">
+          <button type="button" onclick="openCommandPalette()" aria-label="통합 검색" class="btn-icon w-8 h-8 focus-ring">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
+          </button>
+          <button type="button" id="mobile-theme-btn" onclick="toggleHeaderPopover('theme', this)" aria-label="테마 선택" class="btn-icon w-8 h-8 focus-ring"></button>
+          <button type="button" id="mobile-help-btn" onclick="toggleHeaderPopover('help', this)" aria-label="메뉴별 도움말" class="btn-icon w-8 h-8 focus-ring">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.6 2.6 0 0 1 5 .8c0 1.7-2.5 2.1-2.5 3.7"/><circle cx="12" cy="17.2" r="0.8" fill="currentColor" stroke="none"/></svg>
+          </button>
+          <button type="button" id="mobile-bell-btn" onclick="toggleHeaderPopover('notifications', this)" aria-label="알림" class="relative btn-icon w-8 h-8 focus-ring">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>
+            <span id="mobile-bell-count" class="hdr-bell-badge hidden">0</span>
           </button>
           <button onclick="toggleAccountPopover(event, 'mobile')" data-tip-title="계정 메뉴" data-tip="프로필 사진/아이콘 변경 및 로그아웃 팝오버를 엽니다."
             aria-label="사용자 계정 메뉴" class="rounded-full p-0.5 ring-2 ring-[var(--primary)] hover:opacity-90 transition-opacity focus-ring">
-            <span id="mobile-avatar" class="w-8 h-8 rounded-full flex items-center justify-center text-xs font-semibold overflow-hidden"></span>
+            <span id="mobile-avatar" class="w-7 h-7 rounded-full flex items-center justify-center text-xs font-semibold overflow-hidden"></span>
           </button>
         </div>
       </div>
-      <nav id="mobile-nav" class="px-3 pb-2 flex items-center gap-1 overflow-x-auto whitespace-nowrap no-scrollbar md:flex-wrap md:overflow-visible"></nav>
     </header>
+
+    <!-- 모바일 · 태블릿 슬라이드 내비게이션 서랍 (< 1024px) -->
+    <div id="mobile-drawer-backdrop" class="hidden fixed inset-0 z-[65] bg-black/55 backdrop-blur-[1px] lg:hidden" onclick="toggleMobileDrawer(false)"></div>
+    <aside id="mobile-drawer-panel" class="hidden fixed inset-y-0 left-0 z-[66] w-[280px] max-w-[85vw] bg-[var(--sidebar)] border-r border-[var(--border)] shadow-2xl flex flex-col justify-between p-3.5 lg:hidden" aria-label="모바일 전체 메뉴">
+      <div class="flex items-center justify-between gap-2 pb-3 border-b border-[var(--card-border)]">
+        <div class="flex items-center gap-2 min-w-0">
+          <svg width="26" height="26" viewBox="0 0 72 72" fill="none" class="shrink-0" aria-hidden="true">
+            <rect x="4" y="4" width="64" height="64" rx="16" fill="#0F766E" />
+            <path d="M23 20V52" stroke="#F0FDFA" stroke-width="4" stroke-linecap="round" />
+            <path d="M19 30H27M19 42H27" stroke="#99F6E4" stroke-width="3" stroke-linecap="round" />
+            <path d="M32 28L40 44L52 24" stroke="#F0FDFA" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" />
+            <path d="M45 24H52V31" stroke="#F0FDFA" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+          <div class="leading-tight min-w-0">
+            <div class="text-xs font-semibold truncate">절세미인</div>
+            <div class="text-[10px] text-[var(--muted-foreground)] truncate">(節稅美人) · ERP</div>
+          </div>
+        </div>
+        <button type="button" onclick="toggleMobileDrawer(false)" class="btn-icon w-8 h-8 focus-ring" aria-label="메뉴 닫기">✕</button>
+      </div>
+      <div class="min-h-0 flex-1 overflow-y-auto no-scrollbar py-2.5">
+        <nav id="mobile-drawer-nav" class="space-y-0.5"></nav>
+      </div>
+      <div class="shrink-0 pt-2.5 border-t border-[var(--card-border)] space-y-2 text-xs">
+        <button type="button" onclick="toggleMobileDrawer(false); toggleJeolseAi(true)" class="w-full h-9 px-3 rounded-lg bg-[var(--primary)]/12 border border-[var(--primary)]/35 text-[var(--primary)] font-semibold inline-flex items-center justify-center gap-1.5">
+          <span>절세AI · 최근 대화 열기</span>
+        </button>
+        <button id="mobile-draft-btn" onclick="toggleMobileDrawer(false); switchTab('taxrates')" class="w-full flex items-center justify-between px-2.5 py-2 rounded-lg bg-[var(--card)] border border-[var(--card-border)]">
+          <span class="flex items-center gap-2"><span class="w-2 h-2 rounded-full bg-[var(--warning)] dash-pulse-warn"></span><span>세율 승인 대기</span></span>
+          <span id="mobile-draft-count" class="tabular-nums font-medium text-[var(--warning)]">2건</span>
+        </button>
+      </div>
+    </aside>
 
     <!-- 메인 워크스페이스 -->
     <div class="flex-1 min-w-0 flex flex-col overflow-hidden">
@@ -372,18 +414,25 @@
             <span class="font-medium">입력점검</span>
             <span id="header-data-alerts-badge" class="px-1.5 py-0.5 rounded bg-[var(--card)] border border-[var(--card-border)] text-[10px] font-semibold tabular-nums">0건</span>
           </button>
-          <button type="button" id="header-notif-btn" onclick="openNotificationCenterDrawer()" data-tip-title="통합 알림센터" data-tip="입력점검·결재병목·재고부족·장기체화·여신·품질·정기점검 알림을 한곳에서 보고 클릭 즉시 이동합니다."
-            class="h-8 sm:h-9 px-2.5 sm:px-3 rounded-lg bg-[var(--content)] border border-[var(--border)] hover:border-[var(--primary)] inline-flex items-center gap-1.5 text-xs text-[var(--muted-foreground)] hover:text-[var(--foreground)] transition-colors focus-ring">
-            <span class="w-2 h-2 rounded-full bg-[var(--success)]" id="header-notif-dot"></span>
-            <span class="font-medium">알림센터</span>
-            <span id="header-notif-badge" class="px-1.5 py-0.5 rounded bg-[var(--card)] border border-[var(--card-border)] text-[10px] font-semibold tabular-nums">0건</span>
-          </button>
           <button type="button" onclick="openCommandPalette()" data-tip-title="전사 ERP 통합 검색 (Ctrl+K)" data-tip="수주·발주·작업지시·ECO·NCR·RMA·Lot·시리얼·거래처·품목·전표를 즉시 검색합니다."
             class="h-8 sm:h-9 px-2.5 sm:px-3 rounded-lg bg-[var(--content)] border border-[var(--border)] hover:border-[var(--primary)] inline-flex items-center gap-2 text-xs text-[var(--muted-foreground)] hover:text-[var(--foreground)] transition-colors focus-ring">
             <span class="font-medium">통합 검색</span>
             <kbd class="hidden sm:inline-block px-1.5 py-0.5 rounded bg-[var(--card)] border border-[var(--card-border)] text-[10px] font-mono">Ctrl+K</kbd>
           </button>
           <div id="header-actions" class="flex flex-wrap items-center gap-1.5 sm:gap-2"></div>
+          <div class="hidden lg:flex items-center gap-1.5 pl-2 ml-1 border-l border-[var(--card-border)]">
+            <button type="button" id="hdr-theme-btn" onclick="toggleHeaderPopover('theme', this)" data-tip-title="테마 선택" data-tip="다크 · 라이트 · 시스템 모드와 4가지 색상을 전환합니다."
+              class="btn-icon w-9 h-9 focus-ring" aria-label="테마 선택" aria-haspopup="dialog" aria-expanded="false"></button>
+            <button type="button" id="hdr-help-btn" onclick="toggleHeaderPopover('help', this)" data-tip-title="메뉴별 간단 도움말" data-tip="현재 메뉴와 전사 모든 메뉴의 사용 순서를 바로 확인합니다."
+              class="btn-icon w-9 h-9 focus-ring" aria-label="도움말" aria-haspopup="dialog" aria-expanded="false">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.6 2.6 0 0 1 5 .8c0 1.7-2.5 2.1-2.5 3.7"/><circle cx="12" cy="17.2" r="0.8" fill="currentColor" stroke="none"/></svg>
+            </button>
+            <button type="button" id="hdr-bell-btn" onclick="toggleHeaderPopover('notifications', this)" data-tip-title="통합 알림" data-tip="입력점검·결재병목·재고부족·여신·품질·정기점검 알림을 확인합니다."
+              class="relative btn-icon w-9 h-9 focus-ring" aria-label="알림" aria-haspopup="dialog" aria-expanded="false">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>
+              <span id="hdr-bell-count" class="hdr-bell-badge hidden">0</span>
+            </button>
+          </div>
         </div>
       </div>
 
@@ -2769,15 +2818,18 @@
     </div>
   </div>
 
-  <!-- 절세AI API 챗봇 플로팅 패널 -->
-  <aside id="jeolse-ai-panel" class="fixed bottom-4 right-4 z-50 hidden w-[calc(100vw-24px)] sm:w-[430px] h-[min(80vh,680px)] rounded-2xl bg-[var(--card)] border border-[var(--border)] shadow-2xl flex flex-col overflow-hidden text-xs" aria-label="절세AI 어시스턴트">
+  <!-- 절세AI API 챗봇 플로팅 패널 (테크멘토급 무지개 경계 + 영속 최근 대화 목록 + 크기 조절 구분선) -->
+  <aside id="jeolse-ai-panel" class="ai-rainbow-panel fixed bottom-4 right-4 z-50 hidden w-[calc(100vw-24px)] sm:w-[740px] max-w-[calc(100vw-24px)] h-[min(84vh,700px)] rounded-2xl bg-[var(--card)] border border-[var(--border)] shadow-2xl flex flex-col overflow-hidden text-xs" aria-label="절세AI 어시스턴트">
     <!-- 마우스 드래그 크기 조절 핸들 (좌측, 상단, 좌상단 모서리) -->
     <div id="ai-resize-left" class="absolute left-0 top-3 bottom-3 w-2 z-20 cursor-ew-resize" title="좌측 테두리를 드래그해 가로 크기를 조절합니다"></div>
     <div id="ai-resize-top" class="absolute top-0 left-3 right-3 h-2 z-20 cursor-ns-resize" title="상단 테두리를 드래그해 세로 크기를 조절합니다"></div>
     <div id="ai-resize-tl" class="absolute top-0 left-0 w-3.5 h-3.5 z-30 cursor-nwse-resize" title="모서리를 드래그해 창 크기를 조절합니다"></div>
-    <div class="px-4 py-3 border-b border-[var(--card-border)] bg-[var(--sidebar)] flex items-center justify-between gap-2 shrink-0">
-      <div class="flex items-center gap-2.5 min-w-0">
-        <svg width="26" height="26" viewBox="0 0 40 40" fill="none" class="shrink-0" aria-hidden="true">
+    <div class="px-4 py-2.5 border-b border-[var(--card-border)] bg-[var(--sidebar)] flex items-center justify-between gap-2 shrink-0">
+      <div class="flex items-center gap-2 min-w-0">
+        <button type="button" onclick="toggleAiSessionsSidebar()" data-tip-title="최근 대화 목록 접기/펼치기" data-tip="저장된 최근 대화 목록 사이드바를 보이거나 숨깁니다." class="btn-icon w-7 h-7 focus-ring shrink-0" aria-label="대화 목록 전환">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="9" y1="4" x2="9" y2="20"/></svg>
+        </button>
+        <svg width="24" height="24" viewBox="0 0 40 40" fill="none" class="shrink-0" aria-hidden="true">
           <defs>
             <linearGradient id="jeolseAiGradH" x1="4" y1="4" x2="36" y2="36" gradientUnits="userSpaceOnUse">
               <stop offset="0%" stop-color="#0D9488"/>
@@ -2790,36 +2842,74 @@
           <path d="M10.5 28.5C12.5 26.8 14.8 26.8 16.5 28" stroke="#99F6E4" stroke-width="1.8" stroke-linecap="round"/>
         </svg>
         <span class="text-sm font-semibold whitespace-nowrap">절세AI</span>
+        <span id="ai-active-session-badge" class="hidden sm:inline-block px-2 py-0.5 rounded-md bg-[var(--content)] border border-[var(--card-border)] text-[10px] text-[var(--muted-foreground)] truncate max-w-[180px]">새 대화</span>
       </div>
       <div class="flex items-center gap-1 shrink-0">
-        <button type="button" onclick="clearJeolseAiChat()" data-tip-title="대화 초기화" data-tip="절세AI 대화 내역을 초기화합니다." class="btn-icon w-7 h-7 focus-ring" aria-label="대화 초기화">
+        <button type="button" onclick="clearJeolseAiChat()" data-tip-title="대화 초기화 (새 대화)" data-tip="기존 대화는 최근 대화 목록에 안전하게 저장한 뒤 새 대화를 시작합니다." class="btn-icon w-7 h-7 focus-ring" aria-label="대화 초기화">
           <span data-icon="refresh"></span>
         </button>
         <button type="button" onclick="toggleJeolseAi(false)" data-tip-title="닫기" data-tip="절세AI 창을 닫습니다 (ESC)." class="btn-icon w-7 h-7 focus-ring" aria-label="절세AI 닫기">✕</button>
       </div>
     </div>
 
-    <div class="px-3 py-2 border-b border-[var(--card-border)] bg-[var(--background)]/60 flex items-center gap-1.5 overflow-x-auto whitespace-nowrap no-scrollbar shrink-0">
-      <button type="button" onclick="askJeolseAi('오늘 전사 현황 브리핑과 가장 시급한 리스크 정리해줘')" class="px-2.5 py-1 rounded-full bg-[var(--content)] border border-[var(--card-border)] hover:border-[var(--primary)] font-medium transition-colors">전사 브리핑</button>
-      <button type="button" onclick="askJeolseAi('현재 누락되거나 오류가 있는 입력점검 항목 알려줘')" class="px-2.5 py-1 rounded-full bg-[var(--content)] border border-[var(--card-border)] hover:border-[var(--primary)] font-medium transition-colors">입력점검</button>
-      <button type="button" onclick="askJeolseAi('(주)한빛솔루션 거래처 360도 현황(수주·미수·AS·원장) 알려줘')" class="px-2.5 py-1 rounded-full bg-[var(--content)] border border-[var(--card-border)] hover:border-[var(--primary)] font-medium transition-colors">거래처 360°</button>
-      <button type="button" onclick="askJeolseAi('현재 조회 기간 매출·영업이익·예상 세금 요약해줘')" class="px-2.5 py-1 rounded-full bg-[var(--content)] border border-[var(--card-border)] hover:border-[var(--primary)] font-medium transition-colors">실적 조회</button>
-      <button type="button" onclick="askJeolseAi('자산총계, 부채비율, 법인세 계산식 알려줘')" class="px-2.5 py-1 rounded-full bg-[var(--content)] border border-[var(--card-border)] hover:border-[var(--primary)] font-medium transition-colors">계산식 검색</button>
-      <button type="button" onclick="askJeolseAi('손금불산입과 익금산입 전문용어 설명해줘')" class="px-2.5 py-1 rounded-full bg-[var(--content)] border border-[var(--card-border)] hover:border-[var(--primary)] font-medium transition-colors">전문용어</button>
-      <button type="button" onclick="askJeolseAi('신청 가능한 최신 지원사업 알려줘')" class="px-2.5 py-1 rounded-full bg-[var(--content)] border border-[var(--card-border)] hover:border-[var(--primary)] font-medium transition-colors">지원사업</button>
-      <button type="button" onclick="askJeolseAi('적용 중인 세율과 4대보험 개정 초안 보여줘')" class="px-2.5 py-1 rounded-full bg-[var(--content)] border border-[var(--card-border)] hover:border-[var(--primary)] font-medium transition-colors">최신 세율</button>
-      <button type="button" onclick="askJeolseAi('제품별 실제 공헌이익(진마진)과 무상 AS 비용 분석해줘')" class="px-2.5 py-1 rounded-full bg-[var(--content)] border border-[var(--card-border)] hover:border-[var(--primary)] font-medium transition-colors">제품 진마진</button>
-      <button type="button" onclick="askJeolseAi('향후 30일 자금수지와 유동성 부족 위험 분석해줘')" class="px-2.5 py-1 rounded-full bg-[var(--content)] border border-[var(--card-border)] hover:border-[var(--primary)] font-medium transition-colors">자금수지 예측</button>
-      <button type="button" onclick="askJeolseAi('현재 워크플로우 병목 발생 위치와 지연 현황 알려줘')" class="px-2.5 py-1 rounded-full bg-[var(--content)] border border-[var(--card-border)] hover:border-[var(--primary)] font-medium transition-colors">워크플로우 병목</button>
-      <button type="button" onclick="askJeolseAi('비용 영수증 입력 메뉴와 사용방법 알려줘')" class="px-2.5 py-1 rounded-full bg-[var(--content)] border border-[var(--card-border)] hover:border-[var(--primary)] font-medium transition-colors">메뉴·사용법</button>
+    <div class="flex-1 min-h-0 flex overflow-hidden relative">
+      <!-- 좌측: 최근 대화 목록 (저장 · 검색 · 고정 · 이름 변경 · 삭제 · 스크롤바) -->
+      <div id="ai-sessions-sidebar" style="width: 215px;" class="hidden sm:flex shrink-0 flex-col bg-[var(--sidebar)] border-r border-[var(--card-border)] min-h-0 overflow-hidden">
+        <div class="p-2.5 space-y-2 border-b border-[var(--card-border)] shrink-0">
+          <button type="button" onclick="startNewJeolseAiSession()" class="w-full h-8 px-2.5 rounded-lg bg-[var(--primary)]/15 hover:bg-[var(--primary)]/25 border border-[var(--primary)]/35 text-[var(--primary)] font-semibold inline-flex items-center justify-center gap-1.5 transition-colors">
+            <span>+ 새 대화 시작</span>
+          </button>
+          <div class="relative">
+            <input id="ai-sessions-search" type="search" oninput="onAiSessionSearchInput(this.value)" placeholder="최근 대화 내용·제목 검색..."
+              class="w-full h-7 pl-2.5 pr-2 rounded-lg bg-[var(--content)] border border-[var(--border)] text-[11px] focus:outline-none focus:border-[var(--primary)]" />
+          </div>
+          <div class="flex items-center justify-between px-0.5 text-[10px] font-semibold text-[var(--muted-foreground)]">
+            <span>최근 대화</span>
+            <span id="ai-sessions-count" class="tabular-nums">0건</span>
+          </div>
+        </div>
+        <div id="ai-sessions-list" class="flex-1 min-h-0 overflow-y-auto ai-sessions-scroll p-1.5 space-y-1"></div>
+      </div>
+
+      <!-- 10번: 좌/우 경계선 마우스 드래그 크기 조절 구분선 -->
+      <div id="ai-sidebar-resizer" class="hidden sm:block ai-sidebar-resizer" role="separator" aria-orientation="vertical" title="드래그해서 최근 대화 목록 너비를 조절합니다"></div>
+
+      <!-- 우측: 메인 대화 영역 -->
+      <div class="flex-1 min-w-0 flex flex-col overflow-hidden">
+        <div class="px-3 py-2 border-b border-[var(--card-border)] bg-[var(--background)]/60 flex items-center gap-1.5 overflow-x-auto whitespace-nowrap no-scrollbar shrink-0">
+          <button type="button" onclick="askJeolseAi('오늘 전사 현황 브리핑과 가장 시급한 리스크 정리해줘')" class="px-2.5 py-1 rounded-full bg-[var(--content)] border border-[var(--card-border)] hover:border-[var(--primary)] font-medium transition-colors">전사 브리핑</button>
+          <button type="button" onclick="askJeolseAi('현재 누락되거나 오류가 있는 입력점검 항목 알려줘')" class="px-2.5 py-1 rounded-full bg-[var(--content)] border border-[var(--card-border)] hover:border-[var(--primary)] font-medium transition-colors">입력점검</button>
+          <button type="button" onclick="askJeolseAi('(주)한빛솔루션 거래처 360도 현황(수주·미수·AS·원장) 알려줘')" class="px-2.5 py-1 rounded-full bg-[var(--content)] border border-[var(--card-border)] hover:border-[var(--primary)] font-medium transition-colors">거래처 360°</button>
+          <button type="button" onclick="askJeolseAi('현재 조회 기간 매출·영업이익·예상 세금 요약해줘')" class="px-2.5 py-1 rounded-full bg-[var(--content)] border border-[var(--card-border)] hover:border-[var(--primary)] font-medium transition-colors">실적 조회</button>
+          <button type="button" onclick="askJeolseAi('자산총계, 부채비율, 법인세 계산식 알려줘')" class="px-2.5 py-1 rounded-full bg-[var(--content)] border border-[var(--card-border)] hover:border-[var(--primary)] font-medium transition-colors">계산식 검색</button>
+          <button type="button" onclick="askJeolseAi('손금불산입과 익금산입 전문용어 설명해줘')" class="px-2.5 py-1 rounded-full bg-[var(--content)] border border-[var(--card-border)] hover:border-[var(--primary)] font-medium transition-colors">전문용어</button>
+          <button type="button" onclick="askJeolseAi('신청 가능한 최신 지원사업 알려줘')" class="px-2.5 py-1 rounded-full bg-[var(--content)] border border-[var(--card-border)] hover:border-[var(--primary)] font-medium transition-colors">지원사업</button>
+          <button type="button" onclick="askJeolseAi('적용 중인 세율과 4대보험 개정 초안 보여줘')" class="px-2.5 py-1 rounded-full bg-[var(--content)] border border-[var(--card-border)] hover:border-[var(--primary)] font-medium transition-colors">최신 세율</button>
+          <button type="button" onclick="askJeolseAi('제품별 실제 공헌이익(진마진)과 무상 AS 비용 분석해줘')" class="px-2.5 py-1 rounded-full bg-[var(--content)] border border-[var(--card-border)] hover:border-[var(--primary)] font-medium transition-colors">제품 진마진</button>
+          <button type="button" onclick="askJeolseAi('향후 30일 자금수지와 유동성 부족 위험 분석해줘')" class="px-2.5 py-1 rounded-full bg-[var(--content)] border border-[var(--card-border)] hover:border-[var(--primary)] font-medium transition-colors">자금수지 예측</button>
+          <button type="button" onclick="askJeolseAi('현재 워크플로우 병목 발생 위치와 지연 현황 알려줘')" class="px-2.5 py-1 rounded-full bg-[var(--content)] border border-[var(--card-border)] hover:border-[var(--primary)] font-medium transition-colors">워크플로우 병목</button>
+          <button type="button" onclick="askJeolseAi('비용 영수증 입력 메뉴와 사용방법 알려줘')" class="px-2.5 py-1 rounded-full bg-[var(--content)] border border-[var(--card-border)] hover:border-[var(--primary)] font-medium transition-colors">메뉴·사용법</button>
+        </div>
+
+        <div id="ai-chat-messages" class="flex-1 overflow-y-auto ai-sessions-scroll p-3.5 space-y-3 bg-[var(--background)]/40"></div>
+
+        <!-- 1번 & 2번: 회전 무지개 테두리 입력창 + 흐린 녹색 '입력' 버튼 -->
+        <form onsubmit="submitJeolseAi(event)" class="p-3 border-t border-[var(--card-border)] bg-[var(--sidebar)] shrink-0">
+          <div id="ai-chat-composer-wrap" class="ai-rainbow-composer flex items-end gap-2 px-3 py-2">
+            <textarea id="ai-chat-input" rows="1" placeholder="질문을 입력하세요. 여러 줄은 Shift + Enter 를 사용하세요."
+              class="flex-1 min-w-0 max-h-28 resize-none bg-transparent py-1 text-xs leading-relaxed text-[var(--foreground)] placeholder-[var(--muted-foreground)] focus:outline-none"></textarea>
+            <button type="submit" class="btn-ai-submit h-8 px-3.5 rounded-xl font-semibold text-xs shrink-0 focus-ring">입력</button>
+          </div>
+        </form>
+      </div>
     </div>
 
-    <div id="ai-chat-messages" class="flex-1 overflow-y-auto p-3.5 space-y-3 bg-[var(--background)]/40"></div>
-
-    <form onsubmit="submitJeolseAi(event)" class="p-3 border-t border-[var(--card-border)] bg-[var(--sidebar)] flex items-center gap-2 shrink-0">
-      <input id="ai-chat-input" type="text" placeholder="질문 입력 (예: 부채비율 얼마야? / 간이과세자 부가세 계산식)" class="flex-1 min-w-0 px-3 py-2 rounded-xl bg-[var(--card)] border border-[var(--border)] focus-ring" />
-      <button type="submit" class="btn-primary h-9 px-3.5 rounded-xl font-medium shrink-0 focus-ring">전송</button>
-    </form>
+    <!-- 9번: 저장된 대화 컨텍스트 메뉴 (고정 / 이름 변경 / 삭제) -->
+    <div id="ai-session-ctx-menu" class="hidden fixed z-[78] w-36 py-1 rounded-xl bg-[var(--card)] border border-[var(--border)] shadow-xl text-xs">
+      <button type="button" id="ai-ctx-pin-btn" onclick="togglePinAiSession()" class="w-full px-3 py-1.5 text-left hover:bg-[var(--content)] flex items-center gap-2">고정</button>
+      <button type="button" onclick="renameAiSession()" class="w-full px-3 py-1.5 text-left hover:bg-[var(--content)] flex items-center gap-2">이름 변경</button>
+      <button type="button" onclick="deleteAiSession()" class="w-full px-3 py-1.5 text-left hover:bg-[var(--content)] text-[var(--error)] flex items-center gap-2">삭제</button>
+    </div>
   </aside>
 
   <!-- 스마트 플로팅 툴팁 -->
@@ -2872,6 +2962,20 @@
         <button type="button" onclick="closeConsolidationModal()" class="btn-icon w-7 h-7 rounded-full">✕</button>
       </div>
       <div id="consolidation-modal-body" class="p-5 overflow-y-auto space-y-4"></div>
+    </div>
+  </div>
+
+  <!-- 헤더 앵커드 팝오버 (테마 선택 / 메뉴별 도움말 / 알림) -->
+  <div id="hdr-popover" class="hdr-popover hidden" role="dialog" aria-label="헤더 팝오버"></div>
+
+  <!-- 메뉴별 상세 도움말 모달 -->
+  <div id="help-guide-modal" class="fixed inset-0 z-[76] hidden items-center justify-center p-3 sm:p-4 bg-black/55" onclick="if(event.target===this) closeHelpGuideModal()">
+    <div class="w-full max-w-lg rounded-2xl bg-[var(--card)] border border-[var(--border)] shadow-2xl overflow-hidden flex flex-col max-h-[84vh]">
+      <div class="px-5 py-3.5 border-b border-[var(--card-border)] flex items-center justify-between">
+        <h3 class="text-sm font-semibold">메뉴 사용 가이드</h3>
+        <button type="button" onclick="closeHelpGuideModal()" class="btn-icon w-7 h-7 rounded-full">✕</button>
+      </div>
+      <div id="help-guide-modal-body" class="p-5 overflow-y-auto"></div>
     </div>
   </div>
 

@@ -16,6 +16,19 @@ import {
   renderTableToolbarHtml,
   TableFilterState
 } from './components/erpTableEnhancer';
+import {
+  buildHelpDetailModalHtml,
+  buildHelpPopoverHtml,
+  buildNotificationPopoverHtml,
+  buildThemePopoverHtml,
+  ColorScheme,
+  getResolvedTheme,
+  getThemePreference,
+  initThemeSystem,
+  setColorScheme,
+  setThemePreference,
+  ThemePreference
+} from './components/shellEnhancements';
 
 // ==================== 1. 통일된 18px Lucide 라인 아이콘 (stroke 1.5) ====================
 const ICONS: Record<string, string> = {
@@ -176,7 +189,6 @@ let currentUser: any = null;
 let includeGrantsInDash = true;
 let currentTab = 'dashboard';
 let sidebarCollapsed = false;
-let mobileNavCollapsed = false;
 let coreNavExpanded = true;
 let erpNavExpanded = true;
 let dashYear = '2026';
@@ -408,7 +420,157 @@ let activeRates: any[] = [];
 let draftRates: any[] = [];
 let lastFinancialReport: any = {};
 
-// ==================== 4. 메뉴 & 상단 액션 ====================
+// ==================== 4. 메뉴 · 상단 액션 · 모바일 서랍 · 테마/도움말/알림 팝오버 ====================
+let headerPopoverKind: 'theme' | 'help' | 'notifications' | null = null;
+let headerPopoverAnchor: HTMLElement | null = null;
+let headerNotifCatFilter = 'ALL';
+let headerNotifReadIds = new Set<string>();
+
+function loadReadNotifIds(): void {
+  try {
+    const email = String(currentUser?.email || 'default').trim().toLowerCase();
+    const raw = localStorage.getItem(`jeolse.notif.read.${email}`);
+    headerNotifReadIds = new Set(raw ? JSON.parse(raw) : []);
+  } catch {
+    headerNotifReadIds = new Set();
+  }
+}
+
+function saveReadNotifIds(): void {
+  try {
+    const email = String(currentUser?.email || 'default').trim().toLowerCase();
+    localStorage.setItem(`jeolse.notif.read.${email}`, JSON.stringify(Array.from(headerNotifReadIds).slice(-200)));
+  } catch {
+    // ignore
+  }
+}
+
+function syncThemeToggleButtons(): void {
+  const pref = getThemePreference();
+  const isDark = getResolvedTheme() === 'dark';
+  const iconSvg =
+    pref === 'system'
+      ? '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>'
+      : isDark
+        ? '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>'
+        : '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>';
+  const dBtn = document.getElementById('hdr-theme-btn');
+  const mBtn = document.getElementById('mobile-theme-btn');
+  if (dBtn) dBtn.innerHTML = iconSvg;
+  if (mBtn) mBtn.innerHTML = iconSvg;
+}
+
+function renderHeaderPopoverBody(): void {
+  const pop = document.getElementById('hdr-popover');
+  if (!pop || !headerPopoverKind) return;
+  if (headerPopoverKind === 'theme') {
+    pop.innerHTML = buildThemePopoverHtml();
+  } else if (headerPopoverKind === 'help') {
+    pop.innerHTML = buildHelpPopoverHtml(currentTab, escHtml);
+  } else {
+    pop.innerHTML = buildNotificationPopoverHtml(unifiedNotifsCache, headerNotifReadIds, headerNotifCatFilter, escHtml);
+  }
+}
+
+function positionHeaderPopover(anchorEl: HTMLElement): void {
+  const pop = document.getElementById('hdr-popover');
+  if (!pop) return;
+  const r = anchorEl.getBoundingClientRect();
+  const popW = Math.min(360, window.innerWidth - 24);
+  const left = Math.max(12, Math.min(window.innerWidth - popW - 12, r.right - popW));
+  const top = Math.min(window.innerHeight - 120, r.bottom + 8);
+  pop.style.left = `${Math.round(left)}px`;
+  pop.style.top = `${Math.round(top)}px`;
+  pop.style.width = `${Math.round(popW)}px`;
+}
+
+function toggleHeaderPopover(kind: 'theme' | 'help' | 'notifications', anchorEl?: HTMLElement): void {
+  const pop = document.getElementById('hdr-popover');
+  if (!pop) return;
+  const same = headerPopoverKind === kind && !pop.classList.contains('hidden');
+  if (same) {
+    closeHeaderPopover();
+    return;
+  }
+  headerPopoverKind = kind;
+  headerPopoverAnchor = anchorEl || document.getElementById('hdr-theme-btn') || document.body;
+  if (kind === 'notifications') {
+    void loadUnifiedNotifications().then(() => {
+      if (headerPopoverKind === 'notifications') renderHeaderPopoverBody();
+    });
+  }
+  renderHeaderPopoverBody();
+  pop.classList.remove('hidden');
+  positionHeaderPopover(headerPopoverAnchor);
+}
+
+function closeHeaderPopover(): void {
+  headerPopoverKind = null;
+  const pop = document.getElementById('hdr-popover');
+  pop?.classList.add('hidden');
+}
+
+function selectThemeMode(pref: ThemePreference): void {
+  setThemePreference(pref);
+  syncThemeToggleButtons();
+  renderHeaderPopoverBody();
+}
+
+function selectThemeColor(scheme: ColorScheme): void {
+  setColorScheme(scheme);
+  syncThemeToggleButtons();
+  renderHeaderPopoverBody();
+  drawMonthlyChart(false);
+}
+
+function openHelpGuideModal(tabId: string): void {
+  closeHeaderPopover();
+  const modal = document.getElementById('help-guide-modal');
+  const body = document.getElementById('help-guide-modal-body');
+  if (!modal || !body) return;
+  body.innerHTML = buildHelpDetailModalHtml(tabId, escHtml);
+  modal.classList.remove('hidden');
+  modal.classList.add('flex');
+}
+
+function closeHelpGuideModal(): void {
+  const modal = document.getElementById('help-guide-modal');
+  modal?.classList.add('hidden');
+  modal?.classList.remove('flex');
+}
+
+function setHeaderNotifFilter(cat: string): void {
+  headerNotifCatFilter = cat || 'ALL';
+  renderHeaderPopoverBody();
+}
+
+function clickHeaderNotif(idx: number, nid: string): void {
+  if (nid) {
+    headerNotifReadIds.add(nid);
+    saveReadNotifIds();
+    syncBellBadges();
+  }
+  closeHeaderPopover();
+  jumpToUnifiedNotif(idx);
+}
+
+function markAllHeaderNotifsRead(): void {
+  const list: any[] = unifiedNotifsCache?.notifications || [];
+  list.forEach((n, idx) => headerNotifReadIds.add(String(n.id || n.docCode || idx)));
+  saveReadNotifIds();
+  syncBellBadges();
+  renderHeaderPopoverBody();
+}
+
+function toggleMobileDrawer(force?: boolean): void {
+  const backdrop = document.getElementById('mobile-drawer-backdrop');
+  const drawer = document.getElementById('mobile-drawer-panel');
+  if (!backdrop || !drawer) return;
+  const open = typeof force === 'boolean' ? force : drawer.classList.contains('hidden');
+  backdrop.classList.toggle('hidden', !open);
+  drawer.classList.toggle('hidden', !open);
+}
+
 function toggleSidebarCollapse(mode: 'desktop' | 'mobile'): void {
   if (mode === 'desktop') {
     sidebarCollapsed = !sidebarCollapsed;
@@ -428,8 +590,7 @@ function toggleSidebarCollapse(mode: 'desktop' | 'mobile'): void {
     });
     document.getElementById('sidebar-profile-row')?.classList.toggle('justify-center', sidebarCollapsed);
   } else {
-    mobileNavCollapsed = !mobileNavCollapsed;
-    document.getElementById('mobile-nav')?.classList.toggle('hidden', mobileNavCollapsed);
+    toggleMobileDrawer();
   }
 }
 
@@ -461,7 +622,7 @@ function renderNavigation(): void {
   const erpTabs = visibleTabs.filter((t) => t.group === 'ERP');
   const sysTabs = visibleTabs.filter((t) => t.group === 'SYS');
   const dNav = document.getElementById('desktop-nav')!;
-  const mNav = document.getElementById('mobile-nav')!;
+  const mDrawerNav = document.getElementById('mobile-drawer-nav');
 
   const renderDesktopBtn = (t: (typeof TABS)[number]) => {
     const bnBadge =
@@ -505,16 +666,30 @@ function renderNavigation(): void {
   dHtml += `<div class="pt-2 mt-2 border-t border-[var(--card-border)]">${sysTabs.map(renderDesktopBtn).join('')}</div>`;
   dNav.innerHTML = dHtml;
 
-  mNav.innerHTML = visibleTabs
-    .map(
-      (t) => `
-    <button onclick="switchTab('${t.id}')" data-nav="${t.id}"
-      class="nav-item h-8 px-2.5 rounded-lg inline-flex items-center gap-1.5 text-xs font-medium shrink-0">
-      ${renderNavIconSlot(t.icon, svgIcon(t.icon, 16), 16, 'm')}
-      <span>${t.label}</span>
-    </button>`
-    )
-    .join('');
+  if (mDrawerNav) {
+    const renderMobileBtn = (t: (typeof TABS)[number]) => {
+      const bnBadge =
+        t.id === 'workflow' && workflowRadarData?.kpis?.bottleneckCases > 0
+          ? `<span class="ml-auto px-1.5 py-0.5 rounded bg-[var(--error)]/15 text-[var(--error)] text-[10px] font-semibold tabular-nums">${workflowRadarData.kpis.bottleneckCases}</span>`
+          : '';
+      return `
+        <button onclick="switchTab('${t.id}'); toggleMobileDrawer(false)" data-nav="${t.id}"
+          class="nav-item w-full h-9 px-2.5 rounded-lg flex items-center gap-2.5 text-xs font-medium focus-ring">
+          ${renderNavIconSlot(t.icon, svgIcon(t.icon, 18), 18, 'm')}
+          <span class="truncate">${t.label}</span>
+          ${bnBadge}
+        </button>`;
+    };
+    let mHtml = '';
+    if (coreTabs.length > 0) {
+      mHtml += `<div><button type="button" onclick="toggleCoreNavGroup()" class="w-full px-2 pt-0.5 pb-1 flex items-center justify-between text-[11px] font-medium text-[var(--muted-foreground)]"><span>경영 · 세무 코어</span><span>${coreNavExpanded ? '▾' : '▸'}</span></button><div class="space-y-0.5 ${coreNavExpanded ? '' : 'hidden'}">${coreTabs.map(renderMobileBtn).join('')}</div></div>`;
+    }
+    if (erpTabs.length > 0) {
+      mHtml += `<div class="pt-2.5 mt-2 border-t border-[var(--card-border)]"><button type="button" onclick="toggleErpNavGroup()" class="w-full px-2 pb-1 flex items-center justify-between text-[11px] font-medium text-[var(--muted-foreground)]"><span>제조 · 운영 ERP</span><span>${erpNavExpanded ? '▾' : '▸'}</span></button><div class="space-y-0.5 ${erpNavExpanded ? '' : 'hidden'}">${erpTabs.map(renderMobileBtn).join('')}</div></div>`;
+    }
+    mHtml += `<div class="pt-2 mt-2 border-t border-[var(--card-border)]">${sysTabs.map(renderMobileBtn).join('')}</div>`;
+    mDrawerNav.innerHTML = mHtml;
+  }
 }
 
 function renderHeaderActions(tabId: string): void {
@@ -5155,6 +5330,16 @@ const aiConfig: any = {
   endpoint: ''
 };
 let aiMessages: any[] = [];
+let aiSessions: any[] = [];
+let activeAiSessionId = '';
+let aiSessionSearchQuery = '';
+let aiSessionCtxTargetId = '';
+let aiSessionSearchTimer: number | null = null;
+const AI_WELCOME_MESSAGE = {
+  role: 'assistant',
+  source: '절세AI 백엔드 엔진',
+  text: '안녕하세요! **절세AI**입니다.\n\n메뉴 안내, 세무·회계 용어, 계산식, 지원사업, 세율 및 현재 집계된 재무보고서 수치를 바로 질문해 보세요.'
+};
 
 function applyServerAiSettings(aiSettings: any): void {
   if (!aiSettings || typeof aiSettings !== 'object') return;
@@ -5302,26 +5487,272 @@ function initJeolseAiResize(): void {
   });
 }
 
+function initAiSidebarResizer(): void {
+  const sidebar = document.getElementById('ai-sessions-sidebar');
+  const resizer = document.getElementById('ai-sidebar-resizer');
+  if (!sidebar || !resizer) return;
+  try {
+    const saved = localStorage.getItem('jeolse.ai.sidebarW');
+    if (saved) {
+      const n = Number(saved);
+      if (Number.isFinite(n) && n >= 150 && n <= 360) sidebar.style.width = `${Math.round(n)}px`;
+    }
+  } catch {
+    // ignore
+  }
+  let dragging = false;
+  let startX = 0;
+  let startW = 215;
+
+  resizer.addEventListener('mousedown', (e) => {
+    e.preventDefault();
+    dragging = true;
+    startX = e.clientX;
+    startW = sidebar.getBoundingClientRect().width || 215;
+    resizer.setAttribute('data-dragging', 'true');
+    document.body.style.userSelect = 'none';
+    document.body.style.cursor = 'col-resize';
+  });
+
+  window.addEventListener('mousemove', (e) => {
+    if (!dragging) return;
+    const panel = document.getElementById('jeolse-ai-panel');
+    const maxW = Math.min(360, Math.max(180, (panel?.getBoundingClientRect().width || 740) - 260));
+    const nextW = Math.max(150, Math.min(maxW, startW + (e.clientX - startX)));
+    sidebar.style.width = `${Math.round(nextW)}px`;
+  });
+
+  window.addEventListener('mouseup', () => {
+    if (!dragging) return;
+    dragging = false;
+    resizer.removeAttribute('data-dragging');
+    document.body.style.userSelect = '';
+    document.body.style.cursor = '';
+    try {
+      const w = parseInt(sidebar.style.width || '215', 10);
+      if (Number.isFinite(w)) localStorage.setItem('jeolse.ai.sidebarW', String(w));
+    } catch {
+      // ignore
+    }
+  });
+}
+
+function toggleAiSessionsSidebar(): void {
+  const sidebar = document.getElementById('ai-sessions-sidebar');
+  if (!sidebar) return;
+  const hiddenMobile = sidebar.classList.contains('hidden');
+  if (window.innerWidth < 640) {
+    sidebar.classList.toggle('hidden', !hiddenMobile);
+    sidebar.classList.toggle('flex', hiddenMobile);
+  } else {
+    const collapsed = sidebar.style.display === 'none';
+    sidebar.style.display = collapsed ? '' : 'none';
+  }
+}
+
+function closeAiSessionMenu(): void {
+  aiSessionCtxTargetId = '';
+  document.getElementById('ai-session-ctx-menu')?.classList.add('hidden');
+}
+
+function openAiSessionMenu(sessionId: string, ev: MouseEvent): void {
+  ev.stopPropagation();
+  const menu = document.getElementById('ai-session-ctx-menu');
+  if (!menu) return;
+  if (aiSessionCtxTargetId === sessionId && !menu.classList.contains('hidden')) {
+    closeAiSessionMenu();
+    return;
+  }
+  aiSessionCtxTargetId = sessionId;
+  const target = aiSessions.find((s) => s.id === sessionId);
+  const pinBtn = document.getElementById('ai-ctx-pin-btn');
+  if (pinBtn) pinBtn.textContent = target?.isPinned ? '고정 해제' : '상단 고정';
+  const rect = (ev.currentTarget as HTMLElement).getBoundingClientRect();
+  menu.classList.remove('hidden');
+  menu.style.left = `${Math.max(8, Math.min(window.innerWidth - 156, rect.right - 140))}px`;
+  menu.style.top = `${Math.max(8, Math.min(window.innerHeight - 120, rect.bottom + 4))}px`;
+}
+
+function syncActiveSessionBadge(): void {
+  const badge = document.getElementById('ai-active-session-badge');
+  if (!badge) return;
+  const cur = aiSessions.find((s) => s.id === activeAiSessionId);
+  badge.textContent = cur?.title || '새 대화';
+}
+
+function renderAiSessionsList(): void {
+  const listEl = document.getElementById('ai-sessions-list');
+  const cntEl = document.getElementById('ai-sessions-count');
+  if (cntEl) cntEl.textContent = `${aiSessions.length}건`;
+  syncActiveSessionBadge();
+  if (!listEl) return;
+  if (aiSessions.length === 0) {
+    listEl.innerHTML = `<div class="p-3 text-center text-[11px] text-[var(--muted-foreground)] leading-relaxed">${
+      aiSessionSearchQuery ? '검색된 대화가 없습니다.' : '질문을 입력하면 최근 대화가 자동 저장됩니다.'
+    }</div>`;
+    return;
+  }
+  listEl.innerHTML = aiSessions
+    .map((s) => {
+      const active = s.id === activeAiSessionId;
+      const dateStr = String(s.updatedAt || s.createdAt || '').slice(0, 10);
+      return `<div onclick="selectAiSession('${escHtml(s.id)}')" class="group relative p-2 rounded-lg border cursor-pointer transition-colors ${
+        active
+          ? 'bg-[var(--primary)]/12 border-[var(--primary)]/45'
+          : 'bg-transparent border-transparent hover:bg-[var(--content)] hover:border-[var(--card-border)]'
+      }">
+        <div class="flex items-start justify-between gap-1">
+          <div class="min-w-0 flex-1">
+            <div class="font-medium text-[11px] leading-snug truncate flex items-center gap-1">
+              ${s.isPinned ? '<span title="고정됨" class="text-[var(--warning)] shrink-0">📌</span>' : ''}
+              <span class="truncate">${escHtml(s.title || '새 대화')}</span>
+            </div>
+            <div class="text-[10px] text-[var(--muted-foreground)] tabular-nums mt-0.5 flex items-center gap-1.5">
+              <span>${escHtml(dateStr || '오늘')}</span>
+              <span>·</span>
+              <span>${Number(s.messageCount || 0)}개 메시지</span>
+            </div>
+          </div>
+          <button type="button" onclick="openAiSessionMenu('${escHtml(s.id)}', event)" aria-label="대화 옵션"
+            class="opacity-70 group-hover:opacity-100 w-5 h-5 rounded hover:bg-[var(--card)] inline-flex items-center justify-center text-[var(--muted-foreground)] shrink-0">⋮</button>
+        </div>
+      </div>`;
+    })
+    .join('');
+}
+
+async function loadAiSessions(query = aiSessionSearchQuery): Promise<void> {
+  if (!currentUser) return;
+  try {
+    const qStr = String(query || '').trim();
+    const res = await apiGet<{ sessions: any[] }>(`/api/ai/sessions${qStr ? `?q=${encodeURIComponent(qStr)}` : ''}`);
+    aiSessions = res.sessions || [];
+    renderAiSessionsList();
+  } catch {
+    // Non-fatal
+  }
+}
+
+function onAiSessionSearchInput(val: string): void {
+  aiSessionSearchQuery = val || '';
+  if (aiSessionSearchTimer !== null) window.clearTimeout(aiSessionSearchTimer);
+  aiSessionSearchTimer = window.setTimeout(() => {
+    void loadAiSessions(aiSessionSearchQuery);
+  }, 180);
+}
+
+async function selectAiSession(sessionId: string): Promise<void> {
+  if (!sessionId) return;
+  closeAiSessionMenu();
+  try {
+    const res = await apiGet<{ session: any }>(`/api/ai/sessions/${encodeURIComponent(sessionId)}`);
+    if (res?.session) {
+      activeAiSessionId = res.session.id;
+      aiMessages = Array.isArray(res.session.messages) && res.session.messages.length > 0 ? res.session.messages : [{ ...AI_WELCOME_MESSAGE }];
+      renderJeolseAiMessages();
+      renderAiSessionsList();
+    }
+  } catch (err: any) {
+    showToast(err?.message || '대화를 불러오지 못했습니다.');
+  }
+}
+
+async function saveActiveAiSession(): Promise<void> {
+  if (!currentUser) return;
+  const persistMsgs = aiMessages.filter((m) => m && m.text && !String(m.text).endsWith('조회 중입니다...'));
+  if (!persistMsgs.some((m) => m.role === 'user')) return;
+  try {
+    if (!activeAiSessionId) {
+      const created = await apiPost<{ session: any }>('/api/ai/sessions', { messages: persistMsgs });
+      if (created?.session) {
+        activeAiSessionId = created.session.id;
+      }
+    } else {
+      await apiPut<{ session: any }>(`/api/ai/sessions/${encodeURIComponent(activeAiSessionId)}`, {
+        messages: persistMsgs
+      });
+    }
+    await loadAiSessions(aiSessionSearchQuery);
+  } catch {
+    // Non-fatal background persistence
+  }
+}
+
+function startNewJeolseAiSession(): void {
+  closeAiSessionMenu();
+  activeAiSessionId = '';
+  aiMessages = [{ ...AI_WELCOME_MESSAGE }];
+  renderJeolseAiMessages();
+  renderAiSessionsList();
+  setTimeout(() => document.getElementById('ai-chat-input')?.focus(), 40);
+}
+
+async function togglePinAiSession(): Promise<void> {
+  const id = aiSessionCtxTargetId;
+  closeAiSessionMenu();
+  const target = aiSessions.find((s) => s.id === id);
+  if (!id || !target) return;
+  try {
+    await apiPut(`/api/ai/sessions/${encodeURIComponent(id)}`, { isPinned: !target.isPinned });
+    await loadAiSessions(aiSessionSearchQuery);
+  } catch (err: any) {
+    showToast(err?.message || '고정 변경 실패');
+  }
+}
+
+async function renameAiSession(): Promise<void> {
+  const id = aiSessionCtxTargetId;
+  closeAiSessionMenu();
+  const target = aiSessions.find((s) => s.id === id);
+  if (!id || !target) return;
+  const nextTitle = window.prompt('저장된 대화 이름 변경', String(target.title || ''));
+  if (!nextTitle || !nextTitle.trim()) return;
+  try {
+    await apiPut(`/api/ai/sessions/${encodeURIComponent(id)}`, { title: nextTitle.trim() });
+    await loadAiSessions(aiSessionSearchQuery);
+  } catch (err: any) {
+    showToast(err?.message || '이름 변경 실패');
+  }
+}
+
+async function deleteAiSession(): Promise<void> {
+  const id = aiSessionCtxTargetId;
+  closeAiSessionMenu();
+  if (!id) return;
+  try {
+    await apiDelete(`/api/ai/sessions/${encodeURIComponent(id)}`);
+    if (activeAiSessionId === id) {
+      activeAiSessionId = '';
+      aiMessages = [{ ...AI_WELCOME_MESSAGE }];
+      renderJeolseAiMessages();
+    }
+    await loadAiSessions(aiSessionSearchQuery);
+    showToast('저장된 대화가 삭제되었습니다.');
+  } catch (err: any) {
+    showToast(err?.message || '대화 삭제 실패');
+  }
+}
+
 function toggleJeolseAi(force?: boolean): void {
   const panel = document.getElementById('jeolse-ai-panel');
   if (!panel) return;
   const open = typeof force === 'boolean' ? force : panel.classList.contains('hidden');
   panel.classList.toggle('hidden', !open);
   if (open) {
-    if (aiMessages.length === 0) clearJeolseAiChat();
+    if (aiMessages.length === 0) {
+      aiMessages = [{ ...AI_WELCOME_MESSAGE }];
+      renderJeolseAiMessages();
+    }
+    void loadAiSessions(aiSessionSearchQuery);
     setTimeout(() => document.getElementById('ai-chat-input')?.focus(), 50);
+  } else {
+    closeAiSessionMenu();
   }
 }
 
 function clearJeolseAiChat(): void {
-  aiMessages = [
-    {
-      role: 'assistant',
-      source: '절세AI 백엔드 엔진',
-      text: '안녕하세요! **절세AI**입니다.\n\n메뉴 안내, 세무·회계 용어, 계산식, 지원사업, 세율 및 현재 집계된 재무보고서 수치를 바로 질문해 보세요.'
-    }
-  ];
-  renderJeolseAiMessages();
+  startNewJeolseAiSession();
+  showToast('이전 대화는 최근 대화 목록에 유지되고 새 대화를 시작했습니다.');
 }
 
 function formatAiInlineMarkdown(escapedText: string): string {
@@ -5651,15 +6082,39 @@ async function askJeolseAi(text: string): Promise<void> {
     aiMessages[aiMessages.length - 1] = { role: 'assistant', source: '오류', text: err?.message || 'AI 응답에 실패했습니다.' };
   }
   renderJeolseAiMessages();
+  void saveActiveAiSession();
+}
+
+function syncAiTextareaHeight(): void {
+  const inp = document.getElementById('ai-chat-input') as HTMLTextAreaElement | null;
+  if (!inp) return;
+  inp.style.height = 'auto';
+  inp.style.height = `${Math.min(112, Math.max(24, inp.scrollHeight))}px`;
+}
+
+function initJeolseAiComposerEvents(): void {
+  const inp = document.getElementById('ai-chat-input') as HTMLTextAreaElement | null;
+  if (!inp) return;
+  inp.addEventListener('input', syncAiTextareaHeight);
+  inp.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.shiftKey && !(e as any).isComposing) {
+      e.preventDefault();
+      const val = inp.value;
+      inp.value = '';
+      syncAiTextareaHeight();
+      void askJeolseAi(val);
+    }
+  });
 }
 
 function submitJeolseAi(e: Event): void {
   e.preventDefault();
-  const inp = document.getElementById('ai-chat-input') as HTMLInputElement | null;
+  const inp = document.getElementById('ai-chat-input') as HTMLTextAreaElement | null;
   if (!inp) return;
   const val = inp.value;
   inp.value = '';
-  askJeolseAi(val);
+  syncAiTextareaHeight();
+  void askJeolseAi(val);
 }
 
 // ==================== 13B. ERP Phase 1: 그래픽 DAG 워크플로우 · 병목 레이더 · MDM · TechMentor PLM 연계 ====================
@@ -6630,7 +7085,12 @@ async function loadAuthenticatedApp(): Promise<void> {
   setInvSubTab('SUMMARY');
   void loadPickerCatalog();
   void loadErpDataAlerts();
+  loadReadNotifIds();
   void loadUnifiedNotifications();
+  activeAiSessionId = '';
+  aiMessages = [{ ...AI_WELCOME_MESSAGE }];
+  renderJeolseAiMessages();
+  void loadAiSessions('');
   setSalesSubTab('SO');
   setProdSubTab('WO');
   setQcSubTab('NCR');
@@ -8525,7 +8985,25 @@ document.addEventListener('keydown', (e) => {
     closeKpiDrawer();
     closeFinHubModal();
     closeConsolidationModal();
+    closeHeaderPopover();
+    closeHelpGuideModal();
+    closeAiSessionMenu();
+    toggleMobileDrawer(false);
     toggleJeolseAi(false);
+  }
+});
+
+document.addEventListener('click', (e) => {
+  const target = e.target as HTMLElement | null;
+  const pop = document.getElementById('hdr-popover');
+  if (pop && !pop.classList.contains('hidden')) {
+    const insidePop = pop.contains(target);
+    const onBtn = Boolean(target?.closest('#hdr-theme-btn, #hdr-help-btn, #hdr-bell-btn, #mobile-theme-btn, #mobile-help-btn, #mobile-bell-btn'));
+    if (!insidePop && !onBtn) closeHeaderPopover();
+  }
+  const ctx = document.getElementById('ai-session-ctx-menu');
+  if (ctx && !ctx.classList.contains('hidden') && !ctx.contains(target)) {
+    closeAiSessionMenu();
   }
 });
 
@@ -9154,6 +9632,24 @@ async function deleteEliminationNow(elimId: string): Promise<void> {
 }
 
 Object.assign(window, {
+  toggleHeaderPopover,
+  closeHeaderPopover,
+  selectThemeMode,
+  selectThemeColor,
+  openHelpGuideModal,
+  closeHelpGuideModal,
+  setHeaderNotifFilter,
+  clickHeaderNotif,
+  markAllHeaderNotifsRead,
+  toggleMobileDrawer,
+  toggleAiSessionsSidebar,
+  onAiSessionSearchInput,
+  selectAiSession,
+  startNewJeolseAiSession,
+  openAiSessionMenu,
+  togglePinAiSession,
+  renameAiSession,
+  deleteAiSession,
   dispatchPendingPlmOutbox,
   loadWmsTransferPanel,
   submitBarcodeScan,
@@ -11368,18 +11864,24 @@ let unifiedNotifsCache: any = { totalCount: 0, errorCount: 0, warningCount: 0, i
 let notifCategoryFilter = 'ALL';
 let customerPricesCache: any[] = [];
 
+function syncBellBadges(): void {
+  const list: any[] = unifiedNotifsCache?.notifications || [];
+  const unread = list.filter((n, idx) => !headerNotifReadIds.has(String(n.id || n.docCode || idx))).length;
+  const txt = unread > 99 ? '99+' : String(unread);
+  [document.getElementById('hdr-bell-count'), document.getElementById('mobile-bell-count')].forEach((el) => {
+    if (!el) return;
+    el.textContent = txt;
+    el.classList.toggle('hidden', unread <= 0);
+  });
+}
+
 async function loadUnifiedNotifications(): Promise<void> {
   try {
     const res = await apiGet<any>('/api/erp/notifications');
     unifiedNotifsCache = res;
-    const badge = document.getElementById('header-notif-badge');
-    const dot = document.getElementById('header-notif-dot');
-    const cnt = Number(res.totalCount || 0);
-    if (badge) badge.textContent = `${cnt}건`;
-    if (dot) {
-      dot.className = `w-2 h-2 rounded-full ${
-        Number(res.errorCount || 0) > 0 ? 'bg-[var(--error)]' : cnt > 0 ? 'bg-[var(--warning)]' : 'bg-[var(--success)]'
-      }`;
+    syncBellBadges();
+    if (headerPopoverKind === 'notifications') {
+      renderHeaderPopoverBody();
     }
   } catch {
     // non-fatal
@@ -11639,12 +12141,16 @@ function syncViewportHeight(): void {
 }
 
 window.addEventListener('DOMContentLoaded', async () => {
+  initThemeSystem(() => syncThemeToggleButtons());
+  syncThemeToggleButtons();
   syncViewportHeight();
   window.addEventListener('resize', syncViewportHeight);
   window.addEventListener('orientationchange', () => setTimeout(syncViewportHeight, 120));
   window.visualViewport?.addEventListener('resize', syncViewportHeight);
   hydrateIcons();
   initJeolseAiResize();
+  initAiSidebarResizer();
+  initJeolseAiComposerEvents();
   getCommandPalette();
   initLampLogin({
     onSuccess: async () => {

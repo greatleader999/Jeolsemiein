@@ -1213,3 +1213,16 @@ class ErpEliminationEntry(Base):
     auto_generated: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     created_by: Mapped[str] = mapped_column(String(100), nullable=False, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class AiChatSession(Base):
+    __tablename__ = "ai_chat_sessions"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    user_email: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
+    title: Mapped[str] = mapped_column(String(200), nullable=False, default="새 대화")
+    is_pinned: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    messages_json: Mapped[list] = mapped_column(PortableJSON, nullable=False, default=list)
+    message_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)

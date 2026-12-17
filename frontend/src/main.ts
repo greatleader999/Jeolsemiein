@@ -29,6 +29,15 @@ import {
   setThemePreference,
   ThemePreference
 } from './components/shellEnhancements';
+import {
+  createEmptyRapidRow,
+  isSmartIntakeIntent,
+  parseClipboardGrid,
+  RapidGridKind,
+  RapidPasteRow,
+  renderIntakeConfirmCardHtml,
+  SmartIntakeDraft
+} from './components/rapidIntake';
 
 // ==================== 1. 통일된 18px Lucide 라인 아이콘 (stroke 1.5) ====================
 const ICONS: Record<string, string> = {
@@ -2397,6 +2406,61 @@ function setLedgerFilter(f: string): void {
   renderLedger();
 }
 
+const selectedLedgerIds = new Set<string>();
+
+function updateLedgerBulkBar(): void {
+  const bar = document.getElementById('ledger-bulk-bar');
+  const cnt = document.getElementById('ledger-bulk-count');
+  const allCb = document.getElementById('ledger-check-all') as HTMLInputElement | null;
+  const n = selectedLedgerIds.size;
+  if (bar) bar.classList.toggle('hidden', n === 0 || !hasPerm('ledger_edit'));
+  if (cnt) cnt.textContent = `${n}건 선택됨`;
+  if (allCb) {
+    const visibleCbs = document.querySelectorAll<HTMLInputElement>('.ledger-row-cb');
+    allCb.checked = visibleCbs.length > 0 && Array.from(visibleCbs).every((cb) => cb.checked);
+  }
+}
+
+function toggleLedgerRowCheck(txId: string, checked: boolean): void {
+  if (checked) selectedLedgerIds.add(txId);
+  else selectedLedgerIds.delete(txId);
+  updateLedgerBulkBar();
+}
+
+function toggleAllLedgerChecks(checked: boolean): void {
+  const cbs = document.querySelectorAll<HTMLInputElement>('.ledger-row-cb');
+  cbs.forEach((cb) => {
+    const id = cb.getAttribute('data-txid') || '';
+    if (!id) return;
+    cb.checked = checked;
+    if (checked) selectedLedgerIds.add(id);
+    else selectedLedgerIds.delete(id);
+  });
+  updateLedgerBulkBar();
+}
+
+async function runLedgerBulkAction(action: 'CONFIRM' | 'UNCONFIRM' | 'DEDUCT_Y' | 'DEDUCT_N' | 'DELETE'): Promise<void> {
+  if (selectedLedgerIds.size === 0) return;
+  if (action === 'DELETE' && !window.confirm(`선택한 ${selectedLedgerIds.size}건의 전표를 삭제하시겠습니까?`)) return;
+  try {
+    const txIds = Array.from(selectedLedgerIds);
+    const res = await apiPost<any>('/api/ledger/bulk-action', { txIds, action });
+    if (action === 'DELETE') {
+      const delSet = new Set<string>(res.deletedIds || txIds);
+      ledgerRows = ledgerRows.filter((r) => !delSet.has(r.id));
+    } else if (Array.isArray(res.rows)) {
+      const map = new Map<string, any>(res.rows.map((r: any) => [r.id, r]));
+      ledgerRows = ledgerRows.map((r) => map.get(r.id) || r);
+    }
+    selectedLedgerIds.clear();
+    renderLedger();
+    renderDashboard(false);
+    showToast(`선택한 전표 ${res.affectedCount || 0}건이 일괄 처리되었습니다.`);
+  } catch (err: any) {
+    showToast(err?.message || '일괄 처리 실패');
+  }
+}
+
 function renderLedger(): void {
   const unconf = ledgerRows.filter((x) => x.confirmed === 'N').length;
   document.getElementById('dash-unconfirmed-cnt')!.textContent = `${unconf}건 검토`;
@@ -2420,8 +2484,10 @@ function renderLedger(): void {
   document.getElementById('ledger-tbody')!.innerHTML = filtered
     .map((r) => {
       const idx = ledgerRows.indexOf(r);
+      const isChecked = selectedLedgerIds.has(r.id);
       const confColor = r.conf >= 0.85 ? 'var(--success)' : r.conf > 0 ? 'var(--warning)' : 'var(--error)';
       return `<tr class="hover:bg-[var(--content)]/60">
+        <td class="py-2.5 pl-3 pr-1 text-center"><input type="checkbox" class="ledger-row-cb accent-[var(--primary)] cursor-pointer" data-txid="${escHtml(r.id)}" ${isChecked ? 'checked' : ''} ${canEditLedger ? `onchange="toggleLedgerRowCheck('${escHtml(r.id)}', this.checked)"` : 'disabled'} aria-label="전표 선택" /></td>
         <td class="py-2.5 px-4 whitespace-nowrap"><div class="font-medium tabular-nums leading-tight">${escHtml(r.date)}</div><div class="text-[var(--muted-foreground)] leading-tight truncate max-w-[115px]">↳ ${escHtml(r.evidence)}</div></td>
         <td class="py-2.5 px-3 whitespace-nowrap">${escHtml(r.type)}</td>
         <td class="py-2.5 px-3 max-w-[220px]"><div class="font-medium truncate leading-tight">${escHtml(r.vendor)}</div><div class="text-[var(--muted-foreground)] truncate leading-tight">↳ ${escHtml(r.desc)}</div></td>
@@ -2444,6 +2510,7 @@ function renderLedger(): void {
       </tr>`;
     })
     .join('');
+  updateLedgerBulkBar();
 }
 
 async function patchLedgerItem(idx: number, patch: any): Promise<void> {
@@ -5938,7 +6005,9 @@ function renderJeolseAiMessages(): void {
               )
               .join('')}</div>`
           : '';
-      return `<div class="flex justify-start"><div class="max-w-[94%] px-3.5 py-2.5 rounded-2xl rounded-tl-sm bg-[var(--card)] border border-[var(--border)] shadow-sm leading-relaxed"><div class="text-[var(--muted-foreground)] space-y-1.5">${renderAiMarkdown(m.text)}</div>${actionsHtml}</div></div>`;
+      return `<div class="flex justify-start"><div class="max-w-[94%] px-3.5 py-2.5 rounded-2xl rounded-tl-sm bg-[var(--card)] border border-[var(--border)] shadow-sm leading-relaxed"><div class="text-[var(--muted-foreground)] space-y-1.5">${renderAiMarkdown(m.text)}</div>${
+        m.intakeDraft ? renderIntakeConfirmCardHtml(idx, m.intakeDraft, escHtml) : ''
+      }${actionsHtml}</div></div>`;
     })
     .join('');
   box.scrollTop = box.scrollHeight;
@@ -6020,9 +6089,122 @@ function closeCommandPalette(): void {
   getCommandPalette().close();
 }
 
+let aiPendingAttachFile: File | null = null;
+
+function onAiAttachFileSelected(inp: HTMLInputElement): void {
+  const f = inp.files?.[0] || null;
+  aiPendingAttachFile = f;
+  const bar = document.getElementById('ai-attach-chip-bar');
+  const lbl = document.getElementById('ai-attach-chip-name');
+  if (f && bar && lbl) {
+    lbl.textContent = `📎 ${f.name} (${Math.max(1, Math.round(f.size / 1024))} KB)`;
+    bar.classList.remove('hidden');
+  } else {
+    bar?.classList.add('hidden');
+  }
+}
+
+function clearAiAttachment(): void {
+  aiPendingAttachFile = null;
+  const inp = document.getElementById('ai-attach-file') as HTMLInputElement | null;
+  if (inp) inp.value = '';
+  document.getElementById('ai-attach-chip-bar')?.classList.add('hidden');
+}
+
+async function commitAiIntakeCard(msgIdx: number): Promise<void> {
+  const msg = aiMessages[msgIdx];
+  const draft: SmartIntakeDraft | undefined = msg?.intakeDraft;
+  if (!draft) return;
+
+  const val = (suffix: string) => (document.getElementById(`intake-f-${msgIdx}-${suffix}`) as HTMLInputElement | HTMLSelectElement | null)?.value;
+  const updatedFields: Record<string, any> = { ...(draft.fields || {}) };
+  if (draft.kind === 'LEDGER') {
+    updatedFields.date = val('date') || updatedFields.date;
+    updatedFields.type = val('type') || updatedFields.type;
+    updatedFields.vendor = (val('vendor') || '').trim();
+    updatedFields.supply = Number(val('supply') || 0);
+    updatedFields.vat = Number(val('vat') || 0);
+    updatedFields.evidence = (val('evidence') || '법인카드').trim();
+    updatedFields.desc = (val('desc') || updatedFields.vendor).trim();
+  } else {
+    updatedFields.partnerCode = (val('partner') || '').trim();
+    updatedFields.itemCode = (val('item') || '').trim().toUpperCase();
+    updatedFields.qty = Number(val('qty') || 1);
+    updatedFields.unitPrice = Number(val('unitPrice') || 0);
+    updatedFields.currency = (val('currency') || 'KRW').trim().toUpperCase();
+    updatedFields.dueDate = val('dueDate') || updatedFields.dueDate;
+  }
+
+  try {
+    const res = await apiPost<any>('/api/ai/intake/commit', {
+      kind: draft.kind,
+      fields: updatedFields
+    });
+    draft.fields = updatedFields;
+    draft.status = 'COMMITTED';
+    draft.commitMessage = res.message;
+    draft.commitTab = res.tab;
+    draft.docNo = res.docNo;
+    if (res.kind === 'LEDGER' && res.created) {
+      ledgerRows.unshift(res.created);
+      renderLedger();
+      renderDashboard(false);
+    } else if (res.kind === 'SALES_ORDER') {
+      void loadSalesOverview();
+    } else if (res.kind === 'PURCHASE_ORDER') {
+      void loadPurchasingOverview();
+    }
+    renderJeolseAiMessages();
+    void saveActiveAiSession();
+    showToast(res.message || '원샷 등록이 완료되었습니다.');
+  } catch (err: any) {
+    showToast(err?.message || '원샷 등록 실패');
+  }
+}
+
+function cancelAiIntakeCard(msgIdx: number): void {
+  const draft: SmartIntakeDraft | undefined = aiMessages[msgIdx]?.intakeDraft;
+  if (!draft) return;
+  draft.status = 'CANCELLED';
+  renderJeolseAiMessages();
+  void saveActiveAiSession();
+}
+
 async function askJeolseAi(text: string): Promise<void> {
   const q = (text || '').trim();
-  if (!q) return;
+  const attached = aiPendingAttachFile;
+  if (!q && !attached) return;
+
+  if (attached || isSmartIntakeIntent(q)) {
+    const userLabel = attached ? `${q ? q + '\n' : ''}📎 ${attached.name}` : q;
+    clearAiAttachment();
+    aiMessages.push({ role: 'user', text: userLabel });
+    aiMessages.push({ role: 'assistant', source: '절세AI 원샷 입력', text: '입력 내용과 기준정보를 분석 중입니다...' });
+    renderJeolseAiMessages();
+    try {
+      let res: { draft: SmartIntakeDraft };
+      if (attached) {
+        const fd = new FormData();
+        fd.append('file', attached);
+        fd.append('prompt', q);
+        res = await apiPostForm<{ draft: SmartIntakeDraft }>('/api/ai/intake/parse-file', fd);
+      } else {
+        res = await apiPost<{ draft: SmartIntakeDraft }>('/api/ai/intake/parse', { text: q });
+      }
+      aiMessages[aiMessages.length - 1] = {
+        role: 'assistant',
+        source: '절세AI 원샷 입력',
+        text: `아래 내용으로 **${res.draft.summary}** 초안을 준비했습니다. 항목 확인 후 **확인 · 즉시 등록**을 눌러 반영하세요.`,
+        intakeDraft: res.draft
+      };
+    } catch (err: any) {
+      aiMessages[aiMessages.length - 1] = { role: 'assistant', source: '오류', text: err?.message || '스마트 입력 분석에 실패했습니다.' };
+    }
+    renderJeolseAiMessages();
+    void saveActiveAiSession();
+    return;
+  }
+
   const recentHistory = aiMessages
     .slice(1)
     .filter((m) => m.text && (m.role === 'user' || m.role === 'assistant'))
@@ -8978,6 +9160,293 @@ async function loadDashboardErpOpsSummary(): Promise<void> {
   }
 }
 
+// ==================== Sprint 5-2: Rapid Excel Ctrl+V Paste & Doc Templates Modals ====================
+let rapidPasteKind: RapidGridKind = 'LEDGER';
+let rapidPasteRows: RapidPasteRow[] = [];
+
+function renderRapidPasteModalBody(): void {
+  const body = document.getElementById('rapid-paste-body');
+  if (!body) return;
+  const isLedger = rapidPasteKind === 'LEDGER';
+  const rowsHtml =
+    rapidPasteRows.length === 0
+      ? `<tr><td colspan="${isLedger ? 9 : 7}" class="py-6 text-center text-[var(--muted-foreground)]">위 입력 칸에 엑셀 범위를 붙여넣거나 [+ 행 추가] 버튼을 누르세요.</td></tr>`
+      : rapidPasteRows
+          .map((r, i) =>
+            isLedger
+              ? `<tr>
+                  <td class="p-1"><input type="date" value="${escHtml(r.date)}" onchange="updateRapidCell(${i},'date',this.value)" class="w-full px-1.5 py-1 rounded bg-[var(--content)] border border-[var(--border)] text-[11px]" /></td>
+                  <td class="p-1"><select onchange="updateRapidCell(${i},'type',this.value)" class="w-full px-1.5 py-1 rounded bg-[var(--content)] border border-[var(--border)] text-[11px]"><option value="비용" ${r.type === '비용' ? 'selected' : ''}>비용</option><option value="매입" ${r.type === '매입' ? 'selected' : ''}>매입</option><option value="매출" ${r.type === '매출' ? 'selected' : ''}>매출</option></select></td>
+                  <td class="p-1"><input type="text" value="${escHtml(r.vendor)}" onchange="updateRapidCell(${i},'vendor',this.value)" placeholder="거래처" class="w-full px-1.5 py-1 rounded bg-[var(--content)] border border-[var(--border)] text-[11px]" /></td>
+                  <td class="p-1"><input type="text" value="${escHtml(r.desc)}" onchange="updateRapidCell(${i},'desc',this.value)" placeholder="적요" class="w-full px-1.5 py-1 rounded bg-[var(--content)] border border-[var(--border)] text-[11px]" /></td>
+                  <td class="p-1"><input type="number" value="${Number(r.supply || 0)}" onchange="updateRapidCell(${i},'supply',Number(this.value))" class="w-24 px-1.5 py-1 rounded bg-[var(--content)] border border-[var(--border)] text-[11px] text-right tabular-nums" /></td>
+                  <td class="p-1"><input type="number" value="${Number(r.vat || 0)}" onchange="updateRapidCell(${i},'vat',Number(this.value))" class="w-20 px-1.5 py-1 rounded bg-[var(--content)] border border-[var(--border)] text-[11px] text-right tabular-nums" /></td>
+                  <td class="p-1"><input type="text" value="${escHtml(r.evidence)}" onchange="updateRapidCell(${i},'evidence',this.value)" class="w-full px-1.5 py-1 rounded bg-[var(--content)] border border-[var(--border)] text-[11px]" /></td>
+                  <td class="p-1"><select onchange="updateRapidCell(${i},'deduct',this.value)" class="px-1.5 py-1 rounded bg-[var(--content)] border border-[var(--border)] text-[11px]"><option value="Y" ${r.deduct === 'Y' ? 'selected' : ''}>공제</option><option value="N" ${r.deduct === 'N' ? 'selected' : ''}>불공제</option></select></td>
+                  <td class="p-1 text-center"><button type="button" onclick="removeRapidPasteRow(${i})" class="text-[var(--error)] font-bold px-1.5">✕</button></td>
+                </tr>`
+              : `<tr>
+                  <td class="p-1"><input type="text" list="${rapidPasteKind === 'SO' ? 'erp-dl-customers' : 'erp-dl-suppliers'}" value="${escHtml(r.partnerCode)}" onchange="updateRapidCell(${i},'partnerCode',this.value)" placeholder="거래처 코드/명" class="w-full px-1.5 py-1 rounded bg-[var(--content)] border border-[var(--border)] text-[11px]" /></td>
+                  <td class="p-1"><input type="text" list="erp-dl-items" value="${escHtml(r.itemCode)}" onchange="updateRapidCell(${i},'itemCode',this.value)" placeholder="품목 코드/명" class="w-full px-1.5 py-1 rounded bg-[var(--content)] border border-[var(--border)] text-[11px]" /></td>
+                  <td class="p-1"><input type="number" min="1" value="${Number(r.qty || 1)}" onchange="updateRapidCell(${i},'qty',Number(this.value))" class="w-16 px-1.5 py-1 rounded bg-[var(--content)] border border-[var(--border)] text-[11px] text-right tabular-nums" /></td>
+                  <td class="p-1"><input type="number" min="0" value="${Number(r.unitPrice || 0)}" onchange="updateRapidCell(${i},'unitPrice',Number(this.value))" class="w-24 px-1.5 py-1 rounded bg-[var(--content)] border border-[var(--border)] text-[11px] text-right tabular-nums" /></td>
+                  <td class="p-1"><input type="text" value="${escHtml(r.currency || 'KRW')}" onchange="updateRapidCell(${i},'currency',this.value.toUpperCase())" class="w-16 px-1.5 py-1 rounded bg-[var(--content)] border border-[var(--border)] text-[11px] uppercase" /></td>
+                  <td class="p-1"><input type="date" value="${escHtml(r.dueDate)}" onchange="updateRapidCell(${i},'dueDate',this.value)" class="px-1.5 py-1 rounded bg-[var(--content)] border border-[var(--border)] text-[11px]" /></td>
+                  <td class="p-1 text-center"><button type="button" onclick="removeRapidPasteRow(${i})" class="text-[var(--error)] font-bold px-1.5">✕</button></td>
+                </tr>`
+          )
+          .join('');
+
+  body.innerHTML = `<div class="space-y-3">
+    <textarea id="rapid-paste-raw" rows="4" oninput="onRapidPasteInput(this.value)"
+      placeholder="${
+        isLedger
+          ? '엑셀에서 [일자 | 거래처 | 적요 | 공급가액] 또는 [일자 | 구분 | 거래처 | 적요 | 공급가액 | 부가세 | 증빙] 행을 복사(Ctrl+C) 후 여기에 바로 붙여넣으세요(Ctrl+V).'
+          : '엑셀에서 [거래처코드/명 | 품목코드/명 | 수량 | 단가 | 통화 | 납기일] 행을 복사 후 바로 붙여넣으세요(Ctrl+V).'
+      }"
+      class="w-full p-3 rounded-xl bg-[var(--content)] border border-[var(--border)] font-mono text-[11px] focus:outline-none focus:border-[var(--primary)]"></textarea>
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <div class="flex items-center gap-1.5">
+        <button type="button" onclick="addRapidPasteRow()" class="btn-secondary h-7 px-2.5 rounded-lg text-[11px]">+ 빈 행 추가</button>
+        <button type="button" onclick="duplicateLastRapidRow()" class="btn-secondary h-7 px-2.5 rounded-lg text-[11px]">마지막 행 복제</button>
+        <span class="text-[11px] text-[var(--muted-foreground)] tabular-nums ml-1">미리보기 ${rapidPasteRows.length}행</span>
+      </div>
+      <button type="button" onclick="submitRapidPasteGrid()" class="btn-primary h-8 px-4 rounded-lg text-xs font-semibold">일괄 등록 (${rapidPasteRows.length}건)</button>
+    </div>
+    <div class="rounded-xl border border-[var(--border)] overflow-x-auto max-h-[340px]">
+      <table class="w-full text-left border-collapse text-[11px]">
+        <thead class="bg-[var(--content)] text-[var(--muted-foreground)] sticky top-0">
+          ${
+            isLedger
+              ? '<tr><th class="p-2">일자</th><th class="p-2">구분</th><th class="p-2">거래처</th><th class="p-2">적요</th><th class="p-2 text-right">공급가액</th><th class="p-2 text-right">부가세</th><th class="p-2">증빙</th><th class="p-2">공제</th><th class="p-2">삭제</th></tr>'
+              : '<tr><th class="p-2">거래처</th><th class="p-2">품목</th><th class="p-2 text-right">수량</th><th class="p-2 text-right">단가</th><th class="p-2">통화</th><th class="p-2">납기일</th><th class="p-2">삭제</th></tr>'
+          }
+        </thead>
+        <tbody class="divide-y divide-[var(--card-border)]">${rowsHtml}</tbody>
+      </table>
+    </div>
+  </div>`;
+}
+
+function openRapidPasteModal(kind: RapidGridKind): void {
+  rapidPasteKind = kind;
+  rapidPasteRows = [createEmptyRapidRow(kind)];
+  const modal = document.getElementById('rapid-paste-modal');
+  const title = document.getElementById('rapid-paste-title');
+  const hint = document.getElementById('rapid-paste-hint');
+  if (!modal) return;
+  if (title) title.textContent = kind === 'LEDGER' ? '회계 원장 엑셀 고속 붙여넣기 (Ctrl+V)' : kind === 'SO' ? '수주서 엑셀 고속 붙여넣기' : '발주서 엑셀 고속 붙여넣기';
+  if (hint) hint.textContent = '엑셀·구글시트 범위를 붙여넣으면 즉시 아래 표로 변환·편집 후 일괄 등록됩니다.';
+  renderRapidPasteModalBody();
+  modal.classList.remove('hidden');
+  modal.classList.add('flex');
+  setTimeout(() => (document.getElementById('rapid-paste-raw') as HTMLTextAreaElement | null)?.focus(), 40);
+}
+
+function closeRapidPasteModal(): void {
+  const modal = document.getElementById('rapid-paste-modal');
+  modal?.classList.add('hidden');
+  modal?.classList.remove('flex');
+}
+
+function onRapidPasteInput(raw: string): void {
+  const parsed = parseClipboardGrid(raw, rapidPasteKind);
+  if (parsed.length > 0) {
+    rapidPasteRows = parsed;
+    renderRapidPasteModalBody();
+    const rawEl = document.getElementById('rapid-paste-raw') as HTMLTextAreaElement | null;
+    if (rawEl) rawEl.value = raw;
+  }
+}
+
+function updateRapidCell(idx: number, key: string, value: string | number): void {
+  if (!rapidPasteRows[idx]) return;
+  rapidPasteRows[idx][key] = value;
+}
+
+function addRapidPasteRow(): void {
+  rapidPasteRows.push(createEmptyRapidRow(rapidPasteKind));
+  renderRapidPasteModalBody();
+}
+
+function duplicateLastRapidRow(): void {
+  const last = rapidPasteRows[rapidPasteRows.length - 1];
+  rapidPasteRows.push(last ? { ...last } : createEmptyRapidRow(rapidPasteKind));
+  renderRapidPasteModalBody();
+}
+
+function removeRapidPasteRow(idx: number): void {
+  rapidPasteRows.splice(idx, 1);
+  renderRapidPasteModalBody();
+}
+
+async function submitRapidPasteGrid(): Promise<void> {
+  if (rapidPasteRows.length === 0) return;
+  try {
+    if (rapidPasteKind === 'LEDGER') {
+      const res = await apiPost<any>('/api/ledger/bulk-paste', { rows: rapidPasteRows });
+      if (Array.isArray(res.rows)) {
+        ledgerRows = [...res.rows, ...ledgerRows];
+      }
+      renderLedger();
+      renderDashboard(false);
+      showToast(`원장 ${res.createdCount || 0}건 일괄 등록 완료`);
+    } else {
+      const res = await apiPost<any>('/api/erp/orders/bulk-paste', { kind: rapidPasteKind, rows: rapidPasteRows });
+      if (rapidPasteKind === 'SO') await loadSalesOverview();
+      else await loadPurchasingOverview();
+      showToast(`${rapidPasteKind} ${res.createdCount || 0}건 일괄 등록 완료${res.errors?.length ? ` (오류 ${res.errors.length}건)` : ''}`);
+    }
+    closeRapidPasteModal();
+  } catch (err: any) {
+    showToast(err?.message || '일괄 등록 실패');
+  }
+}
+
+let activeTemplateKind: 'LEDGER' | 'SALES_ORDER' | 'PURCHASE_ORDER' = 'LEDGER';
+
+async function loadAndRenderTemplates(): Promise<void> {
+  const body = document.getElementById('doc-template-body');
+  if (!body) return;
+  try {
+    const res = await apiGet<{ templates: any[] }>(`/api/erp/templates?kind=${encodeURIComponent(activeTemplateKind)}`);
+    const templates = res.templates || [];
+    body.innerHTML = `<div class="space-y-4">
+      <div class="p-3 rounded-xl bg-[var(--content)] border border-[var(--border)] flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <div class="font-semibold">현재 화면 입력값을 즐겨찾기 템플릿으로 저장</div>
+          <div class="text-[11px] text-[var(--muted-foreground)]">거래처·품목·수량·단가(또는 정형 비용)를 저장해 1클릭으로 반복 등록합니다.</div>
+        </div>
+        <div class="flex items-center gap-1.5">
+          <input id="tpl-new-name" type="text" placeholder="템플릿 이름 (예: 월정기 수주)" class="h-8 px-2.5 rounded-lg bg-[var(--card)] border border-[var(--border)] text-xs" />
+          <button type="button" onclick="saveCurrentAsDocTemplate()" class="btn-primary h-8 px-3 rounded-lg text-xs font-medium shrink-0">템플릿 저장</button>
+        </div>
+      </div>
+      ${
+        templates.length === 0
+          ? `<div class="p-6 text-center rounded-xl bg-[var(--content)] text-[var(--muted-foreground)]">저장된 템플릿이 없습니다.</div>`
+          : `<div class="space-y-2">${templates
+              .map(
+                (t) => `<div class="p-3 rounded-xl bg-[var(--card)] border border-[var(--border)] flex items-center justify-between gap-3">
+                  <div class="min-w-0">
+                    <div class="font-semibold truncate">${escHtml(t.name)} <span class="text-[10px] font-normal text-[var(--muted-foreground)]">(${Number(t.useCount || 0)}회 사용)</span></div>
+                    <div class="text-[11px] text-[var(--muted-foreground)] truncate">${escHtml(t.description || JSON.stringify(t.payload || {}).slice(0, 70))}</div>
+                  </div>
+                  <div class="flex items-center gap-1.5 shrink-0">
+                    <button type="button" onclick="applyDocTemplateNow('${escHtml(t.id)}')" class="btn-primary h-7 px-3 rounded-lg text-[11px] font-semibold">1클릭 등록</button>
+                    <button type="button" onclick="deleteDocTemplateNow('${escHtml(t.id)}')" class="btn-icon w-7 h-7 text-[var(--error)]" aria-label="삭제">✕</button>
+                  </div>
+                </div>`
+              )
+              .join('')}</div>`
+      }
+    </div>`;
+  } catch (err: any) {
+    body.innerHTML = `<div class="p-4 text-[var(--error)]">${escHtml(err?.message || '템플릿 불러오기 실패')}</div>`;
+  }
+}
+
+function openDocTemplateModal(kind: 'LEDGER' | 'SALES_ORDER' | 'PURCHASE_ORDER'): void {
+  activeTemplateKind = kind;
+  const modal = document.getElementById('doc-template-modal');
+  const title = document.getElementById('doc-template-title');
+  if (!modal) return;
+  if (title) {
+    title.textContent =
+      kind === 'LEDGER' ? '자주 쓰는 전표 템플릿' : kind === 'SALES_ORDER' ? '자주 쓰는 수주서 (SO) 템플릿' : '자주 쓰는 발주서 (PO) 템플릿';
+  }
+  modal.classList.remove('hidden');
+  modal.classList.add('flex');
+  void loadAndRenderTemplates();
+}
+
+function closeDocTemplateModal(): void {
+  const modal = document.getElementById('doc-template-modal');
+  modal?.classList.add('hidden');
+  modal?.classList.remove('flex');
+}
+
+async function applyDocTemplateNow(templateId: string): Promise<void> {
+  try {
+    const res = await apiPost<any>(`/api/erp/templates/${encodeURIComponent(templateId)}/apply`, {});
+    if (res.templateKind === 'LEDGER' && res.created) {
+      ledgerRows.unshift(res.created);
+      renderLedger();
+      renderDashboard(false);
+    } else if (res.templateKind === 'SALES_ORDER') {
+      await loadSalesOverview();
+    } else {
+      await loadPurchasingOverview();
+    }
+    showToast(`템플릿 즉시 등록 완료 (${res.docNo})`);
+    await loadAndRenderTemplates();
+  } catch (err: any) {
+    showToast(err?.message || '템플릿 적용 실패');
+  }
+}
+
+async function saveCurrentAsDocTemplate(): Promise<void> {
+  const name = ((document.getElementById('tpl-new-name') as HTMLInputElement | null)?.value || '').trim();
+  if (!name) {
+    showToast('저장할 템플릿 이름을 입력하세요.');
+    return;
+  }
+  let payload: Record<string, any> = {};
+  if (activeTemplateKind === 'SALES_ORDER') {
+    payload = {
+      partnerCode: (document.getElementById('sal-so-partner') as HTMLSelectElement | null)?.value || 'CUS-001',
+      currency: (document.getElementById('sal-so-currency') as HTMLSelectElement | null)?.value || 'KRW',
+      lines: [
+        {
+          itemCode: ((document.getElementById('sal-so-item') as HTMLInputElement | null)?.value || 'PRD-CTRL-01').toUpperCase(),
+          qtyOrdered: Number((document.getElementById('sal-so-qty') as HTMLInputElement | null)?.value || 1),
+          unitPrice: Number((document.getElementById('sal-so-price') as HTMLInputElement | null)?.value || 0)
+        }
+      ]
+    };
+  } else if (activeTemplateKind === 'PURCHASE_ORDER') {
+    payload = {
+      partnerCode: (document.getElementById('purch-po-partner') as HTMLSelectElement | null)?.value || 'SUP-001',
+      currency: (document.getElementById('purch-po-currency') as HTMLSelectElement | null)?.value || 'KRW',
+      lines: [
+        {
+          itemCode: ((document.getElementById('purch-po-item') as HTMLInputElement | null)?.value || 'RAW-MCU-03').toUpperCase(),
+          qtyOrdered: Number((document.getElementById('purch-po-qty') as HTMLInputElement | null)?.value || 1),
+          unitPrice: Number((document.getElementById('purch-po-price') as HTMLInputElement | null)?.value || 0)
+        }
+      ]
+    };
+  } else {
+    payload = {
+      type: '비용',
+      evidence: '전자세금계산서',
+      vendor: companyProfile.name || '정기 거래처',
+      desc: name,
+      supply: 100000,
+      vat: 10000,
+      acct: '관리비',
+      deduct: 'Y'
+    };
+  }
+  try {
+    await apiPost('/api/erp/templates', { templateKind: activeTemplateKind, name, description: `${name} 빠른 입력`, payload });
+    showToast(`템플릿 '${name}' 저장 완료`);
+    await loadAndRenderTemplates();
+  } catch (err: any) {
+    showToast(err?.message || '템플릿 저장 실패');
+  }
+}
+
+async function deleteDocTemplateNow(templateId: string): Promise<void> {
+  try {
+    await apiDelete(`/api/erp/templates/${encodeURIComponent(templateId)}`);
+    await loadAndRenderTemplates();
+    showToast('템플릿이 삭제되었습니다.');
+  } catch (err: any) {
+    showToast(err?.message || '템플릿 삭제 실패');
+  }
+}
+
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
     closeEntryModal();
@@ -8987,6 +9456,8 @@ document.addEventListener('keydown', (e) => {
     closeConsolidationModal();
     closeHeaderPopover();
     closeHelpGuideModal();
+    closeRapidPasteModal();
+    closeDocTemplateModal();
     closeAiSessionMenu();
     toggleMobileDrawer(false);
     toggleJeolseAi(false);
@@ -9632,6 +10103,26 @@ async function deleteEliminationNow(elimId: string): Promise<void> {
 }
 
 Object.assign(window, {
+  toggleLedgerRowCheck,
+  toggleAllLedgerChecks,
+  runLedgerBulkAction,
+  onAiAttachFileSelected,
+  clearAiAttachment,
+  commitAiIntakeCard,
+  cancelAiIntakeCard,
+  openRapidPasteModal,
+  closeRapidPasteModal,
+  onRapidPasteInput,
+  updateRapidCell,
+  addRapidPasteRow,
+  duplicateLastRapidRow,
+  removeRapidPasteRow,
+  submitRapidPasteGrid,
+  openDocTemplateModal,
+  closeDocTemplateModal,
+  applyDocTemplateNow,
+  saveCurrentAsDocTemplate,
+  deleteDocTemplateNow,
   toggleHeaderPopover,
   closeHeaderPopover,
   selectThemeMode,

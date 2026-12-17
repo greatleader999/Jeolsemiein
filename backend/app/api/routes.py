@@ -155,6 +155,17 @@ from app.services.consolidation_service import (
     list_legal_entities,
     upsert_legal_entity,
 )
+from app.services.smart_intake_service import (
+    apply_doc_template,
+    bulk_action_ledger,
+    bulk_paste_ledger,
+    bulk_paste_orders,
+    commit_smart_intake,
+    create_doc_template,
+    delete_doc_template,
+    list_doc_templates,
+    parse_smart_intake,
+)
 from app.services.quality_service import (
     calibrate_gauge,
     create_capa_from_ncr,
@@ -6038,3 +6049,256 @@ def delete_ai_session(
     db.delete(row)
     db.commit()
     return {"deleted": True, "id": session_id}
+
+
+# ==================== Sprint 5-2 Routes: Zero-Friction Input Engine ====================
+
+
+class LedgerBulkPasteRequest(BaseModel):
+    rows: list[dict[str, Any]] = []
+
+
+class LedgerBulkActionRequest(BaseModel):
+    txIds: list[str] = []
+    action: str
+
+
+class OrdersBulkPasteRequest(BaseModel):
+    kind: Literal["SO", "PO"] = "SO"
+    rows: list[dict[str, Any]] = []
+
+
+class SmartIntakeParseRequest(BaseModel):
+    text: str = ""
+
+
+class SmartIntakeCommitRequest(BaseModel):
+    kind: Literal["LEDGER", "SALES_ORDER", "PURCHASE_ORDER"] = "LEDGER"
+    fields: dict[str, Any] = {}
+
+
+def _template_perm_for_kind(kind: str) -> tuple[str, str]:
+    k = str(kind or "LEDGER").strip().upper()
+    if k == "SALES_ORDER":
+        return "sales_edit", "수주 즐겨찾기 템플릿"
+    if k == "PURCHASE_ORDER":
+        return "purch_edit", "발주 즐겨찾기 템플릿"
+    return "ledger_edit", "전표 즐겨찾기 템플릿"
+
+
+@router.get("/erp/templates")
+def get_doc_templates_route(
+    kind: str = Query(default=""),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_any_permission(db, current_user, ["ledger_view", "sales_view", "purch_view"], "즐겨찾기 템플릿 조회")
+    return list_doc_templates(db, kind=kind)
+
+
+@router.post("/erp/templates")
+def post_doc_template_route(
+    payload: dict[str, Any],
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    perm, label = _template_perm_for_kind(str(payload.get("templateKind") or "LEDGER"))
+    _require_permission(db, current_user, perm, label)
+    try:
+        res = create_doc_template(db, payload, current_user)
+        record_audit_log(
+            db,
+            actor_email=current_user.email,
+            actor_name=current_user.name,
+            module="ERP",
+            action="CREATE_TEMPLATE",
+            entity_type="ERP_TEMPLATE",
+            entity_id=res["template"]["id"],
+            summary=f"즐겨찾기 템플릿 저장 ({res['template']['name']})",
+        )
+        return res
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.delete("/erp/templates/{template_id}")
+def delete_doc_template_route(
+    template_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_any_permission(db, current_user, ["ledger_edit", "sales_edit", "purch_edit"], "즐겨찾기 템플릿 삭제")
+    try:
+        return delete_doc_template(db, template_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.post("/erp/templates/{template_id}/apply")
+def apply_doc_template_route(
+    template_id: str,
+    payload: dict[str, Any] | None = None,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    from app.models import ErpDocTemplate
+
+    tpl = db.query(ErpDocTemplate).filter(ErpDocTemplate.id == template_id).first()
+    if not tpl:
+        raise HTTPException(status_code=404, detail="즐겨찾기 템플릿을 찾을 수 없습니다.")
+    perm, label = _template_perm_for_kind(tpl.template_kind)
+    _require_permission(db, current_user, perm, f"{label} 즉시 적용")
+    try:
+        target_date = str((payload or {}).get("date") or "").strip()
+        res = apply_doc_template(db, template_id, current_user, target_date=target_date)
+        record_audit_log(
+            db,
+            actor_email=current_user.email,
+            actor_name=current_user.name,
+            module="ERP",
+            action="APPLY_TEMPLATE",
+            entity_type=res["templateKind"],
+            entity_id=res["docNo"],
+            summary=f"템플릿 즉시 등록 ({tpl.name} → {res['docNo']})",
+        )
+        return res
+    except HTTPException:
+        raise
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/ledger/bulk-paste")
+def post_ledger_bulk_paste(
+    req: LedgerBulkPasteRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "ledger_edit", "원장 엑셀 고속 붙여넣기")
+    try:
+        res = bulk_paste_ledger(db, req.rows, current_user)
+        record_audit_log(
+            db,
+            actor_email=current_user.email,
+            actor_name=current_user.name,
+            module="LEDGER",
+            action="BULK_PASTE",
+            entity_type="TX_LEDGER",
+            entity_id=f"{res['createdCount']}rows",
+            summary=f"원장 고속 붙여넣기 {res['createdCount']}건 등록",
+        )
+        return res
+    except HTTPException:
+        raise
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/ledger/bulk-action")
+def post_ledger_bulk_action(
+    req: LedgerBulkActionRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "ledger_edit", "원장 다중 선택 일괄 처리")
+    try:
+        res = bulk_action_ledger(db, req.txIds, req.action, current_user)
+        record_audit_log(
+            db,
+            actor_email=current_user.email,
+            actor_name=current_user.name,
+            module="LEDGER",
+            action=f"BULK_{res['action']}",
+            entity_type="TX_LEDGER",
+            entity_id=f"{res['affectedCount']}rows",
+            summary=f"원장 다중 선택 {res['action']} ({res['affectedCount']}건)",
+        )
+        return res
+    except HTTPException:
+        raise
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/erp/orders/bulk-paste")
+def post_orders_bulk_paste(
+    req: OrdersBulkPasteRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    perm = "sales_edit" if req.kind == "SO" else "purch_edit"
+    _require_permission(db, current_user, perm, f"{req.kind} 엑셀 붙여넣기 일괄 등록")
+    try:
+        res = bulk_paste_orders(db, req.kind, req.rows, current_user)
+        record_audit_log(
+            db,
+            actor_email=current_user.email,
+            actor_name=current_user.name,
+            module=req.kind,
+            action="BULK_PASTE",
+            entity_type=req.kind,
+            entity_id=f"{res['createdCount']}docs",
+            summary=f"{req.kind} 엑셀 붙여넣기 {res['createdCount']}건 등록",
+        )
+        return res
+    except HTTPException:
+        raise
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/ai/intake/parse")
+def post_ai_intake_parse(
+    req: SmartIntakeParseRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "ai_chat", "절세AI 자연어 원샷 입력 분석")
+    if not req.text.strip():
+        raise HTTPException(status_code=400, detail="분석할 입력 내용을 입력하세요.")
+    return {"draft": parse_smart_intake(db, req.text)}
+
+
+@router.post("/ai/intake/parse-file")
+async def post_ai_intake_parse_file(
+    file: UploadFile = File(...),
+    prompt: str = Form(default=""),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "ai_chat", "절세AI 첨부파일 원샷 입력 분석")
+    content = await file.read()
+    if len(content) > 10 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="첨부 파일은 10MB 이하만 지원합니다.")
+    return {"draft": parse_smart_intake(db, prompt, filename=file.filename or "upload.csv", file_bytes=content)}
+
+
+@router.post("/ai/intake/commit")
+def post_ai_intake_commit(
+    req: SmartIntakeCommitRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    if req.kind == "SALES_ORDER":
+        _require_permission(db, current_user, "sales_edit", "절세AI 원샷 수주 등록")
+    elif req.kind == "PURCHASE_ORDER":
+        _require_permission(db, current_user, "purch_edit", "절세AI 원샷 발주 등록")
+    else:
+        _require_permission(db, current_user, "ledger_edit", "절세AI 원샷 전표 등록")
+    try:
+        res = commit_smart_intake(db, {"kind": req.kind, "fields": req.fields}, current_user)
+        record_audit_log(
+            db,
+            actor_email=current_user.email,
+            actor_name=current_user.name,
+            module="AI_INTAKE",
+            action="COMMIT",
+            entity_type=res["kind"],
+            entity_id=res["docNo"],
+            summary=res["message"],
+        )
+        return res
+    except HTTPException:
+        raise
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc

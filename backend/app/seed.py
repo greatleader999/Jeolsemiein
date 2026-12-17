@@ -19,6 +19,7 @@ from app.models import (
     ErpCapaAction,
     ErpCurrencyRate,
     ErpCustomerPriceList,
+    ErpDocTemplate,
     ErpEcoChangeOrder,
     ErpFixedAsset,
     ErpInvTxn,
@@ -1114,6 +1115,59 @@ def seed_sprint35_erp_data(db: Session) -> None:
                     entity_id="AUDIT_LOG",
                     summary="전사 주요 전표·기준정보·마감 변경 감사 추적 활성화",
                     diff_json={"retention": "PERMANENT"},
+                ),
+            ]
+        )
+        db.flush()
+
+    if db.query(ErpDocTemplate).count() == 0:
+        db.add_all(
+            [
+                ErpDocTemplate(
+                    id=str(uuid4()),
+                    template_kind="LEDGER",
+                    name="월 사무실 임차료 (고정비)",
+                    description="매월 반복 발생하는 사무실 월세 세금계산서 전표",
+                    payload_json={
+                        "type": "비용",
+                        "evidence": "전자세금계산서",
+                        "vendor": "(주)강남오피스빌딩",
+                        "desc": "월 사무실 임차료",
+                        "supply": 2_500_000,
+                        "vat": 250_000,
+                        "acct": "임차료(사무실·매장)",
+                        "deduct": "Y",
+                    },
+                    use_count=0,
+                    created_by="system",
+                ),
+                ErpDocTemplate(
+                    id=str(uuid4()),
+                    template_kind="SALES_ORDER",
+                    name="(주)한빛솔루션 정기 제어기 수주 (10EA)",
+                    description="주력 제품 PRD-CTRL-01 10대 정기 납품 수주 템플릿",
+                    payload_json={
+                        "partnerCode": "CUS-001",
+                        "currency": "KRW",
+                        "note": "정기 수주 템플릿 생성",
+                        "lines": [{"itemCode": "PRD-CTRL-01", "qtyOrdered": 10, "unitPrice": 480_000}],
+                    },
+                    use_count=0,
+                    created_by="system",
+                ),
+                ErpDocTemplate(
+                    id=str(uuid4()),
+                    template_kind="PURCHASE_ORDER",
+                    name="(주)정밀반도체 MCU 정기 보충 발주 (100EA)",
+                    description="원자재 RAW-MCU-03 100개 안전재고 보충 발주 템플릿",
+                    payload_json={
+                        "partnerCode": "SUP-001",
+                        "currency": "KRW",
+                        "note": "정기 발주 템플릿 생성",
+                        "lines": [{"itemCode": "RAW-MCU-03", "qtyOrdered": 100, "unitPrice": 18_500}],
+                    },
+                    use_count=0,
+                    created_by="system",
                 ),
             ]
         )

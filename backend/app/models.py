@@ -1226,3 +1226,17 @@ class AiChatSession(Base):
     message_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class ErpDocTemplate(Base):
+    __tablename__ = "erp_doc_templates"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    template_kind: Mapped[str] = mapped_column(String(24), nullable=False, index=True, default="LEDGER")
+    name: Mapped[str] = mapped_column(String(160), nullable=False)
+    description: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    payload_json: Mapped[dict] = mapped_column(PortableJSON, nullable=False, default=dict)
+    use_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    created_by: Mapped[str] = mapped_column(String(100), nullable=False, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)

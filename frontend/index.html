@@ -647,9 +647,22 @@
                 <option value="현금영수증">현금영수증</option>
                 <option value="간이영수증·현금">간이영수증·현금</option>
               </select>
+              <button type="button" onclick="openRapidPasteModal('LEDGER')" class="btn-secondary h-8 px-2.5 rounded-lg text-xs font-medium" data-tip-title="엑셀 Ctrl+V 붙여넣기" data-tip="엑셀·구글시트에서 여러 행을 복사해 바로 붙여넣고 일괄 등록합니다.">엑셀 붙여넣기</button>
+              <button type="button" onclick="openDocTemplateModal('LEDGER')" class="btn-secondary h-8 px-2.5 rounded-lg text-xs font-medium" data-tip-title="즐겨찾기 템플릿" data-tip="자주 입력하는 월세·정기 경비 템플릿으로 1클릭 등록합니다.">템플릿</button>
               <button type="button" onclick="openFinHubModal('ETAX')" class="btn-secondary h-8 px-2.5 rounded-lg text-xs font-medium">전자세금계산서 발행</button>
               <button type="button" onclick="openFinHubModal('BATCH')" class="btn-secondary h-8 px-2.5 rounded-lg text-xs font-medium">대량이체(CMS/CSV)</button>
               <span id="ledger-summary-stat" class="text-xs text-[var(--muted-foreground)] tabular-nums px-1"></span>
+            </div>
+          </div>
+
+          <div id="ledger-bulk-bar" class="hidden px-3.5 py-2 rounded-xl bg-[var(--primary)]/10 border border-[var(--primary)]/40 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span id="ledger-bulk-count" class="font-semibold text-[var(--primary)] tabular-nums">0건 선택됨</span>
+            <div class="flex flex-wrap items-center gap-1.5">
+              <button type="button" onclick="runLedgerBulkAction('CONFIRM')" class="btn-primary h-7 px-2.5 rounded-lg text-[11px] font-medium">일괄 확정</button>
+              <button type="button" onclick="runLedgerBulkAction('DEDUCT_Y')" class="btn-secondary h-7 px-2.5 rounded-lg text-[11px]">일괄 공제</button>
+              <button type="button" onclick="runLedgerBulkAction('DEDUCT_N')" class="btn-secondary h-7 px-2.5 rounded-lg text-[11px]">일괄 불공제</button>
+              <button type="button" onclick="runLedgerBulkAction('DELETE')" class="h-7 px-2.5 rounded-lg text-[11px] bg-[var(--error)]/15 text-[var(--error)] border border-[var(--error)]/30 font-medium">일괄 삭제</button>
+              <button type="button" onclick="toggleAllLedgerChecks(false)" class="btn-secondary h-7 px-2 rounded-lg text-[11px]">선택 해제</button>
             </div>
           </div>
 
@@ -657,6 +670,7 @@
             <table class="w-full text-left border-collapse text-xs">
               <thead>
                 <tr class="border-b border-[var(--border)] bg-[var(--content)] text-[var(--muted-foreground)]">
+                  <th class="py-3 pl-3 pr-1 w-8 text-center"><input id="ledger-check-all" type="checkbox" onchange="toggleAllLedgerChecks(this.checked)" aria-label="전표 전체 선택" class="accent-[var(--primary)] cursor-pointer" /></th>
                   <th class="py-3 px-4 font-medium whitespace-nowrap">일자 / 증빙</th>
                   <th class="py-3 px-3 font-medium whitespace-nowrap">구분</th>
                   <th class="py-3 px-3 font-medium whitespace-nowrap">거래처 · 적요</th>
@@ -1400,6 +1414,8 @@
                   <button type="button" onclick="openQuickCreatePartnerDrawer('purch-po-partner', 'SUPPLIER')" class="btn-secondary h-7 px-2.5 rounded-lg text-[11px]">+ 신규 공급사</button>
                   <button type="button" onclick="openQuickCreateItemDrawer('purch-po-item', 'purch-po-price', 'PO')" class="btn-secondary h-7 px-2.5 rounded-lg text-[11px]">+ 신규 품목</button>
                   <button type="button" onclick="openMultiLineDocDrawer('PO')" class="btn-secondary h-7 px-2.5 rounded-lg font-medium">+ 다품목 작성</button>
+                  <button type="button" onclick="openRapidPasteModal('PO')" class="btn-secondary h-7 px-2.5 rounded-lg font-medium">엑셀 붙여넣기</button>
+                  <button type="button" onclick="openDocTemplateModal('PURCHASE_ORDER')" class="btn-secondary h-7 px-2.5 rounded-lg font-medium">템플릿</button>
                   <button type="button" onclick="openErpDocImportDrawer('PO')" class="btn-secondary h-7 px-2.5 rounded-lg font-medium inline-flex items-center gap-1"><span data-icon="upload"></span><span>파일 일괄 입력</span></button>
                 </div>
               </div>
@@ -1775,6 +1791,8 @@
                   <button type="button" onclick="openQuickCreatePartnerDrawer('sal-so-partner', 'CUSTOMER')" class="btn-secondary h-7 px-2.5 rounded-lg text-[11px]">+ 신규 고객사</button>
                   <button type="button" onclick="openQuickCreateItemDrawer('sal-so-item', 'sal-so-price', 'SO')" class="btn-secondary h-7 px-2.5 rounded-lg text-[11px]">+ 신규 품목</button>
                   <button type="button" onclick="openMultiLineDocDrawer('SO')" class="btn-secondary h-7 px-2.5 rounded-lg font-medium">+ 다품목 작성</button>
+                  <button type="button" onclick="openRapidPasteModal('SO')" class="btn-secondary h-7 px-2.5 rounded-lg font-medium">엑셀 붙여넣기</button>
+                  <button type="button" onclick="openDocTemplateModal('SALES_ORDER')" class="btn-secondary h-7 px-2.5 rounded-lg font-medium">템플릿</button>
                   <button type="button" onclick="openErpDocImportDrawer('SO')" class="btn-secondary h-7 px-2.5 rounded-lg font-medium inline-flex items-center gap-1"><span data-icon="upload"></span><span>파일 일괄 입력</span></button>
                 </div>
               </div>
@@ -2893,10 +2911,19 @@
 
         <div id="ai-chat-messages" class="flex-1 overflow-y-auto ai-sessions-scroll p-3.5 space-y-3 bg-[var(--background)]/40"></div>
 
-        <!-- 1번 & 2번: 회전 무지개 테두리 입력창 + 흐린 녹색 '입력' 버튼 -->
-        <form onsubmit="submitJeolseAi(event)" class="p-3 border-t border-[var(--card-border)] bg-[var(--sidebar)] shrink-0">
-          <div id="ai-chat-composer-wrap" class="ai-rainbow-composer flex items-end gap-2 px-3 py-2">
-            <textarea id="ai-chat-input" rows="1" placeholder="질문을 입력하세요. 여러 줄은 Shift + Enter 를 사용하세요."
+        <!-- 1번 & 2번: 첨부(📎) + 회전 무지개 테두리 입력창 + 흐린 녹색 '입력' 버튼 -->
+        <form onsubmit="submitJeolseAi(event)" class="p-3 border-t border-[var(--card-border)] bg-[var(--sidebar)] space-y-1.5 shrink-0">
+          <div id="ai-attach-chip-bar" class="hidden flex items-center justify-between gap-2 px-2.5 py-1 rounded-lg bg-[var(--primary)]/10 border border-[var(--primary)]/35 text-[11px]">
+            <span id="ai-attach-chip-name" class="truncate font-medium text-[var(--primary)]"></span>
+            <button type="button" onclick="clearAiAttachment()" class="text-[var(--muted-foreground)] hover:text-[var(--foreground)] font-bold shrink-0" aria-label="첨부 취소">✕</button>
+          </div>
+          <input id="ai-attach-file" type="file" accept=".csv,.xlsx,.xls,.txt,.tsv" class="hidden" onchange="onAiAttachFileSelected(this)" />
+          <div id="ai-chat-composer-wrap" class="ai-rainbow-composer flex items-end gap-2 px-2.5 py-2">
+            <button type="button" onclick="document.getElementById('ai-attach-file')?.click()" data-tip-title="문서/엑셀 첨부 원샷 입력" data-tip="영수증·발주서·수주 엑셀/CSV를 첨부하면 절세AI가 자동으로 분석해 입력 미리보기 카드를 띄웁니다."
+              class="btn-icon w-7 h-7 rounded-lg shrink-0 focus-ring" aria-label="파일 첨부">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
+            </button>
+            <textarea id="ai-chat-input" rows="1" placeholder="질문 또는 등록 요청 (예: 한빛솔루션 스마트 제어기 10대 수주 등록해줘)"
               class="flex-1 min-w-0 max-h-28 resize-none bg-transparent py-1 text-xs leading-relaxed text-[var(--foreground)] placeholder-[var(--muted-foreground)] focus:outline-none"></textarea>
             <button type="submit" class="btn-ai-submit h-8 px-3.5 rounded-xl font-semibold text-xs shrink-0 focus-ring">입력</button>
           </div>
@@ -2976,6 +3003,31 @@
         <button type="button" onclick="closeHelpGuideModal()" class="btn-icon w-7 h-7 rounded-full">✕</button>
       </div>
       <div id="help-guide-modal-body" class="p-5 overflow-y-auto"></div>
+    </div>
+  </div>
+
+  <!-- 엑셀 고속 붙여넣기(Ctrl+V) 모달 -->
+  <div id="rapid-paste-modal" class="fixed inset-0 z-[76] hidden items-center justify-center p-3 sm:p-4 bg-black/55" onclick="if(event.target===this) closeRapidPasteModal()">
+    <div class="w-full max-w-5xl rounded-2xl bg-[var(--card)] border border-[var(--border)] shadow-2xl overflow-hidden flex flex-col max-h-[88vh] text-xs">
+      <div class="px-5 py-3.5 border-b border-[var(--card-border)] flex items-center justify-between gap-2">
+        <div class="space-y-0.5">
+          <h3 id="rapid-paste-title" class="text-sm font-semibold">엑셀 고속 붙여넣기 (Ctrl+V)</h3>
+          <p id="rapid-paste-hint" class="text-[11px] text-[var(--muted-foreground)]"></p>
+        </div>
+        <button type="button" onclick="closeRapidPasteModal()" class="btn-icon w-7 h-7 rounded-full">✕</button>
+      </div>
+      <div id="rapid-paste-body" class="p-5 overflow-y-auto space-y-4"></div>
+    </div>
+  </div>
+
+  <!-- 즐겨찾기 문서 템플릿 모달 -->
+  <div id="doc-template-modal" class="fixed inset-0 z-[76] hidden items-center justify-center p-3 sm:p-4 bg-black/55" onclick="if(event.target===this) closeDocTemplateModal()">
+    <div class="w-full max-w-2xl rounded-2xl bg-[var(--card)] border border-[var(--border)] shadow-2xl overflow-hidden flex flex-col max-h-[85vh] text-xs">
+      <div class="px-5 py-3.5 border-b border-[var(--card-border)] flex items-center justify-between">
+        <h3 id="doc-template-title" class="text-sm font-semibold">즐겨찾기 거래 · 문서 템플릿</h3>
+        <button type="button" onclick="closeDocTemplateModal()" class="btn-icon w-7 h-7 rounded-full">✕</button>
+      </div>
+      <div id="doc-template-body" class="p-5 overflow-y-auto space-y-4"></div>
     </div>
   </div>
 

@@ -1426,3 +1426,74 @@ class ErpExpenseReceipt(Base):
     extracted_json: Mapped[dict] = mapped_column(PortableJSON, nullable=False, default=dict)
     claim_id: Mapped[str] = mapped_column(String(36), nullable=False, default="", index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+# ==================== Sprint 6-4: Vehicle Logs, Trip Settlements & Reimburse Batches ====================
+
+
+class ErpVehicleLog(Base):
+    __tablename__ = "erp_vehicle_logs"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    log_no: Mapped[str] = mapped_column(String(40), unique=True, nullable=False, index=True)
+    vehicle_no: Mapped[str] = mapped_column(String(32), nullable=False, default="", index=True)
+    vehicle_name: Mapped[str] = mapped_column(String(80), nullable=False, default="")
+    drive_date: Mapped[str] = mapped_column(String(10), nullable=False, default="", index=True)
+    emp_id: Mapped[str] = mapped_column(String(32), nullable=False, default="")
+    emp_name: Mapped[str] = mapped_column(String(80), nullable=False, default="")
+    owner_email: Mapped[str] = mapped_column(String(255), nullable=False, default="", index=True)
+    departure: Mapped[str] = mapped_column(String(120), nullable=False, default="")
+    destination: Mapped[str] = mapped_column(String(120), nullable=False, default="")
+    purpose: Mapped[str] = mapped_column(String(24), nullable=False, default="BUSINESS")  # BUSINESS|COMMUTE|PERSONAL
+    purpose_note: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    odometer_start_km: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    odometer_end_km: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    distance_km: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    business_km: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    fuel_toll_krw: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    claim_id: Mapped[str] = mapped_column(String(36), nullable=False, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class ErpTripSettlement(Base):
+    __tablename__ = "erp_trip_settlements"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    trip_no: Mapped[str] = mapped_column(String(40), unique=True, nullable=False, index=True)
+    title: Mapped[str] = mapped_column(String(160), nullable=False, default="")
+    destination: Mapped[str] = mapped_column(String(120), nullable=False, default="")
+    start_date: Mapped[str] = mapped_column(String(10), nullable=False, default="")
+    end_date: Mapped[str] = mapped_column(String(10), nullable=False, default="")
+    days_count: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    emp_id: Mapped[str] = mapped_column(String(32), nullable=False, default="")
+    emp_name: Mapped[str] = mapped_column(String(80), nullable=False, default="")
+    dept: Mapped[str] = mapped_column(String(60), nullable=False, default="전사공통")
+    owner_email: Mapped[str] = mapped_column(String(255), nullable=False, default="", index=True)
+    project_code: Mapped[str] = mapped_column(String(40), nullable=False, default="")
+    per_diem_daily_krw: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    per_diem_total_krw: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    lodging_krw: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    transport_krw: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    meal_misc_krw: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    total_krw: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    payment_kind: Mapped[str] = mapped_column(String(24), nullable=False, default="PERSONAL_CARD")
+    claim_id: Mapped[str] = mapped_column(String(36), nullable=False, default="")
+    state: Mapped[str] = mapped_column(String(20), nullable=False, default="DRAFT")  # DRAFT|SUBMITTED|APPROVED
+    note: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class ErpReimburseBatch(Base):
+    __tablename__ = "erp_reimburse_batches"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    batch_no: Mapped[str] = mapped_column(String(40), unique=True, nullable=False, index=True)
+    pay_month: Mapped[str] = mapped_column(String(10), nullable=False, default="")
+    payout_method: Mapped[str] = mapped_column(String(24), nullable=False, default="CMS_TRANSFER")
+    claim_ids_json: Mapped[list] = mapped_column(PortableJSON, nullable=False, default=list)
+    emp_summary_json: Mapped[list] = mapped_column(PortableJSON, nullable=False, default=list)
+    total_claims: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    total_krw: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    executed_by: Mapped[str] = mapped_column(String(100), nullable=False, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

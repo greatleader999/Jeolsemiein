@@ -934,6 +934,16 @@
             </div>
             <div id="exp-v6-kpis" class="grid grid-cols-2 lg:grid-cols-4 gap-3"></div>
 
+            <!-- Sprint 6-4: 경비 4대 업무 서브탭 -->
+            <div class="flex flex-wrap items-center gap-1.5 pb-1 border-b border-[var(--card-border)]">
+              <button type="button" id="btn-exp-sub-MAIN" onclick="setExpenseSubTab('MAIN')" class="px-3 py-1.5 rounded-lg text-[11px] font-semibold bg-[var(--primary)] text-[var(--primary-foreground)]">카드·OCR·PDF · 결의</button>
+              <button type="button" id="btn-exp-sub-VEHICLE" onclick="setExpenseSubTab('VEHICLE')" class="px-3 py-1.5 rounded-lg text-[11px] font-medium bg-[var(--content)] text-[var(--muted-foreground)] border border-[var(--card-border)]">차량운행일지 · 1,500만</button>
+              <button type="button" id="btn-exp-sub-TRIP" onclick="setExpenseSubTab('TRIP')" class="px-3 py-1.5 rounded-lg text-[11px] font-medium bg-[var(--content)] text-[var(--muted-foreground)] border border-[var(--card-border)]">출장비 정산서</button>
+              <button type="button" id="btn-exp-sub-GUARD" onclick="setExpenseSubTab('GUARD')" class="px-3 py-1.5 rounded-lg text-[11px] font-medium bg-[var(--content)] text-[var(--muted-foreground)] border border-[var(--card-border)]">환급배치 · 세무가드</button>
+            </div>
+
+            <div id="exp-sub-MAIN" class="space-y-4">
+
             <!-- 등록 카드 관리 -->
             <div class="p-4 rounded-xl bg-[var(--card)] border border-[var(--border)] space-y-2.5">
               <div class="flex flex-wrap items-center justify-between gap-2">
@@ -1129,6 +1139,110 @@
                 </thead>
                 <tbody id="exp-claims-tbody" class="divide-y divide-[var(--card-border)]"></tbody>
               </table>
+            </div>
+            </div><!-- /exp-sub-MAIN -->
+
+            <!-- SubTab 2: 차량운행일지 · 업무사용비율 · 1,500만 / 800만 세무 한도 -->
+            <div id="exp-sub-VEHICLE" class="hidden space-y-4">
+              <div id="exp-veh-summary" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3"></div>
+              <div class="p-4 rounded-xl bg-[var(--card)] border border-[var(--border)] space-y-3">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <div class="font-semibold">업무용 승용차 운행일지 기록 (법인세법 제27조의2)</div>
+                  <span class="text-[11px] text-[var(--muted-foreground)]">운행일지 미작성 시 연 1,500만 한도 · 작성 시 업무사용비율 적용 (감가상각 연 800만)</span>
+                </div>
+                <div class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2 items-end">
+                  <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">차량번호</span><input id="veh-no" type="text" placeholder="12가3456" class="w-full px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] uppercase font-mono" /></label>
+                  <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">차종명</span><input id="veh-name" type="text" placeholder="그랜저 EV" class="w-full px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" /></label>
+                  <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">운행일</span><input id="veh-date" type="date" value="2026-12-16" class="w-full px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" /></label>
+                  <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">목적 구분</span><select id="veh-purpose" class="w-full px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]"><option value="BUSINESS">업무용(거래처방문)</option><option value="COMMUTE">출퇴근</option><option value="PERSONAL">사적사용(비업무)</option></select></label>
+                  <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">출발지</span><input id="veh-dep" type="text" placeholder="본사" class="w-full px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" /></label>
+                  <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">도착지</span><input id="veh-dest" type="text" placeholder="판교 고객사" class="w-full px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" /></label>
+                  <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">주행거리(km)</span><input id="veh-dist" type="number" min="0.1" step="0.1" value="42" class="w-full px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] text-right tabular-nums" /></label>
+                  <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">유류·통행료(원)</span><input id="veh-fuel" type="number" min="0" value="0" class="w-full px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] text-right tabular-nums" /></label>
+                </div>
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <label class="inline-flex items-center gap-1.5 cursor-pointer"><input id="veh-create-claim" type="checkbox" /><span>유류·통행료 입력 시 차량유지비 지출결의(불공제) 자동 생성</span></label>
+                  <button type="button" onclick="submitVehicleLog()" class="btn-primary h-8 px-3.5 rounded-lg font-medium">운행일지 저장</button>
+                </div>
+              </div>
+              <div class="rounded-xl bg-[var(--card)] border border-[var(--border)] overflow-x-auto">
+                <table class="w-full text-left border-collapse">
+                  <thead class="bg-[var(--content)] text-[var(--muted-foreground)]">
+                    <tr><th class="p-2.5">일지번호 · 일자</th><th class="p-2.5">차량 · 운전자</th><th class="p-2.5">출발 → 도착</th><th class="p-2.5">용도</th><th class="p-2.5 text-right">주행(업무)</th><th class="p-2.5 text-right">유류·통행료</th><th class="p-2.5 text-right">관리</th></tr>
+                  </thead>
+                  <tbody id="exp-veh-tbody" class="divide-y divide-[var(--card-border)]"></tbody>
+                </table>
+              </div>
+            </div>
+
+            <!-- SubTab 3: 출장비 정산서 (일비 · 숙박 · 교통 합산 → 지출결의 전환) -->
+            <div id="exp-sub-TRIP" class="hidden space-y-4">
+              <div class="p-4 rounded-xl bg-[var(--card)] border border-[var(--border)] space-y-3">
+                <div class="font-semibold">출장비 일괄 정산서 작성</div>
+                <div class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-2 items-end">
+                  <label class="sm:col-span-2 space-y-1 block"><span class="text-[var(--muted-foreground)]">출장 목적·건명</span><input id="trp-title" type="text" placeholder="창원 협력사 현장 시운전 출장" class="w-full px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" /></label>
+                  <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">출장지</span><input id="trp-dest" type="text" placeholder="창원시" class="w-full px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" /></label>
+                  <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">시작일</span><input id="trp-start" type="date" value="2026-12-14" class="w-full px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" /></label>
+                  <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">종료일</span><input id="trp-end" type="date" value="2026-12-16" class="w-full px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" /></label>
+                  <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">정산 수단</span><select id="trp-pkind" class="w-full px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]"><option value="PERSONAL_CARD">개인카드(환급)</option><option value="CORP_CARD">법인카드</option><option value="CASH_SIMPLE">현금·간이</option></select></label>
+                  <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">일당·식대/일(원)</span><input id="trp-perdiem" type="number" min="0" value="50000" class="w-full px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] text-right tabular-nums" /></label>
+                  <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">숙박비(원)</span><input id="trp-lodging" type="number" min="0" value="180000" class="w-full px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] text-right tabular-nums" /></label>
+                  <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">교통비·KTX/항공</span><input id="trp-transport" type="number" min="0" value="110000" class="w-full px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] text-right tabular-nums" /></label>
+                  <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">기타 식비·잡비</span><input id="trp-meal" type="number" min="0" value="0" class="w-full px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] text-right tabular-nums" /></label>
+                  <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">프로젝트</span><input id="trp-project" type="text" placeholder="PRJ-..." class="w-full px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] uppercase font-mono" /></label>
+                  <button type="button" onclick="submitTripSettlement()" class="btn-primary h-8 px-3 rounded-lg font-medium">정산서 등록</button>
+                </div>
+              </div>
+              <div class="rounded-xl bg-[var(--card)] border border-[var(--border)] overflow-x-auto">
+                <table class="w-full text-left border-collapse">
+                  <thead class="bg-[var(--content)] text-[var(--muted-foreground)]">
+                    <tr><th class="p-2.5">출장번호 · 기간</th><th class="p-2.5">출장자 · 목적 · 출장지</th><th class="p-2.5 text-right">일비 · 실비 합계</th><th class="p-2.5">지급수단 · 상태</th><th class="p-2.5 text-right">상신 · 관리</th></tr>
+                  </thead>
+                  <tbody id="exp-trp-tbody" class="divide-y divide-[var(--card-border)]"></tbody>
+                </table>
+              </div>
+            </div>
+
+            <!-- SubTab 4: 개인카드 일괄 환급 정산 배치 + 한국 세법 리스크 자동 탐지 가드 -->
+            <div id="exp-sub-GUARD" class="hidden space-y-4">
+              <div class="p-4 rounded-xl bg-[var(--card)] border border-[var(--border)] space-y-3">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div class="font-semibold">개인카드 미환급 일괄 정산 배치 (CMS 계좌이체 · 급여 합산)</div>
+                    <div class="text-[11px] text-[var(--muted-foreground)]">승인 완료되어 회사 비용(TxLedger)에 반영된 개인카드 청구 건을 직원별로 합산 정산하며 비용은 이중 계상되지 않습니다.</div>
+                  </div>
+                  <span id="exp-reimb-unpaid-badge" class="px-2.5 py-1 rounded-md bg-[var(--warning)]/15 text-[var(--warning)] font-semibold tabular-nums">미환급 0건 · 0원</span>
+                </div>
+                <div id="exp-reimb-exec-bar" class="flex flex-wrap items-center gap-2">
+                  <input id="rmb-month" type="month" value="2026-12" class="px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" />
+                  <select id="rmb-method" class="px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]"><option value="CMS_TRANSFER">계좌이체(CMS) 이체파일 생성</option><option value="PAYROLL_ADD">급여명세서 비과세/정산 합산</option></select>
+                  <button type="button" onclick="executePersonalReimburseBatch()" class="btn-primary h-8 px-3.5 rounded-lg font-semibold">미환급 전액 일괄 정산 · 은행CSV 생성</button>
+                  <button type="button" id="btn-rmb-csv" onclick="downloadReimburseBankCsv()" class="hidden btn-secondary h-8 px-3 rounded-lg font-medium">이체파일(CSV) 다시받기</button>
+                </div>
+                <div class="rounded-lg border border-[var(--card-border)] overflow-x-auto">
+                  <table class="w-full text-left border-collapse">
+                    <thead class="bg-[var(--content)] text-[var(--muted-foreground)]">
+                      <tr><th class="p-2">배치번호 · 귀속월</th><th class="p-2">지급방식 · 실행자</th><th class="p-2 text-right">정산 건수 · 금액</th><th class="p-2">직원별 정산 내역</th></tr>
+                    </thead>
+                    <tbody id="exp-rmb-tbody" class="divide-y divide-[var(--card-border)]"></tbody>
+                  </table>
+                </div>
+              </div>
+
+              <div class="p-4 rounded-xl bg-[var(--card)] border border-[var(--border)] space-y-3">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <div class="font-semibold">한국 세법 경비 리스크 자동 탐지 가드 (주말 · 심야 · 불공제 · 3만원 초과)</div>
+                  <span id="exp-guard-summary" class="px-2.5 py-1 rounded-md bg-[var(--content)] border border-[var(--card-border)] tabular-nums">점검 대기</span>
+                </div>
+                <div class="rounded-lg border border-[var(--card-border)] overflow-x-auto">
+                  <table class="w-full text-left border-collapse">
+                    <thead class="bg-[var(--content)] text-[var(--muted-foreground)]">
+                      <tr><th class="p-2">위험도 · 규칙</th><th class="p-2">결의번호 · 일자</th><th class="p-2">가맹점 · 금액</th><th class="p-2">세무 권고 조치</th></tr>
+                    </thead>
+                    <tbody id="exp-guard-tbody" class="divide-y divide-[var(--card-border)]"></tbody>
+                  </table>
+                </div>
+              </div>
             </div>
           </div>
         </section>

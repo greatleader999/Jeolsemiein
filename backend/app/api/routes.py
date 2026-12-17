@@ -350,6 +350,18 @@ from app.services.ledger_service import (
     serialize_ledger_row,
     update_ledger_entry,
 )
+from app.services.expense_compliance_v6_service import (
+    create_trip_settlement,
+    create_vehicle_log,
+    delete_trip_settlement,
+    delete_vehicle_log,
+    evaluate_expense_tax_risks,
+    execute_reimburse_batch,
+    list_reimburse_batches,
+    list_trip_settlements,
+    list_vehicle_logs,
+    submit_trip_to_expense_claim,
+)
 from app.services.expense_ocr_service import (
     get_receipt_file_for_user,
     reparse_receipt_item,
@@ -7230,5 +7242,229 @@ def post_split_expense_batch_row_route(
         )
     except PermissionError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+# ==================== Sprint 6-4 Routes: Tax Guard, Vehicle Logs, Trips & Reimburse Batches ====================
+
+
+@router.get("/expenses/tax-guard")
+def get_expense_tax_guard_route(
+    year: int | None = None,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_any_permission(
+        db,
+        current_user,
+        ["payroll_view", "payroll_edit", "ledger_view", "ledger_edit", "dashboard"],
+        "경비 세무 리스크 점검",
+    )
+    can_view_all = (
+        _is_admin_user(db, current_user)
+        or user_has_permission(db, current_user, "ledger_edit")
+        or user_has_permission(db, current_user, "payroll_edit")
+    )
+    return evaluate_expense_tax_risks(db, current_user=current_user, is_admin=can_view_all, year=year)
+
+
+@router.get("/expenses/vehicles")
+def get_vehicle_logs_route(
+    year: int | None = None,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_any_permission(
+        db,
+        current_user,
+        ["payroll_view", "payroll_edit", "ledger_view", "ledger_edit", "dashboard"],
+        "차량운행일지 조회",
+    )
+    can_view_all = (
+        _is_admin_user(db, current_user)
+        or user_has_permission(db, current_user, "ledger_edit")
+        or user_has_permission(db, current_user, "payroll_edit")
+    )
+    return list_vehicle_logs(db, current_user=current_user, is_admin=can_view_all, year=year)
+
+
+@router.post("/expenses/vehicles")
+def post_vehicle_log_route(
+    payload: dict[str, Any],
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_any_permission(
+        db,
+        current_user,
+        ["payroll_view", "payroll_edit", "ledger_view", "ledger_edit", "dashboard"],
+        "차량운행일지 등록",
+    )
+    try:
+        res = create_vehicle_log(db, payload, current_user)
+        record_audit_log(
+            db,
+            actor_email=current_user.email,
+            actor_name=current_user.name,
+            module="EXPENSE_VEHICLE",
+            action="CREATE",
+            entity_type="VEHICLE_LOG",
+            entity_id=res["log"]["logNo"],
+            summary=f"차량운행 {res['log']['vehicleNo']} {res['log']['distanceKm']}km ({res['log']['purpose']})",
+        )
+        return res
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.delete("/expenses/vehicles/{log_id}")
+def delete_vehicle_log_route(
+    log_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_any_permission(
+        db,
+        current_user,
+        ["payroll_view", "payroll_edit", "ledger_view", "ledger_edit", "dashboard"],
+        "차량운행일지 삭제",
+    )
+    try:
+        return delete_vehicle_log(db, log_id, current_user, is_admin=_is_admin_user(db, current_user))
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/expenses/trips")
+def get_trip_settlements_route(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_any_permission(
+        db,
+        current_user,
+        ["payroll_view", "payroll_edit", "ledger_view", "ledger_edit", "dashboard"],
+        "출장 정산서 조회",
+    )
+    can_view_all = (
+        _is_admin_user(db, current_user)
+        or user_has_permission(db, current_user, "ledger_edit")
+        or user_has_permission(db, current_user, "payroll_edit")
+    )
+    return list_trip_settlements(db, current_user=current_user, is_admin=can_view_all)
+
+
+@router.post("/expenses/trips")
+def post_trip_settlement_route(
+    payload: dict[str, Any],
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_any_permission(
+        db,
+        current_user,
+        ["payroll_view", "payroll_edit", "ledger_view", "ledger_edit", "dashboard"],
+        "출장 정산서 작성",
+    )
+    try:
+        return create_trip_settlement(db, payload, current_user)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/expenses/trips/{trip_id}/submit-claim")
+def post_submit_trip_claim_route(
+    trip_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_any_permission(
+        db,
+        current_user,
+        ["payroll_view", "payroll_edit", "ledger_view", "ledger_edit", "dashboard"],
+        "출장 정산 지출결의 상신",
+    )
+    try:
+        res = submit_trip_to_expense_claim(db, trip_id, current_user, is_admin=_is_admin_user(db, current_user))
+        record_audit_log(
+            db,
+            actor_email=current_user.email,
+            actor_name=current_user.name,
+            module="EXPENSE_TRIP",
+            action="SUBMIT_CLAIM",
+            entity_type="TRIP_SETTLEMENT",
+            entity_id=res["trip"]["tripNo"],
+            summary=f"출장 정산 상신 {res['trip']['destination']} ({res['trip']['totalKrw']:,}원)",
+        )
+        return res
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.delete("/expenses/trips/{trip_id}")
+def delete_trip_settlement_route(
+    trip_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_any_permission(
+        db,
+        current_user,
+        ["payroll_view", "payroll_edit", "ledger_view", "ledger_edit", "dashboard"],
+        "출장 정산서 삭제",
+    )
+    try:
+        return delete_trip_settlement(db, trip_id, current_user, is_admin=_is_admin_user(db, current_user))
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/expenses/reimburse-batches")
+def get_reimburse_batches_route(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_any_permission(
+        db,
+        current_user,
+        ["payroll_view", "payroll_edit", "ledger_view", "ledger_edit", "dashboard"],
+        "개인카드 환급 배치 조회",
+    )
+    return list_reimburse_batches(db)
+
+
+@router.post("/expenses/reimburse-batches/execute")
+def post_execute_reimburse_batch_route(
+    payload: dict[str, Any],
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_any_permission(db, current_user, ["ledger_edit", "payroll_edit"], "개인카드 일괄 환급 정산 배치 실행")
+    try:
+        res = execute_reimburse_batch(
+            db,
+            claim_ids=payload.get("claimIds"),
+            pay_month=str(payload.get("payMonth") or ""),
+            payout_method=str(payload.get("payoutMethod") or "CMS_TRANSFER"),
+            actor=current_user,
+        )
+        record_audit_log(
+            db,
+            actor_email=current_user.email,
+            actor_name=current_user.name,
+            module="EXPENSE_REIMBURSE",
+            action="EXECUTE",
+            entity_type="REIMBURSE_BATCH",
+            entity_id=res["batch"]["batchNo"],
+            summary=f"개인카드 일괄환급 {res['batch']['totalClaims']}건 ({res['batch']['totalKrw']:,}원)",
+        )
+        return res
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

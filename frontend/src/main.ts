@@ -7842,6 +7842,255 @@ async function loadExpenseClaims(): Promise<void> {
   }
 }
 
+let lastReimburseBankCsv = '';
+
+function setExpenseSubTab(sub: 'MAIN' | 'VEHICLE' | 'TRIP' | 'GUARD'): void {
+  const keys: Array<'MAIN' | 'VEHICLE' | 'TRIP' | 'GUARD'> = ['MAIN', 'VEHICLE', 'TRIP', 'GUARD'];
+  for (const k of keys) {
+    document.getElementById(`exp-sub-${k}`)?.classList.toggle('hidden', k !== sub);
+    const btn = document.getElementById(`btn-exp-sub-${k}`);
+    if (btn) {
+      btn.className =
+        k === sub
+          ? 'px-3 py-1.5 rounded-lg text-[11px] font-semibold bg-[var(--primary)] text-[var(--primary-foreground)]'
+          : 'px-3 py-1.5 rounded-lg text-[11px] font-medium bg-[var(--content)] text-[var(--muted-foreground)] border border-[var(--card-border)]';
+    }
+  }
+  if (sub === 'VEHICLE') void loadVehicleLogs();
+  if (sub === 'TRIP') void loadTripSettlements();
+  if (sub === 'GUARD') void loadExpenseTaxGuardAndReimburse();
+}
+
+async function loadVehicleLogs(): Promise<void> {
+  try {
+    const res = await apiGet<any>('/api/expenses/vehicles');
+    const sumEl = document.getElementById('exp-veh-summary');
+    if (sumEl) {
+      const cars: any[] = res.vehicleSummary || [];
+      sumEl.innerHTML = cars.length
+        ? cars
+            .map(
+              (c) => `<div class="p-3 rounded-xl bg-[var(--card)] border border-[var(--border)] space-y-1">
+                <div class="flex items-center justify-between"><span class="font-semibold">${escHtml(c.vehicleNo)} · ${escHtml(c.vehicleName)}</span><span class="px-1.5 py-0.5 rounded bg-[var(--primary)]/15 text-[var(--primary)] text-[10px] font-semibold">업무 ${c.businessRatioPct}%</span></div>
+                <div class="text-[11px] text-[var(--muted-foreground)]">${escHtml(c.taxRuleMode)}</div>
+                <div class="flex justify-between tabular-nums text-[11px]"><span>총 ${c.totalDistanceKm}km (업무 ${c.businessDistanceKm}km)</span><span class="font-semibold">유류·통행 ${fmt(c.fuelTollKrw)}</span></div>
+              </div>`
+            )
+            .join('')
+        : `<div class="col-span-full p-3 rounded-xl bg-[var(--card)] border border-[var(--border)] text-[var(--muted-foreground)]">등록된 차량운행일지가 없습니다. 아래에서 차량 운행기록을 입력하면 업무사용비율 및 1,500만/800만 한도가 자동 계산됩니다.</div>`;
+    }
+    const tbody = document.getElementById('exp-veh-tbody');
+    if (!tbody) return;
+    const logs: any[] = res.logs || [];
+    const pLbl: Record<string, string> = { BUSINESS: '업무용', COMMUTE: '출퇴근', PERSONAL: '사적사용' };
+    tbody.innerHTML = logs.length
+      ? logs
+          .map(
+            (r) => `<tr class="hover:bg-[var(--content)]/50">
+              <td class="p-2.5"><div class="font-mono font-semibold">${escHtml(r.logNo)}</div><div class="text-[10px] text-[var(--muted-foreground)] tabular-nums">${escHtml(r.driveDate)}</div></td>
+              <td class="p-2.5"><div class="font-medium">${escHtml(r.vehicleNo)} (${escHtml(r.vehicleName)})</div><div class="text-[10px] text-[var(--muted-foreground)]">${escHtml(r.empName)}</div></td>
+              <td class="p-2.5">${escHtml(r.departure || '-')} → ${escHtml(r.destination || '-')}</td>
+              <td class="p-2.5"><span class="px-1.5 py-0.5 rounded text-[10px] ${r.purpose === 'PERSONAL' ? 'bg-[var(--warning)]/15 text-[var(--warning)]' : 'bg-[var(--success)]/15 text-[var(--success)]'}">${pLbl[r.purpose] || r.purpose}</span></td>
+              <td class="p-2.5 text-right tabular-nums">${r.distanceKm}km (${r.businessKm}km)</td>
+              <td class="p-2.5 text-right tabular-nums font-semibold">${fmt(r.fuelTollKrw)}</td>
+              <td class="p-2.5 text-right"><button type="button" onclick="deleteVehicleLogRow('${escHtml(r.id)}')" class="btn-secondary h-6 px-2 rounded text-[10px] text-[var(--error)]">삭제</button></td>
+            </tr>`
+          )
+          .join('')
+      : `<tr><td colspan="7" class="py-5 text-center text-[var(--muted-foreground)]">운행 기록이 없습니다.</td></tr>`;
+  } catch (err: any) {
+    showToast(err?.message || '차량운행일지 조회 실패');
+  }
+}
+
+async function submitVehicleLog(): Promise<void> {
+  try {
+    const res = await apiPost<any>('/api/expenses/vehicles', {
+      vehicleNo: (document.getElementById('veh-no') as HTMLInputElement | null)?.value.trim() || '',
+      vehicleName: (document.getElementById('veh-name') as HTMLInputElement | null)?.value.trim() || '',
+      driveDate: (document.getElementById('veh-date') as HTMLInputElement | null)?.value || '',
+      purpose: (document.getElementById('veh-purpose') as HTMLSelectElement | null)?.value || 'BUSINESS',
+      departure: (document.getElementById('veh-dep') as HTMLInputElement | null)?.value.trim() || '',
+      destination: (document.getElementById('veh-dest') as HTMLInputElement | null)?.value.trim() || '',
+      distanceKm: Number((document.getElementById('veh-dist') as HTMLInputElement | null)?.value || 0),
+      fuelTollKrw: Number((document.getElementById('veh-fuel') as HTMLInputElement | null)?.value || 0),
+      createClaim: Boolean((document.getElementById('veh-create-claim') as HTMLInputElement | null)?.checked),
+      empId: (document.getElementById('exp-emp') as HTMLSelectElement | null)?.value || '',
+    });
+    await loadVehicleLogs();
+    if (res.claimId) await loadExpenseClaims();
+    showToast(`차량운행일지 ${res.log?.logNo} 저장 완료${res.claimId ? ' · 차량유지비 결의 자동 생성' : ''}`);
+  } catch (err: any) {
+    showToast(err?.message || '운행일지 저장 실패');
+  }
+}
+
+async function deleteVehicleLogRow(logId: string): Promise<void> {
+  try {
+    await apiDelete(`/api/expenses/vehicles/${encodeURIComponent(logId)}`);
+    await loadVehicleLogs();
+    showToast('운행일지가 삭제되었습니다.');
+  } catch (err: any) {
+    showToast(err?.message || '운행일지 삭제 실패');
+  }
+}
+
+async function loadTripSettlements(): Promise<void> {
+  try {
+    const res = await apiGet<any>('/api/expenses/trips');
+    const tbody = document.getElementById('exp-trp-tbody');
+    if (!tbody) return;
+    const trips: any[] = res.trips || [];
+    const pkMap: Record<string, string> = { PERSONAL_CARD: '개인카드(환급)', CORP_CARD: '법인카드', CASH_SIMPLE: '현금·간이' };
+    tbody.innerHTML = trips.length
+      ? trips
+          .map(
+            (t) => `<tr class="hover:bg-[var(--content)]/50">
+              <td class="p-2.5"><div class="font-mono font-semibold">${escHtml(t.tripNo)}</div><div class="text-[10px] text-[var(--muted-foreground)] tabular-nums">${escHtml(t.startDate)} ~ ${escHtml(t.endDate)} (${t.daysCount}일)</div></td>
+              <td class="p-2.5"><div class="font-medium">${escHtml(t.empName)} · ${escHtml(t.title)}</div><div class="text-[10px] text-[var(--muted-foreground)]">${escHtml(t.destination)} ${t.projectCode ? `· ${escHtml(t.projectCode)}` : ''}</div></td>
+              <td class="p-2.5 text-right tabular-nums"><div class="font-semibold">${fmt(t.totalKrw)}</div><div class="text-[10px] text-[var(--muted-foreground)]">일비 ${fmt(t.perDiemTotalKrw)} · 숙박 ${fmt(t.lodgingKrw)} · 교통 ${fmt(t.transportKrw)}</div></td>
+              <td class="p-2.5"><div>${pkMap[t.paymentKind] || t.paymentKind}</div><span class="px-1.5 py-0.5 rounded text-[10px] font-semibold ${t.state === 'APPROVED' ? 'bg-[var(--success)]/15 text-[var(--success)]' : 'bg-[var(--warning)]/15 text-[var(--warning)]'}">${escHtml(t.state)}</span></td>
+              <td class="p-2.5 text-right space-x-1">${
+                t.state === 'DRAFT'
+                  ? `<button type="button" onclick="convertTripToClaimRow('${escHtml(t.id)}')" class="btn-primary h-6 px-2 rounded text-[10px]">지출결의 전환</button><button type="button" onclick="deleteTripSettlementRow('${escHtml(t.id)}')" class="btn-secondary h-6 px-2 rounded text-[10px] text-[var(--error)]">삭제</button>`
+                  : `<span class="text-[10px] text-[var(--muted-foreground)]">상신완료</span>`
+              }</td>
+            </tr>`
+          )
+          .join('')
+      : `<tr><td colspan="5" class="py-5 text-center text-[var(--muted-foreground)]">작성된 출장비 정산서가 없습니다.</td></tr>`;
+  } catch (err: any) {
+    showToast(err?.message || '출장비 정산서 조회 실패');
+  }
+}
+
+async function submitTripSettlement(): Promise<void> {
+  try {
+    const res = await apiPost<any>('/api/expenses/trips', {
+      title: (document.getElementById('trp-title') as HTMLInputElement | null)?.value.trim() || '',
+      destination: (document.getElementById('trp-dest') as HTMLInputElement | null)?.value.trim() || '',
+      startDate: (document.getElementById('trp-start') as HTMLInputElement | null)?.value || '',
+      endDate: (document.getElementById('trp-end') as HTMLInputElement | null)?.value || '',
+      paymentKind: (document.getElementById('trp-pkind') as HTMLSelectElement | null)?.value || 'PERSONAL_CARD',
+      perDiemDailyKrw: Number((document.getElementById('trp-perdiem') as HTMLInputElement | null)?.value || 0),
+      lodgingKrw: Number((document.getElementById('trp-lodging') as HTMLInputElement | null)?.value || 0),
+      transportKrw: Number((document.getElementById('trp-transport') as HTMLInputElement | null)?.value || 0),
+      mealMiscKrw: Number((document.getElementById('trp-meal') as HTMLInputElement | null)?.value || 0),
+      projectCode: (document.getElementById('trp-project') as HTMLInputElement | null)?.value.trim().toUpperCase() || '',
+      empId: (document.getElementById('exp-emp') as HTMLSelectElement | null)?.value || '',
+    });
+    await loadTripSettlements();
+    showToast(`출장 정산서 ${res.trip?.tripNo} (${fmt(res.trip?.totalKrw || 0)}) 등록 완료`);
+  } catch (err: any) {
+    showToast(err?.message || '출장 정산서 등록 실패');
+  }
+}
+
+async function convertTripToClaimRow(tripId: string): Promise<void> {
+  try {
+    const res = await apiPost<any>(`/api/expenses/trips/${encodeURIComponent(tripId)}/submit-claim`, {});
+    await loadTripSettlements();
+    await loadExpenseClaims();
+    showToast(`출장 정산 ${res.trip?.tripNo} → 지출결의 ${res.claim?.claimNo} 상신 완료`);
+  } catch (err: any) {
+    showToast(err?.message || '출장 지출결의 전환 실패');
+  }
+}
+
+async function deleteTripSettlementRow(tripId: string): Promise<void> {
+  try {
+    await apiDelete(`/api/expenses/trips/${encodeURIComponent(tripId)}`);
+    await loadTripSettlements();
+    showToast('출장 정산서가 삭제되었습니다.');
+  } catch (err: any) {
+    showToast(err?.message || '출장 정산서 삭제 실패');
+  }
+}
+
+async function loadExpenseTaxGuardAndReimburse(): Promise<void> {
+  const execBar = document.getElementById('exp-reimb-exec-bar');
+  const canApprove = hasPerm('ledger_edit') || hasPerm('payroll_edit');
+  if (execBar) execBar.classList.toggle('hidden', !canApprove);
+
+  try {
+    const [guardRes, rmbRes] = await Promise.all([
+      apiGet<any>('/api/expenses/tax-guard'),
+      apiGet<any>('/api/expenses/reimburse-batches'),
+    ]);
+    const unpaidBadge = document.getElementById('exp-reimb-unpaid-badge');
+    if (unpaidBadge) unpaidBadge.textContent = `미환급 ${rmbRes.unpaidCount || 0}건 · ${fmt(rmbRes.unpaidTotalKrw || 0)}`;
+
+    const rmbBody = document.getElementById('exp-rmb-tbody');
+    if (rmbBody) {
+      const batches: any[] = rmbRes.batches || [];
+      rmbBody.innerHTML = batches.length
+        ? batches
+            .map((b) => {
+              const emps = (b.empSummary || []).map((e: any) => `${escHtml(e.empName)}(${fmt(e.totalKrw)})`).join(', ');
+              return `<tr class="hover:bg-[var(--content)]/50">
+                <td class="p-2 font-mono">${escHtml(b.batchNo)} · ${escHtml(b.payMonth)}</td>
+                <td class="p-2">${b.payoutMethod === 'PAYROLL_ADD' ? '급여합산' : '계좌이체(CMS)'} · ${escHtml(b.executedBy)}</td>
+                <td class="p-2 text-right tabular-nums font-semibold">${b.totalClaims}건 · ${fmt(b.totalKrw)}</td>
+                <td class="p-2 text-[11px] text-[var(--muted-foreground)]">${emps || '-'}</td>
+              </tr>`;
+            })
+            .join('')
+        : `<tr><td colspan="4" class="py-4 text-center text-[var(--muted-foreground)]">실행된 개인카드 일괄 환급 배치가 없습니다.</td></tr>`;
+    }
+
+    const gs = guardRes.summary || {};
+    const gSumEl = document.getElementById('exp-guard-summary');
+    if (gSumEl) {
+      gSumEl.textContent = `점검 ${gs.totalScanned || 0}건 · 고위험 ${gs.highCount || 0}건 · 주의 ${gs.warnCount || 0}건`;
+    }
+    const gBody = document.getElementById('exp-guard-tbody');
+    if (gBody) {
+      const flags: any[] = guardRes.flags || [];
+      gBody.innerHTML = flags.length
+        ? flags
+            .map(
+              (f) => `<tr class="hover:bg-[var(--content)]/50">
+                <td class="p-2"><span class="px-1.5 py-0.5 rounded text-[10px] font-semibold ${f.severity === 'HIGH' ? 'bg-[var(--error)]/15 text-[var(--error)]' : 'bg-[var(--warning)]/15 text-[var(--warning)]'}">${escHtml(f.severity)}</span><div class="mt-0.5 font-medium">${escHtml(f.title)}</div></td>
+                <td class="p-2 font-mono">${escHtml(f.claimNo)}<div class="text-[10px] text-[var(--muted-foreground)]">${escHtml(f.claimDate)}</div></td>
+                <td class="p-2"><div class="font-medium">${escHtml(f.vendor)}</div><div class="tabular-nums font-semibold">${fmt(f.totalAmt)}</div></td>
+                <td class="p-2 text-[11px] text-[var(--muted-foreground)]">${escHtml(f.advice)}</td>
+              </tr>`
+            )
+            .join('')
+        : `<tr><td colspan="4" class="py-5 text-center text-[var(--success)] font-medium">탐지된 세무 리스크(주말·심야·불공제 누락·3만원 초과)가 없습니다.</td></tr>`;
+    }
+  } catch (err: any) {
+    showToast(err?.message || '환급·세무가드 조회 실패');
+  }
+}
+
+function downloadReimburseBankCsv(): void {
+  if (!lastReimburseBankCsv) return;
+  const blob = new Blob([lastReimburseBankCsv], { type: 'text/csv;charset=utf-8;' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `jeolsemiein_reimburse_${new Date().toISOString().slice(0, 10)}.csv`;
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
+async function executePersonalReimburseBatch(): Promise<void> {
+  try {
+    const res = await apiPost<any>('/api/expenses/reimburse-batches/execute', {
+      payMonth: (document.getElementById('rmb-month') as HTMLInputElement | null)?.value || '',
+      payoutMethod: (document.getElementById('rmb-method') as HTMLSelectElement | null)?.value || 'CMS_TRANSFER',
+    });
+    lastReimburseBankCsv = String(res.bankCsv || '');
+    document.getElementById('btn-rmb-csv')?.classList.toggle('hidden', !lastReimburseBankCsv);
+    downloadReimburseBankCsv();
+    await loadExpenseTaxGuardAndReimburse();
+    await loadExpenseClaims();
+    showToast(`개인카드 환급 배치 ${res.batch?.batchNo} (${res.batch?.totalClaims}건 · ${fmt(res.batch?.totalKrw || 0)}) 완료`);
+  } catch (err: any) {
+    showToast(err?.message || '일괄 환급 실행 실패');
+  }
+}
+
 async function submitExpenseClaim(): Promise<void> {
   const empId = (document.getElementById('exp-emp') as HTMLSelectElement | null)?.value || '';
   const claimDate = (document.getElementById('exp-date') as HTMLInputElement | null)?.value || '';
@@ -11645,6 +11894,17 @@ Object.assign(window, {
   toggleAllExpenseBatchRows,
   commitActiveExpenseBatch,
   reimburseExpenseClaimRow,
+  setExpenseSubTab,
+  loadVehicleLogs,
+  submitVehicleLog,
+  deleteVehicleLogRow,
+  loadTripSettlements,
+  submitTripSettlement,
+  convertTripToClaimRow,
+  deleteTripSettlementRow,
+  loadExpenseTaxGuardAndReimburse,
+  executePersonalReimburseBatch,
+  downloadReimburseBankCsv,
   loadBudgetBva,
   saveBudgetRow,
   deleteBudgetRow,

@@ -3560,7 +3560,7 @@
 
       <!-- 우측: 메인 대화 영역 -->
       <div class="flex-1 min-w-0 flex flex-col overflow-hidden">
-        <div class="px-3 py-2 border-b border-[var(--card-border)] bg-[var(--background)]/60 flex items-center gap-1.5 overflow-x-auto whitespace-nowrap no-scrollbar shrink-0">
+        <div id="ai-quick-chips" class="px-3 py-2 border-b border-[var(--card-border)] bg-[var(--background)]/60 flex items-center gap-1.5 overflow-x-auto whitespace-nowrap no-scrollbar shrink-0 select-none cursor-grab" style="touch-action: pan-x; -webkit-overflow-scrolling: touch;" title="마우스나 터치로 좌우 드래그(또는 휠 스크롤)하여 숨겨진 버튼을 이동하세요">
           <button type="button" onclick="askJeolseAi('오늘 전사 현황 브리핑과 가장 시급한 리스크 정리해줘')" class="px-2.5 py-1 rounded-full bg-[var(--content)] border border-[var(--card-border)] hover:border-[var(--primary)] font-medium transition-colors">전사 브리핑</button>
           <button type="button" onclick="askJeolseAi('전사 12개 도메인 이상탐지와 우선 조치 위험 신호 알려줘')" class="px-2.5 py-1 rounded-full bg-[var(--content)] border border-[var(--card-border)] hover:border-[var(--warning)] font-medium transition-colors">이상탐지</button>
           <button type="button" onclick="askJeolseAi('매출이 15% 늘고 원가를 5% 절감하고 환율이 5% 오르면 순이익과 법인세는 어떻게 변해?')" class="px-2.5 py-1 rounded-full bg-[var(--content)] border border-[var(--card-border)] hover:border-[var(--primary)] font-medium transition-colors">What-If</button>

@@ -14712,6 +14712,107 @@ function syncViewportHeight(): void {
   }
 }
 
+function initHorizontalDragScroll(el: HTMLElement | null): void {
+  if (!el || el.dataset.dragScrollBound === '1') return;
+  el.dataset.dragScrollBound = '1';
+
+  let isPointerDown = false;
+  let activePointerId: number | null = null;
+  let startX = 0;
+  let startScrollLeft = 0;
+  let didDrag = false;
+  let touchStartX = 0;
+
+  el.addEventListener(
+    'touchstart',
+    (e: TouchEvent) => {
+      if (e.touches.length === 1) {
+        touchStartX = e.touches[0].clientX;
+        didDrag = false;
+      }
+    },
+    { passive: true }
+  );
+
+  el.addEventListener(
+    'touchmove',
+    (e: TouchEvent) => {
+      if (e.touches.length === 1 && Math.abs(e.touches[0].clientX - touchStartX) > 6) {
+        didDrag = true;
+      }
+    },
+    { passive: true }
+  );
+
+  el.addEventListener('touchend', () => {
+    if (didDrag) {
+      setTimeout(() => {
+        didDrag = false;
+      }, 80);
+    }
+  });
+
+  el.addEventListener('pointerdown', (e: PointerEvent) => {
+    if (e.pointerType === 'touch' || e.button !== 0) return;
+    isPointerDown = true;
+    activePointerId = e.pointerId;
+    startX = e.clientX;
+    startScrollLeft = el.scrollLeft;
+    didDrag = false;
+  });
+
+  window.addEventListener('pointermove', (e: PointerEvent) => {
+    if (!isPointerDown || e.pointerId !== activePointerId) return;
+    const dx = e.clientX - startX;
+    if (!didDrag && Math.abs(dx) > 5) {
+      didDrag = true;
+      el.classList.remove('cursor-grab');
+      el.classList.add('cursor-grabbing');
+    }
+    if (didDrag) {
+      e.preventDefault();
+      el.scrollLeft = startScrollLeft - dx;
+    }
+  });
+
+  const endMouseDrag = (e: PointerEvent) => {
+    if (!isPointerDown || e.pointerId !== activePointerId) return;
+    isPointerDown = false;
+    activePointerId = null;
+    el.classList.remove('cursor-grabbing');
+    el.classList.add('cursor-grab');
+    if (didDrag) {
+      setTimeout(() => {
+        didDrag = false;
+      }, 80);
+    }
+  };
+  window.addEventListener('pointerup', endMouseDrag);
+  window.addEventListener('pointercancel', endMouseDrag);
+
+  el.addEventListener(
+    'click',
+    (e: MouseEvent) => {
+      if (didDrag) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    },
+    true
+  );
+
+  el.addEventListener(
+    'wheel',
+    (e: WheelEvent) => {
+      if (el.scrollWidth > el.clientWidth && Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+        e.preventDefault();
+        el.scrollLeft += e.deltaY;
+      }
+    },
+    { passive: false }
+  );
+}
+
 window.addEventListener('DOMContentLoaded', async () => {
   initThemeSystem(() => syncThemeToggleButtons());
   syncThemeToggleButtons();
@@ -14724,6 +14825,7 @@ window.addEventListener('DOMContentLoaded', async () => {
   initMainSidebarResizer();
   initAiSidebarResizer();
   initJeolseAiComposerEvents();
+  initHorizontalDragScroll(document.getElementById('ai-quick-chips'));
   getCommandPalette();
   initLampLogin({
     onSuccess: async () => {

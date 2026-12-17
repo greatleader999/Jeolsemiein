@@ -232,6 +232,9 @@ let jobRolesCatalog: any[] = [];
 let cachedHrDepartments: any[] = [];
 let cachedHrTree: any[] = [];
 let cachedHrEmployees: any[] = [];
+let cachedHrAppointments: any[] = [];
+let cachedHrDocuments: any[] = [];
+let activePreviewHrDocId = '';
 let pendingDeleteJobRoleId = '';
 
 interface PermissionDef {
@@ -12373,7 +12376,7 @@ async function deleteEliminationNow(elimId: string): Promise<void> {
   }
 }
 
-// ==================== Sprint 7-1: 동적 직무 역할 편집기 & 계층 조직도 · Core HR ====================
+// ==================== Sprint 7-1 & 7-2: 동적 직무 역할 · 조직도 · 인사카드 · 발령 · 증명서 ====================
 function setHrSubTab(sub: 'ORG' | 'PROFILE' | 'ATTEND'): void {
   (['ORG', 'PROFILE', 'ATTEND'] as const).forEach((k) => {
     document.getElementById(`hr-sub-${k}`)?.classList.toggle('hidden', k !== sub);
@@ -12385,6 +12388,9 @@ function setHrSubTab(sub: 'ORG' | 'PROFILE' | 'ATTEND'): void {
           : 'px-3 py-1.5 rounded-lg text-[11px] font-medium bg-[var(--content)] text-[var(--muted-foreground)] border border-[var(--card-border)]';
     }
   });
+  if (sub === 'PROFILE') {
+    void loadHrAppointmentsAndDocs();
+  }
 }
 
 function renderHrDeptTreeHtml(nodes: any[], depth = 0, canAdmin = false): string {
@@ -12511,13 +12517,351 @@ async function loadHrOverview(): Promise<void> {
                 <td class="p-2.5 whitespace-nowrap">${escHtml(e.roleName || e.employmentType)}${e.jobGrade ? ` · ${escHtml(e.jobGrade)}` : ''}</td>
                 <td class="p-2.5 whitespace-nowrap tabular-nums">${escHtml(e.hireDate || '-')}</td>
                 <td class="p-2.5 whitespace-nowrap"><span class="px-1.5 py-0.5 rounded text-[10px] font-semibold ${e.status === 'ACTIVE' ? 'bg-[var(--success)]/15 text-[var(--success)]' : 'bg-[var(--content)] text-[var(--muted-foreground)]'}">${escHtml(e.status)}</span></td>
+                <td class="p-2.5 text-right whitespace-nowrap"><div class="table-action-group"><button type="button" onclick="openHrProfileModal('${escHtml(e.empId)}')" class="btn-secondary h-6 px-2 rounded text-[10px]">인사카드</button><button type="button" onclick="quickIssueOwnCert('EMPLOYMENT_CERT','${escHtml(e.empId)}')" class="btn-secondary h-6 px-2 rounded text-[10px]">재직증명</button></div></td>
               </tr>`
             )
             .join('')
-        : `<tr><td colspan="6" class="py-6 text-center text-[var(--muted-foreground)]">조회 범위 내 임직원 소속 정보가 없습니다.</td></tr>`;
+        : `<tr><td colspan="7" class="py-6 text-center text-[var(--muted-foreground)]">조회 범위 내 임직원 소속 정보가 없습니다.</td></tr>`;
+    }
+
+    document.getElementById('hr-appt-form-card')?.classList.toggle('hidden', !canAdmin);
+    populateHrAppointmentAndDocSelectors();
+    if (!document.getElementById('hr-sub-PROFILE')?.classList.contains('hidden')) {
+      void loadHrAppointmentsAndDocs();
     }
   } catch (err: any) {
     showToast(err?.message || '인사·HR 현황 조회 실패');
+  }
+}
+
+function populateHrAppointmentAndDocSelectors(): void {
+  const empPool = employeesSample.length > 0 ? employeesSample : cachedHrEmployees;
+  const empOpts = empPool
+    .map((e: any) => `<option value="${escHtml(e.id || e.empId)}">${escHtml(e.name)} (${escHtml(e.id || e.empId)})</option>`)
+    .join('');
+  ['hr-appt-emp', 'hr-doc-emp'].forEach((sid) => {
+    const sel = document.getElementById(sid) as HTMLSelectElement | null;
+    if (sel) {
+      const prev = sel.value;
+      sel.innerHTML = empOpts || `<option value="">직원 없음</option>`;
+      if (prev && Array.from(sel.options).some((o) => o.value === prev)) sel.value = prev;
+    }
+  });
+  const dSel = document.getElementById('hr-appt-dept') as HTMLSelectElement | null;
+  if (dSel) {
+    dSel.innerHTML = `<option value="">변경 안함</option>` + cachedHrDepartments.map((d) => `<option value="${escHtml(d.id)}">${escHtml(d.name)}</option>`).join('');
+  }
+  const rSel = document.getElementById('hr-appt-role') as HTMLSelectElement | null;
+  if (rSel) {
+    rSel.innerHTML = `<option value="">변경 안함</option>` + jobRolesCatalog.map((r) => `<option value="${escHtml(r.id)}">${escHtml(r.name)}</option>`).join('');
+  }
+}
+
+async function loadHrAppointmentsAndDocs(): Promise<void> {
+  if (!canAccessTab('hr')) return;
+  try {
+    const [appRes, docRes] = await Promise.all([
+      apiGet<any>('/api/hr/appointments'),
+      apiGet<any>('/api/hr/documents'),
+    ]);
+    cachedHrAppointments = appRes.appointments || [];
+    cachedHrDocuments = docRes.documents || [];
+    const canAdmin = hasPerm('hr_admin');
+    const appTypeLbl: Record<string, string> = {
+      HIRE: '신규채용',
+      TRANSFER: '부서이동',
+      PROMOTION: '승진·직무변경',
+      SALARY: '급여조정',
+      LEAVE_ABS: '휴직',
+      RETURN: '복직',
+      RESIGN: '퇴직발령',
+    };
+    const aBody = document.getElementById('hr-appt-tbody');
+    if (aBody) {
+      aBody.innerHTML = cachedHrAppointments.length
+        ? cachedHrAppointments
+            .map((a) => {
+              const salCell =
+                a.newSalaryKrw === null || a.newSalaryKrw === undefined
+                  ? '-'
+                  : a.prevSalaryKrw !== a.newSalaryKrw
+                    ? `${fmt(a.prevSalaryKrw)} → ${fmt(a.newSalaryKrw)}`
+                    : fmt(a.newSalaryKrw);
+              return `<tr class="hover:bg-[var(--content)]/50">
+                <td class="p-2.5 whitespace-nowrap"><div class="font-mono font-semibold">${escHtml(a.appNo)}</div><div class="text-[10px] text-[var(--muted-foreground)] tabular-nums">${escHtml(a.effectiveDate)}</div></td>
+                <td class="p-2.5 whitespace-nowrap"><div class="font-medium">${escHtml(a.empName)}</div><span class="px-1.5 py-0.5 rounded bg-[var(--content)] border border-[var(--card-border)] text-[10px]">${escHtml(appTypeLbl[a.appType] || a.appType)}</span></td>
+                <td class="p-2.5 whitespace-nowrap text-[11px]"><div>${escHtml(a.fromDeptName)} → <strong>${escHtml(a.toDeptName)}</strong></div><div class="text-[var(--muted-foreground)]">${escHtml(a.fromRoleName)} → ${escHtml(a.toRoleName)} ${a.toJobGrade ? `(${escHtml(a.toJobGrade)})` : ''}</div></td>
+                <td class="p-2.5 text-right tabular-nums whitespace-nowrap">${salCell}</td>
+                <td class="p-2.5 text-[11px] text-[var(--muted-foreground)]">${escHtml(a.reason || '-')}</td>
+                <td class="p-2.5 text-right whitespace-nowrap"><div class="table-action-group">${canAdmin ? `<button type="button" onclick="deleteHrAppointmentRow('${escHtml(a.id)}')" class="btn-secondary h-6 px-2 rounded text-[10px] text-[var(--error)]">삭제</button>` : '-'}</div></td>
+              </tr>`;
+            })
+            .join('')
+        : `<tr><td colspan="6" class="py-5 text-center text-[var(--muted-foreground)]">등록된 인사발령 이력이 없습니다.</td></tr>`;
+    }
+
+    const dBody = document.getElementById('hr-docs-tbody');
+    if (dBody) {
+      dBody.innerHTML = cachedHrDocuments.length
+        ? cachedHrDocuments
+            .map((d) => {
+              const stCls =
+                d.state === 'SIGNED' || d.state === 'ISSUED'
+                  ? 'bg-[var(--success)]/15 text-[var(--success)]'
+                  : 'bg-[var(--warning)]/15 text-[var(--warning)]';
+              const stTxt = d.state === 'SIGNED' ? '전자동의완료' : d.state === 'PENDING_SIGN' ? '서명대기' : '발급완료';
+              return `<tr class="hover:bg-[var(--content)]/50">
+                <td class="p-2.5 whitespace-nowrap"><div class="font-mono font-semibold">${escHtml(d.docNo)}</div><div class="text-[10px] text-[var(--muted-foreground)] tabular-nums">${escHtml(d.issuedDate)}</div></td>
+                <td class="p-2.5 whitespace-nowrap"><div class="font-medium">${escHtml(d.title)}</div><div class="text-[10px] text-[var(--muted-foreground)]">${escHtml(d.docTypeLabel)}</div></td>
+                <td class="p-2.5 whitespace-nowrap">${escHtml(d.deptName)} · ${escHtml(d.roleName)}</td>
+                <td class="p-2.5 text-[11px] text-[var(--muted-foreground)]">${escHtml(d.purpose || '-')}</td>
+                <td class="p-2.5 whitespace-nowrap"><span class="px-1.5 py-0.5 rounded text-[10px] font-semibold ${stCls}">${stTxt}</span>${d.signatureHash ? `<div class="font-mono text-[9px] text-[var(--muted-foreground)] mt-0.5">${escHtml(d.signatureHash.slice(0, 12))}...</div>` : ''}</td>
+                <td class="p-2.5 text-right whitespace-nowrap"><div class="table-action-group"><button type="button" onclick="openHrDocumentPreview('${escHtml(d.id)}')" class="btn-secondary h-6 px-2 rounded text-[10px]">열람·인쇄</button>${d.state === 'PENDING_SIGN' ? `<button type="button" onclick="signHrDocumentNow('${escHtml(d.id)}')" class="btn-primary h-6 px-2 rounded text-[10px]">전자동의</button>` : ''}${canAdmin && d.state !== 'SIGNED' ? `<button type="button" onclick="deleteHrDocumentRow('${escHtml(d.id)}')" class="btn-secondary h-6 px-2 rounded text-[10px] text-[var(--error)]">삭제</button>` : ''}</div></td>
+              </tr>`;
+            })
+            .join('')
+        : `<tr><td colspan="6" class="py-5 text-center text-[var(--muted-foreground)]">발급된 인사 증명서·근로계약서가 없습니다.</td></tr>`;
+    }
+  } catch {}
+}
+
+async function openHrProfileModal(empId: string): Promise<void> {
+  try {
+    const res = await apiGet<any>(`/api/hr/employees/${encodeURIComponent(empId)}/profile`);
+    const p = res.profile || {};
+    const canAdmin = hasPerm('hr_admin');
+    (document.getElementById('hr-prof-emp-id') as HTMLInputElement).value = p.empId || '';
+    const tEl = document.getElementById('hr-prof-title');
+    if (tEl) tEl.textContent = `통합 인사기록카드 — ${p.name} (${p.empId})`;
+    const sEl = document.getElementById('hr-prof-sub');
+    if (sEl) sEl.textContent = `${p.deptName || '미배정'} · ${p.roleName || p.employmentType} · 입사 ${p.hireDate || '-'}`;
+
+    const dSel = document.getElementById('hr-prof-dept') as HTMLSelectElement;
+    dSel.innerHTML = `<option value="">미배정</option>` + cachedHrDepartments.map((d) => `<option value="${escHtml(d.id)}">${escHtml(d.name)}</option>`).join('');
+    dSel.value = p.deptId || '';
+    dSel.disabled = !canAdmin;
+
+    const rSel = document.getElementById('hr-prof-role') as HTMLSelectElement;
+    rSel.innerHTML = `<option value="">미지정</option>` + jobRolesCatalog.map((r) => `<option value="${escHtml(r.id)}">${escHtml(r.name)}</option>`).join('');
+    rSel.value = p.roleId || '';
+    rSel.disabled = !canAdmin;
+
+    const mSel = document.getElementById('hr-prof-mgr') as HTMLSelectElement;
+    const pool = employeesSample.length > 0 ? employeesSample : cachedHrEmployees;
+    mSel.innerHTML = `<option value="">미지정</option>` + pool.filter((e: any) => (e.id || e.empId) !== p.empId).map((e: any) => `<option value="${escHtml(e.id || e.empId)}">${escHtml(e.name)} (${escHtml(e.id || e.empId)})</option>`).join('');
+    mSel.value = p.managerEmpId || '';
+    mSel.disabled = !canAdmin;
+
+    const emailEl = document.getElementById('hr-prof-email') as HTMLInputElement;
+    emailEl.value = p.email || '';
+    emailEl.disabled = !canAdmin;
+    const gradeEl = document.getElementById('hr-prof-grade') as HTMLInputElement;
+    gradeEl.value = p.jobGrade || '';
+    gradeEl.disabled = !canAdmin;
+    const schedEl = document.getElementById('hr-prof-sched') as HTMLSelectElement;
+    schedEl.value = p.workScheduleType || 'STANDARD_9_18';
+    schedEl.disabled = !canAdmin;
+    document.getElementById('hr-prof-sync-wrap')?.classList.toggle('hidden', !canAdmin);
+
+    (document.getElementById('hr-prof-phone') as HTMLInputElement).value = p.phone || '';
+    (document.getElementById('hr-prof-emerg') as HTMLInputElement).value = p.emergencyContact || '';
+    (document.getElementById('hr-prof-bank') as HTMLInputElement).value = p.bankName || '';
+    (document.getElementById('hr-prof-acct') as HTMLInputElement).value = p.bankAccountMasked || '';
+
+    document.getElementById('hr-profile-modal')?.classList.remove('hidden');
+  } catch (err: any) {
+    showToast(err?.message || '인사기록카드 조회 실패');
+  }
+}
+
+function closeHrProfileModal(): void {
+  document.getElementById('hr-profile-modal')?.classList.add('hidden');
+}
+
+async function saveHrProfileModal(): Promise<void> {
+  const empId = (document.getElementById('hr-prof-emp-id') as HTMLInputElement | null)?.value || '';
+  if (!empId) return;
+  try {
+    const payload: Record<string, any> = {
+      phone: (document.getElementById('hr-prof-phone') as HTMLInputElement | null)?.value.trim() || '',
+      emergencyContact: (document.getElementById('hr-prof-emerg') as HTMLInputElement | null)?.value.trim() || '',
+      bankName: (document.getElementById('hr-prof-bank') as HTMLInputElement | null)?.value.trim() || '',
+      bankAccountMasked: (document.getElementById('hr-prof-acct') as HTMLInputElement | null)?.value.trim() || '',
+    };
+    if (hasPerm('hr_admin')) {
+      payload.email = (document.getElementById('hr-prof-email') as HTMLInputElement | null)?.value.trim() || '';
+      payload.deptId = (document.getElementById('hr-prof-dept') as HTMLSelectElement | null)?.value || '';
+      payload.roleId = (document.getElementById('hr-prof-role') as HTMLSelectElement | null)?.value || '';
+      payload.jobGrade = (document.getElementById('hr-prof-grade') as HTMLInputElement | null)?.value.trim() || '';
+      payload.managerEmpId = (document.getElementById('hr-prof-mgr') as HTMLSelectElement | null)?.value || '';
+      payload.workScheduleType = (document.getElementById('hr-prof-sched') as HTMLSelectElement | null)?.value || 'STANDARD_9_18';
+      payload.syncUserRole = Boolean((document.getElementById('hr-prof-sync-user') as HTMLInputElement | null)?.checked);
+    }
+    await apiPut(`/api/hr/employees/${encodeURIComponent(empId)}/profile`, payload);
+    closeHrProfileModal();
+    await loadHrOverview();
+    if (isCurrentUserAdmin) void loadManagedUsers();
+    showToast('통합 인사기록카드가 저장되었습니다.');
+  } catch (err: any) {
+    showToast(err?.message || '인사기록카드 저장 실패');
+  }
+}
+
+async function submitHrAppointment(): Promise<void> {
+  const empId = (document.getElementById('hr-appt-emp') as HTMLSelectElement | null)?.value || '';
+  if (!empId) {
+    showToast('대상 직원을 선택하세요.');
+    return;
+  }
+  const salRaw = (document.getElementById('hr-appt-salary') as HTMLInputElement | null)?.value.trim() || '';
+  try {
+    const res = await apiPost<any>('/api/hr/appointments', {
+      empId,
+      appType: (document.getElementById('hr-appt-type') as HTMLSelectElement | null)?.value || 'TRANSFER',
+      effectiveDate: (document.getElementById('hr-appt-date') as HTMLInputElement | null)?.value || '',
+      toDeptId: (document.getElementById('hr-appt-dept') as HTMLSelectElement | null)?.value || '',
+      toRoleId: (document.getElementById('hr-appt-role') as HTMLSelectElement | null)?.value || '',
+      toJobGrade: (document.getElementById('hr-appt-grade') as HTMLInputElement | null)?.value.trim() || undefined,
+      newSalaryKrw: salRaw ? Number(salRaw) : undefined,
+      reason: (document.getElementById('hr-appt-reason') as HTMLInputElement | null)?.value.trim() || '',
+      syncUserRole: Boolean((document.getElementById('hr-appt-sync-user') as HTMLInputElement | null)?.checked),
+    });
+    const boot = await apiGet<any>('/api/bootstrap');
+    if (Array.isArray(boot.employees)) {
+      employeesSample = boot.employees;
+      renderPayrollSim();
+    }
+    await loadHrOverview();
+    await loadHrAppointmentsAndDocs();
+    if (isCurrentUserAdmin) void loadManagedUsers();
+    showToast(`인사발령 ${res.appointment?.appNo} 확정 · 급여 마스터 자동 반영`);
+  } catch (err: any) {
+    showToast(err?.message || '인사발령 처리 실패');
+  }
+}
+
+async function deleteHrAppointmentRow(appId: string): Promise<void> {
+  try {
+    await apiDelete(`/api/hr/appointments/${encodeURIComponent(appId)}`);
+    await loadHrAppointmentsAndDocs();
+    showToast('발령 이력이 삭제되었습니다.');
+  } catch (err: any) {
+    showToast(err?.message || '발령 이력 삭제 실패');
+  }
+}
+
+async function issueHrDocumentNow(): Promise<void> {
+  try {
+    const res = await apiPost<any>('/api/hr/documents', {
+      empId: (document.getElementById('hr-doc-emp') as HTMLSelectElement | null)?.value || '',
+      docType: (document.getElementById('hr-doc-type') as HTMLSelectElement | null)?.value || 'EMPLOYMENT_CERT',
+      purpose: (document.getElementById('hr-doc-purpose') as HTMLInputElement | null)?.value.trim() || '',
+    });
+    await loadHrAppointmentsAndDocs();
+    openHrDocumentPreview(res.document?.id);
+    showToast(`${res.document?.docNo} 발급 완료`);
+  } catch (err: any) {
+    showToast(err?.message || '인사 문서 발급 실패');
+  }
+}
+
+async function quickIssueOwnCert(docType: 'EMPLOYMENT_CERT' | 'CAREER_CERT' = 'EMPLOYMENT_CERT', empId = ''): Promise<void> {
+  try {
+    const res = await apiPost<any>('/api/hr/documents', { docType, empId });
+    setHrSubTab('PROFILE');
+    await loadHrAppointmentsAndDocs();
+    openHrDocumentPreview(res.document?.id);
+    showToast(`${res.document?.docNo} 증명서가 발급되었습니다.`);
+  } catch (err: any) {
+    showToast(err?.message || '증명서 발급 실패');
+  }
+}
+
+function openHrDocumentPreview(docId: string): void {
+  const doc = cachedHrDocuments.find((d) => String(d.id) === String(docId));
+  if (!doc) return;
+  activePreviewHrDocId = String(doc.id);
+  const b = doc.body || {};
+  const head = document.getElementById('hr-doc-pv-head');
+  if (head) head.textContent = `${doc.title} (${doc.docNo})`;
+  const signBtn = document.getElementById('btn-hr-doc-pv-sign');
+  if (signBtn) signBtn.classList.toggle('hidden', doc.state !== 'PENDING_SIGN');
+
+  const isContract = doc.docType === 'LABOR_CONTRACT' || doc.docType === 'SALARY_CONTRACT';
+  const contractBlock = isContract
+    ? `<div class="p-3 rounded border border-slate-300 bg-slate-50 space-y-1 text-xs">
+        <div class="font-bold">계약 급여 및 근로 조건</div>
+        <div>• 기본 월 급여: <strong>${fmt(b.baseSalaryKrw || 0)}</strong> (비과세 식대 ${fmt(b.nonTaxMealKrw || 0)} / 차량 ${fmt(b.nonTaxCarKrw || 0)})</div>
+        <div>• 근로시간·규정: ${escHtml(b.contractNotes || '주 40시간 기준, 근로기준법 및 4대보험 준수')}</div>
+      </div>`
+    : `<div class="py-4 text-center text-sm font-medium border-y border-slate-200">위 직원은 당사에 재직(${escHtml(b.hireDate || '-')} ~ ${escHtml(b.resignDate || '현재')})하고 있음을 증명합니다.</div>`;
+
+  const sigBlock =
+    doc.state === 'SIGNED'
+      ? `<div class="p-2.5 rounded border border-emerald-300 bg-emerald-50 text-[11px] text-emerald-900">
+          전자서명 완료: ${escHtml(doc.signedByEmail)} (${escHtml(String(doc.signedAt || '').slice(0, 19).replace('T', ' '))}) · 검증해시 <span class="font-mono">${escHtml(String(doc.signatureHash || '').slice(0, 24))}...</span>
+        </div>`
+      : '';
+
+  const sheet = document.getElementById('hr-doc-pv-sheet');
+  if (sheet) {
+    sheet.innerHTML = `
+      <div class="flex items-start justify-between border-b-2 border-slate-800 pb-3">
+        <div>
+          <div class="text-lg font-bold tracking-wide">${escHtml(doc.docTypeLabel)}</div>
+          <div class="text-[11px] text-slate-500 font-mono">문서번호: ${escHtml(doc.docNo)}</div>
+        </div>
+        <div class="text-right text-[11px] text-slate-600">발급일: ${escHtml(doc.issuedDate)}</div>
+      </div>
+      <table class="w-full border border-slate-300 text-xs">
+        <tbody>
+          <tr class="border-b border-slate-300"><th class="p-2 bg-slate-100 text-left w-28">성명 · 사번</th><td class="p-2">${escHtml(b.empName || doc.empName)} (${escHtml(b.empId || doc.empId)})</td><th class="p-2 bg-slate-100 text-left w-24">소속 부서</th><td class="p-2">${escHtml(b.deptName || doc.deptName)}</td></tr>
+          <tr class="border-b border-slate-300"><th class="p-2 bg-slate-100 text-left">직무 · 직위</th><td class="p-2">${escHtml(b.roleName || doc.roleName)} (${escHtml(b.jobGrade || '-')})</td><th class="p-2 bg-slate-100 text-left">입사일</th><td class="p-2">${escHtml(b.hireDate || '-')}</td></tr>
+          <tr><th class="p-2 bg-slate-100 text-left">발급 용도</th><td colspan="3" class="p-2">${escHtml(b.purpose || doc.purpose || '-')}</td></tr>
+        </tbody>
+      </table>
+      ${contractBlock}
+      ${sigBlock}
+      <div class="pt-4 text-right space-y-1">
+        <div class="text-sm font-bold">${escHtml(b.companyName || '주식회사')}</div>
+        <div class="text-[11px] text-slate-500">소재지: ${escHtml(b.companyRegion || '서울')} · 업종: ${escHtml(b.businessCode || '-')}</div>
+      </div>`;
+  }
+  document.getElementById('hr-doc-preview-modal')?.classList.remove('hidden');
+}
+
+function closeHrDocumentPreview(): void {
+  activePreviewHrDocId = '';
+  document.getElementById('hr-doc-preview-modal')?.classList.add('hidden');
+}
+
+function printHrDocumentPreview(): void {
+  window.print();
+}
+
+async function signHrDocumentNow(docId: string): Promise<void> {
+  try {
+    const res = await apiPost<any>(`/api/hr/documents/${encodeURIComponent(docId)}/sign`, {});
+    await loadHrAppointmentsAndDocs();
+    if (activePreviewHrDocId === docId) openHrDocumentPreview(docId);
+    showToast(`전자동의 서명 완료 (${res.document?.docNo})`);
+  } catch (err: any) {
+    showToast(err?.message || '전자서명 실패');
+  }
+}
+
+async function signHrDocumentFromPreview(): Promise<void> {
+  if (!activePreviewHrDocId) return;
+  await signHrDocumentNow(activePreviewHrDocId);
+}
+
+async function deleteHrDocumentRow(docId: string): Promise<void> {
+  try {
+    await apiDelete(`/api/hr/documents/${encodeURIComponent(docId)}`);
+    await loadHrAppointmentsAndDocs();
+    showToast('문서가 삭제되었습니다.');
+  } catch (err: any) {
+    showToast(err?.message || '문서 삭제 실패');
   }
 }
 
@@ -12780,6 +13124,19 @@ Object.assign(window, {
   setPayrollSubTab,
   setHrSubTab,
   loadHrOverview,
+  openHrProfileModal,
+  closeHrProfileModal,
+  saveHrProfileModal,
+  submitHrAppointment,
+  deleteHrAppointmentRow,
+  issueHrDocumentNow,
+  quickIssueOwnCert,
+  openHrDocumentPreview,
+  closeHrDocumentPreview,
+  printHrDocumentPreview,
+  signHrDocumentNow,
+  signHrDocumentFromPreview,
+  deleteHrDocumentRow,
   saveHrDepartment,
   editHrDepartment,
   resetHrDepartmentForm,

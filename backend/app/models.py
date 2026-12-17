@@ -84,6 +84,11 @@ class MasterEmployee(Base):
     role_id: Mapped[str] = mapped_column(String(36), nullable=False, default="")
     job_grade: Mapped[str] = mapped_column(String(40), nullable=False, default="")
     manager_emp_id: Mapped[str] = mapped_column(String(32), nullable=False, default="")
+    work_schedule_type: Mapped[str] = mapped_column(String(32), nullable=False, default="STANDARD_9_18")
+    phone: Mapped[str] = mapped_column(String(40), nullable=False, default="")
+    emergency_contact: Mapped[str] = mapped_column(String(120), nullable=False, default="")
+    bank_name: Mapped[str] = mapped_column(String(40), nullable=False, default="")
+    bank_account_masked: Mapped[str] = mapped_column(String(64), nullable=False, default="")
     employment_type: Mapped[str] = mapped_column(String(32), nullable=False, default="일반 근로")
     raw_type: Mapped[str] = mapped_column(String(32), nullable=False, default="REGULAR")
     hire_date: Mapped[str] = mapped_column(String(10), nullable=False, default="2026-01-01")
@@ -1540,3 +1545,58 @@ class ErpDepartment(Base):
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class ErpHrAppointment(Base):
+    """HR personnel action / appointment timeline auto-syncing MasterEmployee & Payroll."""
+
+    __tablename__ = "erp_hr_appointments"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    app_no: Mapped[str] = mapped_column(String(40), unique=True, nullable=False, index=True)
+    emp_id: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+    emp_name: Mapped[str] = mapped_column(String(80), nullable=False, default="")
+    app_type: Mapped[str] = mapped_column(String(24), nullable=False, default="TRANSFER")
+    effective_date: Mapped[str] = mapped_column(String(10), nullable=False, default="")
+    from_dept_id: Mapped[str] = mapped_column(String(36), nullable=False, default="")
+    from_dept_name: Mapped[str] = mapped_column(String(100), nullable=False, default="")
+    to_dept_id: Mapped[str] = mapped_column(String(36), nullable=False, default="")
+    to_dept_name: Mapped[str] = mapped_column(String(100), nullable=False, default="")
+    from_role_id: Mapped[str] = mapped_column(String(36), nullable=False, default="")
+    from_role_name: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    to_role_id: Mapped[str] = mapped_column(String(36), nullable=False, default="")
+    to_role_name: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    from_job_grade: Mapped[str] = mapped_column(String(40), nullable=False, default="")
+    to_job_grade: Mapped[str] = mapped_column(String(40), nullable=False, default="")
+    prev_salary_krw: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    new_salary_krw: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    reason: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    sync_user_role: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    created_by: Mapped[str] = mapped_column(String(120), nullable=False, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class ErpHrDocument(Base):
+    """Printable electronic HR certificates and employment/salary contracts with e-sign hash."""
+
+    __tablename__ = "erp_hr_documents"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    doc_no: Mapped[str] = mapped_column(String(40), unique=True, nullable=False, index=True)
+    doc_type: Mapped[str] = mapped_column(String(32), nullable=False, default="EMPLOYMENT_CERT")
+    title: Mapped[str] = mapped_column(String(160), nullable=False, default="")
+    emp_id: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+    emp_name: Mapped[str] = mapped_column(String(80), nullable=False, default="")
+    emp_email: Mapped[str] = mapped_column(String(255), nullable=False, default="", index=True)
+    dept_name: Mapped[str] = mapped_column(String(100), nullable=False, default="")
+    role_name: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    job_grade: Mapped[str] = mapped_column(String(40), nullable=False, default="")
+    purpose: Mapped[str] = mapped_column(String(160), nullable=False, default="")
+    issued_date: Mapped[str] = mapped_column(String(10), nullable=False, default="")
+    state: Mapped[str] = mapped_column(String(20), nullable=False, default="ISSUED")
+    body_json: Mapped[dict] = mapped_column(PortableJSON, nullable=False, default=dict)
+    signed_at: Mapped[str] = mapped_column(String(32), nullable=False, default="")
+    signed_by_email: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    signature_hash: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    issued_by: Mapped[str] = mapped_column(String(120), nullable=False, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

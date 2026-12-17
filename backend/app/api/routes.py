@@ -226,6 +226,17 @@ from app.services.hr_org_role_service import (
     update_department,
     update_job_role,
 )
+from app.services.hr_profile_doc_service import (
+    create_hr_appointment,
+    delete_hr_appointment,
+    delete_hr_document,
+    get_employee_hr_profile,
+    issue_hr_document,
+    list_hr_appointments,
+    list_hr_documents,
+    sign_hr_document,
+    update_employee_hr_profile,
+)
 from app.services.quality_service import (
     calibrate_gauge,
     create_capa_from_ncr,
@@ -1456,6 +1467,16 @@ def _serialize_employee(emp: MasterEmployee) -> dict[str, Any]:
         "customBonus": int(emp.custom_bonus),
         "hireDate": emp.hire_date or "2026-01-01",
         "resignDate": emp.resign_date or "",
+        "email": getattr(emp, "email", "") or "",
+        "deptId": getattr(emp, "dept_id", "") or "",
+        "roleId": getattr(emp, "role_id", "") or "",
+        "jobGrade": getattr(emp, "job_grade", "") or "",
+        "managerEmpId": getattr(emp, "manager_emp_id", "") or "",
+        "workScheduleType": getattr(emp, "work_schedule_type", "STANDARD_9_18") or "STANDARD_9_18",
+        "phone": getattr(emp, "phone", "") or "",
+        "bankName": getattr(emp, "bank_name", "") or "",
+        "bankAccountMasked": getattr(emp, "bank_account_masked", "") or "",
+        "status": getattr(emp, "status", "ACTIVE") or "ACTIVE",
     }
 
 
@@ -7814,5 +7835,214 @@ def delete_hr_department_route(
             summary=f"부서 삭제 ({res['name']})",
         )
         return res
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+# ==================== Sprint 7-2 Routes: Core HR Profile, Appointments & Electronic Certificates/Contracts ====================
+
+
+@router.get("/hr/employees/{emp_id}/profile")
+def get_hr_employee_profile_route(
+    emp_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_any_permission(db, current_user, ["hr_self", "hr_team", "hr_admin"], "인사기록카드 조회")
+    try:
+        return get_employee_hr_profile(
+            db,
+            emp_id,
+            current_user=current_user,
+            is_admin=_is_admin_user(db, current_user),
+            can_hr_admin=user_has_permission(db, current_user, "hr_admin"),
+            can_hr_team=user_has_permission(db, current_user, "hr_team"),
+        )
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.put("/hr/employees/{emp_id}/profile")
+def put_hr_employee_profile_route(
+    emp_id: str,
+    payload: dict[str, Any],
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_any_permission(db, current_user, ["hr_self", "hr_admin"], "인사기록카드 수정")
+    try:
+        res = update_employee_hr_profile(
+            db,
+            emp_id,
+            payload,
+            current_user=current_user,
+            is_admin=_is_admin_user(db, current_user),
+            can_hr_admin=user_has_permission(db, current_user, "hr_admin"),
+        )
+        record_audit_log(
+            db,
+            actor_email=current_user.email,
+            actor_name=current_user.name,
+            module="HR_PROFILE",
+            action="UPDATE",
+            entity_type="EMPLOYEE",
+            entity_id=res["profile"]["empId"],
+            summary=f"인사기록카드 수정 ({res['profile']['name']} · {res['profile']['deptName']})",
+        )
+        return res
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/hr/appointments")
+def get_hr_appointments_route(
+    empId: str = "",
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_any_permission(db, current_user, ["hr_self", "hr_team", "hr_admin"], "인사발령 이력 조회")
+    return list_hr_appointments(
+        db,
+        current_user=current_user,
+        is_admin=_is_admin_user(db, current_user),
+        can_hr_admin=user_has_permission(db, current_user, "hr_admin"),
+        can_hr_team=user_has_permission(db, current_user, "hr_team"),
+        emp_id=empId,
+    )
+
+
+@router.post("/hr/appointments")
+def post_hr_appointment_route(
+    payload: dict[str, Any],
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_any_permission(db, current_user, ["hr_admin"], "인사발령 확정")
+    try:
+        res = create_hr_appointment(db, payload, actor=current_user)
+        a = res["appointment"]
+        record_audit_log(
+            db,
+            actor_email=current_user.email,
+            actor_name=current_user.name,
+            module="HR_APPT",
+            action=a["appType"],
+            entity_type="APPOINTMENT",
+            entity_id=a["appNo"],
+            summary=f"인사발령 {a['empName']} ({a['appType']} · {a['effectiveDate']})",
+        )
+        return res
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.delete("/hr/appointments/{app_id}")
+def delete_hr_appointment_route(
+    app_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_any_permission(db, current_user, ["hr_admin"], "인사발령 이력 삭제")
+    try:
+        return delete_hr_appointment(db, app_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/hr/documents")
+def get_hr_documents_route(
+    empId: str = "",
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_any_permission(db, current_user, ["hr_self", "hr_team", "hr_admin"], "인사 증명서·계약서 조회")
+    return list_hr_documents(
+        db,
+        current_user=current_user,
+        is_admin=_is_admin_user(db, current_user),
+        can_hr_admin=user_has_permission(db, current_user, "hr_admin"),
+        emp_id=empId,
+    )
+
+
+@router.post("/hr/documents")
+def post_hr_document_route(
+    payload: dict[str, Any],
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_any_permission(db, current_user, ["hr_self", "hr_team", "hr_admin"], "인사 증명서·계약서 발급")
+    try:
+        res = issue_hr_document(
+            db,
+            payload,
+            current_user=current_user,
+            is_admin=_is_admin_user(db, current_user),
+            can_hr_admin=user_has_permission(db, current_user, "hr_admin"),
+        )
+        doc = res["document"]
+        record_audit_log(
+            db,
+            actor_email=current_user.email,
+            actor_name=current_user.name,
+            module="HR_DOC",
+            action="ISSUE",
+            entity_type=doc["docType"],
+            entity_id=doc["docNo"],
+            summary=f"인사문서 발급 ({doc['title']} · {doc['state']})",
+        )
+        return res
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/hr/documents/{doc_id}/sign")
+def post_sign_hr_document_route(
+    doc_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_any_permission(db, current_user, ["hr_self", "hr_team", "hr_admin"], "인사 계약서 전자동의")
+    try:
+        res = sign_hr_document(
+            db,
+            doc_id,
+            current_user=current_user,
+            is_admin=_is_admin_user(db, current_user),
+            can_hr_admin=user_has_permission(db, current_user, "hr_admin"),
+        )
+        doc = res["document"]
+        record_audit_log(
+            db,
+            actor_email=current_user.email,
+            actor_name=current_user.name,
+            module="HR_DOC",
+            action="SIGN",
+            entity_type=doc["docType"],
+            entity_id=doc["docNo"],
+            summary=f"계약서 전자동의 완료 ({doc['empName']} · {doc['signatureHash'][:12]})",
+        )
+        return res
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.delete("/hr/documents/{doc_id}")
+def delete_hr_document_route(
+    doc_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_any_permission(db, current_user, ["hr_admin"], "인사 문서 삭제")
+    try:
+        return delete_hr_document(db, doc_id)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

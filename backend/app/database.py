@@ -91,6 +91,11 @@ def init_db() -> None:
             "role_id": "VARCHAR(36) NOT NULL DEFAULT ''",
             "job_grade": "VARCHAR(40) NOT NULL DEFAULT ''",
             "manager_emp_id": "VARCHAR(32) NOT NULL DEFAULT ''",
+            "work_schedule_type": "VARCHAR(32) NOT NULL DEFAULT 'STANDARD_9_18'",
+            "phone": "VARCHAR(40) NOT NULL DEFAULT ''",
+            "emergency_contact": "VARCHAR(120) NOT NULL DEFAULT ''",
+            "bank_name": "VARCHAR(40) NOT NULL DEFAULT ''",
+            "bank_account_masked": "VARCHAR(64) NOT NULL DEFAULT ''",
         },
         "users": {
             "role_id": "VARCHAR(36) NOT NULL DEFAULT ''",

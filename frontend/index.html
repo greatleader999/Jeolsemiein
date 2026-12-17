@@ -938,7 +938,7 @@
 
           <div class="flex flex-wrap items-center gap-1.5 pb-1 border-b border-[var(--card-border)]">
             <button type="button" id="btn-hr-sub-ORG" onclick="setHrSubTab('ORG')" class="px-3 py-1.5 rounded-lg text-[11px] font-semibold bg-[var(--primary)] text-[var(--primary-foreground)]">조직도 · 직무 역할</button>
-            <button type="button" id="btn-hr-sub-PROFILE" onclick="setHrSubTab('PROFILE')" class="px-3 py-1.5 rounded-lg text-[11px] font-medium bg-[var(--content)] text-[var(--muted-foreground)] border border-[var(--card-border)]">임직원 소속 현황</button>
+            <button type="button" id="btn-hr-sub-PROFILE" onclick="setHrSubTab('PROFILE')" class="px-3 py-1.5 rounded-lg text-[11px] font-medium bg-[var(--content)] text-[var(--muted-foreground)] border border-[var(--card-border)]">인사기록 · 발령 · 증명서</button>
             <button type="button" id="btn-hr-sub-ATTEND" onclick="setHrSubTab('ATTEND')" class="px-3 py-1.5 rounded-lg text-[11px] font-medium bg-[var(--content)] text-[var(--muted-foreground)] border border-[var(--card-border)]">근태 · 연차 연계</button>
           </div>
 
@@ -997,28 +997,154 @@
             </div>
           </div>
 
-          <div id="hr-sub-PROFILE" class="hidden space-y-3">
+          <div id="hr-sub-PROFILE" class="hidden space-y-4">
+            <!-- 1) 통합 인사기록카드 & 계정·조직 1:1 매핑 -->
             <div class="p-4 rounded-xl bg-[var(--card)] border border-[var(--border)] space-y-3">
               <div class="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <div class="font-semibold">임직원 소속 · 직무 배치 현황</div>
-                  <div class="text-[11px] text-[var(--muted-foreground)]">권한 범위(본인 ESS / 소속 팀 / 전사)에 따라 열람 가능 인원만 표시되며, Sprint 7-2에서 인사발령·증명서 발급이 확장됩니다.</div>
+                  <div class="font-semibold">통합 인사기록카드 (부서 · 직무 · 로그인 계정 1:1 매핑)</div>
+                  <div class="text-[11px] text-[var(--muted-foreground)]">인사카드를 클릭해 부서·직무·직위·근무형태 및 본인 연락처·계좌를 편집하고 즉시 증명서를 발급할 수 있습니다.</div>
                 </div>
+                <button type="button" onclick="quickIssueOwnCert('EMPLOYMENT_CERT')" class="btn-secondary h-8 px-3 rounded-lg font-medium">내 재직증명서 즉시 발급</button>
               </div>
               <div class="overflow-x-auto rounded-lg border border-[var(--card-border)]">
-                <table class="w-full min-w-[700px] text-left border-collapse">
+                <table class="w-full min-w-[780px] text-left border-collapse">
                   <thead class="bg-[var(--content)] text-[var(--muted-foreground)]">
                     <tr>
                       <th class="p-2.5">사번 · 성명</th>
-                      <th class="p-2.5">이메일</th>
+                      <th class="p-2.5">연결 계정(이메일)</th>
                       <th class="p-2.5">소속 부서</th>
-                      <th class="p-2.5">직무 · 고용구분</th>
+                      <th class="p-2.5">직무 · 직위</th>
                       <th class="p-2.5">입사일</th>
                       <th class="p-2.5">상태</th>
+                      <th class="p-2.5 text-right">관리</th>
                     </tr>
                   </thead>
                   <tbody id="hr-emp-summary-tbody" class="divide-y divide-[var(--card-border)]"></tbody>
                 </table>
+              </div>
+            </div>
+
+            <!-- 2) 인사발령 타임라인 (급여·인원변동·퇴사일할 자동 연동) -->
+            <div class="p-4 rounded-xl bg-[var(--card)] border border-[var(--border)] space-y-3">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div class="font-semibold">인사발령 타임라인 (채용 · 이동 · 승진 · 급여 · 휴/복직 · 퇴직)</div>
+                  <div class="text-[11px] text-[var(--muted-foreground)]">발령 확정 시 직원 마스터와 연결 계정 직무가 갱신되며 급여·보너스 월별 인원변동 및 일할계산에 자동 반영됩니다.</div>
+                </div>
+              </div>
+              <div id="hr-appt-form-card" class="hidden p-3 rounded-lg bg-[var(--content)]/60 border border-[var(--card-border)] space-y-2.5">
+                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 items-end">
+                  <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">대상 직원</span><select id="hr-appt-emp" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--card)] border border-[var(--border)]"></select></label>
+                  <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">발령 구분</span><select id="hr-appt-type" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--card)] border border-[var(--border)]"><option value="TRANSFER">부서 이동</option><option value="PROMOTION">승진 · 직무 변경</option><option value="SALARY">연봉 · 급여 조정</option><option value="HIRE">신규 채용 확정</option><option value="LEAVE_ABS">휴직</option><option value="RETURN">복직</option><option value="RESIGN">퇴직 발령</option></select></label>
+                  <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">발령 일자</span><input id="hr-appt-date" type="date" value="2026-12-17" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--card)] border border-[var(--border)]" /></label>
+                  <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">대상 부서</span><select id="hr-appt-dept" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--card)] border border-[var(--border)]"><option value="">변경 안함</option></select></label>
+                  <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">대상 직무 역할</span><select id="hr-appt-role" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--card)] border border-[var(--border)]"><option value="">변경 안함</option></select></label>
+                  <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">직위</span><input id="hr-appt-grade" type="text" placeholder="예: 과장, 팀장, 수석" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--card)] border border-[var(--border)]" /></label>
+                  <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">조정 월급여 (선택)</span><input id="hr-appt-salary" type="number" min="0" placeholder="변경 시 입력" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--card)] border border-[var(--border)] text-right tabular-nums" /></label>
+                  <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">발령 사유</span><input id="hr-appt-reason" type="text" placeholder="예: 2027 조직개편 팀장 보임" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--card)] border border-[var(--border)]" /></label>
+                </div>
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <label class="inline-flex items-center gap-1.5 cursor-pointer text-[11px]"><input id="hr-appt-sync-user" type="checkbox" checked class="accent-[var(--primary)]" /><span>연결된 로그인 계정의 직무 역할도 함께 동기화</span></label>
+                  <button type="button" onclick="submitHrAppointment()" class="btn-primary h-8 px-3.5 rounded-lg font-semibold">발령 확정 · 급여 반영</button>
+                </div>
+              </div>
+              <div class="overflow-x-auto rounded-lg border border-[var(--card-border)]">
+                <table class="w-full min-w-[780px] text-left border-collapse">
+                  <thead class="bg-[var(--content)] text-[var(--muted-foreground)]">
+                    <tr>
+                      <th class="p-2.5">발령번호 · 일자</th>
+                      <th class="p-2.5">사원 · 구분</th>
+                      <th class="p-2.5">부서 · 직무 변경</th>
+                      <th class="p-2.5 text-right">급여 변동</th>
+                      <th class="p-2.5">사유</th>
+                      <th class="p-2.5 text-right">관리</th>
+                    </tr>
+                  </thead>
+                  <tbody id="hr-appt-tbody" class="divide-y divide-[var(--card-border)]"></tbody>
+                </table>
+              </div>
+            </div>
+
+            <!-- 3) 전자 증명서 · 표준/연봉 근로계약서 발급함 -->
+            <div class="p-4 rounded-xl bg-[var(--card)] border border-[var(--border)] space-y-3">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div class="font-semibold">전자 증명서 · 표준/연봉 근로계약서 발급함</div>
+                  <div class="text-[11px] text-[var(--muted-foreground)]">재직·경력증명서 원클릭 발급/인쇄 및 근로계약서 전자동의 서명 해시를 추적합니다.</div>
+                </div>
+              </div>
+              <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2 items-end">
+                <label class="lg:col-span-3 space-y-1 block"><span class="text-[var(--muted-foreground)]">대상 직원</span><select id="hr-doc-emp" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]"></select></label>
+                <label class="lg:col-span-3 space-y-1 block"><span class="text-[var(--muted-foreground)]">문서 종류</span><select id="hr-doc-type" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]"><option value="EMPLOYMENT_CERT">재직증명서</option><option value="CAREER_CERT">경력증명서</option><option value="LABOR_CONTRACT">표준근로계약서 (전자서명)</option><option value="SALARY_CONTRACT">연봉근로계약서 (전자서명)</option></select></label>
+                <label class="lg:col-span-4 space-y-1 block"><span class="text-[var(--muted-foreground)]">발급 용도 · 비고</span><input id="hr-doc-purpose" type="text" placeholder="금융기관 제출용 / 2026 연봉계약" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" /></label>
+                <div class="lg:col-span-2 flex justify-end">
+                  <button type="button" onclick="issueHrDocumentNow()" class="btn-primary w-full h-8 px-3 rounded-lg font-semibold">문서 발급</button>
+                </div>
+              </div>
+              <div class="overflow-x-auto rounded-lg border border-[var(--card-border)]">
+                <table class="w-full min-w-[780px] text-left border-collapse">
+                  <thead class="bg-[var(--content)] text-[var(--muted-foreground)]">
+                    <tr>
+                      <th class="p-2.5">문서번호 · 발급일</th>
+                      <th class="p-2.5">문서명 · 대상자</th>
+                      <th class="p-2.5">소속 · 직무</th>
+                      <th class="p-2.5">용도</th>
+                      <th class="p-2.5">상태 · 전자서명</th>
+                      <th class="p-2.5 text-right">열람 · 관리</th>
+                    </tr>
+                  </thead>
+                  <tbody id="hr-docs-tbody" class="divide-y divide-[var(--card-border)]"></tbody>
+                </table>
+              </div>
+            </div>
+
+            <!-- 통합 인사기록카드 상세 편집 모달 -->
+            <div id="hr-profile-modal" class="hidden fixed inset-0 z-50 bg-black/65 flex items-center justify-center p-4" onclick="if (event.target === this) closeHrProfileModal()">
+              <div class="w-full max-w-2xl max-h-[88vh] overflow-y-auto rounded-2xl bg-[var(--card)] border border-[var(--border)] p-5 space-y-4 shadow-2xl text-xs">
+                <div class="flex items-center justify-between">
+                  <div>
+                    <div id="hr-prof-title" class="font-semibold text-sm">통합 인사기록카드</div>
+                    <div id="hr-prof-sub" class="text-[11px] text-[var(--muted-foreground)]">-</div>
+                  </div>
+                  <button type="button" onclick="closeHrProfileModal()" class="btn-secondary h-7 px-2.5 rounded-lg">닫기</button>
+                </div>
+                <input id="hr-prof-emp-id" type="hidden" />
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">연결 로그인 이메일</span><input id="hr-prof-email" type="email" placeholder="staff@company.com" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" /></label>
+                  <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">소속 부서</span><select id="hr-prof-dept" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]"><option value="">미배정</option></select></label>
+                  <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">직무 역할 (Role)</span><select id="hr-prof-role" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]"><option value="">미지정</option></select></label>
+                  <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">직위 · 호칭</span><input id="hr-prof-grade" type="text" placeholder="대리 / 과장 / 팀장" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" /></label>
+                  <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">직속 결재 상급자</span><select id="hr-prof-mgr" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]"><option value="">미지정</option></select></label>
+                  <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">근무 유형</span><select id="hr-prof-sched" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]"><option value="STANDARD_9_18">통상근무 (09:00~18:00)</option><option value="FLEX_CORE">선택·탄력근무</option><option value="SHIFT_PROD">제조 교대근무</option></select></label>
+                  <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">연락처 (ESS 본인수정 가능)</span><input id="hr-prof-phone" type="text" placeholder="010-0000-0000" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" /></label>
+                  <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">비상연락처</span><input id="hr-prof-emerg" type="text" placeholder="가족 연락처" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" /></label>
+                  <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">급여·경비 환급 은행</span><input id="hr-prof-bank" type="text" placeholder="신한 / 국민 / 기업" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" /></label>
+                  <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">계좌번호 (끝자리 마스킹 권장)</span><input id="hr-prof-acct" type="text" placeholder="110-***-123456" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] font-mono" /></label>
+                </div>
+                <label id="hr-prof-sync-wrap" class="inline-flex items-center gap-1.5 cursor-pointer text-[11px]">
+                  <input id="hr-prof-sync-user" type="checkbox" checked class="accent-[var(--primary)]" />
+                  <span>직무 역할 변경 시 연결된 로그인 계정 역할도 함께 동기화</span>
+                </label>
+                <div class="flex justify-end gap-2 pt-2 border-t border-[var(--card-border)]">
+                  <button type="button" onclick="closeHrProfileModal()" class="btn-secondary h-8 px-3 rounded-lg">취소</button>
+                  <button type="button" onclick="saveHrProfileModal()" class="btn-primary h-8 px-4 rounded-lg font-semibold">인사카드 저장</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- 인쇄형 증명서 · 전자근로계약서 미리보기 모달 -->
+            <div id="hr-doc-preview-modal" class="hidden fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4" onclick="if (event.target === this) closeHrDocumentPreview()">
+              <div class="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-2xl bg-[var(--card)] border border-[var(--border)] p-5 space-y-4 shadow-2xl text-xs">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <span id="hr-doc-pv-head" class="font-semibold text-sm">전자 인사문서</span>
+                  <div class="flex flex-wrap items-center gap-2">
+                    <button type="button" id="btn-hr-doc-pv-sign" onclick="signHrDocumentFromPreview()" class="hidden btn-primary h-7 px-3 rounded-lg font-semibold">전자동의 서명</button>
+                    <button type="button" onclick="printHrDocumentPreview()" class="btn-secondary h-7 px-3 rounded-lg">인쇄 · PDF 저장</button>
+                    <button type="button" onclick="closeHrDocumentPreview()" class="btn-secondary h-7 px-2.5 rounded-lg">닫기</button>
+                  </div>
+                </div>
+                <div id="hr-doc-pv-sheet" class="p-6 rounded-xl bg-white text-slate-900 border border-slate-300 space-y-4 leading-relaxed"></div>
               </div>
             </div>
           </div>

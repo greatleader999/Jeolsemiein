@@ -5714,8 +5714,8 @@ function openAiSessionMenu(sessionId: string, ev: MouseEvent): void {
   if (pinLabel) pinLabel.textContent = target?.isPinned ? '고정 해제' : '상단 고정';
   const rect = (ev.currentTarget as HTMLElement).getBoundingClientRect();
   menu.classList.remove('hidden');
-  menu.style.left = `${Math.max(8, Math.min(window.innerWidth - 156, rect.right - 140))}px`;
-  menu.style.top = `${Math.max(8, Math.min(window.innerHeight - 120, rect.bottom + 4))}px`;
+  menu.style.left = `${Math.max(8, Math.min(window.innerWidth - 120, rect.right - 112))}px`;
+  menu.style.top = `${Math.max(8, Math.min(window.innerHeight - 104, rect.bottom + 4))}px`;
 }
 
 function syncActiveSessionBadge(): void {

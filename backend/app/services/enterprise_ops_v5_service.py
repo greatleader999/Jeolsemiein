@@ -171,6 +171,7 @@ def check_budget_status(db: Session, year: int, account_code: str, add_amt_krw: 
         "utilizationPct": pct,
         "isOver": proj_actual > b_amt,
         "isWarn": pct >= float(b.warn_threshold_pct or 85.0),
+        "blockOverBudget": bool(b.block_over_budget),
     }
 
 

@@ -27,6 +27,7 @@ from app.models import (
     ConfigTaxRate,
     ErpAsAsset,
     ErpAsTicket,
+    ErpAttendanceLog,
     ErpBomBaseline,
     ErpBomOccurrence,
     ErpCapaAction,
@@ -167,6 +168,7 @@ from app.services.smart_intake_service import (
     parse_smart_intake,
 )
 from app.services.enterprise_ops_v5_service import (
+    check_budget_status,
     create_expense_claim,
     create_leave_request,
     decide_expense_claim,
@@ -417,12 +419,14 @@ class LedgerCreateRequest(BaseModel):
     entityCode: str = "HQ"
     counterpartyEntityCode: str = ""
     isIntercompany: bool = False
+    projectCode: str = ""
 
 
 class LedgerPatchRequest(BaseModel):
     acct: str | None = None
     deduct: Literal["Y", "N", "y", "n"] | None = None
     confirmed: Literal["Y", "N", "y", "n"] | None = None
+    projectCode: str | None = None
 
 
 class CsvImportRequest(BaseModel):
@@ -502,6 +506,7 @@ class AiChatRequest(BaseModel):
     context: dict[str, Any] = {}
     aiConfig: dict[str, Any] = {}
     history: list[dict[str, str]] = []
+    sessionId: str | None = None
 
 
 class AiSettingsPatchRequest(BaseModel):
@@ -1270,7 +1275,17 @@ def create_ledger(
     except ValueError as exc:
         raise HTTPException(status_code=400, detail="거래일자는 YYYY-MM-DD 형식이어야 합니다.") from exc
     _assert_period_unlocked(db, req.date)
-    return {"row": add_ledger_entry(db, req.model_dump())}
+    budget_chk = None
+    if req.type not in {"매출", "매출취소"} and req.supply > 0:
+        yr_i = int(req.date.strip()[:4])
+        budget_chk = check_budget_status(db, yr_i, req.acct, add_amt_krw=req.supply)
+        if budget_chk and budget_chk.get("blockOverBudget") and budget_chk.get("isOver"):
+            raise HTTPException(
+                status_code=400,
+                detail=f"[{req.acct}] 연간 예산 한도를 초과하여 원장 등록이 차단되었습니다 ({budget_chk.get('utilizationPct')}%).",
+            )
+    row = add_ledger_entry(db, req.model_dump())
+    return {"row": row, "budgetCheck": budget_chk}
 
 
 @router.patch("/ledger/{tx_id}")
@@ -1593,12 +1608,19 @@ def _upsert_payroll_ledger_month(
             db.add(row)
         return row
 
+    work_ym = f"{year:04d}-{month:02d}"
+    overtime_logs = db.query(ErpAttendanceLog).filter(ErpAttendanceLog.work_ym == work_ym).all()
+    total_overtime_krw = sum(int(getattr(lg, "overtime_pay_krw", 0) or 0) for lg in overtime_logs)
+    summary["overtimePayKrw"] = total_overtime_krw
+    total_pay_amt = int(summary["deductibleGross"]) + total_overtime_krw
+    ot_note = f" + 연장수당({total_overtime_krw:,}원)" if total_overtime_krw > 0 else ""
+
     pay_row = _upsert_tx(
         f"PAY-{year:04d}-{month:02d}",
         "인건비(급여·상여)",
         f"{year}년 {month}월 급여·상여",
-        f"임직원 {summary['employeeCount']}명 기본급({summary['grossBase']:,}원) + 상여({summary['grossBonus']:,}원)",
-        summary["deductibleGross"],
+        f"임직원 {summary['employeeCount']}명 기본급({summary['grossBase']:,}원) + 상여({summary['grossBonus']:,}원){ot_note}",
+        total_pay_amt,
     )
     ins_row = _upsert_tx(
         f"INS-{year:04d}-{month:02d}",
@@ -1647,6 +1669,7 @@ def post_monthly_payroll_to_ledger(
         "employeeCount": summary["employeeCount"],
         "grossPay": summary["grossPay"],
         "grossBonus": summary["grossBonus"],
+        "overtimePayKrw": int(summary.get("overtimePayKrw") or 0),
         "employerIns": summary["employerIns"],
         "rows": [serialize_ledger_row(pay_row), serialize_ledger_row(ins_row)],
         "schedule": sched,
@@ -2117,7 +2140,53 @@ async def ai_chat(
     )
 
     merged = _merge_runtime_ai_config(db, req.aiConfig)
-    return await answer_jeolse_ai(req.question, enriched_context, merged, history=req.history)
+    ai_res = await answer_jeolse_ai(req.question, enriched_context, merged, history=req.history)
+
+    # Sprint 5 UX Fix (#2): Auto-persist conversation turn into AiChatSession on the server
+    try:
+        user_msg = {"role": "user", "text": req.question}
+        asst_msg = {
+            "role": "assistant",
+            "source": str(ai_res.get("source") or "절세AI"),
+            "text": str(ai_res.get("answer") or ""),
+            "actions": list(ai_res.get("actions") or []),
+        }
+        now_utc = datetime.now(timezone.utc)
+        sess_row = None
+        if req.sessionId:
+            sess_row = (
+                db.query(AiChatSession)
+                .filter(AiChatSession.id == req.sessionId, AiChatSession.user_email == _user.email)
+                .first()
+            )
+        if sess_row is not None:
+            existing_msgs = list(sess_row.messages_json or [])
+            updated_msgs = existing_msgs + [user_msg, asst_msg]
+            sess_row.messages_json = updated_msgs
+            sess_row.message_count = len(updated_msgs)
+            if not sess_row.title or sess_row.title == "새 대화":
+                sess_row.title = _derive_chat_title(updated_msgs, None)
+            sess_row.updated_at = now_utc
+        else:
+            init_msgs = [user_msg, asst_msg]
+            sess_row = AiChatSession(
+                id=str(uuid4()),
+                user_email=_user.email,
+                title=_derive_chat_title(init_msgs, None),
+                is_pinned=False,
+                messages_json=init_msgs,
+                message_count=len(init_msgs),
+                created_at=now_utc,
+                updated_at=now_utc,
+            )
+            db.add(sess_row)
+        db.commit()
+        db.refresh(sess_row)
+        ai_res["sessionId"] = sess_row.id
+        ai_res["session"] = _serialize_chat_session(sess_row, include_messages=False)
+    except Exception:
+        db.rollback()
+    return ai_res
 
 
 # ==================== Phase 1: Workflow Engine · MDM · Period Lock · TechMentor PLM Bridge ====================
@@ -5956,14 +6025,16 @@ def _serialize_chat_session(row: AiChatSession, *, include_messages: bool = Fals
 @router.get("/ai/sessions")
 def list_ai_sessions(
     q: str = Query(default=""),
+    sort: Literal["desc", "asc"] = Query(default="desc"),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     _require_permission(db, current_user, "ai_chat", "절세AI 대화 기록 조회")
+    order_col = AiChatSession.updated_at.asc() if sort == "asc" else AiChatSession.updated_at.desc()
     rows = (
         db.query(AiChatSession)
         .filter(AiChatSession.user_email == current_user.email)
-        .order_by(AiChatSession.is_pinned.desc(), AiChatSession.updated_at.desc())
+        .order_by(AiChatSession.is_pinned.desc(), order_col)
         .all()
     )
     ql = str(q or "").strip().lower()

@@ -54,7 +54,7 @@ from app.services.erp_crud_service import build_erp_data_alerts
 from app.services.workflow_service import evaluate_case_detail
 
 DOC_CODE_RE = re.compile(
-    r"\b(SO|QT|PO|PR|WO|ECO|ECR|ECN|NCR|CAPA|RMA|SN|LOT|WF|PRD|RAW|SEMI|ASM|SVC|PKG|CUS|SUP|PTN|ITM|INV|WTR|CON|TX|INSP|RET|CNT|SUB|FA|PM|GAUGE|SPEC|EMP)[-_][A-Za-z0-9_-]+\b",
+    r"\b(SO|QT|PO|PR|WO|ECO|ECR|ECN|NCR|CAPA|RMA|SN|LOT|WF|PRD|RAW|SEMI|ASM|SVC|PKG|CUS|SUP|PTN|ITM|INV|WTR|CON|TX|INSP|RET|CNT|SUB|FA|PM|GAUGE|SPEC|EMP|PRJ|EXP|DSP)[-_][A-Za-z0-9_-]+\b",
     re.IGNORECASE,
 )
 
@@ -897,6 +897,94 @@ def global_erp_search(
                         sub_tab="",
                         entity_id=emp.emp_id,
                         action_label=f"{emp.name} 급여 보기",
+                        score=sc,
+                    )
+                )
+
+    if ("mdm" in allowed_domains or "ledger" in allowed_domains) and not q_empty:
+        from app.models import ErpBudget, ErpDocDispatchLog, ErpProject
+
+        for p in db.query(ErpProject).all():
+            sc = _match_score(tokens, doc_codes, p.project_code, p.name, p.linked_so_no, p.project_type, p.manager_name)
+            if sc > 0:
+                results.append(
+                    _make_item(
+                        rec_id=p.id,
+                        domain="mdm",
+                        domain_label="프로젝트 손익",
+                        code=p.project_code,
+                        title=p.name,
+                        subtitle=f"{p.project_type} · 수주 {p.linked_so_no or '-'} · 예산 {int(p.budget_cost_krw or 0):,}원",
+                        badge=p.state,
+                        badge_tone="primary",
+                        tab="mdm",
+                        sub_tab="PROJECT",
+                        entity_id=p.project_code,
+                        action_label=f"{p.project_code} 손익 보기",
+                        score=sc,
+                    )
+                )
+        for b in db.query(ErpBudget).all():
+            sc = _match_score(tokens, doc_codes, b.account_code, b.dept, str(b.budget_year), "예산", "BVA")
+            if sc > 0:
+                results.append(
+                    _make_item(
+                        rec_id=b.id,
+                        domain="mdm",
+                        domain_label="예산 BVA",
+                        code=f"{b.budget_year}-{b.account_code}",
+                        title=f"[{b.dept}] {b.account_code} 예산",
+                        subtitle=f"연간 예산 {int(b.annual_budget_krw or 0):,}원 · 경고 {b.warn_threshold_pct:g}%",
+                        badge=f"{b.budget_year}",
+                        badge_tone="primary",
+                        tab="mdm",
+                        sub_tab="BUDGET",
+                        entity_id=b.id,
+                        action_label="예산 BVA 보기",
+                        score=sc,
+                    )
+                )
+        for d in db.query(ErpDocDispatchLog).order_by(ErpDocDispatchLog.sent_at.desc()).limit(50).all():
+            sc = _match_score(tokens, doc_codes, d.dispatch_no, d.doc_no, d.partner_name, d.recipient_email, "발송")
+            if sc > 0:
+                results.append(
+                    _make_item(
+                        rec_id=d.id,
+                        domain="mdm",
+                        domain_label="문서 발송이력",
+                        code=d.dispatch_no,
+                        title=f"{d.doc_type} · {d.doc_no}",
+                        subtitle=f"{d.partner_name} ({d.recipient_email or '-'}) · {d.channel}",
+                        badge=d.status,
+                        badge_tone="success" if d.status == "SENT" else "primary",
+                        tab="mdm",
+                        sub_tab="CLOSING",
+                        entity_id=d.dispatch_no,
+                        action_label="발송 이력 보기",
+                        score=sc,
+                    )
+                )
+
+    if ("payroll" in allowed_domains or "ledger" in allowed_domains) and not q_empty:
+        from app.models import ErpExpenseClaim
+
+        for c in db.query(ErpExpenseClaim).order_by(ErpExpenseClaim.created_at.desc()).limit(60).all():
+            sc = _match_score(tokens, doc_codes, c.claim_no, c.emp_name, c.vendor, c.account_code, c.project_code, "지출결의")
+            if sc > 0:
+                results.append(
+                    _make_item(
+                        rec_id=c.id,
+                        domain="payroll",
+                        domain_label="경비 지출결의",
+                        code=c.claim_no,
+                        title=f"{c.vendor} ({c.emp_name})",
+                        subtitle=f"{c.claim_date} · {c.account_code} · {int(c.supply_amt or 0):,}원",
+                        badge=c.state,
+                        badge_tone="success" if c.state == "APPROVED" else "warning",
+                        tab="payroll",
+                        sub_tab="EXPENSE",
+                        entity_id=c.claim_no,
+                        action_label=f"{c.claim_no} 지출결의 보기",
                         score=sc,
                     )
                 )

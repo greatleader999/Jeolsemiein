@@ -279,8 +279,8 @@
           </button>
         </div>
 
-        <!-- 네비게이션 -->
-        <div class="min-h-0 flex-1 overflow-y-auto no-scrollbar space-y-1">
+        <!-- 네비게이션 (반응형 스크롤바 적용) -->
+        <div class="min-h-0 flex-1 overflow-y-auto main-sidebar-scroll space-y-1 pr-0.5">
           <nav id="desktop-nav" class="space-y-0.5"></nav>
         </div>
       </div>
@@ -310,6 +310,7 @@
         </div>
       </div>
     </aside>
+    <div id="main-sidebar-resizer" class="hidden lg:block main-sidebar-resizer" role="separator" aria-orientation="vertical" data-tip-title="사이드바 너비 조절" data-tip="마우스로 드래그해 좌측 메뉴 너비를 늘리거나 줄입니다."></div>
 
     <!-- 모바일 · 태블릿 상단 헤더 & 접힘/확장 서랍 (< 1024px) -->
     <header class="lg:hidden shrink-0 z-20 bg-[var(--sidebar)] border-b border-[var(--border)]">
@@ -386,7 +387,7 @@
         </div>
         <button type="button" onclick="toggleMobileDrawer(false)" class="btn-icon w-8 h-8 focus-ring" aria-label="메뉴 닫기">✕</button>
       </div>
-      <div class="min-h-0 flex-1 overflow-y-auto no-scrollbar py-2.5">
+      <div class="min-h-0 flex-1 overflow-y-auto main-sidebar-scroll py-2.5 pr-0.5">
         <nav id="mobile-drawer-nav" class="space-y-0.5"></nav>
       </div>
       <div class="shrink-0 pt-2.5 border-t border-[var(--card-border)] space-y-2 text-xs">
@@ -3147,7 +3148,8 @@
               class="w-full h-7 pl-2.5 pr-2 rounded-lg bg-[var(--content)] border border-[var(--border)] text-[11px] focus:outline-none focus:border-[var(--primary)]" />
           </div>
           <div class="flex items-center justify-between px-0.5 text-[10px] font-semibold text-[var(--muted-foreground)]">
-            <span>최근 대화</span>
+            <button type="button" id="ai-sessions-sort-btn" onclick="toggleAiSessionsSortOrder()" data-tip-title="대화 정렬 전환" data-tip="클릭할 때마다 최근 대화 순(최신 우선)과 오래된 대화 순(과거 우선)을 전환합니다."
+              class="inline-flex items-center gap-1 hover:text-[var(--foreground)] transition-colors focus-ring">최근 대화 ↓</button>
             <span id="ai-sessions-count" class="tabular-nums">0건</span>
           </div>
         </div>

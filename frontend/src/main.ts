@@ -586,6 +586,16 @@ function toggleSidebarCollapse(mode: 'desktop' | 'mobile'): void {
     const aside = document.getElementById('desktop-sidebar')!;
     aside.classList.toggle('lg:w-64', !sidebarCollapsed);
     aside.classList.toggle('lg:w-[76px]', sidebarCollapsed);
+    if (sidebarCollapsed) {
+      aside.style.width = '';
+    } else {
+      try {
+        const saved = Number(localStorage.getItem('jeolse.main.sidebarW') || 0);
+        if (Number.isFinite(saved) && saved >= 190 && saved <= 360) aside.style.width = `${Math.round(saved)}px`;
+      } catch {
+        // ignore
+      }
+    }
     aside.querySelectorAll('.sidebar-label').forEach((el) => el.classList.toggle('hidden', sidebarCollapsed));
     const brandRow = document.getElementById('desktop-brand-row');
     if (brandRow) {
@@ -710,10 +720,10 @@ function renderHeaderActions(tabId: string): void {
         <span class="w-2 h-2 rounded-full ${includeGrantsInDash ? 'bg-[var(--success)]' : 'bg-[var(--muted-foreground)]'}"></span>
         <span>지원사업 ${includeGrantsInDash ? '반영 중' : '미반영'}</span>
       </button>
-      <button onclick="exportFinancialReportCsv()" data-tip-title="경영 대시보드 다운로드" data-tip="원장 및 재무보고서 요약 CSV를 다운로드합니다."
-        class="btn-primary h-9 px-3.5 rounded-lg inline-flex items-center gap-2 text-xs font-medium focus-ring">
+      <button onclick="exportFinancialReportCsv()" data-tip-title="경영 대시보드 다운로드" data-tip="현재 조회 기간의 손익·재무·세무조정·원장 요약 리포트를 CSV로 다운로드합니다."
+        aria-label="경영 대시보드 다운로드"
+        class="btn-primary w-9 h-9 rounded-lg inline-flex items-center justify-center shrink-0 focus-ring">
         ${svgIcon('download')}
-        <span class="hidden sm:inline">경영 대시보드 다운로드</span>
       </button>`;
   } else if (tabId === 'ledger') {
     box.innerHTML = hasPerm('ledger_edit')
@@ -3295,6 +3305,9 @@ function openEntryModal(mode: string): void {
       <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">적요 (사용·취소 내역)</span>
         <input name="desc" type="text" placeholder="예: 영업팀 차량 렌트료 / 워크숍 식대 / 계약 해제 취소" required class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" />
       </label>
+      <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">연결 프로젝트 코드 (선택)</span>
+        <input name="projectCode" type="text" placeholder="예: PRJ-2026-001 (프로젝트 손익 자동 집계용)" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] uppercase" />
+      </label>
       <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
         <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">공급가액</span>
           <input name="supply" type="number" value="300000" required oninput="this.form.vat.value = (this.form.evidence.value==='간이영수증·현금' || this.form.evidence.value==='계좌이체·은행') ? 0 : Math.round(Number(this.value)*0.1)" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] tabular-nums" />
@@ -3535,7 +3548,7 @@ async function submitEntryModal(e: Event): Promise<void> {
         showToast('거래처 / 가맹점명을 입력하세요');
         return;
       }
-      const res = await apiPost<{ row: any }>('/api/ledger', {
+      const res = await apiPost<{ row: any; budgetCheck?: any }>('/api/ledger', {
         date: fd.get('date'),
         evidence: fd.get('evidence'),
         type: fd.get('type'),
@@ -3544,13 +3557,20 @@ async function submitEntryModal(e: Event): Promise<void> {
         supply: Number(fd.get('supply')),
         vat: Number(fd.get('vat')),
         acct: fd.get('acct'),
-        deduct: fd.get('deduct')
+        deduct: fd.get('deduct'),
+        projectCode: String(fd.get('projectCode') || '').trim().toUpperCase(),
       });
       ledgerRows.unshift(res.row);
       syncYearOptions(String(res.row?.date || '').slice(0, 4));
       setDashPeriodType(dashPeriodType);
       renderLedger();
-      showToast('입력한 비용·전표가 PostgreSQL 원장에 등록되었습니다');
+      if (res.budgetCheck?.isOver) {
+        showToast(`원장 등록 완료 (경고: ${res.budgetCheck.accountCode} 예산 초과 ${res.budgetCheck.utilizationPct}%)`);
+      } else if (res.budgetCheck?.isWarn) {
+        showToast(`원장 등록 완료 (주의: ${res.budgetCheck.accountCode} 예산 소진 ${res.budgetCheck.utilizationPct}%)`);
+      } else {
+        showToast('입력한 비용·전표가 PostgreSQL 원장에 등록되었습니다');
+      }
     } else if (modalMode === 'import') {
       const src = String(fd.get('sourceType') || 'HOMETAX_PURCHASE');
       const fileInput = formEl.querySelector('input[name="csvFile"]') as HTMLInputElement | null;
@@ -5400,6 +5420,13 @@ let aiMessages: any[] = [];
 let aiSessions: any[] = [];
 let activeAiSessionId = '';
 let aiSessionSearchQuery = '';
+let aiSessionSortOrder: 'desc' | 'asc' = (() => {
+  try {
+    return localStorage.getItem('jeolse.ai.sessionSort') === 'asc' ? 'asc' : 'desc';
+  } catch {
+    return 'desc';
+  }
+})();
 let aiSessionCtxTargetId = '';
 let aiSessionSearchTimer: number | null = null;
 const AI_WELCOME_MESSAGE = {
@@ -5554,6 +5581,54 @@ function initJeolseAiResize(): void {
   });
 }
 
+function initMainSidebarResizer(): void {
+  const sidebar = document.getElementById('desktop-sidebar');
+  const resizer = document.getElementById('main-sidebar-resizer');
+  if (!sidebar || !resizer) return;
+  try {
+    const saved = Number(localStorage.getItem('jeolse.main.sidebarW') || 0);
+    if (Number.isFinite(saved) && saved >= 190 && saved <= 360 && !sidebarCollapsed) {
+      sidebar.style.width = `${Math.round(saved)}px`;
+    }
+  } catch {
+    // ignore
+  }
+  let dragging = false;
+  let startX = 0;
+  let startW = 256;
+
+  resizer.addEventListener('mousedown', (e) => {
+    if (sidebarCollapsed) return;
+    e.preventDefault();
+    dragging = true;
+    startX = e.clientX;
+    startW = sidebar.getBoundingClientRect().width || 256;
+    resizer.setAttribute('data-dragging', 'true');
+    document.body.style.userSelect = 'none';
+    document.body.style.cursor = 'col-resize';
+  });
+
+  window.addEventListener('mousemove', (e) => {
+    if (!dragging) return;
+    const nextW = Math.max(190, Math.min(360, startW + (e.clientX - startX)));
+    sidebar.style.width = `${Math.round(nextW)}px`;
+  });
+
+  window.addEventListener('mouseup', () => {
+    if (!dragging) return;
+    dragging = false;
+    resizer.removeAttribute('data-dragging');
+    document.body.style.userSelect = '';
+    document.body.style.cursor = '';
+    try {
+      const w = parseInt(sidebar.style.width || '256', 10);
+      if (Number.isFinite(w)) localStorage.setItem('jeolse.main.sidebarW', String(w));
+    } catch {
+      // ignore
+    }
+  });
+}
+
 function initAiSidebarResizer(): void {
   const sidebar = document.getElementById('ai-sessions-sidebar');
   const resizer = document.getElementById('ai-sidebar-resizer');
@@ -5647,7 +5722,26 @@ function syncActiveSessionBadge(): void {
   badge.textContent = cur?.title || '새 대화';
 }
 
+function syncAiSessionsSortBtn(): void {
+  const btn = document.getElementById('ai-sessions-sort-btn');
+  if (!btn) return;
+  btn.textContent = aiSessionSortOrder === 'desc' ? '최근 대화 ↓' : '오래된 순 ↑';
+}
+
+function toggleAiSessionsSortOrder(): void {
+  aiSessionSortOrder = aiSessionSortOrder === 'desc' ? 'asc' : 'desc';
+  try {
+    localStorage.setItem('jeolse.ai.sessionSort', aiSessionSortOrder);
+  } catch {
+    // ignore
+  }
+  syncAiSessionsSortBtn();
+  renderAiSessionsList();
+  void loadAiSessions(aiSessionSearchQuery);
+}
+
 function renderAiSessionsList(): void {
+  syncAiSessionsSortBtn();
   const listEl = document.getElementById('ai-sessions-list');
   const cntEl = document.getElementById('ai-sessions-count');
   if (cntEl) cntEl.textContent = `${aiSessions.length}건`;
@@ -5659,7 +5753,14 @@ function renderAiSessionsList(): void {
     }</div>`;
     return;
   }
-  listEl.innerHTML = aiSessions
+  const ordered = [...aiSessions].sort((a, b) => {
+    const pinDiff = Number(Boolean(b.isPinned)) - Number(Boolean(a.isPinned));
+    if (pinDiff !== 0) return pinDiff;
+    const ta = Date.parse(String(a.updatedAt || a.createdAt || '')) || 0;
+    const tb = Date.parse(String(b.updatedAt || b.createdAt || '')) || 0;
+    return aiSessionSortOrder === 'asc' ? ta - tb : tb - ta;
+  });
+  listEl.innerHTML = ordered
     .map((s) => {
       const active = s.id === activeAiSessionId;
       const dateStr = String(s.updatedAt || s.createdAt || '').slice(0, 10);
@@ -5691,8 +5792,11 @@ function renderAiSessionsList(): void {
 async function loadAiSessions(query = aiSessionSearchQuery): Promise<void> {
   if (!currentUser) return;
   try {
+    const params = new URLSearchParams();
     const qStr = String(query || '').trim();
-    const res = await apiGet<{ sessions: any[] }>(`/api/ai/sessions${qStr ? `?q=${encodeURIComponent(qStr)}` : ''}`);
+    if (qStr) params.set('q', qStr);
+    params.set('sort', aiSessionSortOrder);
+    const res = await apiGet<{ sessions: any[] }>(`/api/ai/sessions?${params.toString()}`);
     aiSessions = res.sessions || [];
     renderAiSessionsList();
   } catch {
@@ -5740,13 +5844,16 @@ async function saveActiveAiSession(): Promise<void> {
       });
     }
     await loadAiSessions(aiSessionSearchQuery);
-  } catch {
-    // Non-fatal background persistence
+  } catch (err: any) {
+    console.warn('[JeolseAI] session save failed:', err);
   }
 }
 
-function startNewJeolseAiSession(): void {
+async function startNewJeolseAiSession(): Promise<void> {
   closeAiSessionMenu();
+  if (!activeAiSessionId && aiMessages.some((m) => m.role === 'user')) {
+    await saveActiveAiSession();
+  }
   activeAiSessionId = '';
   aiMessages = [{ ...AI_WELCOME_MESSAGE }];
   renderJeolseAiMessages();
@@ -5817,8 +5924,8 @@ function toggleJeolseAi(force?: boolean): void {
   }
 }
 
-function clearJeolseAiChat(): void {
-  startNewJeolseAiSession();
+async function clearJeolseAiChat(): Promise<void> {
+  await startNewJeolseAiSession();
   showToast('이전 대화는 최근 대화 목록에 유지되고 새 대화를 시작했습니다.');
 }
 
@@ -6233,9 +6340,10 @@ async function askJeolseAi(text: string): Promise<void> {
     keys: nonEmptyKeys
   };
   try {
-    const res = await apiPost<{ source: string; answer: string; actions?: ErpDeepLinkAction[] }>('/api/ai/chat', {
+    const res = await apiPost<{ source: string; answer: string; actions?: ErpDeepLinkAction[]; sessionId?: string }>('/api/ai/chat', {
       question: q,
       history: recentHistory,
+      sessionId: activeAiSessionId || undefined,
       context: {
         company: companyProfile.name,
         bizType: companyProfile.bizType,
@@ -6262,11 +6370,19 @@ async function askJeolseAi(text: string): Promise<void> {
       text: res.answer,
       actions: res.actions || []
     };
+    renderJeolseAiMessages();
+    if (res.sessionId) {
+      activeAiSessionId = res.sessionId;
+      await loadAiSessions(aiSessionSearchQuery);
+    } else {
+      await saveActiveAiSession();
+    }
+    return;
   } catch (err: any) {
     aiMessages[aiMessages.length - 1] = { role: 'assistant', source: '오류', text: err?.message || 'AI 응답에 실패했습니다.' };
   }
   renderJeolseAiMessages();
-  void saveActiveAiSession();
+  await saveActiveAiSession();
 }
 
 function syncAiTextareaHeight(): void {
@@ -7680,6 +7796,17 @@ async function loadAiAnomaliesModal(): Promise<void> {
   }
 }
 
+function quickDispatchDoc(docType: string, docNo: string): void {
+  switchTab('mdm');
+  setMdmSubTab('CLOSING');
+  const typeEl = document.getElementById('dispatch-doc-type') as HTMLSelectElement | null;
+  const noEl = document.getElementById('dispatch-doc-no') as HTMLInputElement | null;
+  if (typeEl) typeEl.value = docType;
+  if (noEl) noEl.value = docNo;
+  void previewDocDispatchNow();
+  document.getElementById('dispatch-doc-no')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+}
+
 function jumpFromAnomaly(tab: string, subTab: string): void {
   closeWhatIfModal();
   jumpToClosingStep(tab, subTab);
@@ -8467,6 +8594,7 @@ function renderPurchasingOverview(): void {
                   ${canEdit && po.state !== 'CANCELLED' ? `<button type="button" onclick="openEditErpDocDrawer('PO', '${escHtml(po.id)}')" class="btn-secondary h-7 px-2 rounded">수정</button><button type="button" onclick="duplicateErpDocNow('PO', '${escHtml(po.id)}')" class="btn-secondary h-7 px-2 rounded">복제</button>` : ''}
                   <button type="button" onclick="openDocumentFlowDrawer('PO', '${escHtml(po.id)}')" class="btn-secondary h-7 px-2 rounded">흐름</button>
                   <button type="button" onclick="printErpDocById('PO', '${escHtml(po.id)}')" class="btn-secondary h-7 px-2 rounded">PDF</button>
+                  <button type="button" onclick="quickDispatchDoc('PO', '${escHtml(po.poNo)}')" class="btn-secondary h-7 px-2 rounded">발송</button>
                   ${canCancel ? `<button type="button" onclick="cancelErpDocument('PO', '${escHtml(po.id)}')" class="btn-secondary h-7 px-2 rounded text-[var(--error)]">취소</button><button type="button" onclick="deleteErpDocNow('PO', '${escHtml(po.id)}', '${escHtml(po.poNo)}')" class="btn-secondary h-7 px-2 rounded text-[var(--error)]">삭제</button>` : ''}
                 </td>
               </tr>`;
@@ -8921,6 +9049,7 @@ function renderSalesOverview(): void {
                   ${canEdit && so.state !== 'CANCELLED' ? `<button type="button" onclick="openEditErpDocDrawer('SO', '${escHtml(so.id)}')" class="btn-secondary h-7 px-2 rounded">수정</button><button type="button" onclick="duplicateErpDocNow('SO', '${escHtml(so.id)}')" class="btn-secondary h-7 px-2 rounded">복제</button>` : ''}
                   <button type="button" onclick="openDocumentFlowDrawer('SO', '${escHtml(so.id)}')" class="btn-secondary h-7 px-2 rounded">흐름</button>
                   <button type="button" onclick="printErpDocById('SO', '${escHtml(so.id)}')" class="btn-secondary h-7 px-2 rounded">PDF</button>
+                  <button type="button" onclick="quickDispatchDoc('SO', '${escHtml(so.soNo)}')" class="btn-secondary h-7 px-2 rounded">발송</button>
                   ${so.state !== 'CANCELLED' ? `<button type="button" onclick="printExportDocById('CI', '${escHtml(so.id)}')" class="btn-secondary h-7 px-2 rounded">CI</button><button type="button" onclick="printExportDocById('PL', '${escHtml(so.id)}')" class="btn-secondary h-7 px-2 rounded">PL</button>` : ''}
                   ${canCancel ? `<button type="button" onclick="cancelErpDocument('SO', '${escHtml(so.id)}')" class="btn-secondary h-7 px-2 rounded text-[var(--error)]">취소</button><button type="button" onclick="deleteErpDocNow('SO', '${escHtml(so.id)}', '${escHtml(so.soNo)}')" class="btn-secondary h-7 px-2 rounded text-[var(--error)]">삭제</button>` : ''}
                 </td>
@@ -8959,6 +9088,7 @@ function renderSalesOverview(): void {
             ${q.workflowCaseId ? `<button type="button" onclick="openEcoWorkflowGraph('${escHtml(q.workflowCaseId)}')" class="btn-secondary h-7 px-2 rounded font-medium">결재</button>` : ''}
             <button type="button" onclick="openDocumentFlowDrawer('QUOTE', '${escHtml(q.id)}')" class="btn-secondary h-7 px-2 rounded">흐름</button>
             <button type="button" onclick="printErpDocById('QUOTE', '${escHtml(q.id)}')" class="btn-secondary h-7 px-2 rounded">PDF</button>
+            <button type="button" onclick="quickDispatchDoc('QUOTE', '${escHtml(q.quoteNo)}')" class="btn-secondary h-7 px-2 rounded">발송</button>
             ${canEdit && q.state === 'OPEN' ? `<button type="button" onclick="cancelErpDocument('QUOTE', '${escHtml(q.id)}')" class="btn-secondary h-7 px-2 rounded text-[var(--error)]">취소</button><button type="button" onclick="deleteErpDocNow('QUOTE', '${escHtml(q.id)}', '${escHtml(q.quoteNo)}')" class="btn-secondary h-7 px-2 rounded text-[var(--error)]">삭제</button>` : ''}
           </td>
         </tr>`
@@ -10923,6 +11053,7 @@ Object.assign(window, {
   markAllHeaderNotifsRead,
   toggleMobileDrawer,
   toggleAiSessionsSidebar,
+  toggleAiSessionsSortOrder,
   onAiSessionSearchInput,
   selectAiSession,
   startNewJeolseAiSession,
@@ -10930,6 +11061,7 @@ Object.assign(window, {
   togglePinAiSession,
   renameAiSession,
   deleteAiSession,
+  quickDispatchDoc,
   dispatchPendingPlmOutbox,
   loadWmsTransferPanel,
   submitBarcodeScan,
@@ -13429,6 +13561,7 @@ window.addEventListener('DOMContentLoaded', async () => {
   window.visualViewport?.addEventListener('resize', syncViewportHeight);
   hydrateIcons();
   initJeolseAiResize();
+  initMainSidebarResizer();
   initAiSidebarResizer();
   initJeolseAiComposerEvents();
   getCommandPalette();

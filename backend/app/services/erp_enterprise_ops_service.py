@@ -466,6 +466,7 @@ def get_unified_notifications(db: Session, user: User, allowed_domains: set[str]
         "SALES": 0,
         "QUALITY": 0,
         "AS": 0,
+        "FINANCE_OPS": 0,
     }
 
     # 1) Data completeness / validation alerts (from Sprint 4-2)
@@ -659,18 +660,19 @@ def get_unified_notifications(db: Session, user: User, allowed_domains: set[str]
                 }
             )
 
-    # 7) Sprint 5-3: Budget overruns & pending Expense Claims
+    # 7) Sprint 5-3 / 5-4: Budget overruns, Deficit Projects, Unposted FX, Pending Expense Claims & Leave Requests
     if "mdm" in allowed_domains or "ledger" in allowed_domains:
-        from app.services.enterprise_ops_v5_service import list_budgets_bva, list_expense_claims
+        from app.services.closing_dispatch_service import compute_fx_revaluation
+        from app.services.enterprise_ops_v5_service import list_budgets_bva, list_projects_pnl
 
         bva = list_budgets_bva(db, today.year)
         for b in bva["budgets"]:
             if b["status"] == "OVER":
-                cat_counts["DATA_ALERT"] += 1
+                cat_counts["FINANCE_OPS"] += 1
                 items.append(
                     {
                         "id": f"notif-budget-{b['id']}",
-                        "category": "DATA_ALERT",
+                        "category": "FINANCE_OPS",
                         "categoryLabel": "예산 초과",
                         "severity": "error",
                         "docCode": b["accountCode"],
@@ -680,6 +682,43 @@ def get_unified_notifications(db: Session, user: User, allowed_domains: set[str]
                         "action": {"tab": "mdm", "subTab": "BUDGET", "entityId": b["id"]},
                     }
                 )
+        for p in list_projects_pnl(db)["projects"]:
+            if int(p.get("grossProfitKrw") or 0) < 0:
+                cat_counts["FINANCE_OPS"] += 1
+                items.append(
+                    {
+                        "id": f"notif-prj-{p['id']}",
+                        "category": "FINANCE_OPS",
+                        "categoryLabel": "프로젝트 손익",
+                        "severity": "error",
+                        "docCode": p["projectCode"],
+                        "title": f"{p['name']} 적자 프로젝트 ({p['grossProfitKrw']:+,}원)",
+                        "detail": f"매출 {p['revenueKrw']:,}원 vs 원가 {p['totalCostKrw']:,}원",
+                        "badge": "적자",
+                        "action": {"tab": "mdm", "subTab": "PROJECT", "entityId": p["projectCode"]},
+                    }
+                )
+        fx_rv = compute_fx_revaluation(db, f"{today.year}-12")
+        if fx_rv["openDocCount"] > 0 and not fx_rv["alreadyPostedTxId"] and abs(int(fx_rv["netFxDiffKrw"])) > 0:
+            cat_counts["FINANCE_OPS"] += 1
+            items.append(
+                {
+                    "id": f"notif-fx-{today.year}-12",
+                    "category": "FINANCE_OPS",
+                    "categoryLabel": "결산·외화평가",
+                    "severity": "warning",
+                    "docCode": f"{today.year}-12",
+                    "title": f"{today.year}-12 기말 외화 환산평가 미반영 ({fx_rv['openDocCount']}건)",
+                    "detail": f"순 평가차액 {fx_rv['netFxDiffKrw']:+,}원",
+                    "badge": "미전기",
+                    "action": {"tab": "mdm", "subTab": "CLOSING", "entityId": "CLOSING"},
+                }
+            )
+
+    if "payroll" in allowed_domains or "ledger" in allowed_domains:
+        from app.models import ErpLeaveRequest
+        from app.services.enterprise_ops_v5_service import list_expense_claims
+
         for clm in list_expense_claims(db)["claims"]:
             if clm["state"] == "SUBMITTED":
                 cat_counts["WORKFLOW"] += 1
@@ -696,6 +735,21 @@ def get_unified_notifications(db: Session, user: User, allowed_domains: set[str]
                         "action": {"tab": "payroll", "subTab": "EXPENSE", "entityId": clm["id"]},
                     }
                 )
+        for lv in db.query(ErpLeaveRequest).filter(ErpLeaveRequest.state == "PENDING").all():
+            cat_counts["WORKFLOW"] += 1
+            items.append(
+                {
+                    "id": f"notif-leave-{lv.id}",
+                    "category": "WORKFLOW",
+                    "categoryLabel": "근태·연차",
+                    "severity": "info",
+                    "docCode": lv.request_no,
+                    "title": f"{lv.emp_name} 휴가·연차 신청 대기 ({lv.start_date})",
+                    "detail": f"{lv.leave_type} · {lv.days:g}일",
+                    "badge": "결재대기",
+                    "action": {"tab": "payroll", "subTab": "ATTEND", "entityId": lv.id},
+                }
+            )
 
     sev_rank = {"error": 0, "warning": 1, "info": 2}
     items.sort(key=lambda x: (sev_rank.get(x["severity"], 9), x["category"], x["docCode"]))

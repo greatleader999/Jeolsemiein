@@ -6145,8 +6145,8 @@ function navigateToErpDeepLink(action: ErpDeepLinkAction): void {
     }
   } else if (action.tab === 'mdm' && (sub === 'ITEMS' || sub === 'PARTNERS' || sub === 'PERIOD' || sub === 'ASSETS' || sub === 'CASHFLOW' || sub === 'BUDGET' || sub === 'PROJECT' || sub === 'AUDIT')) {
     setMdmSubTab(sub);
-  } else if (action.tab === 'payroll' && (sub === 'PAYROLL' || sub === 'ATTEND' || sub === 'EXPENSE')) {
-    setPayrollSubTab(sub);
+  } else if (action.tab === 'payroll' && (sub === 'PAYROLL' || sub === 'ATTEND' || sub === 'EXPENSE' || sub.startsWith('EXPENSE_'))) {
+    setPayrollSubTab(sub as any);
   } else if (action.tab === 'engineering' && (sub === 'BOM' || sub === 'IMPACT' || sub === 'ECO')) {
     setEngSubTab(sub);
   } else if (action.tab === 'purchasing' && (sub === 'PO' || sub === 'PR' || sub === 'AP' || sub === 'VENDOR')) {
@@ -7121,19 +7121,27 @@ function setMdmSubTab(tab: 'ITEMS' | 'PARTNERS' | 'PERIOD' | 'ASSETS' | 'CASHFLO
   } else if (tab === 'AUDIT') void loadAuditLogs();
 }
 
-function setPayrollSubTab(tab: 'PAYROLL' | 'ATTEND' | 'EXPENSE'): void {
+function setPayrollSubTab(tab: 'PAYROLL' | 'ATTEND' | 'EXPENSE' | 'EXPENSE_VEHICLE' | 'EXPENSE_TRIP' | 'EXPENSE_GUARD'): void {
+  const isExpSub = tab.startsWith('EXPENSE_');
+  const outerTab: 'PAYROLL' | 'ATTEND' | 'EXPENSE' = isExpSub ? 'EXPENSE' : (tab as 'PAYROLL' | 'ATTEND' | 'EXPENSE');
   (['PAYROLL', 'ATTEND', 'EXPENSE'] as const).forEach((t) => {
     const btn = document.getElementById('pay-sub-' + t);
     const view = document.getElementById('pay-view-' + t);
-    const on = t === tab;
+    const on = t === outerTab;
     if (btn) {
       btn.style.background = on ? 'var(--primary)' : 'var(--content)';
       btn.style.color = on ? 'var(--primary-foreground)' : 'var(--muted-foreground)';
     }
     view?.classList.toggle('hidden', !on);
   });
-  if (tab === 'ATTEND') void loadHrAttendance();
-  else if (tab === 'EXPENSE') void loadExpenseClaims();
+  if (outerTab === 'ATTEND') {
+    void loadHrAttendance();
+  } else if (outerTab === 'EXPENSE') {
+    void loadExpenseClaims();
+    if (isExpSub) {
+      setExpenseSubTab(tab.replace('EXPENSE_', '') as 'VEHICLE' | 'TRIP' | 'GUARD');
+    }
+  }
 }
 
 function populatePayrollEmployeeSelectors(): void {

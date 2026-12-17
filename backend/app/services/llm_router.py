@@ -422,15 +422,17 @@ def _builtin_jeolse_answer(question: str, context: dict[str, Any] | None = None)
             "• **법인세**: 과세표준 구간별 누진세율(9%~24%) 적용 후 공제·감면 반영 (중소기업 최저한세 7% 하한)"
             f"{extra}"
         )
-    if any(k in q for k in ["메뉴", "사용법", "사용방법", "영수증", "csv", "엑셀"]):
+    erp_intel = ctx.get("erpIntelligence") or {}
+    if erp_intel.get("hasHighSpecificityAnswer") and erp_intel.get("deterministicAnswer"):
+        return str(erp_intel["deterministicAnswer"])
+    if any(k in q for k in ["메뉴", "사용법", "사용방법"]):
         return (
             "**절세미인 메뉴·사용방법 안내**\n"
             "• **경영 대시보드**: 기간(월/분기/반기/연간)별 KPI 카드 클릭 시 우측 슬라이드에서 상세 전표 및 재무보고서 조회\n"
             "• **매입·매출·비용**: `+ 전표 입력` 또는 `CSV·엑셀 자료 입력`(국세청·법인카드·은행 내역 일괄 업로드)\n"
-            "• **급여·보너스**: 임직원 클릭으로 비과세·개인별 보너스·입/퇴사월 관리 및 월별 전표·연간 결산 반영\n"
+            "• **급여·보너스**: 임직원 급여·비과세·보너스 관리 + 계정별 법인/개인카드·카메라 OCR·스캔 PDF·차량일지·출장비·환급배치·세무가드 통합 처리\n"
             "• **환경설정**: 회사 프로필, AI API 키/모델 연결 테스트, 계정 관리 및 DB 백업"
         )
-    erp_intel = ctx.get("erpIntelligence") or {}
     if erp_intel.get("deterministicAnswer"):
         return str(erp_intel["deterministicAnswer"])
     wf_bn = ctx.get("workflowBottlenecks") or {}
@@ -754,7 +756,7 @@ async def answer_jeolse_ai(
         "당신은 한국 중소기업·자영업자 통합 ERP & 관리회계 솔루션 '절세미인'의 AI 코파일럿 '절세AI'입니다. "
         "제공된 [현재 시스템 컨텍스트]의 `liveLedger`(PostgreSQL 원장 실시간 집계: `quarterlyBreakdown`, `annualSummary`, "
         "`focusedPeriod.byCostGroup`, `focusedPeriod.byAccount`, `focusedPeriod.adminExpenseSummary`, `focusedPeriod.matchedTransactions`, `focusedPeriod.topVendors`)와 "
-        "`erpIntelligence`(`enterprisePulse`, `partner360`, `item360`, `employee360`, `domainInsights`, `inheritedEntity`, `matchedRecords`, `productProfitability`, `serialTimelines`, `cashFlowForecast`, `bottleneckImpact`, `anomaliesSummary`, `whatIfSimulation`) 및 "
+        "`erpIntelligence`(`enterprisePulse`, `partner360`, `item360`, `employee360`, `domainInsights.expenseV6Audit`, `inheritedEntity`, `matchedRecords`, `productProfitability`, `serialTimelines`, `cashFlowForecast`, `bottleneckImpact`, `anomaliesSummary`, `whatIfSimulation`) 및 "
         "재무·세율·지원사업 데이터를 최우선 근거로 삼아 한국어로 정확하고 구조화해 답변하세요. "
         "`liveLedger` 또는 `erpIntelligence`에 실제 레코드·수치가 제공된 경우 절대로 '자료가 없다'고 답하지 말고, "
         "문서번호, 품목코드, 계정과목명, 금액(원), 비중(%), 상태/병목 수치를 구체적으로 제시하세요. "

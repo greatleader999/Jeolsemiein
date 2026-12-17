@@ -717,9 +717,17 @@ def get_unified_notifications(db: Session, user: User, allowed_domains: set[str]
 
     if "payroll" in allowed_domains or "ledger" in allowed_domains:
         from app.models import ErpLeaveRequest
+        from app.services.auth_service import resolve_access_level, user_has_permission
         from app.services.enterprise_ops_v5_service import list_expense_claims
+        from app.services.expense_compliance_v6_service import evaluate_expense_tax_risks, list_reimburse_batches
 
-        for clm in list_expense_claims(db)["claims"]:
+        can_all_exp = (
+            user is None
+            or resolve_access_level(db, user) == "ADMIN"
+            or user_has_permission(db, user, "ledger_edit")
+            or user_has_permission(db, user, "payroll_edit")
+        )
+        for clm in list_expense_claims(db, current_user=user, is_admin=can_all_exp)["claims"]:
             if clm["state"] == "SUBMITTED":
                 cat_counts["WORKFLOW"] += 1
                 items.append(
@@ -733,6 +741,39 @@ def get_unified_notifications(db: Session, user: User, allowed_domains: set[str]
                         "detail": f"{clm['vendor']} · {clm['accountCode']}",
                         "badge": "승인대기",
                         "action": {"tab": "payroll", "subTab": "EXPENSE", "entityId": clm["id"]},
+                    }
+                )
+        guard_ov = evaluate_expense_tax_risks(db, current_user=user, is_admin=can_all_exp)
+        for fl in [x for x in guard_ov.get("flags") or [] if x.get("severity") == "HIGH"][:3]:
+            cat_counts["FINANCE_OPS"] += 1
+            items.append(
+                {
+                    "id": f"notif-expguard-{fl['claimId']}-{fl['ruleCode']}",
+                    "category": "FINANCE_OPS",
+                    "categoryLabel": "경비 세무가드",
+                    "severity": "error",
+                    "docCode": fl["claimNo"],
+                    "title": f"[{fl['claimNo']}] {fl['vendor']} — {fl['title']}",
+                    "detail": fl["advice"],
+                    "badge": fl["ruleCode"],
+                    "action": {"tab": "payroll", "subTab": "EXPENSE_GUARD", "entityId": fl["claimId"]},
+                }
+            )
+        if can_all_exp:
+            rmb_ov = list_reimburse_batches(db)
+            if int(rmb_ov.get("unpaidCount") or 0) > 0:
+                cat_counts["FINANCE_OPS"] += 1
+                items.append(
+                    {
+                        "id": "notif-expreimb-unpaid",
+                        "category": "FINANCE_OPS",
+                        "categoryLabel": "개인카드 환급",
+                        "severity": "warning",
+                        "docCode": "EXP-REIMB",
+                        "title": f"개인카드 미환급 {rmb_ov['unpaidCount']}건 · {rmb_ov['unpaidTotalKrw']:,}원 정산 대기",
+                        "detail": "급여·경비 > 환급배치·세무가드에서 CMS 이체파일 생성 및 일괄 정산 가능",
+                        "badge": "미환급",
+                        "action": {"tab": "payroll", "subTab": "EXPENSE_GUARD", "entityId": "EXP-REIMB"},
                     }
                 )
         for lv in db.query(ErpLeaveRequest).filter(ErpLeaveRequest.state == "PENDING").all():

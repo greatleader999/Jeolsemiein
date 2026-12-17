@@ -191,6 +191,18 @@ def _make_item(
     }
 
 
+def _can_view_all_expenses(db: Session, user: User | None) -> bool:
+    if user is None:
+        return True
+    from app.services.auth_service import resolve_access_level, user_has_permission
+
+    return (
+        resolve_access_level(db, user) == "ADMIN"
+        or user_has_permission(db, user, "ledger_edit")
+        or user_has_permission(db, user, "payroll_edit")
+    )
+
+
 def global_erp_search(
     db: Session,
     user: User,
@@ -198,7 +210,6 @@ def global_erp_search(
     allowed_domains: set[str],
     limit: int = 25,
 ) -> dict[str, Any]:
-    _ = user
     doc_codes, tokens = _extract_tokens(query)
     q_empty = not doc_codes and not tokens
     results: list[dict[str, Any]] = []
@@ -966,10 +977,14 @@ def global_erp_search(
                 )
 
     if ("payroll" in allowed_domains or "ledger" in allowed_domains) and not q_empty:
-        from app.models import ErpExpenseClaim
+        from app.models import ErpExpenseClaim, ErpTripSettlement, ErpVehicleLog
 
-        for c in db.query(ErpExpenseClaim).order_by(ErpExpenseClaim.created_at.desc()).limit(60).all():
-            sc = _match_score(tokens, doc_codes, c.claim_no, c.emp_name, c.vendor, c.account_code, c.project_code, "지출결의")
+        can_all_exp = _can_view_all_expenses(db, user)
+        exp_q = db.query(ErpExpenseClaim)
+        if not can_all_exp and getattr(user, "email", ""):
+            exp_q = exp_q.filter(ErpExpenseClaim.owner_email == user.email)
+        for c in exp_q.order_by(ErpExpenseClaim.created_at.desc()).limit(60).all():
+            sc = _match_score(tokens, doc_codes, c.claim_no, c.emp_name, c.vendor, c.account_code, c.project_code, "지출결의", "경비")
             if sc > 0:
                 results.append(
                     _make_item(
@@ -985,6 +1000,54 @@ def global_erp_search(
                         sub_tab="EXPENSE",
                         entity_id=c.claim_no,
                         action_label=f"{c.claim_no} 지출결의 보기",
+                        score=sc,
+                    )
+                )
+
+        veh_q = db.query(ErpVehicleLog)
+        if not can_all_exp and getattr(user, "email", ""):
+            veh_q = veh_q.filter(ErpVehicleLog.owner_email == user.email)
+        for v in veh_q.order_by(ErpVehicleLog.created_at.desc()).limit(40).all():
+            sc = _match_score(tokens, doc_codes, v.log_no, v.vehicle_no, v.vehicle_name, v.destination, v.emp_name, "차량운행일지")
+            if sc > 0:
+                results.append(
+                    _make_item(
+                        rec_id=v.id,
+                        domain="payroll",
+                        domain_label="차량운행일지",
+                        code=v.log_no,
+                        title=f"{v.vehicle_no} {v.departure}→{v.destination}",
+                        subtitle=f"{v.drive_date} · {v.emp_name} · {float(v.distance_km or 0):.1f}km",
+                        badge=v.purpose,
+                        badge_tone="primary",
+                        tab="payroll",
+                        sub_tab="EXPENSE_VEHICLE",
+                        entity_id=v.log_no,
+                        action_label=f"{v.log_no} 운행일지 열기",
+                        score=sc,
+                    )
+                )
+
+        trp_q = db.query(ErpTripSettlement)
+        if not can_all_exp and getattr(user, "email", ""):
+            trp_q = trp_q.filter(ErpTripSettlement.owner_email == user.email)
+        for trp in trp_q.order_by(ErpTripSettlement.created_at.desc()).limit(40).all():
+            sc = _match_score(tokens, doc_codes, trp.trip_no, trp.title, trp.destination, trp.emp_name, trp.project_code, "출장정산")
+            if sc > 0:
+                results.append(
+                    _make_item(
+                        rec_id=trp.id,
+                        domain="payroll",
+                        domain_label="출장비 정산서",
+                        code=trp.trip_no,
+                        title=f"{trp.title} ({trp.destination})",
+                        subtitle=f"{trp.start_date}~{trp.end_date} · {trp.emp_name} · {int(trp.total_krw or 0):,}원",
+                        badge=trp.state,
+                        badge_tone="success" if trp.state == "APPROVED" else "warning",
+                        tab="payroll",
+                        sub_tab="EXPENSE_TRIP",
+                        entity_id=trp.trip_no,
+                        action_label=f"{trp.trip_no} 출장정산 열기",
                         score=sc,
                     )
                 )
@@ -1166,7 +1229,7 @@ def _compute_cash_flow_forecast(db: Session, allowed_domains: set[str]) -> dict[
     }
 
 
-def _build_enterprise_pulse(db: Session, allowed_domains: set[str]) -> dict[str, Any]:
+def _build_enterprise_pulse(db: Session, allowed_domains: set[str], user: User | None = None) -> dict[str, Any]:
     """Always-on compact RBAC-filtered enterprise KPI snapshot for open-ended executive queries."""
     today_s = date.today().isoformat()
     alerts_ov = build_erp_data_alerts(db, allowed_domains)
@@ -1328,7 +1391,7 @@ def _build_enterprise_pulse(db: Session, allowed_domains: set[str]) -> dict[str,
 
         emps = db.query(MasterEmployee).all()
         active_emps = [e for e in emps if str(e.status or "ACTIVE").upper() == "ACTIVE"]
-        exp_ov = list_expense_claims(db)
+        exp_ov = list_expense_claims(db, current_user=user, is_admin=_can_view_all_expenses(db, user))
         pending_leaves = db.query(ErpLeaveRequest).filter(ErpLeaveRequest.state == "PENDING").count()
         pulse["payroll"] = {
             "activeEmployeeCount": len(active_emps),
@@ -1731,7 +1794,7 @@ def build_erp_ai_intelligence(
     combined_lower = combined_query.lower()
     doc_codes, tokens = _extract_tokens(combined_query)
 
-    enterprise_pulse = _build_enterprise_pulse(db, allowed_domains)
+    enterprise_pulse = _build_enterprise_pulse(db, allowed_domains, user=user)
 
     # 360 entity profilers (both explicit & inherited multi-turn targets)
     partner_360 = _build_partner_360(db, allowed_domains, combined_query, doc_codes)
@@ -1784,6 +1847,34 @@ def build_erp_ai_intelligence(
     want_budget = any(k in ql for k in ("예산", "bva", "예산초과", "소진율"))
     want_project = any(k in ql for k in ("프로젝트", "수주별 손익", "잡코스팅", "job costing", "적자 프로젝트"))
     want_hr_expense = any(k in ql for k in ("근태", "연차", "휴가", "연장근무", "지출결의", "경비청구", "법인카드 결의"))
+    want_expense_v6 = any(
+        k in ql
+        for k in (
+            "경비",
+            "법인카드",
+            "개인카드",
+            "미환급",
+            "환급",
+            "영수증",
+            "ocr",
+            "스캔 pdf",
+            "출장비",
+            "출장 정산",
+            "차량운행",
+            "운행일지",
+            "1500만",
+            "1,500만",
+            "800만",
+            "업무사용비율",
+            "불공제 의심",
+            "세무가드",
+            "세무리스크",
+            "주말 결제",
+            "심야 결제",
+            "간이영수증",
+            "지출결의",
+        )
+    )
     want_closing = any(k in ql for k in ("결산 콕핏", "결산콕핏", "마감 체크", "결산 준비", "외화평가", "외화환산", "결산 마감"))
     want_dispatch = any(k in ql for k in ("문서 발송", "발송 이력", "견적서 발송", "발주서 발송", "수주서 발송"))
     want_anomaly = any(k in ql for k in ("이상탐지", "이상 탐지", "이상치", "중복 전표", "리스크 탐지", "위험 신호"))
@@ -2303,12 +2394,92 @@ def build_erp_ai_intelligence(
             )
         )
 
-    if want_hr_expense and ("payroll" in allowed_domains or "ledger" in allowed_domains):
+    if want_expense_v6 and ("payroll" in allowed_domains or "ledger" in allowed_domains):
+        has_high_specificity_match = True
+        from app.services.enterprise_ops_v5_service import list_expense_claims
+        from app.services.expense_compliance_v6_service import (
+            evaluate_expense_tax_risks,
+            list_reimburse_batches,
+            list_trip_settlements,
+            list_vehicle_logs,
+        )
+        from app.services.expense_v6_service import list_expense_cards
+
+        can_all_exp = _can_view_all_expenses(db, user)
+        exp = list_expense_claims(db, current_user=user, is_admin=can_all_exp)
+        cards = list_expense_cards(db, user, is_admin=can_all_exp)
+        veh = list_vehicle_logs(db, current_user=user, is_admin=can_all_exp)
+        trp = list_trip_settlements(db, current_user=user, is_admin=can_all_exp)
+        guard = evaluate_expense_tax_risks(db, current_user=user, is_admin=can_all_exp)
+        rmb = list_reimburse_batches(db) if can_all_exp else {"unpaidCount": 0, "unpaidTotalKrw": 0, "batches": []}
+
+        trip_total = sum(int(t.get("totalKrw") or 0) for t in trp["trips"])
+        domain_insights["expenseV6Audit"] = {
+            "scopeMode": exp["kpis"]["scopeMode"],
+            "kpis": exp["kpis"],
+            "cardCount": len(cards["cards"]),
+            "vehicleSummary": veh["vehicleSummary"],
+            "tripCount": len(trp["trips"]),
+            "tripTotalKrw": trip_total,
+            "taxGuard": guard["summary"],
+            "reimburseBatches": {
+                "unpaidCount": rmb["unpaidCount"],
+                "unpaidTotalKrw": rmb["unpaidTotalKrw"],
+                "batchCount": len(rmb["batches"]),
+            },
+        }
+        scope_label = "전사 기준" if can_all_exp else f"{user.name or user.email} 계정 기준"
+        k_exp = exp["kpis"]
+        lines = [
+            f"**경비·카드·차량·출장·세무가드 통합 감사 ({scope_label})**",
+            f"• **등록 카드**: {len(cards['cards'])}매 · **법인카드 청구 누계**: {k_exp['corpCardKrw']:,}원 · **개인카드 미환급액**: {k_exp['personalUnpaidKrw']:,}원",
+            f"• **결재 현황**: 승인 대기 **{k_exp['submittedCount']}건** · 승인(회사 원장 합산) **{k_exp['approvedAmountKrw']:,}원** (총 {k_exp['totalCount']}건)",
+        ]
+        for clm in exp["claims"][:4]:
+            amt = int(clm.get("supplyAmt") or 0) + int(clm.get("vatAmt") or 0)
+            lines.append(
+                f"  - `{clm['claimNo']}` **{clm['vendor']}** ({clm['claimDate']} · {clm['paymentSource']} · {clm['state']}): {amt:,}원"
+            )
+        if veh["vehicleSummary"]:
+            lines.append("• **차량운행일지 · 법인세법 한도 요약**:")
+            for cs in veh["vehicleSummary"][:3]:
+                lines.append(
+                    f"  - `{cs['vehicleNo']}` ({cs['vehicleName']}): 업무사용비율 **{cs['businessRatioPct']}%** ({cs['businessDistanceKm']}/{cs['totalDistanceKm']}km) · {cs['taxRuleMode']} · 추정 손금불산입 {cs['estimatedDisallowedKrw']:,}원"
+                )
+        if trp["trips"]:
+            lines.append(f"• **출장비 정산서**: {len(trp['trips'])}건 (총 {trip_total:,}원)")
+        gs = guard["summary"]
+        lines.append(
+            f"• **한국 세법 리스크 가드**: 점검 {gs['totalScanned']}건 · 고위험(불공제/3만원초과) **{gs['highCount']}건** · 주의(주말/심야/분할) **{gs['warnCount']}건**"
+        )
+        for fl in guard["flags"][:4]:
+            lines.append(f"  - **[{fl['severity']}] `{fl['claimNo']}` {fl['vendor']}** ({fl['totalAmt']:,}원): {fl['title']} → {fl['advice']}")
+        answer_sections.append("\n".join(lines))
+        action_candidates.append(
+            _make_item(
+                rec_id="PAY-EXPENSE-V6", domain="payroll", domain_label="경비·세무가드", code="EXP-GUARD",
+                title="경비 리스크 · 환급배치 점검", subtitle=f"고위험 {gs['highCount']}건 · 미환급 {k_exp['personalUnpaidKrw']:,}원",
+                badge=f"HIGH {gs['highCount']}" if gs["highCount"] > 0 else "SAFE",
+                badge_tone="error" if gs["highCount"] > 0 else "success",
+                tab="payroll", sub_tab="EXPENSE_GUARD", entity_id="EXPENSE_GUARD", action_label="환급배치·세무가드 열기",
+            )
+        )
+        if veh["vehicleSummary"]:
+            action_candidates.append(
+                _make_item(
+                    rec_id="PAY-EXPENSE-VEH", domain="payroll", domain_label="차량운행일지", code="VEHICLE",
+                    title="업무용 승용차 운행일지 · 1,500만 한도", subtitle=f"등록 차량 {len(veh['vehicleSummary'])}대",
+                    badge="VEHICLE", badge_tone="primary",
+                    tab="payroll", sub_tab="EXPENSE_VEHICLE", entity_id="EXPENSE_VEHICLE", action_label="차량운행일지 열기",
+                )
+            )
+
+    if want_hr_expense and not want_expense_v6 and ("payroll" in allowed_domains or "ledger" in allowed_domains):
         has_high_specificity_match = True
         from app.services.enterprise_ops_v5_service import get_hr_attendance_overview, list_expense_claims
 
         hr = get_hr_attendance_overview(db, "2026-12")
-        exp = list_expense_claims(db)
+        exp = list_expense_claims(db, current_user=user, is_admin=_can_view_all_expenses(db, user))
         domain_insights["hrExpenses"] = {
             "submittedClaims": exp["kpis"]["submittedCount"],
             "approvedAmountKrw": exp["kpis"]["approvedAmountKrw"],

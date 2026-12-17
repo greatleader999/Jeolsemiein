@@ -395,7 +395,7 @@ def detect_enterprise_anomalies(
                 "CLOSING",
             )
 
-    if "payroll" in allowed_domains:
+    if "payroll" in allowed_domains or "ledger" in allowed_domains:
         domains_checked.append("payroll")
         claims = list_expense_claims(db)
         sub_cnt = int(claims["kpis"]["submittedCount"])
@@ -409,6 +409,34 @@ def detect_enterprise_anomalies(
                 "결재 승인 시 매입/비용 원장으로 자동 전기됩니다.",
                 "payroll",
                 "EXPENSE",
+            )
+        from app.services.expense_compliance_v6_service import evaluate_expense_tax_risks, list_reimburse_batches
+
+        guard_res = evaluate_expense_tax_risks(db, is_admin=True)
+        high_guard = int((guard_res.get("summary") or {}).get("highCount") or 0)
+        if high_guard > 0:
+            first_f = next((f for f in guard_res.get("flags") or [] if f.get("severity") == "HIGH"), None)
+            _add(
+                "HIGH",
+                "payroll",
+                "경비 세무가드",
+                "EXP-TAX-GUARD",
+                f"경비 세법 고위험(불공제 누락·3만원 초과 등) {high_guard}건",
+                (f"{first_f['claimNo']} {first_f['vendor']}: {first_f['title']}" if first_f else "세무가드 탭에서 불공제 전환·증빙 보완이 필요합니다."),
+                "payroll",
+                "EXPENSE_GUARD",
+            )
+        rmb_res = list_reimburse_batches(db)
+        if int(rmb_res.get("unpaidCount") or 0) > 0:
+            _add(
+                "MEDIUM",
+                "payroll",
+                "개인카드 환급",
+                "EXP-REIMB",
+                f"개인카드 미환급 {rmb_res['unpaidCount']}건 ({rmb_res['unpaidTotalKrw']:,}원)",
+                "승인 완료 건이 원장에 반영되었으며 CMS·급여 일괄 환급 배치를 실행할 수 있습니다.",
+                "payroll",
+                "EXPENSE_GUARD",
             )
         pend_leave = db.query(ErpLeaveRequest).filter(ErpLeaveRequest.state == "PENDING").count()
         if pend_leave > 0:

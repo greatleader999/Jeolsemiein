@@ -976,7 +976,7 @@ def global_erp_search(
                     )
                 )
 
-    if ("payroll" in allowed_domains or "ledger" in allowed_domains) and not q_empty:
+    if ("payroll" in allowed_domains or "ledger" in allowed_domains or "expense" in allowed_domains) and not q_empty:
         from app.models import ErpExpenseClaim, ErpTripSettlement, ErpVehicleLog
 
         can_all_exp = _can_view_all_expenses(db, user)
@@ -2394,7 +2394,7 @@ def build_erp_ai_intelligence(
             )
         )
 
-    if want_expense_v6 and ("payroll" in allowed_domains or "ledger" in allowed_domains):
+    if want_expense_v6 and ("payroll" in allowed_domains or "ledger" in allowed_domains or "expense" in allowed_domains):
         has_high_specificity_match = True
         from app.services.enterprise_ops_v5_service import list_expense_claims
         from app.services.expense_compliance_v6_service import (
@@ -2474,11 +2474,11 @@ def build_erp_ai_intelligence(
                 )
             )
 
-    if want_hr_expense and not want_expense_v6 and ("payroll" in allowed_domains or "ledger" in allowed_domains):
+    if want_hr_expense and not want_expense_v6 and ("payroll" in allowed_domains or "ledger" in allowed_domains or "expense" in allowed_domains):
         has_high_specificity_match = True
         from app.services.enterprise_ops_v5_service import get_hr_attendance_overview, list_expense_claims
 
-        hr = get_hr_attendance_overview(db, "2026-12")
+        hr = get_hr_attendance_overview(db, "2026-12") if "payroll" in allowed_domains else {"leaveRequests": [], "attendanceLogs": []}
         exp = list_expense_claims(db, current_user=user, is_admin=_can_view_all_expenses(db, user))
         domain_insights["hrExpenses"] = {
             "submittedClaims": exp["kpis"]["submittedCount"],
@@ -2486,10 +2486,11 @@ def build_erp_ai_intelligence(
             "pendingLeaves": sum(1 for lv in hr["leaveRequests"] if lv["state"] == "PENDING"),
         }
         lines = [
-            f"**근태·연차 및 경비 지출결의 현황**",
+            f"**{'근태·연차 및 ' if 'payroll' in allowed_domains else ''}경비 지출결의 현황**",
             f"• **지출결의**: 승인 대기 **{exp['kpis']['submittedCount']}건** · 승인·전기 합계 {exp['kpis']['approvedAmountKrw']:,}원 (총 {exp['kpis']['totalCount']}건)",
-            f"• **휴가·연차**: 신청 {len(hr['leaveRequests'])}건 · 근무기록 {len(hr['attendanceLogs'])}건",
         ]
+        if "payroll" in allowed_domains:
+            lines.append(f"• **휴가·연차**: 신청 {len(hr['leaveRequests'])}건 · 근무기록 {len(hr['attendanceLogs'])}건")
         for clm in [c for c in exp["claims"] if c["state"] == "SUBMITTED"][:4]:
             lines.append(f"• 대기 `{clm['claimNo']}` **{clm['vendor']}** ({clm['empName']} · {clm['dept']}): {clm['supplyAmt'] + clm['vatAmt']:,}원")
         answer_sections.append("\n".join(lines))

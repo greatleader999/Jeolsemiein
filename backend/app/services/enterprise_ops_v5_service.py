@@ -750,9 +750,92 @@ def update_expense_claim(
             row.expense_category = cat
             row.is_reimbursable = cat == "PERSONAL_CARD"
             row.reimb_state = "UNPAID" if row.is_reimbursable else "NONE"
+    if payload.get("resubmit") and row.state in {"REJECTED", "DRAFT"}:
+        row.state = "SUBMITTED"
+        row.reject_reason = ""
     row.updated_at = datetime.now(timezone.utc)
     db.commit()
     return {"claim": _serialize_expense_claim(row)}
+
+
+def bulk_action_expense_claims(
+    db: Session,
+    claim_ids: list[str],
+    action: str,
+    actor: User,
+    is_admin: bool = False,
+    can_approve: bool = False,
+    reject_reason: str = "",
+) -> dict[str, Any]:
+    act = str(action or "").strip().upper()
+    if act not in {"REQUEST_APPROVAL", "APPROVE", "REJECT", "DELETE"}:
+        raise ValueError("지원하지 않는 일괄 처리 작업입니다. (REQUEST_APPROVAL, APPROVE, REJECT, DELETE)")
+    ids = list(dict.fromkeys(str(cid).strip() for cid in (claim_ids or []) if str(cid).strip()))
+    if not ids:
+        raise ValueError("일괄 처리할 경비 지출결의를 1건 이상 선택하세요.")
+    if act in {"APPROVE", "REJECT"} and not (is_admin or can_approve):
+        raise PermissionError("경비 일괄 승인·반려는 관리자 또는 결재 권한자만 가능합니다.")
+
+    rows = db.query(ErpExpenseClaim).filter(ErpExpenseClaim.id.in_(ids)).all()
+    row_map = {r.id: r for r in rows}
+    processed_ids: list[str] = []
+    posted_tx_ids: list[str] = []
+    skipped: list[dict[str, str]] = []
+    auth_denied = 0
+    now = datetime.now(timezone.utc)
+
+    for cid in ids:
+        row = row_map.get(cid)
+        if not row:
+            skipped.append({"id": cid, "claimNo": cid, "reason": "지출결의를 찾을 수 없습니다."})
+            continue
+        if act in {"REQUEST_APPROVAL", "DELETE"} and not (is_admin or can_approve):
+            if row.owner_email and row.owner_email != actor.email:
+                auth_denied += 1
+                skipped.append({"id": row.id, "claimNo": row.claim_no, "reason": "본인 작성 건만 처리할 수 있습니다."})
+                continue
+
+        if act == "REQUEST_APPROVAL":
+            if row.state == "APPROVED":
+                skipped.append({"id": row.id, "claimNo": row.claim_no, "reason": "이미 승인·원장 전기된 건입니다."})
+                continue
+            row.state = "SUBMITTED"
+            row.reject_reason = ""
+            row.updated_at = now
+            processed_ids.append(row.id)
+        elif act == "APPROVE":
+            if row.state != "SUBMITTED":
+                skipped.append({"id": row.id, "claimNo": row.claim_no, "reason": f"승인 대기 상태가 아닙니다({row.state})."})
+                continue
+            res = decide_expense_claim(db, row.id, "APPROVE", actor)
+            processed_ids.append(row.id)
+            if res.get("claim", {}).get("linkedTxId"):
+                posted_tx_ids.append(str(res["claim"]["linkedTxId"]))
+        elif act == "REJECT":
+            if row.state != "SUBMITTED":
+                skipped.append({"id": row.id, "claimNo": row.claim_no, "reason": f"승인 대기 상태가 아닙니다({row.state})."})
+                continue
+            decide_expense_claim(db, row.id, "REJECT", actor, reject_reason=reject_reason)
+            processed_ids.append(row.id)
+        elif act == "DELETE":
+            if row.state == "APPROVED":
+                skipped.append({"id": row.id, "claimNo": row.claim_no, "reason": "승인·원장 전기된 건은 삭제할 수 없습니다."})
+                continue
+            db.delete(row)
+            processed_ids.append(row.id)
+
+    if not processed_ids and auth_denied > 0:
+        raise PermissionError("본인이 작성한 경비 지출결의만 처리할 수 있습니다.")
+
+    db.commit()
+    return {
+        "action": act,
+        "processedCount": len(processed_ids),
+        "skippedCount": len(skipped),
+        "processedIds": processed_ids,
+        "postedTxIds": posted_tx_ids,
+        "skipped": skipped,
+    }
 
 
 def delete_expense_claim(

@@ -172,6 +172,7 @@ from app.services.smart_intake_service import (
     parse_smart_intake,
 )
 from app.services.enterprise_ops_v5_service import (
+    bulk_action_expense_claims,
     check_budget_status,
     create_expense_claim,
     create_leave_request,
@@ -2005,6 +2006,7 @@ def _user_allowed_search_domains(db: Session, user: User) -> set[str]:
             "as",
             "ledger",
             "payroll",
+            "expense",
         }
     domains: set[str] = set()
     if user_has_permission(db, user, "workflow_use"):
@@ -2029,6 +2031,8 @@ def _user_allowed_search_domains(db: Session, user: User) -> set[str]:
         domains.add("ledger")
     if user_has_permission(db, user, "payroll"):
         domains.add("payroll")
+    if user_has_permission(db, user, "expense"):
+        domains.add("expense")
     return domains
 
 
@@ -6681,7 +6685,7 @@ def get_expense_claims_route(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    _require_any_permission(db, current_user, ["payroll_view", "ledger_view", "dashboard"], "경비 지출결의 조회")
+    _require_any_permission(db, current_user, ["expense", "payroll_view", "ledger_view", "dashboard"], "경비 지출결의 조회")
     can_view_all = (
         _is_admin_user(db, current_user)
         or user_has_permission(db, current_user, "ledger_edit")
@@ -6696,9 +6700,49 @@ def post_expense_claim_route(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    _require_any_permission(db, current_user, ["payroll_view", "payroll_edit", "ledger_view", "ledger_edit", "dashboard"], "경비 지출결의 상신")
+    _require_any_permission(db, current_user, ["expense", "payroll_view", "payroll_edit", "ledger_view", "ledger_edit", "dashboard"], "경비 지출결의 상신")
     try:
         return create_expense_claim(db, payload, current_user)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/payroll/expenses/bulk-action")
+def post_bulk_action_expense_claims_route(
+    payload: dict[str, Any],
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_any_permission(db, current_user, ["expense", "payroll_view", "payroll_edit", "ledger_view", "ledger_edit", "dashboard"], "경비 지출결의 일괄 처리")
+    is_admin = _is_admin_user(db, current_user)
+    can_approve = (
+        is_admin
+        or user_has_permission(db, current_user, "ledger_edit")
+        or user_has_permission(db, current_user, "payroll_edit")
+    )
+    try:
+        res = bulk_action_expense_claims(
+            db,
+            list(payload.get("claimIds") or []),
+            str(payload.get("action") or ""),
+            current_user,
+            is_admin=is_admin,
+            can_approve=can_approve,
+            reject_reason=str(payload.get("rejectReason") or ""),
+        )
+        record_audit_log(
+            db,
+            actor_email=current_user.email,
+            actor_name=current_user.name,
+            module="EXPENSE",
+            action=f"BULK_{res['action']}",
+            entity_type="EXPENSE_CLAIM",
+            entity_id=",".join(res["processedIds"][:5]) or "-",
+            summary=f"경비 일괄 {res['action']} {res['processedCount']}건 (건너뜀 {res['skippedCount']}건)",
+        )
+        return res
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -6743,7 +6787,7 @@ def put_expense_claim_route(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    _require_any_permission(db, current_user, ["payroll_view", "payroll_edit", "ledger_view", "ledger_edit", "dashboard"], "경비 지출결의 수정")
+    _require_any_permission(db, current_user, ["expense", "payroll_view", "payroll_edit", "ledger_view", "ledger_edit", "dashboard"], "경비 지출결의 수정")
     can_manage_all = (
         _is_admin_user(db, current_user)
         or user_has_permission(db, current_user, "ledger_edit")
@@ -6774,7 +6818,7 @@ def delete_expense_claim_route(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    _require_any_permission(db, current_user, ["payroll_edit", "ledger_edit", "payroll_view", "ledger_view", "dashboard"], "경비 지출결의 삭제")
+    _require_any_permission(db, current_user, ["expense", "payroll_edit", "ledger_edit", "payroll_view", "ledger_view", "dashboard"], "경비 지출결의 삭제")
     can_manage_all = (
         _is_admin_user(db, current_user)
         or user_has_permission(db, current_user, "ledger_edit")
@@ -6972,7 +7016,7 @@ def get_expense_cards_route(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    _require_any_permission(db, current_user, ["payroll_view", "ledger_view", "dashboard"], "경비 카드 목록 조회")
+    _require_any_permission(db, current_user, ["expense", "payroll_view", "ledger_view", "dashboard"], "경비 카드 목록 조회")
     return list_expense_cards(db, current_user, is_admin=_is_admin_user(db, current_user))
 
 
@@ -6982,7 +7026,7 @@ def post_expense_card_route(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    _require_any_permission(db, current_user, ["payroll_view", "payroll_edit", "ledger_view", "ledger_edit", "dashboard"], "경비 카드 등록")
+    _require_any_permission(db, current_user, ["expense", "payroll_view", "payroll_edit", "ledger_view", "ledger_edit", "dashboard"], "경비 카드 등록")
     try:
         return upsert_expense_card(db, payload, current_user, is_admin=_is_admin_user(db, current_user))
     except ValueError as exc:
@@ -6995,7 +7039,7 @@ def delete_expense_card_route(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    _require_any_permission(db, current_user, ["payroll_view", "payroll_edit", "ledger_view", "ledger_edit", "dashboard"], "경비 카드 삭제")
+    _require_any_permission(db, current_user, ["expense", "payroll_view", "payroll_edit", "ledger_view", "ledger_edit", "dashboard"], "경비 카드 삭제")
     try:
         return delete_expense_card(db, card_id, current_user, is_admin=_is_admin_user(db, current_user))
     except PermissionError as exc:
@@ -7009,7 +7053,7 @@ def get_expense_batches_route(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    _require_any_permission(db, current_user, ["payroll_view", "ledger_view", "dashboard"], "경비 배치 목록 조회")
+    _require_any_permission(db, current_user, ["expense", "payroll_view", "ledger_view", "dashboard"], "경비 배치 목록 조회")
     return list_expense_batches(db, current_user, is_admin=_is_admin_user(db, current_user))
 
 
@@ -7024,7 +7068,7 @@ async def post_import_expense_batch_file_route(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    _require_any_permission(db, current_user, ["payroll_view", "payroll_edit", "ledger_view", "ledger_edit", "dashboard"], "카드사 CSV·엑셀 일괄 업로드")
+    _require_any_permission(db, current_user, ["expense", "payroll_view", "payroll_edit", "ledger_view", "ledger_edit", "dashboard"], "카드사 CSV·엑셀 일괄 업로드")
     content = await file.read()
     if len(content) > 10 * 1024 * 1024:
         raise HTTPException(status_code=400, detail="파일 크기는 10MB 이하만 지원합니다.")
@@ -7051,7 +7095,7 @@ def put_expense_batch_route(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    _require_any_permission(db, current_user, ["payroll_view", "payroll_edit", "ledger_view", "ledger_edit", "dashboard"], "경비 배치 수정")
+    _require_any_permission(db, current_user, ["expense", "payroll_view", "payroll_edit", "ledger_view", "ledger_edit", "dashboard"], "경비 배치 수정")
     try:
         items = list(payload.get("items") or [])
         return update_expense_batch(db, batch_id, items, current_user, is_admin=_is_admin_user(db, current_user))
@@ -7068,7 +7112,7 @@ def post_commit_expense_batch_route(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    _require_any_permission(db, current_user, ["payroll_view", "payroll_edit", "ledger_view", "ledger_edit", "dashboard"], "경비 배치 지출결의 일괄 상신")
+    _require_any_permission(db, current_user, ["expense", "payroll_view", "payroll_edit", "ledger_view", "ledger_edit", "dashboard"], "경비 배치 지출결의 일괄 상신")
     can_approve = (
         _is_admin_user(db, current_user)
         or user_has_permission(db, current_user, "ledger_edit")
@@ -7146,7 +7190,7 @@ async def post_scan_receipt_images_route(
     _require_any_permission(
         db,
         current_user,
-        ["payroll_view", "payroll_edit", "ledger_view", "ledger_edit", "dashboard"],
+        ["expense", "payroll_view", "payroll_edit", "ledger_view", "ledger_edit", "dashboard"],
         "모바일 카메라·영수증 이미지 OCR 스캔",
     )
     files_data: list[tuple[str, str, bytes]] = []
@@ -7191,7 +7235,7 @@ def get_receipt_image_file_route(
     _require_any_permission(
         db,
         current_user,
-        ["payroll_view", "payroll_edit", "ledger_view", "ledger_edit", "dashboard"],
+        ["expense", "payroll_view", "payroll_edit", "ledger_view", "ledger_edit", "dashboard"],
         "영수증 이미지 조회",
     )
     can_view_all = (
@@ -7218,7 +7262,7 @@ async def post_reparse_receipt_route(
     _require_any_permission(
         db,
         current_user,
-        ["payroll_view", "payroll_edit", "ledger_view", "ledger_edit", "dashboard"],
+        ["expense", "payroll_view", "payroll_edit", "ledger_view", "ledger_edit", "dashboard"],
         "영수증 이미지 OCR 재분석",
     )
     can_manage_all = (
@@ -7260,7 +7304,7 @@ async def post_scan_pdf_statement_route(
     _require_any_permission(
         db,
         current_user,
-        ["payroll_view", "payroll_edit", "ledger_view", "ledger_edit", "dashboard"],
+        ["expense", "payroll_view", "payroll_edit", "ledger_view", "ledger_edit", "dashboard"],
         "스캔 PDF 명세서 자동 분석",
     )
     pdf_bytes = await file.read()
@@ -7304,7 +7348,7 @@ def post_split_expense_batch_row_route(
     _require_any_permission(
         db,
         current_user,
-        ["payroll_view", "payroll_edit", "ledger_view", "ledger_edit", "dashboard"],
+        ["expense", "payroll_view", "payroll_edit", "ledger_view", "ledger_edit", "dashboard"],
         "경비 행 분할(사적금액·프로젝트 분리)",
     )
     try:
@@ -7339,7 +7383,7 @@ def get_expense_tax_guard_route(
     _require_any_permission(
         db,
         current_user,
-        ["payroll_view", "payroll_edit", "ledger_view", "ledger_edit", "dashboard"],
+        ["expense", "payroll_view", "payroll_edit", "ledger_view", "ledger_edit", "dashboard"],
         "경비 세무 리스크 점검",
     )
     can_view_all = (
@@ -7359,7 +7403,7 @@ def get_vehicle_logs_route(
     _require_any_permission(
         db,
         current_user,
-        ["payroll_view", "payroll_edit", "ledger_view", "ledger_edit", "dashboard"],
+        ["expense", "payroll_view", "payroll_edit", "ledger_view", "ledger_edit", "dashboard"],
         "차량운행일지 조회",
     )
     can_view_all = (
@@ -7379,7 +7423,7 @@ def post_vehicle_log_route(
     _require_any_permission(
         db,
         current_user,
-        ["payroll_view", "payroll_edit", "ledger_view", "ledger_edit", "dashboard"],
+        ["expense", "payroll_view", "payroll_edit", "ledger_view", "ledger_edit", "dashboard"],
         "차량운행일지 등록",
     )
     try:
@@ -7408,7 +7452,7 @@ def delete_vehicle_log_route(
     _require_any_permission(
         db,
         current_user,
-        ["payroll_view", "payroll_edit", "ledger_view", "ledger_edit", "dashboard"],
+        ["expense", "payroll_view", "payroll_edit", "ledger_view", "ledger_edit", "dashboard"],
         "차량운행일지 삭제",
     )
     try:
@@ -7427,7 +7471,7 @@ def get_trip_settlements_route(
     _require_any_permission(
         db,
         current_user,
-        ["payroll_view", "payroll_edit", "ledger_view", "ledger_edit", "dashboard"],
+        ["expense", "payroll_view", "payroll_edit", "ledger_view", "ledger_edit", "dashboard"],
         "출장 정산서 조회",
     )
     can_view_all = (
@@ -7447,7 +7491,7 @@ def post_trip_settlement_route(
     _require_any_permission(
         db,
         current_user,
-        ["payroll_view", "payroll_edit", "ledger_view", "ledger_edit", "dashboard"],
+        ["expense", "payroll_view", "payroll_edit", "ledger_view", "ledger_edit", "dashboard"],
         "출장 정산서 작성",
     )
     try:
@@ -7465,7 +7509,7 @@ def post_submit_trip_claim_route(
     _require_any_permission(
         db,
         current_user,
-        ["payroll_view", "payroll_edit", "ledger_view", "ledger_edit", "dashboard"],
+        ["expense", "payroll_view", "payroll_edit", "ledger_view", "ledger_edit", "dashboard"],
         "출장 정산 지출결의 상신",
     )
     try:
@@ -7496,7 +7540,7 @@ def delete_trip_settlement_route(
     _require_any_permission(
         db,
         current_user,
-        ["payroll_view", "payroll_edit", "ledger_view", "ledger_edit", "dashboard"],
+        ["expense", "payroll_view", "payroll_edit", "ledger_view", "ledger_edit", "dashboard"],
         "출장 정산서 삭제",
     )
     try:
@@ -7515,7 +7559,7 @@ def get_reimburse_batches_route(
     _require_any_permission(
         db,
         current_user,
-        ["payroll_view", "payroll_edit", "ledger_view", "ledger_edit", "dashboard"],
+        ["expense", "payroll_view", "payroll_edit", "ledger_view", "ledger_edit", "dashboard"],
         "개인카드 환급 배치 조회",
     )
     return list_reimburse_batches(db)

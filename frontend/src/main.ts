@@ -44,6 +44,7 @@ const ICONS: Record<string, string> = {
   dashboard: '<rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/>',
   ledger: '<path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z"/><path d="M8 7h8"/><path d="M8 11h8"/><path d="M8 15h5"/>',
   payroll: '<path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1"/><path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4"/>',
+  expenses: '<rect width="20" height="14" x="2" y="5" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/><line x1="6" y1="15" x2="10" y2="15"/>',
   grants: '<path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"/>',
   rates: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/>',
   workflow: '<circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M6 21V9a9 9 0 0 0 9 9"/><path d="M18 15V3"/>',
@@ -180,6 +181,7 @@ const TABS = [
   { id: 'dashboard', group: 'CORE', label: '경영 대시보드', meta: '2026년 12월 누적 가결산', icon: 'dashboard', tip: '누적 손익, 부가세·법인세 예상액과 월별 추이를 한눈에 확인합니다.' },
   { id: 'ledger', group: 'CORE', label: '매입·매출·비용', meta: '세금계산서·법인카드·현금 영수증 원장', icon: 'ledger', tip: '매출·매입뿐 아니라 관리비·인건비·접대비 등 모든 비용을 입력·분류합니다.' },
   { id: 'payroll', group: 'CORE', label: '급여·보너스', meta: '임직원 4대보험·절세 시뮬레이션', icon: 'payroll', tip: '보너스 지급액에 따른 4대보험·법인세 절감액과 현금유출을 계산합니다.' },
+  { id: 'expenses', group: 'CORE', label: '경비 지출결의', meta: '법인·개인카드 · 영수증 OCR · 스캔PDF · 차량 · 출장', icon: 'expenses', tip: '개인별 법인카드·개인카드·영수증 OCR·스캔 PDF·차량운행·출장비 지출결의를 작성·결재하고 회사 비용에 합산합니다.' },
   { id: 'taxrates', group: 'CORE', label: '세율·4대보험', meta: '유효기간별 법령 기준표', icon: 'rates', tip: '개정 세율 초안을 검토·승인하고 기준표를 관리합니다.' },
   { id: 'grants', group: 'CORE', label: '지원사업', meta: '정부·지자체 매칭 공고', icon: 'grants', tip: '기업 조건에 맞는 지원사업을 탐색하고 예상 손익에 반영합니다.' },
   { id: 'workflow', group: 'ERP', label: '워크플로우', meta: '진행현황 · 병목 레이더 · TechMentor 연계', icon: 'workflow', tip: '전체 업무 결재·ECR·ECO 진행 위치와 SLA 초과·단독지체 병목을 그래픽으로 점검합니다.' },
@@ -236,7 +238,8 @@ let PERMISSION_CATALOG: PermissionDef[] = [
   { key: 'dashboard', label: '경영 대시보드 조회', group: '조회', desc: '손익 KPI, 월별 차트, 세무조정 점검 및 재무제표 열람' },
   { key: 'ledger_view', label: '매입·매출·비용 조회', group: '전표', desc: '세금계산서·법인카드·현금영수증 원장 목록 열람' },
   { key: 'ledger_edit', label: '매입·매출·비용 입력·수정', group: '전표', desc: '신규 전표 등록, CSV·엑셀 업로드, 계정과목·공제여부 변경' },
-  { key: 'payroll', label: '급여·보너스 관리', group: '관리', desc: '직원 급여명세·4대보험·인원 변동·보너스 배분 및 결산 반영' },
+  { key: 'payroll', label: '급여·보너스 관리', group: '경영·세무·회계', desc: '직원 급여명세·4대보험·인원 변동·보너스 배분 및 결산 반영' },
+  { key: 'expense', label: '경비 지출결의 (개인별)', group: '경영·세무·회계', desc: '경영·세무·회계 메뉴의 본인 법인·개인카드·영수증·차량·출장 경비 지출결의 작성·상신·조회' },
   { key: 'taxrates_view', label: '세율·4대보험 조회', group: '세율', desc: '현재 적용 세율·4대보험 기준표 열람' },
   { key: 'taxrates_edit', label: '세율·4대보험 등록·승인', group: '세율', desc: '개정 세율 초안 승인 및 신규 세율 등록' },
   { key: 'grants', label: '지원사업 조회·반영', group: '지원사업', desc: '정부·지자체 매칭 공고 열람, 동기화 및 결산 반영' },
@@ -264,6 +267,7 @@ let DEFAULT_USER_PERMISSIONS: string[] = [
   'dashboard',
   'ledger_view',
   'ledger_edit',
+  'expense',
   'taxrates_view',
   'grants',
   'ai_chat',
@@ -316,6 +320,7 @@ function canAccessTab(tabId: string): boolean {
   if (tabId === 'dashboard') return hasPerm('dashboard');
   if (tabId === 'ledger') return hasPerm('ledger_view') || hasPerm('ledger_edit');
   if (tabId === 'payroll') return hasPerm('payroll');
+  if (tabId === 'expenses') return hasPerm('expense');
   if (tabId === 'taxrates') return hasPerm('taxrates_view') || hasPerm('taxrates_edit');
   if (tabId === 'grants') return hasPerm('grants');
   if (tabId === 'workflow') return hasPerm('workflow_use');
@@ -663,7 +668,7 @@ function renderNavigation(): void {
     dHtml += `
       <div>
         <button type="button" onclick="toggleCoreNavGroup()" class="sidebar-label w-full px-2 pt-0.5 pb-1 flex items-center justify-between text-[11px] font-medium text-[var(--muted-foreground)] hover:text-[var(--foreground)] ${sidebarCollapsed ? 'hidden' : ''}">
-          <span>경영 · 세무 코어</span>
+          <span>경영·세무·회계</span>
           <span>${coreNavExpanded ? '▾' : '▸'}</span>
         </button>
         <div class="space-y-0.5 ${coreNavExpanded || sidebarCollapsed ? '' : 'hidden'}">
@@ -702,7 +707,7 @@ function renderNavigation(): void {
     };
     let mHtml = '';
     if (coreTabs.length > 0) {
-      mHtml += `<div><button type="button" onclick="toggleCoreNavGroup()" class="w-full px-2 pt-0.5 pb-1 flex items-center justify-between text-[11px] font-medium text-[var(--muted-foreground)]"><span>경영 · 세무 코어</span><span>${coreNavExpanded ? '▾' : '▸'}</span></button><div class="space-y-0.5 ${coreNavExpanded ? '' : 'hidden'}">${coreTabs.map(renderMobileBtn).join('')}</div></div>`;
+      mHtml += `<div><button type="button" onclick="toggleCoreNavGroup()" class="w-full px-2 pt-0.5 pb-1 flex items-center justify-between text-[11px] font-medium text-[var(--muted-foreground)]"><span>경영·세무·회계</span><span>${coreNavExpanded ? '▾' : '▸'}</span></button><div class="space-y-0.5 ${coreNavExpanded ? '' : 'hidden'}">${coreTabs.map(renderMobileBtn).join('')}</div></div>`;
     }
     if (erpTabs.length > 0) {
       mHtml += `<div class="pt-2.5 mt-2 border-t border-[var(--card-border)]"><button type="button" onclick="toggleErpNavGroup()" class="w-full px-2 pb-1 flex items-center justify-between text-[11px] font-medium text-[var(--muted-foreground)]"><span>제조 · 운영 ERP</span><span>${erpNavExpanded ? '▾' : '▸'}</span></button><div class="space-y-0.5 ${erpNavExpanded ? '' : 'hidden'}">${erpTabs.map(renderMobileBtn).join('')}</div></div>`;
@@ -746,6 +751,11 @@ function renderHeaderActions(tabId: string): void {
       </button>
       <button onclick="generateBonusAdvisory()" class="btn-primary h-9 px-3.5 rounded-lg inline-flex items-center gap-1.5 text-xs font-medium focus-ring">
         ${svgIcon('wand')}<span>절세 의견 생성</span>
+      </button>`;
+  } else if (tabId === 'expenses') {
+    box.innerHTML = `
+      <button type="button" onclick="loadExpenseClaims()" class="btn-secondary h-9 px-3 rounded-lg inline-flex items-center gap-1.5 text-xs font-medium focus-ring">
+        ${svgIcon('refresh')}<span>새로고침</span>
       </button>`;
   } else if (tabId === 'grants') {
     box.innerHTML = `
@@ -794,6 +804,7 @@ function switchTab(tabId: string): void {
     renderDashboardWorkflowProgress();
   }
   if (tabId === 'workflow') loadWorkflowRadar();
+  if (tabId === 'expenses') void loadExpenseClaims();
   if (tabId === 'sales') loadSalesOverview();
   if (tabId === 'engineering') loadEngineeringOverview();
   if (tabId === 'production') loadProductionOverview();
@@ -6145,8 +6156,11 @@ function navigateToErpDeepLink(action: ErpDeepLinkAction): void {
     }
   } else if (action.tab === 'mdm' && (sub === 'ITEMS' || sub === 'PARTNERS' || sub === 'PERIOD' || sub === 'ASSETS' || sub === 'CASHFLOW' || sub === 'BUDGET' || sub === 'PROJECT' || sub === 'AUDIT')) {
     setMdmSubTab(sub);
-  } else if (action.tab === 'payroll' && (sub === 'PAYROLL' || sub === 'ATTEND' || sub === 'EXPENSE' || sub.startsWith('EXPENSE_'))) {
+  } else if (action.tab === 'payroll' && (sub === 'PAYROLL' || sub === 'ATTEND')) {
     setPayrollSubTab(sub as any);
+  } else if (action.tab === 'expenses' || (action.tab === 'payroll' && (sub === 'EXPENSE' || sub.startsWith('EXPENSE_')))) {
+    switchTab('expenses');
+    setExpenseSubTab(sub.startsWith('EXPENSE_') ? (sub.replace('EXPENSE_', '') as any) : 'MAIN');
   } else if (action.tab === 'engineering' && (sub === 'BOM' || sub === 'IMPACT' || sub === 'ECO')) {
     setEngSubTab(sub);
   } else if (action.tab === 'purchasing' && (sub === 'PO' || sub === 'PR' || sub === 'AP' || sub === 'VENDOR')) {
@@ -6719,7 +6733,7 @@ async function loadCompletedWorkflows(page = 1): Promise<void> {
                   <td class="py-2.5 px-3"><div class="font-medium">${escHtml(c.title)}</div><div class="text-[10px] text-[var(--muted-foreground)]">${escHtml(c.blueprintCode)} · 기안 ${escHtml(c.authorName || '-')} · v${c.version || 1}</div></td>
                   <td class="py-2.5 px-3 max-w-xs truncate text-[11px] text-[var(--muted-foreground)]" title="${escHtml(nodesTxt)}">${escHtml(nodesTxt || '-')}</td>
                   <td class="py-2.5 px-3"><div class="flex flex-wrap items-center gap-1"><span class="px-1.5 py-0.5 rounded text-[10px] font-semibold ${stateCls}">${escHtml(c.state)}</span>${archBadge}</div>${c.archiveNote ? `<div class="text-[10px] text-[var(--muted-foreground)] mt-0.5 truncate max-w-[200px]">${escHtml(c.archiveNote)}</div>` : ''}</td>
-                  <td class="py-2.5 px-3 text-right space-x-1 whitespace-nowrap"><button type="button" onclick="openCompletedWorkflowModal('${escHtml(c.id)}', false)" class="btn-secondary h-6 px-2 rounded text-[10px]">열람</button>${adminBtns}</td>
+                  <td class="py-2.5 px-3 text-right whitespace-nowrap"><div class="table-action-group"><button type="button" onclick="openCompletedWorkflowModal('${escHtml(c.id)}', false)" class="btn-secondary h-6 px-2 rounded text-[10px]">열람</button>${adminBtns}</div></td>
                 </tr>`;
               })
               .join('');
@@ -7365,40 +7379,47 @@ function setMdmSubTab(tab: 'ITEMS' | 'PARTNERS' | 'PERIOD' | 'ASSETS' | 'CASHFLO
 }
 
 function setPayrollSubTab(tab: 'PAYROLL' | 'ATTEND' | 'EXPENSE' | 'EXPENSE_VEHICLE' | 'EXPENSE_TRIP' | 'EXPENSE_GUARD'): void {
-  const isExpSub = tab.startsWith('EXPENSE_');
-  const outerTab: 'PAYROLL' | 'ATTEND' | 'EXPENSE' = isExpSub ? 'EXPENSE' : (tab as 'PAYROLL' | 'ATTEND' | 'EXPENSE');
-  (['PAYROLL', 'ATTEND', 'EXPENSE'] as const).forEach((t) => {
+  if (tab === 'EXPENSE' || tab.startsWith('EXPENSE_')) {
+    switchTab('expenses');
+    setExpenseSubTab(tab.startsWith('EXPENSE_') ? (tab.replace('EXPENSE_', '') as 'VEHICLE' | 'TRIP' | 'GUARD') : 'MAIN');
+    return;
+  }
+  (['PAYROLL', 'ATTEND'] as const).forEach((t) => {
     const btn = document.getElementById('pay-sub-' + t);
     const view = document.getElementById('pay-view-' + t);
-    const on = t === outerTab;
+    const on = t === tab;
     if (btn) {
       btn.style.background = on ? 'var(--primary)' : 'var(--content)';
       btn.style.color = on ? 'var(--primary-foreground)' : 'var(--muted-foreground)';
     }
     view?.classList.toggle('hidden', !on);
   });
-  if (outerTab === 'ATTEND') {
+  if (tab === 'ATTEND') {
     void loadHrAttendance();
-  } else if (outerTab === 'EXPENSE') {
-    void loadExpenseClaims();
-    if (isExpSub) {
-      setExpenseSubTab(tab.replace('EXPENSE_', '') as 'VEHICLE' | 'TRIP' | 'GUARD');
-    }
   }
 }
 
 function populatePayrollEmployeeSelectors(): void {
-  const opts = employeesSample
+  const empOpts = employeesSample
     .map((e) => `<option value="${escHtml(e.id)}">${escHtml(e.name)} (${escHtml(e.id)})</option>`)
     .join('');
-  ['hr-att-emp', 'hr-lv-emp', 'exp-emp'].forEach((id) => {
+  ['hr-att-emp', 'hr-lv-emp'].forEach((id) => {
     const sel = document.getElementById(id) as HTMLSelectElement | null;
-    if (sel && opts) {
+    if (sel && empOpts) {
       const prev = sel.value;
-      sel.innerHTML = opts;
+      sel.innerHTML = empOpts;
       if (prev) sel.value = prev;
     }
   });
+  const expSel = document.getElementById('exp-emp') as HTMLSelectElement | null;
+  if (expSel) {
+    const fallbackOpt = currentUser
+      ? `<option value="">${escHtml(currentUser.name || currentUser.email || '본인')} (본인)</option>`
+      : `<option value="">본인 계정</option>`;
+    const prev = expSel.value;
+    expSel.innerHTML = empOpts || fallbackOpt;
+    if (prev && Array.from(expSel.options).some((o) => o.value === prev)) expSel.value = prev;
+  }
 }
 
 async function loadHrAttendance(): Promise<void> {
@@ -7451,11 +7472,11 @@ async function loadHrAttendance(): Promise<void> {
                   <td class="p-2.5">${escHtml(lv.leaveType)} · ${escHtml(lv.startDate)} (${lv.days}일)</td>
                   <td class="p-2.5 text-[var(--muted-foreground)]">${escHtml(lv.reason || '-')}</td>
                   <td class="p-2.5"><span class="px-1.5 py-0.5 rounded text-[10px] font-semibold ${badgeCls}">${escHtml(lv.state)}</span></td>
-                  <td class="p-2.5 text-right space-x-1">${
+                  <td class="p-2.5 text-right whitespace-nowrap"><div class="table-action-group">${
                     lv.state === 'PENDING' && canDecide
                       ? `<button type="button" onclick="decideLeaveRequest('${escHtml(lv.id)}','APPROVE')" class="btn-primary h-6 px-2 rounded text-[10px]">승인</button><button type="button" onclick="decideLeaveRequest('${escHtml(lv.id)}','REJECT')" class="btn-secondary h-6 px-2 rounded text-[10px] text-[var(--error)]">반려</button>`
                       : '-'
-                  }</td>
+                  }</div></td>
                 </tr>`;
               })
               .join('');
@@ -7711,7 +7732,7 @@ function renderActiveExpenseBatch(): void {
         <td class="p-2 space-y-1"><select onchange="updateExpenseBatchCell(${idx}, 'accountCode', this.value)" class="px-1.5 py-0.5 rounded bg-[var(--content)] border border-[var(--border)] block">${acctOpts}</select><select onchange="updateExpenseBatchCell(${idx}, 'expenseCategory', this.value)" class="px-1.5 py-0.5 rounded bg-[var(--content)] border border-[var(--border)] text-[10px] block">${catOpts}</select></td>
         <td class="p-2"><select onchange="updateExpenseBatchCell(${idx}, 'deduct', this.value)" class="px-1.5 py-1 rounded bg-[var(--content)] border border-[var(--border)]"><option value="Y" ${it.deduct === 'Y' ? 'selected' : ''}>공제(Y)</option><option value="N" ${it.deduct === 'N' ? 'selected' : ''}>불공제(N)</option></select></td>
         <td class="p-2 text-right space-y-1 whitespace-nowrap"><input type="number" min="0" value="${Number(it.supplyAmt || 0)}" onchange="updateExpenseBatchAmount(${idx}, 'supplyAmt', this.value)" class="w-24 px-1.5 py-0.5 rounded bg-[var(--content)] border ${amtMissing ? 'border-[var(--error)]' : 'border-[var(--border)]'} text-right tabular-nums font-semibold block ml-auto" /><input type="number" min="0" value="${Number(it.vatAmt || 0)}" onchange="updateExpenseBatchAmount(${idx}, 'vatAmt', this.value)" class="w-20 px-1.5 py-0.5 rounded bg-[var(--content)] border border-[var(--border)] text-right tabular-nums text-[10px] text-[var(--muted-foreground)] block ml-auto" /></td>
-        <td class="p-2 space-y-1"><input type="text" value="${escHtml(it.projectCode || '')}" onchange="updateExpenseBatchCell(${idx}, 'projectCode', this.value.toUpperCase())" placeholder="PRJ-..." class="w-20 px-1.5 py-0.5 rounded bg-[var(--content)] border border-[var(--border)] uppercase font-mono block" /><div class="flex flex-wrap items-center gap-1">${it.previewUrl ? `<button type="button" onclick="event.stopPropagation(); selectExpenseReceiptRow(${idx})" class="btn-secondary h-5 px-1.5 rounded text-[10px]">원본</button>` : ''}<button type="button" onclick="event.stopPropagation(); openSplitExpenseBatchRow(${idx})" class="btn-secondary h-5 px-1.5 rounded text-[10px]">분할</button><button type="button" onclick="event.stopPropagation(); removeExpenseBatchRow(${idx})" class="btn-secondary h-5 px-1.5 rounded text-[10px] text-[var(--error)]">제외</button></div></td>
+        <td class="p-2 space-y-1 whitespace-nowrap"><input type="text" value="${escHtml(it.projectCode || '')}" onchange="updateExpenseBatchCell(${idx}, 'projectCode', this.value.toUpperCase())" placeholder="PRJ-..." class="w-20 px-1.5 py-0.5 rounded bg-[var(--content)] border border-[var(--border)] uppercase font-mono block" /><div class="table-action-group">${it.previewUrl ? `<button type="button" onclick="event.stopPropagation(); selectExpenseReceiptRow(${idx})" class="btn-secondary h-5 px-1.5 rounded text-[10px]">원본</button>` : ''}<button type="button" onclick="event.stopPropagation(); openSplitExpenseBatchRow(${idx})" class="btn-secondary h-5 px-1.5 rounded text-[10px]">분할</button><button type="button" onclick="event.stopPropagation(); removeExpenseBatchRow(${idx})" class="btn-secondary h-5 px-1.5 rounded text-[10px] text-[var(--error)]">제외</button></div></td>
       </tr>`;
     })
     .join('');
@@ -8027,6 +8048,38 @@ async function reimburseExpenseClaimRow(claimId: string): Promise<void> {
   }
 }
 
+let cachedExpenseClaims: any[] = [];
+const selectedExpenseClaimIds = new Set<string>();
+
+function updateExpenseSelectionUi(canApprove = hasPerm('ledger_edit') || hasPerm('payroll_edit')): void {
+  const cntEl = document.getElementById('exp-selected-count');
+  if (cntEl) cntEl.textContent = `선택 ${selectedExpenseClaimIds.size}건`;
+  const checkAll = document.getElementById('exp-claims-check-all') as HTMLInputElement | null;
+  if (checkAll) {
+    checkAll.checked = cachedExpenseClaims.length > 0 && selectedExpenseClaimIds.size === cachedExpenseClaims.length;
+    checkAll.indeterminate = selectedExpenseClaimIds.size > 0 && selectedExpenseClaimIds.size < cachedExpenseClaims.length;
+  }
+  document.getElementById('btn-exp-bulk-approve')?.classList.toggle('hidden', !canApprove);
+  document.getElementById('btn-exp-bulk-reject')?.classList.toggle('hidden', !canApprove);
+}
+
+function toggleExpenseClaimSelection(claimId: string, checked: boolean): void {
+  if (checked) selectedExpenseClaimIds.add(claimId);
+  else selectedExpenseClaimIds.delete(claimId);
+  updateExpenseSelectionUi();
+}
+
+function toggleAllExpenseClaims(checked: boolean): void {
+  selectedExpenseClaimIds.clear();
+  if (checked) {
+    cachedExpenseClaims.forEach((c) => selectedExpenseClaimIds.add(String(c.id)));
+  }
+  document.querySelectorAll<HTMLInputElement>('.exp-claim-row-chk').forEach((chk) => {
+    chk.checked = checked;
+  });
+  updateExpenseSelectionUi();
+}
+
 async function loadExpenseClaims(): Promise<void> {
   populatePayrollEmployeeSelectors();
   void loadExpenseCards();
@@ -8052,9 +8105,16 @@ async function loadExpenseClaims(): Promise<void> {
     if (!tbody) return;
     const canApprove = hasPerm('ledger_edit') || hasPerm('payroll_edit');
     const claims: any[] = res.claims || [];
+    cachedExpenseClaims = claims;
+    const validIds = new Set(claims.map((c) => String(c.id)));
+    Array.from(selectedExpenseClaimIds).forEach((id) => {
+      if (!validIds.has(id)) selectedExpenseClaimIds.delete(id);
+    });
+    updateExpenseSelectionUi(canApprove);
+
     tbody.innerHTML =
       claims.length === 0
-        ? `<tr><td colspan="7" class="py-6 text-center text-[var(--muted-foreground)]">등록된 경비 지출결의가 없습니다.</td></tr>`
+        ? `<tr><td colspan="8" class="py-6 text-center text-[var(--muted-foreground)]">등록된 경비 지출결의가 없습니다.</td></tr>`
         : claims
             .map((c) => {
               const badgeCls =
@@ -8069,22 +8129,27 @@ async function loadExpenseClaims(): Promise<void> {
               const receiptBtn = c.receiptPreviewUrl
                 ? `<button type="button" onclick="openClaimReceiptPreview('${escHtml(c.receiptPreviewUrl)}', '${escHtml(c.claimNo)} · ${escHtml(c.vendor)}', '${escHtml(c.receiptMimeType || '')}')" class="btn-secondary h-6 px-2 rounded text-[10px]">${c.receiptMimeType === 'application/pdf' ? 'PDF' : '영수증'}</button>`
                 : '';
+              const checked = selectedExpenseClaimIds.has(String(c.id)) ? 'checked' : '';
+              let rowBtns = receiptBtn;
+              if (c.state === 'SUBMITTED') {
+                if (canApprove) {
+                  rowBtns += `<button type="button" onclick="decideExpenseClaim('${escHtml(c.id)}','APPROVE')" class="btn-primary h-6 px-2 rounded text-[10px]">승인·전기</button><button type="button" onclick="decideExpenseClaim('${escHtml(c.id)}','REJECT')" class="btn-secondary h-6 px-2 rounded text-[10px] text-[var(--error)]">반려</button>`;
+                }
+                rowBtns += `<button type="button" onclick="openExpenseClaimEditModal('${escHtml(c.id)}')" class="btn-secondary h-6 px-2 rounded text-[10px]">수정</button><button type="button" onclick="deleteExpenseClaimRow('${escHtml(c.id)}')" class="btn-secondary h-6 px-2 rounded text-[10px] text-[var(--error)]">삭제</button>`;
+              } else if (c.state === 'REJECTED') {
+                rowBtns += `<button type="button" onclick="requestExpenseClaimApproval('${escHtml(c.id)}')" class="btn-primary h-6 px-2 rounded text-[10px]">승인요청</button><button type="button" onclick="openExpenseClaimEditModal('${escHtml(c.id)}')" class="btn-secondary h-6 px-2 rounded text-[10px]">수정</button><button type="button" onclick="deleteExpenseClaimRow('${escHtml(c.id)}')" class="btn-secondary h-6 px-2 rounded text-[10px] text-[var(--error)]">삭제</button>`;
+              } else if (c.state === 'APPROVED' && c.isReimbursable && c.reimbState !== 'PAID' && canApprove) {
+                rowBtns += `<button type="button" onclick="reimburseExpenseClaimRow('${escHtml(c.id)}')" class="btn-secondary h-6 px-2 rounded text-[10px] text-[var(--primary)]">환급완료</button>`;
+              }
               return `<tr class="hover:bg-[var(--content)]/50">
-                <td class="p-2.5"><div class="font-mono font-semibold">${escHtml(c.claimNo)}</div><div class="text-[10px] text-[var(--muted-foreground)] tabular-nums">${escHtml(c.claimDate)}</div></td>
-                <td class="p-2.5"><div class="font-medium">${escHtml(c.empName)} <span class="text-[10px] text-[var(--muted-foreground)]">${escHtml(c.paymentSource || '법인카드')}${c.cardLast4 ? `(*${escHtml(c.cardLast4)})` : ''}</span></div><div class="text-[10px] font-mono text-[var(--primary)]">${escHtml(c.projectCode || c.ownerEmail || '-')}</div></td>
-                <td class="p-2.5"><div class="font-medium">${escHtml(c.vendor)}</div><div class="text-[10px] text-[var(--muted-foreground)]">${escHtml(c.description || '-')}</div></td>
-                <td class="p-2.5"><div>${escHtml(c.accountCode)}</div><div class="text-[10px] text-[var(--muted-foreground)]">부가세 ${c.deduct === 'N' ? '불공제' : '공제'}</div></td>
-                <td class="p-2.5 text-right tabular-nums font-semibold">${fmt((c.supplyAmt || 0) + (c.vatAmt || 0))}</td>
-                <td class="p-2.5"><span class="px-1.5 py-0.5 rounded text-[10px] font-semibold ${badgeCls}">${escHtml(c.state)}</span>${c.linkedTxId ? `<div class="font-mono text-[10px] text-[var(--muted-foreground)] mt-0.5">${escHtml(c.linkedTxId)}</div>` : ''}${reimbTag}</td>
-                <td class="p-2.5 text-right space-x-1">${receiptBtn}${
-                  c.state === 'SUBMITTED'
-                    ? `${canApprove ? `<button type="button" onclick="decideExpenseClaim('${escHtml(c.id)}','APPROVE')" class="btn-primary h-6 px-2 rounded text-[10px]">승인·전기</button><button type="button" onclick="decideExpenseClaim('${escHtml(c.id)}','REJECT')" class="btn-secondary h-6 px-2 rounded text-[10px] text-[var(--error)]">반려</button>` : ''}<button type="button" onclick="deleteExpenseClaimRow('${escHtml(c.id)}')" class="btn-secondary h-6 px-2 rounded text-[10px]">삭제</button>`
-                    : c.state === 'APPROVED' && c.isReimbursable && c.reimbState !== 'PAID' && canApprove
-                      ? `<button type="button" onclick="reimburseExpenseClaimRow('${escHtml(c.id)}')" class="btn-secondary h-6 px-2 rounded text-[10px] text-[var(--primary)]">환급완료</button>`
-                      : c.state === 'REJECTED'
-                        ? `<button type="button" onclick="deleteExpenseClaimRow('${escHtml(c.id)}')" class="btn-secondary h-6 px-2 rounded text-[10px]">삭제</button>`
-                        : (!receiptBtn ? '-' : '')
-                }</td>
+                <td class="p-2.5 text-center"><input type="checkbox" class="exp-claim-row-chk rounded border-[var(--border)] accent-[var(--primary)] cursor-pointer" ${checked} onchange="toggleExpenseClaimSelection('${escHtml(c.id)}', this.checked)" aria-label="${escHtml(c.claimNo)} 선택" /></td>
+                <td class="p-2.5 whitespace-nowrap"><div class="font-mono font-semibold">${escHtml(c.claimNo)}</div><div class="text-[10px] text-[var(--muted-foreground)] tabular-nums">${escHtml(c.claimDate)}</div></td>
+                <td class="p-2.5 whitespace-nowrap"><div class="font-medium">${escHtml(c.empName)} <span class="text-[10px] text-[var(--muted-foreground)]">${escHtml(c.paymentSource || '법인카드')}${c.cardLast4 ? `(*${escHtml(c.cardLast4)})` : ''}</span></div><div class="text-[10px] font-mono text-[var(--primary)]">${escHtml(c.projectCode || c.ownerEmail || '-')}</div></td>
+                <td class="p-2.5 min-w-[160px]"><div class="font-medium">${escHtml(c.vendor)}</div><div class="text-[10px] text-[var(--muted-foreground)]">${escHtml(c.description || '-')}</div></td>
+                <td class="p-2.5 whitespace-nowrap"><div>${escHtml(c.accountCode)}</div><div class="text-[10px] text-[var(--muted-foreground)]">부가세 ${c.deduct === 'N' ? '불공제' : '공제'}</div></td>
+                <td class="p-2.5 text-right tabular-nums font-semibold whitespace-nowrap">${fmt((c.supplyAmt || 0) + (c.vatAmt || 0))}</td>
+                <td class="p-2.5 whitespace-nowrap"><span class="px-1.5 py-0.5 rounded text-[10px] font-semibold ${badgeCls}">${escHtml(c.state)}</span>${c.linkedTxId ? `<div class="font-mono text-[10px] text-[var(--muted-foreground)] mt-0.5">${escHtml(c.linkedTxId)}</div>` : ''}${reimbTag}</td>
+                <td class="p-2.5 text-right whitespace-nowrap"><div class="table-action-group">${rowBtns || '-'}</div></td>
               </tr>`;
             })
             .join('');
@@ -8138,13 +8203,13 @@ async function loadVehicleLogs(): Promise<void> {
       ? logs
           .map(
             (r) => `<tr class="hover:bg-[var(--content)]/50">
-              <td class="p-2.5"><div class="font-mono font-semibold">${escHtml(r.logNo)}</div><div class="text-[10px] text-[var(--muted-foreground)] tabular-nums">${escHtml(r.driveDate)}</div></td>
-              <td class="p-2.5"><div class="font-medium">${escHtml(r.vehicleNo)} (${escHtml(r.vehicleName)})</div><div class="text-[10px] text-[var(--muted-foreground)]">${escHtml(r.empName)}</div></td>
+              <td class="p-2.5 whitespace-nowrap"><div class="font-mono font-semibold">${escHtml(r.logNo)}</div><div class="text-[10px] text-[var(--muted-foreground)] tabular-nums">${escHtml(r.driveDate)}</div></td>
+              <td class="p-2.5 whitespace-nowrap"><div class="font-medium">${escHtml(r.vehicleNo)} (${escHtml(r.vehicleName)})</div><div class="text-[10px] text-[var(--muted-foreground)]">${escHtml(r.empName)}</div></td>
               <td class="p-2.5">${escHtml(r.departure || '-')} → ${escHtml(r.destination || '-')}</td>
-              <td class="p-2.5"><span class="px-1.5 py-0.5 rounded text-[10px] ${r.purpose === 'PERSONAL' ? 'bg-[var(--warning)]/15 text-[var(--warning)]' : 'bg-[var(--success)]/15 text-[var(--success)]'}">${pLbl[r.purpose] || r.purpose}</span></td>
-              <td class="p-2.5 text-right tabular-nums">${r.distanceKm}km (${r.businessKm}km)</td>
-              <td class="p-2.5 text-right tabular-nums font-semibold">${fmt(r.fuelTollKrw)}</td>
-              <td class="p-2.5 text-right"><button type="button" onclick="deleteVehicleLogRow('${escHtml(r.id)}')" class="btn-secondary h-6 px-2 rounded text-[10px] text-[var(--error)]">삭제</button></td>
+              <td class="p-2.5 whitespace-nowrap"><span class="px-1.5 py-0.5 rounded text-[10px] ${r.purpose === 'PERSONAL' ? 'bg-[var(--warning)]/15 text-[var(--warning)]' : 'bg-[var(--success)]/15 text-[var(--success)]'}">${pLbl[r.purpose] || r.purpose}</span></td>
+              <td class="p-2.5 text-right tabular-nums whitespace-nowrap">${r.distanceKm}km (${r.businessKm}km)</td>
+              <td class="p-2.5 text-right tabular-nums font-semibold whitespace-nowrap">${fmt(r.fuelTollKrw)}</td>
+              <td class="p-2.5 text-right whitespace-nowrap"><div class="table-action-group"><button type="button" onclick="deleteVehicleLogRow('${escHtml(r.id)}')" class="btn-secondary h-6 px-2 rounded text-[10px] text-[var(--error)]">삭제</button></div></td>
             </tr>`
           )
           .join('')
@@ -8197,15 +8262,15 @@ async function loadTripSettlements(): Promise<void> {
       ? trips
           .map(
             (t) => `<tr class="hover:bg-[var(--content)]/50">
-              <td class="p-2.5"><div class="font-mono font-semibold">${escHtml(t.tripNo)}</div><div class="text-[10px] text-[var(--muted-foreground)] tabular-nums">${escHtml(t.startDate)} ~ ${escHtml(t.endDate)} (${t.daysCount}일)</div></td>
+              <td class="p-2.5 whitespace-nowrap"><div class="font-mono font-semibold">${escHtml(t.tripNo)}</div><div class="text-[10px] text-[var(--muted-foreground)] tabular-nums">${escHtml(t.startDate)} ~ ${escHtml(t.endDate)} (${t.daysCount}일)</div></td>
               <td class="p-2.5"><div class="font-medium">${escHtml(t.empName)} · ${escHtml(t.title)}</div><div class="text-[10px] text-[var(--muted-foreground)]">${escHtml(t.destination)} ${t.projectCode ? `· ${escHtml(t.projectCode)}` : ''}</div></td>
-              <td class="p-2.5 text-right tabular-nums"><div class="font-semibold">${fmt(t.totalKrw)}</div><div class="text-[10px] text-[var(--muted-foreground)]">일비 ${fmt(t.perDiemTotalKrw)} · 숙박 ${fmt(t.lodgingKrw)} · 교통 ${fmt(t.transportKrw)}</div></td>
-              <td class="p-2.5"><div>${pkMap[t.paymentKind] || t.paymentKind}</div><span class="px-1.5 py-0.5 rounded text-[10px] font-semibold ${t.state === 'APPROVED' ? 'bg-[var(--success)]/15 text-[var(--success)]' : 'bg-[var(--warning)]/15 text-[var(--warning)]'}">${escHtml(t.state)}</span></td>
-              <td class="p-2.5 text-right space-x-1">${
+              <td class="p-2.5 text-right tabular-nums whitespace-nowrap"><div class="font-semibold">${fmt(t.totalKrw)}</div><div class="text-[10px] text-[var(--muted-foreground)]">일비 ${fmt(t.perDiemTotalKrw)} · 숙박 ${fmt(t.lodgingKrw)} · 교통 ${fmt(t.transportKrw)}</div></td>
+              <td class="p-2.5 whitespace-nowrap"><div>${pkMap[t.paymentKind] || t.paymentKind}</div><span class="px-1.5 py-0.5 rounded text-[10px] font-semibold ${t.state === 'APPROVED' ? 'bg-[var(--success)]/15 text-[var(--success)]' : 'bg-[var(--warning)]/15 text-[var(--warning)]'}">${escHtml(t.state)}</span></td>
+              <td class="p-2.5 text-right whitespace-nowrap"><div class="table-action-group">${
                 t.state === 'DRAFT'
                   ? `<button type="button" onclick="convertTripToClaimRow('${escHtml(t.id)}')" class="btn-primary h-6 px-2 rounded text-[10px]">지출결의 전환</button><button type="button" onclick="deleteTripSettlementRow('${escHtml(t.id)}')" class="btn-secondary h-6 px-2 rounded text-[10px] text-[var(--error)]">삭제</button>`
                   : `<span class="text-[10px] text-[var(--muted-foreground)]">상신완료</span>`
-              }</td>
+              }</div></td>
             </tr>`
           )
           .join('')
@@ -8398,11 +8463,140 @@ async function decideExpenseClaim(claimId: string, decision: 'APPROVE' | 'REJECT
 async function deleteExpenseClaimRow(claimId: string): Promise<void> {
   try {
     await apiDelete(`/api/payroll/expenses/${encodeURIComponent(claimId)}`);
+    selectedExpenseClaimIds.delete(claimId);
     await loadExpenseClaims();
     void loadUnifiedNotifications();
     showToast('지출결의가 삭제되었습니다.');
   } catch (err: any) {
     showToast(err?.message || '지출결의 삭제 실패');
+  }
+}
+
+function openExpenseClaimEditModal(claimId: string): void {
+  const claim = cachedExpenseClaims.find((c) => String(c.id) === String(claimId));
+  if (!claim) {
+    showToast('수정할 경비 지출결의를 찾을 수 없습니다.');
+    return;
+  }
+  if (claim.state === 'APPROVED') {
+    showToast('이미 승인·원장 전기된 경비 지출결의는 수정할 수 없습니다.');
+    return;
+  }
+  (document.getElementById('exp-edit-id') as HTMLInputElement).value = String(claim.id);
+  const noEl = document.getElementById('exp-edit-claim-no');
+  if (noEl) noEl.textContent = `${claim.claimNo} · ${claim.empName} (${claim.state})`;
+  (document.getElementById('exp-edit-date') as HTMLInputElement).value = String(claim.claimDate || '2026-12-16').slice(0, 10);
+  (document.getElementById('exp-edit-category') as HTMLSelectElement).value = String(claim.expenseCategory || 'CORP_CARD');
+  (document.getElementById('exp-edit-vendor') as HTMLInputElement).value = String(claim.vendor || '');
+  (document.getElementById('exp-edit-supply') as HTMLInputElement).value = String(claim.supplyAmt || 0);
+  (document.getElementById('exp-edit-vat') as HTMLInputElement).value = String(claim.vatAmt || 0);
+  (document.getElementById('exp-edit-acct') as HTMLSelectElement).value = String(claim.accountCode || '관리비');
+  (document.getElementById('exp-edit-deduct') as HTMLSelectElement).value = String(claim.deduct || 'Y');
+  (document.getElementById('exp-edit-project') as HTMLInputElement).value = String(claim.projectCode || '');
+  (document.getElementById('exp-edit-desc') as HTMLInputElement).value = String(claim.description || '');
+  const resChk = document.getElementById('exp-edit-resubmit') as HTMLInputElement | null;
+  if (resChk) resChk.checked = claim.state === 'REJECTED' || claim.state === 'SUBMITTED';
+  document.getElementById('exp-edit-claim-modal')?.classList.remove('hidden');
+}
+
+function openSelectedExpenseClaimEdit(): void {
+  const ids = Array.from(selectedExpenseClaimIds);
+  if (ids.length === 0) {
+    showToast('수정할 경비 지출결의를 1건 체크하세요.');
+    return;
+  }
+  if (ids.length > 1) {
+    showToast('수정은 1건만 선택해서 진행할 수 있습니다.');
+    return;
+  }
+  openExpenseClaimEditModal(ids[0]);
+}
+
+function closeExpenseClaimEditModal(): void {
+  document.getElementById('exp-edit-claim-modal')?.classList.add('hidden');
+}
+
+async function saveExpenseClaimEdit(): Promise<void> {
+  const claimId = (document.getElementById('exp-edit-id') as HTMLInputElement | null)?.value || '';
+  if (!claimId) return;
+  try {
+    await apiPut<any>(`/api/payroll/expenses/${encodeURIComponent(claimId)}`, {
+      claimDate: (document.getElementById('exp-edit-date') as HTMLInputElement | null)?.value || '',
+      expenseCategory: (document.getElementById('exp-edit-category') as HTMLSelectElement | null)?.value || 'CORP_CARD',
+      vendor: (document.getElementById('exp-edit-vendor') as HTMLInputElement | null)?.value.trim() || '',
+      supplyAmt: Number((document.getElementById('exp-edit-supply') as HTMLInputElement | null)?.value || 0),
+      vatAmt: Number((document.getElementById('exp-edit-vat') as HTMLInputElement | null)?.value || 0),
+      accountCode: (document.getElementById('exp-edit-acct') as HTMLSelectElement | null)?.value || '관리비',
+      deduct: (document.getElementById('exp-edit-deduct') as HTMLSelectElement | null)?.value || 'Y',
+      projectCode: (document.getElementById('exp-edit-project') as HTMLInputElement | null)?.value.trim().toUpperCase() || '',
+      description: (document.getElementById('exp-edit-desc') as HTMLInputElement | null)?.value.trim() || '',
+      resubmit: Boolean((document.getElementById('exp-edit-resubmit') as HTMLInputElement | null)?.checked),
+    });
+    closeExpenseClaimEditModal();
+    await loadExpenseClaims();
+    void loadUnifiedNotifications();
+    showToast('경비 지출결의가 수정되었습니다.');
+  } catch (err: any) {
+    showToast(err?.message || '지출결의 수정 실패');
+  }
+}
+
+async function requestExpenseClaimApproval(claimId: string): Promise<void> {
+  try {
+    const res = await apiPost<any>('/api/payroll/expenses/bulk-action', {
+      claimIds: [claimId],
+      action: 'REQUEST_APPROVAL',
+    });
+    await loadExpenseClaims();
+    void loadUnifiedNotifications();
+    showToast(res.processedCount > 0 ? '승인 요청(재상신)이 완료되었습니다.' : res.skipped?.[0]?.reason || '승인 요청 대상이 아닙니다.');
+  } catch (err: any) {
+    showToast(err?.message || '승인 요청 실패');
+  }
+}
+
+async function bulkExpenseAction(action: 'REQUEST_APPROVAL' | 'APPROVE' | 'REJECT' | 'DELETE'): Promise<void> {
+  const claimIds = Array.from(selectedExpenseClaimIds);
+  if (claimIds.length === 0) {
+    showToast('처리할 경비 지출결의를 체크박스로 선택하세요.');
+    return;
+  }
+  let rejectReason = '';
+  if (action === 'REJECT') {
+    const r = window.prompt(`선택한 ${claimIds.length}건을 반려합니다. 반려 사유(선택):`, '');
+    if (r === null) return;
+    rejectReason = r.trim();
+  } else if (action === 'DELETE') {
+    if (!window.confirm(`선택한 ${claimIds.length}건의 미승인 경비 지출결의를 삭제하시겠습니까?`)) return;
+  }
+  try {
+    const res = await apiPost<any>('/api/payroll/expenses/bulk-action', {
+      claimIds,
+      action,
+      rejectReason,
+    });
+    if (action === 'DELETE' && Array.isArray(res.processedIds)) {
+      res.processedIds.forEach((id: string) => selectedExpenseClaimIds.delete(String(id)));
+    } else if (action === 'APPROVE' && (res.postedTxIds || []).length > 0) {
+      const boot = await apiGet<any>('/api/bootstrap');
+      if (Array.isArray(boot.ledgerRows)) {
+        ledgerRows = boot.ledgerRows;
+        renderLedger();
+      }
+      renderDashboard(false);
+    }
+    await loadExpenseClaims();
+    void loadUnifiedNotifications();
+    const labelMap: Record<string, string> = {
+      REQUEST_APPROVAL: '승인 요청',
+      APPROVE: '일괄 승인·원장 전기',
+      REJECT: '일괄 반려',
+      DELETE: '일괄 삭제',
+    };
+    const skipTxt = res.skippedCount > 0 ? ` (제외 ${res.skippedCount}건)` : '';
+    showToast(`${labelMap[action] || action} ${res.processedCount || 0}건 완료${skipTxt}`);
+  } catch (err: any) {
+    showToast(err?.message || '경비 일괄 처리 실패');
   }
 }
 
@@ -8602,11 +8796,18 @@ async function loadClosingCockpit(): Promise<void> {
 
 function jumpToClosingStep(tab: string, subTab: string): void {
   if (!tab) return;
+  if (tab === 'payroll' && (subTab === 'EXPENSE' || subTab.startsWith('EXPENSE_'))) {
+    switchTab('expenses');
+    setExpenseSubTab(subTab.startsWith('EXPENSE_') ? (subTab.replace('EXPENSE_', '') as any) : 'MAIN');
+    return;
+  }
   switchTab(tab);
   if (tab === 'mdm' && subTab) {
     setMdmSubTab(subTab as any);
   } else if (tab === 'payroll' && subTab) {
     setPayrollSubTab(subTab as any);
+  } else if (tab === 'expenses') {
+    setExpenseSubTab((subTab as any) || 'MAIN');
   } else if (tab === 'purchasing' && subTab) {
     setPurchSubTab(subTab as any);
   } else if (tab === 'inventory' && subTab) {
@@ -12119,6 +12320,14 @@ Object.assign(window, {
   submitLeaveRequest,
   decideLeaveRequest,
   loadExpenseClaims,
+  toggleExpenseClaimSelection,
+  toggleAllExpenseClaims,
+  openExpenseClaimEditModal,
+  openSelectedExpenseClaimEdit,
+  closeExpenseClaimEditModal,
+  saveExpenseClaimEdit,
+  requestExpenseClaimApproval,
+  bulkExpenseAction,
   submitExpenseClaim,
   decideExpenseClaim,
   deleteExpenseClaimRow,

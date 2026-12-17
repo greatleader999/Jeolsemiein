@@ -7584,6 +7584,107 @@ async function loadDocDispatches(): Promise<void> {
   }
 }
 
+function openWhatIfModal(): void {
+  const modal = document.getElementById('whatif-modal');
+  if (!modal) return;
+  modal.classList.remove('hidden');
+  modal.classList.add('flex');
+  void runWhatIfSimNow();
+  void loadAiAnomaliesModal();
+}
+
+function closeWhatIfModal(): void {
+  const modal = document.getElementById('whatif-modal');
+  if (!modal) return;
+  modal.classList.add('hidden');
+  modal.classList.remove('flex');
+}
+
+async function runWhatIfSimNow(): Promise<void> {
+  const salesDeltaPct = Number((document.getElementById('wi-sales-pct') as HTMLInputElement | null)?.value || 0);
+  const costDeltaPct = Number((document.getElementById('wi-cost-pct') as HTMLInputElement | null)?.value || 0);
+  const extraHeadcount = Number((document.getElementById('wi-headcount') as HTMLInputElement | null)?.value || 0);
+  const salaryMan = Number((document.getElementById('wi-salary-man') as HTMLInputElement | null)?.value || 0);
+  const fxShockPct = Number((document.getElementById('wi-fx-pct') as HTMLInputElement | null)?.value || 0);
+  const capexMan = Number((document.getElementById('wi-capex-man') as HTMLInputElement | null)?.value || 0);
+  try {
+    const res = await apiPost<any>('/api/ai/what-if', {
+      year: 2026,
+      salesDeltaPct,
+      costDeltaPct,
+      extraHeadcount,
+      avgMonthlySalaryKrw: Math.round(salaryMan * 10000),
+      fxShockPct,
+      capexKrw: Math.round(capexMan * 10000),
+    });
+    const b = res.baseline || {};
+    const s = res.simulated || {};
+    const d = res.delta || {};
+    const kpiEl = document.getElementById('wi-kpis');
+    if (kpiEl) {
+      const card = (label: string, baseVal: number, simVal: number, diffVal: number) => {
+        const c = diffVal >= 0 ? 'var(--primary)' : 'var(--danger)';
+        return `<div class="p-3 rounded-lg bg-[var(--card)] border border-[var(--border)]">
+          <div class="text-[11px] text-[var(--muted-foreground)]">${escHtml(label)}</div>
+          <div class="text-sm font-semibold tabular-nums mt-0.5">${fmt(simVal)}원</div>
+          <div class="text-[11px] tabular-nums mt-0.5" style="color:${c}">기준 ${fmt(baseVal)}원 (${diffVal >= 0 ? '+' : ''}${fmt(diffVal)}원)</div>
+        </div>`;
+      };
+      kpiEl.innerHTML =
+        card('예상 매출액', Number(b.salesKrw || 0), Number(s.salesKrw || 0), Number(d.salesKrw || 0)) +
+        card('예상 영업이익', Number(b.opProfitKrw || 0), Number(s.opProfitKrw || 0), Number(d.opProfitKrw || 0)) +
+        card(`예상 ${res.taxLabel || '법인세'}`, Number(b.taxKrw || 0), Number(s.taxKrw || 0), Number(d.taxKrw || 0)) +
+        card('예상 세후순이익', Number(b.netProfitKrw || 0), Number(s.netProfitKrw || 0), Number(d.netProfitKrw || 0));
+    }
+    const hlEl = document.getElementById('wi-highlights');
+    if (hlEl) {
+      hlEl.innerHTML = (res.highlights || []).map((h: string) => `<li>${escHtml(h)}</li>`).join('');
+    }
+  } catch (err: any) {
+    showToast(err?.message || 'What-If 시뮬레이션 실패');
+  }
+}
+
+async function loadAiAnomaliesModal(): Promise<void> {
+  try {
+    const res = await apiGet<any>('/api/ai/anomalies?periodYm=2026-12');
+    const sumEl = document.getElementById('wi-anom-summary');
+    if (sumEl) {
+      sumEl.textContent = `총 ${res.totalCount || 0}건 (위험 ${res.highCount || 0} · 주의 ${res.mediumCount || 0} · 참고 ${res.lowCount || 0})`;
+    }
+    const listEl = document.getElementById('wi-anomalies-list');
+    if (listEl) {
+      const items = res.anomalies || [];
+      listEl.innerHTML = items.length
+        ? items
+            .map((a: any) => {
+              const sevColor =
+                a.severity === 'HIGH' ? 'var(--danger)' : a.severity === 'MEDIUM' ? 'var(--warning)' : 'var(--muted-foreground)';
+              return `<div class="p-3 rounded-xl bg-[var(--content)] border border-[var(--border)] flex flex-wrap items-center justify-between gap-2">
+                <div class="min-w-0 flex-1 space-y-0.5">
+                  <div class="flex items-center gap-1.5">
+                    <span class="px-1.5 py-0.5 rounded text-[10px] font-bold" style="background:color-mix(in srgb,${sevColor} 16%,transparent);color:${sevColor}">${escHtml(a.severity)}</span>
+                    <span class="text-[11px] font-medium text-[var(--muted-foreground)]">${escHtml(a.domainLabel)}</span>
+                    <span class="font-semibold">${escHtml(a.title)}</span>
+                  </div>
+                  <div class="text-[11px] text-[var(--muted-foreground)]">${escHtml(a.detail)}</div>
+                </div>
+                <button type="button" onclick="jumpFromAnomaly('${escHtml(a.actionTab)}','${escHtml(a.actionSubTab || '')}')" class="btn-secondary h-7 px-2.5 rounded text-[11px] font-medium shrink-0">바로 이동</button>
+              </div>`;
+            })
+            .join('')
+        : `<div class="p-4 rounded-xl bg-[var(--content)] border border-[var(--border)] text-center text-[var(--muted-foreground)]">허용된 전사 도메인에서 이상 징후가 감지되지 않았습니다.</div>`;
+    }
+  } catch (err: any) {
+    showToast(err?.message || '이상 탐지 조회 실패');
+  }
+}
+
+function jumpFromAnomaly(tab: string, subTab: string): void {
+  closeWhatIfModal();
+  jumpToClosingStep(tab, subTab);
+}
+
 async function loadMdmSummary(): Promise<void> {
   if (!hasPerm('mdm_view')) return;
   try {
@@ -10786,6 +10887,11 @@ Object.assign(window, {
   copyDocDispatchBody,
   submitDocDispatchNow,
   loadDocDispatches,
+  openWhatIfModal,
+  closeWhatIfModal,
+  runWhatIfSimNow,
+  loadAiAnomaliesModal,
+  jumpFromAnomaly,
   toggleLedgerRowCheck,
   toggleAllLedgerChecks,
   runLedgerBulkAction,

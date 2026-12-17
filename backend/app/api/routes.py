@@ -189,6 +189,10 @@ from app.services.closing_dispatch_service import (
     post_fx_revaluation_to_ledger,
     preview_doc_dispatch,
 )
+from app.services.ai_analytics_v5_service import (
+    detect_enterprise_anomalies,
+    run_what_if_simulation,
+)
 from app.services.quality_service import (
     calibrate_gauge,
     create_capa_from_ncr,
@@ -6652,5 +6656,42 @@ def post_dispatch_erp_doc_route(
             summary=f"{item['docTypeLabel']} {item['docNo']} {item['channel']} ({item['status']})",
         )
         return res
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+# ==================== Sprint 5-5 Routes: JeolseAI 4.0 Enterprise Anomalies & What-If Simulator ====================
+
+
+@router.get("/ai/anomalies")
+def get_ai_anomalies_route(
+    periodYm: str = "2026-12",
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_any_permission(
+        db,
+        current_user,
+        ["dashboard", "ai_chat", "ledger_view", "mdm_view", "sales_view", "purch_view"],
+        "전사 12개 도메인 이상 탐지",
+    )
+    allowed_domains = _user_allowed_search_domains(db, current_user)
+    return detect_enterprise_anomalies(db, allowed_domains, period_ym=periodYm)
+
+
+@router.post("/ai/what-if")
+def post_ai_what_if_route(
+    payload: dict[str, Any],
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_any_permission(
+        db,
+        current_user,
+        ["dashboard", "ledger_view"],
+        "What-If 경영·세무 시뮬레이션",
+    )
+    try:
+        return run_what_if_simulation(db, payload)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

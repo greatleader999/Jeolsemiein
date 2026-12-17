@@ -467,6 +467,7 @@
                   class="w-full pl-3 pr-3 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] focus-ring" />
               </div>
               <span id="dash-query-badge" class="px-2.5 py-1 rounded-md bg-[var(--content)] border border-[var(--card-border)] text-[var(--muted-foreground)] tabular-nums whitespace-nowrap">2026년 기말</span>
+              <button type="button" onclick="openWhatIfModal()" class="btn-secondary h-8 px-2.5 rounded-lg inline-flex items-center gap-1.5 font-medium whitespace-nowrap" data-tip-title="What-If 경영·세무 시뮬레이터 &amp; 이상 탐지" data-tip="매출·원가·인원·환율·설비투자 변동에 따른 순이익/법인세 변화와 전사 12개 도메인 이상 징후를 점검합니다.">What-If · 이상탐지</button>
             </div>
           </div>
 
@@ -3160,6 +3161,8 @@
       <div class="flex-1 min-w-0 flex flex-col overflow-hidden">
         <div class="px-3 py-2 border-b border-[var(--card-border)] bg-[var(--background)]/60 flex items-center gap-1.5 overflow-x-auto whitespace-nowrap no-scrollbar shrink-0">
           <button type="button" onclick="askJeolseAi('오늘 전사 현황 브리핑과 가장 시급한 리스크 정리해줘')" class="px-2.5 py-1 rounded-full bg-[var(--content)] border border-[var(--card-border)] hover:border-[var(--primary)] font-medium transition-colors">전사 브리핑</button>
+          <button type="button" onclick="askJeolseAi('전사 12개 도메인 이상탐지와 우선 조치 위험 신호 알려줘')" class="px-2.5 py-1 rounded-full bg-[var(--content)] border border-[var(--card-border)] hover:border-[var(--warning)] font-medium transition-colors">이상탐지</button>
+          <button type="button" onclick="askJeolseAi('매출이 15% 늘고 원가를 5% 절감하고 환율이 5% 오르면 순이익과 법인세는 어떻게 변해?')" class="px-2.5 py-1 rounded-full bg-[var(--content)] border border-[var(--card-border)] hover:border-[var(--primary)] font-medium transition-colors">What-If</button>
           <button type="button" onclick="askJeolseAi('현재 누락되거나 오류가 있는 입력점검 항목 알려줘')" class="px-2.5 py-1 rounded-full bg-[var(--content)] border border-[var(--card-border)] hover:border-[var(--primary)] font-medium transition-colors">입력점검</button>
           <button type="button" onclick="askJeolseAi('(주)한빛솔루션 거래처 360도 현황(수주·미수·AS·원장) 알려줘')" class="px-2.5 py-1 rounded-full bg-[var(--content)] border border-[var(--card-border)] hover:border-[var(--primary)] font-medium transition-colors">거래처 360°</button>
           <button type="button" onclick="askJeolseAi('현재 조회 기간 매출·영업이익·예상 세금 요약해줘')" class="px-2.5 py-1 rounded-full bg-[var(--content)] border border-[var(--card-border)] hover:border-[var(--primary)] font-medium transition-colors">실적 조회</button>
@@ -3292,6 +3295,44 @@
         <button type="button" onclick="closeDocTemplateModal()" class="btn-icon w-7 h-7 rounded-full">✕</button>
       </div>
       <div id="doc-template-body" class="p-5 overflow-y-auto space-y-4"></div>
+    </div>
+  </div>
+
+  <!-- Sprint 5-5: What-If 경영·세무 시뮬레이터 & 전사 12개 도메인 이상탐지 모달 -->
+  <div id="whatif-modal" class="fixed inset-0 z-[76] hidden items-center justify-center p-3 sm:p-4 bg-black/55" onclick="if(event.target===this) closeWhatIfModal()">
+    <div class="w-full max-w-5xl rounded-2xl bg-[var(--card)] border border-[var(--border)] shadow-2xl overflow-hidden flex flex-col max-h-[90vh] text-xs">
+      <div class="px-5 py-3.5 border-b border-[var(--card-border)] flex items-center justify-between gap-2">
+        <div>
+          <h3 class="text-sm font-semibold">What-If 경영·세무 시뮬레이터 &amp; 전사 12개 도메인 이상 탐지</h3>
+          <p class="text-[11px] text-[var(--muted-foreground)] mt-0.5">실시간 원장·법인세 구간·외화 채권/채무·예산/프로젝트/품질 지표를 기반으로 시나리오 영향과 리스크를 진단합니다.</p>
+        </div>
+        <button type="button" onclick="closeWhatIfModal()" class="btn-icon w-7 h-7 rounded-full">✕</button>
+      </div>
+      <div class="p-5 overflow-y-auto space-y-5">
+        <div class="p-4 rounded-xl bg-[var(--content)] border border-[var(--border)] space-y-3">
+          <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-7 gap-2.5 items-end">
+            <label class="space-y-1"><span class="text-[var(--muted-foreground)] block">매출 변동(%)</span><input id="wi-sales-pct" type="number" step="1" value="15" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--card)] border border-[var(--border)] text-right tabular-nums" /></label>
+            <label class="space-y-1"><span class="text-[var(--muted-foreground)] block">원가·비용(%)</span><input id="wi-cost-pct" type="number" step="1" value="-5" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--card)] border border-[var(--border)] text-right tabular-nums" /></label>
+            <label class="space-y-1"><span class="text-[var(--muted-foreground)] block">추가 채용(명)</span><input id="wi-headcount" type="number" step="1" value="1" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--card)] border border-[var(--border)] text-right tabular-nums" /></label>
+            <label class="space-y-1"><span class="text-[var(--muted-foreground)] block">월급(만 원)</span><input id="wi-salary-man" type="number" min="0" step="10" value="400" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--card)] border border-[var(--border)] text-right tabular-nums" /></label>
+            <label class="space-y-1"><span class="text-[var(--muted-foreground)] block">환율 충격(%)</span><input id="wi-fx-pct" type="number" step="1" value="5" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--card)] border border-[var(--border)] text-right tabular-nums" /></label>
+            <label class="space-y-1"><span class="text-[var(--muted-foreground)] block">설비투자(만 원)</span><input id="wi-capex-man" type="number" min="0" step="100" value="0" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--card)] border border-[var(--border)] text-right tabular-nums" /></label>
+            <button type="button" onclick="runWhatIfSimNow()" class="btn-primary h-8 px-3 rounded-lg font-semibold">시뮬레이션 실행</button>
+          </div>
+          <div id="wi-kpis" class="grid grid-cols-2 lg:grid-cols-4 gap-3"></div>
+          <ul id="wi-highlights" class="space-y-1 text-[11px] text-[var(--muted-foreground)] list-disc list-inside"></ul>
+        </div>
+        <div class="space-y-2.5">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <h4 class="text-sm font-semibold">전사 12개 도메인 실시간 이상 탐지</h4>
+            <div class="flex items-center gap-2">
+              <span id="wi-anom-summary" class="text-[11px] text-[var(--muted-foreground)]"></span>
+              <button type="button" onclick="loadAiAnomaliesModal()" class="btn-secondary h-7 px-2.5 rounded text-[11px] font-medium">재탐지</button>
+            </div>
+          </div>
+          <div id="wi-anomalies-list" class="space-y-2"></div>
+        </div>
+      </div>
     </div>
   </div>
 

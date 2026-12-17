@@ -1211,24 +1211,49 @@ def _build_enterprise_pulse(db: Session, allowed_domains: set[str]) -> dict[str,
         }
 
     if "mdm" in allowed_domains:
+        from app.services.closing_dispatch_service import get_closing_cockpit, list_doc_dispatches
+        from app.services.enterprise_ops_v5_service import list_budgets_bva, list_projects_pnl
+
         locks = [p.period_ym for p in db.query(ErpPeriodLock).filter(ErpPeriodLock.locked.is_(True)).order_by(ErpPeriodLock.period_ym.desc()).all()]
         fx = {r.currency: float(r.krw_rate) for r in db.query(ErpCurrencyRate).all()}
+        bva_ov = list_budgets_bva(db, year=2026)
+        prj_ov = list_projects_pnl(db)
+        cockpit_ov = get_closing_cockpit(db, "2026-12")
+        disp_ov = list_doc_dispatches(db, limit=20)
         pulse["mdmFinance"] = {
             "partnerCount": db.query(ErpPartner).filter(ErpPartner.is_active.is_(True)).count(),
             "itemCount": db.query(ErpItem).filter(ErpItem.is_active.is_(True)).count(),
             "fixedAssetCount": db.query(ErpFixedAsset).filter(ErpFixedAsset.status == "ACTIVE").count(),
             "lockedPeriods": locks,
             "fxRates": fx,
+            "budgetOverCount": int((bva_ov.get("kpis") or {}).get("overCount") or 0),
+            "budgetWarnCount": int((bva_ov.get("kpis") or {}).get("warnCount") or 0),
+            "projectCount": len(prj_ov.get("projects") or []),
+            "deficitProjectCount": sum(1 for p in (prj_ov.get("projects") or []) if int(p.get("grossProfitKrw") or 0) < 0),
+            "closingReadinessPct": float(cockpit_ov.get("readinessPct") or 0.0),
+            "docDispatchCount": int(disp_ov.get("count") or 0),
         }
 
     if "payroll" in allowed_domains:
+        from app.services.enterprise_ops_v5_service import list_expense_claims
+        from app.models import ErpLeaveRequest
+
         emps = db.query(MasterEmployee).all()
         active_emps = [e for e in emps if str(e.status or "ACTIVE").upper() == "ACTIVE"]
+        exp_ov = list_expense_claims(db)
+        pending_leaves = db.query(ErpLeaveRequest).filter(ErpLeaveRequest.state == "PENDING").count()
         pulse["payroll"] = {
             "activeEmployeeCount": len(active_emps),
             "resignedCount": sum(1 for e in emps if str(e.status or "").upper() != "ACTIVE"),
             "monthlyBaseTotalKrw": sum(int(e.base_salary or 0) for e in active_emps),
+            "pendingExpenseCount": int((exp_ov.get("kpis") or {}).get("submittedCount") or 0),
+            "pendingLeaveCount": pending_leaves,
         }
+
+    pulse["domainCoverage"] = {
+        "totalDomains": 12,
+        "activeDomains": sorted(allowed_domains),
+    }
 
     grants = db.query(GrantMatched).all()
     applied = [g for g in grants if g.apply_to_sim]
@@ -1668,6 +1693,20 @@ def build_erp_ai_intelligence(
     want_gauges = any(k in ql for k in ("계측기", "검교정", "교정")) or any(c.startswith("GAUGE-") for c in doc_codes)
     want_plm = any(k in ql for k in ("plm", "테크멘토", "outbox", "동기화"))
     want_alerts = any(k in ql for k in ("입력점검", "누락", "미입력", "오류 데이터", "보완 필요"))
+    want_budget = any(k in ql for k in ("예산", "bva", "예산초과", "소진율"))
+    want_project = any(k in ql for k in ("프로젝트", "수주별 손익", "잡코스팅", "job costing", "적자 프로젝트"))
+    want_hr_expense = any(k in ql for k in ("근태", "연차", "휴가", "연장근무", "지출결의", "경비청구", "법인카드 결의"))
+    want_closing = any(k in ql for k in ("결산 콕핏", "결산콕핏", "마감 체크", "결산 준비", "외화평가", "외화환산", "결산 마감"))
+    want_dispatch = any(k in ql for k in ("문서 발송", "발송 이력", "견적서 발송", "발주서 발송", "수주서 발송"))
+    want_anomaly = any(k in ql for k in ("이상탐지", "이상 탐지", "이상치", "중복 전표", "리스크 탐지", "위험 신호"))
+    want_what_if = (
+        "what-if" in ql
+        or "what if" in ql
+        or (
+            any(k in ql for k in ("시뮬레이션", "가정하면", "오르면", "내리면", "늘면", "줄면", "채용하면", "투자하면", "절감하면"))
+            and any(k in ql for k in ("매출", "원가", "비용", "환율", "채용", "설비", "순이익", "법인세", "손익"))
+        )
+    )
 
     product_codes = [c for c in doc_codes if c.startswith(("PRD-", "SEMI-", "ASM-"))]
     profitability = _compute_product_profitability(db, allowed_domains, product_codes) if (want_margin or (product_codes and not item_360)) else []
@@ -1879,6 +1918,16 @@ def build_erp_ai_intelligence(
         if "workflow" in enterprise_pulse:
             wf = enterprise_pulse["workflow"]
             lines.append(f"• **워크플로우**: 진행 결재 {wf['activeCaseCount']}건 · 반려/재작업 {wf['reworkCaseCount']}건")
+        if "mdmFinance" in enterprise_pulse:
+            mf = enterprise_pulse["mdmFinance"]
+            lines.append(
+                f"• **예산·프로젝트·결산**: 예산초과 {mf.get('budgetOverCount', 0)}건 · 프로젝트 {mf.get('projectCount', 0)}건(적자 {mf.get('deficitProjectCount', 0)}건) · 12월 결산준비율 **{mf.get('closingReadinessPct', 0)}%**"
+            )
+        if "payroll" in enterprise_pulse:
+            prl = enterprise_pulse["payroll"]
+            lines.append(
+                f"• **인사·경비**: 재직 {prl.get('activeEmployeeCount', 0)}명 · 승인대기 지출결의 {prl.get('pendingExpenseCount', 0)}건 · 휴가신청 {prl.get('pendingLeaveCount', 0)}건"
+            )
         da = enterprise_pulse["dataAlerts"]
         lines.append(f"• **데이터 입력점검**: 보완 필요 **{da['totalCount']}건** (오류 {da['errorCount']} · 주의 {da['warningCount']})")
         answer_sections.append("\n".join(lines))
@@ -2116,6 +2165,195 @@ def build_erp_ai_intelligence(
             )
         )
 
+    # 6) Sprint 5-5: 12-Domain Enterprise Insights (Budget BVA, Project P&L, HR/Expense, Closing Cockpit, Dispatch, Anomalies, What-If)
+    anomalies_summary = None
+    what_if_result = None
+
+    if want_budget and "mdm" in allowed_domains:
+        has_high_specificity_match = True
+        from app.services.enterprise_ops_v5_service import list_budgets_bva
+
+        bva = list_budgets_bva(db, year=2026)
+        sm = bva["kpis"]
+        domain_insights["budgetBva"] = sm
+        lines = [
+            f"**2026년 부서·계정 예산 실적(BVA) (총예산 {sm['totalBudgetKrw']:,}원 · 집행 {sm['totalActualKrw']:,}원 · 초과 {sm['overCount']}건 / 경고 {sm['warnCount']}건)**"
+        ]
+        for b in bva["budgets"][:6]:
+            lines.append(f"• **[{b['dept']}] {b['accountCode']}**: 실적 {b['actualKrw']:,} / 예산 {b['annualBudgetKrw']:,}원 (**{b['utilizationPct']}% · {b['status']}**)")
+        answer_sections.append("\n".join(lines))
+        action_candidates.append(
+            _make_item(
+                rec_id="MDM-BUDGET", domain="mdm", domain_label="예산 BVA", code="BUDGET",
+                title="부서·계정 예산(BVA)", subtitle=f"초과 {sm['overCount']}건 · 경고 {sm['warnCount']}건",
+                badge="OVER" if sm["overCount"] > 0 else "OK",
+                badge_tone="error" if sm["overCount"] > 0 else "success",
+                tab="mdm", sub_tab="BUDGET", entity_id="BUDGET", action_label="예산 BVA 열기",
+            )
+        )
+
+    if want_project and "mdm" in allowed_domains:
+        has_high_specificity_match = True
+        from app.services.enterprise_ops_v5_service import list_projects_pnl
+
+        prj = list_projects_pnl(db)
+        domain_insights["projectsPnl"] = prj["kpis"]
+        lines = [
+            f"**프로젝트 · 수주별 원가·손익 (총 {prj['kpis']['projectCount']}건 · 누적매출 {prj['kpis']['totalRevenueKrw']:,}원 · 총손익 {prj['kpis']['totalProfitKrw']:+,}원)**"
+        ]
+        for p in prj["projects"][:6]:
+            lines.append(
+                f"• `{p['projectCode']}` **{p['name']}**: 매출 {p['revenueKrw']:,}원 - 원가 {p['totalCostKrw']:,}원 = **손익 {p['grossProfitKrw']:+,}원 ({p['marginPct']}% · {p['status']})**"
+            )
+        answer_sections.append("\n".join(lines))
+        action_candidates.append(
+            _make_item(
+                rec_id="MDM-PROJECT", domain="mdm", domain_label="프로젝트 손익", code="PROJECT",
+                title="프로젝트·수주별 손익", subtitle=f"{prj['kpis']['projectCount']}건",
+                badge=f"손익 {prj['kpis']['totalProfitKrw']:+,}원", badge_tone="primary",
+                tab="mdm", sub_tab="PROJECT", entity_id="PROJECT", action_label="프로젝트 손익 열기",
+            )
+        )
+
+    if want_hr_expense and ("payroll" in allowed_domains or "ledger" in allowed_domains):
+        has_high_specificity_match = True
+        from app.services.enterprise_ops_v5_service import get_hr_attendance_overview, list_expense_claims
+
+        hr = get_hr_attendance_overview(db, "2026-12")
+        exp = list_expense_claims(db)
+        domain_insights["hrExpenses"] = {
+            "submittedClaims": exp["kpis"]["submittedCount"],
+            "approvedAmountKrw": exp["kpis"]["approvedAmountKrw"],
+            "pendingLeaves": sum(1 for lv in hr["leaveRequests"] if lv["state"] == "PENDING"),
+        }
+        lines = [
+            f"**근태·연차 및 경비 지출결의 현황**",
+            f"• **지출결의**: 승인 대기 **{exp['kpis']['submittedCount']}건** · 승인·전기 합계 {exp['kpis']['approvedAmountKrw']:,}원 (총 {exp['kpis']['totalCount']}건)",
+            f"• **휴가·연차**: 신청 {len(hr['leaveRequests'])}건 · 근무기록 {len(hr['attendanceLogs'])}건",
+        ]
+        for clm in [c for c in exp["claims"] if c["state"] == "SUBMITTED"][:4]:
+            lines.append(f"• 대기 `{clm['claimNo']}` **{clm['vendor']}** ({clm['empName']} · {clm['dept']}): {clm['supplyAmt'] + clm['vatAmt']:,}원")
+        answer_sections.append("\n".join(lines))
+        action_candidates.append(
+            _make_item(
+                rec_id="PAY-EXPENSE", domain="payroll", domain_label="경비 지출결의", code="EXPENSE",
+                title="경비 지출결의 · 원장 전기", subtitle=f"대기 {exp['kpis']['submittedCount']}건",
+                badge="EXPENSE", badge_tone="warning" if exp["kpis"]["submittedCount"] > 0 else "success",
+                tab="payroll", sub_tab="EXPENSE", entity_id="EXPENSE", action_label="지출결의 관리 열기",
+            )
+        )
+
+    if want_closing and ("mdm" in allowed_domains or "ledger" in allowed_domains):
+        has_high_specificity_match = True
+        from app.services.closing_dispatch_service import compute_fx_revaluation, get_closing_cockpit
+
+        ck = get_closing_cockpit(db, "2026-12")
+        fx_rv = compute_fx_revaluation(db, "2026-12")
+        domain_insights["closingCockpit"] = {
+            "periodYm": ck["periodYm"],
+            "readinessPct": ck["readinessPct"],
+            "doneCount": ck["doneCount"],
+            "fxNetDiffKrw": fx_rv["netFxDiffKrw"],
+        }
+        lines = [
+            f"**2026-12 월말·연말 결산 마감 콕핏 (준비율 {ck['readinessPct']}% · {ck['doneCount']}/{ck['totalSteps']}단계 완료)**"
+        ]
+        for st in ck["steps"]:
+            if st["status"] != "DONE":
+                lines.append(f"• **[조치필요 {st['stepNo']}단계]** {st['title']} — {st['detail']}")
+        lines.append(
+            f"• **기말 외화환산평가**: 미결 외화문서 {fx_rv['openDocCount']}건 · 순 차액 **{fx_rv['netFxDiffKrw']:+,}원**"
+            + (f" (전기완료 `{fx_rv['alreadyPostedTxId']}`)" if fx_rv["alreadyPostedTxId"] else " (미전기)")
+        )
+        answer_sections.append("\n".join(lines))
+        action_candidates.append(
+            _make_item(
+                rec_id="MDM-CLOSING", domain="mdm", domain_label="결산 콕핏", code="CLOSING",
+                title="10단계 결산 마감 콕핏 · 외화평가", subtitle=f"준비율 {ck['readinessPct']}%",
+                badge=f"{ck['doneCount']}/10", badge_tone="success" if ck["doneCount"] == 10 else "warning",
+                tab="mdm", sub_tab="CLOSING", entity_id="CLOSING", action_label="결산 콕핏 열기",
+            )
+        )
+
+    if want_dispatch and ({"sales", "purchasing", "mdm"} & allowed_domains):
+        has_high_specificity_match = True
+        from app.services.closing_dispatch_service import list_doc_dispatches
+
+        dp = list_doc_dispatches(db, limit=8)
+        domain_insights["docDispatches"] = {"count": dp["count"], "smtpConfigured": dp["smtpConfigured"]}
+        lines = [f"**거래문서 원클릭 발송 이력 ({dp['count']}건)**"]
+        for d in dp["items"][:5]:
+            lines.append(f"• `{d['dispatchNo']}` **[{d['docTypeLabel']}] `{d['docNo']}`** → {d['partnerName']} ({d['channel']} · {d['status']})")
+        if not dp["items"]:
+            lines.append("• 아직 발송 기록이 없습니다. 결산 콕핏 > 문서발송에서 1클릭 발송을 실행할 수 있습니다.")
+        answer_sections.append("\n".join(lines))
+
+    if want_anomaly or want_briefing:
+        from app.services.ai_analytics_v5_service import detect_enterprise_anomalies
+
+        anom_res = detect_enterprise_anomalies(db, allowed_domains, period_ym="2026-12")
+        anomalies_summary = anom_res
+        if want_anomaly:
+            has_high_specificity_match = True
+            domain_insights["anomalies"] = {
+                "totalCount": anom_res["totalCount"],
+                "highCount": anom_res["highCount"],
+                "mediumCount": anom_res["mediumCount"],
+            }
+            lines = [
+                f"**전사 12개 도메인 이상 탐지 결과 ({anom_res['totalCount']}건 · 위험 {anom_res['highCount']} / 주의 {anom_res['mediumCount']} / 참고 {anom_res['lowCount']})**"
+            ]
+            for a in anom_res["anomalies"][:8]:
+                lines.append(f"• **[{a['severity']} · {a['domainLabel']}] {a['title']}** — {a['detail']}")
+                action_candidates.append(
+                    _make_item(
+                        rec_id=f"ANOM-{a['code']}", domain=a["domain"], domain_label=a["domainLabel"],
+                        code=a["code"], title=a["title"], subtitle=a["detail"][:80],
+                        badge=a["severity"], badge_tone="error" if a["severity"] == "HIGH" else "warning",
+                        tab=a["actionTab"], sub_tab=a["actionSubTab"], entity_id=a["code"],
+                        action_label=f"{a['domainLabel']} 조치하기",
+                    )
+                )
+            if not anom_res["anomalies"]:
+                lines.append("• 허용된 전사 도메인에서 특이 이상 징후가 감지되지 않았습니다.")
+            answer_sections.append("\n".join(lines))
+        elif anom_res["highCount"] > 0 and answer_sections:
+            top_high = [a for a in anom_res["anomalies"] if a["severity"] == "HIGH"][:3]
+            if top_high:
+                hi_lines = [f"**이상 탐지 긴급 주의 ({anom_res['highCount']}건)**"]
+                for a in top_high:
+                    hi_lines.append(f"• **[{a['domainLabel']}] {a['title']}** — {a['detail']}")
+                answer_sections.append("\n".join(hi_lines))
+
+    if want_what_if and ({"ledger", "mdm"} & allowed_domains or resolve_access_level(db, user) == "ADMIN"):
+        has_high_specificity_match = True
+        from app.services.ai_analytics_v5_service import parse_what_if_from_question, run_what_if_simulation
+
+        w_params = parse_what_if_from_question(q_raw)
+        what_if_result = run_what_if_simulation(db, w_params)
+        domain_insights["whatIfSimulation"] = what_if_result["delta"]
+        b_d = what_if_result["baseline"]
+        s_d = what_if_result["simulated"]
+        d_d = what_if_result["delta"]
+        lines = [
+            f"**What-If 경영·세무 시뮬레이션 결과 ({what_if_result['year']}년 · {what_if_result['company']})**",
+            f"• **매출액**: {b_d['salesKrw']:,}원 → **{s_d['salesKrw']:,}원** ({d_d['salesKrw']:+,}원)",
+            f"• **영업이익**: {b_d['opProfitKrw']:,}원 → **{s_d['opProfitKrw']:,}원** ({d_d['opProfitKrw']:+,}원)",
+            f"• **예상 {what_if_result['taxLabel']}**: {b_d['taxKrw']:,}원 → **{s_d['taxKrw']:,}원** ({d_d['taxKrw']:+,}원)",
+            f"• **예상 세후순이익**: {b_d['netProfitKrw']:,}원 → **{s_d['netProfitKrw']:,}원** (**{d_d['netProfitKrw']:+,}원**)",
+        ]
+        for hl in what_if_result["highlights"]:
+            lines.append(f"• {hl}")
+        answer_sections.append("\n".join(lines))
+        action_candidates.append(
+            _make_item(
+                rec_id="WHAT-IF", domain="dashboard", domain_label="What-If 시뮬레이터", code="WHATIF",
+                title="What-If 경영·세무 시뮬레이터", subtitle=f"순이익 변화 {d_d['netProfitKrw']:+,}원",
+                badge="SIM", badge_tone="primary", tab="dashboard", sub_tab="", entity_id="WHATIF",
+                action_label="대시보드 시뮬레이터 열기",
+            )
+        )
+
     # Existing analytics & deep-links
     if profitability:
         has_high_specificity_match = True
@@ -2332,6 +2570,8 @@ def build_erp_ai_intelligence(
         "cpkSummary": cpk_summary,
         "pmSummary": pm_summary,
         "bottleneckImpact": bottleneck_summary,
+        "anomaliesSummary": anomalies_summary,
+        "whatIfSimulation": what_if_result,
         "actions": actions,
         "deterministicAnswer": "\n\n".join(answer_sections),
     }

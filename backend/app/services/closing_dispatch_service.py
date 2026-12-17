@@ -344,7 +344,7 @@ def get_closing_cockpit(db: Session, period_ym: str) -> dict[str, Any]:
 
     # 8. Budget overrun & pending tax rate drafts
     bva = list_budgets_bva(db, year=year_i)
-    budget_over_cnt = int((bva.get("summary") or {}).get("overCount") or 0)
+    budget_over_cnt = int((bva.get("kpis") or {}).get("overCount") or 0)
     pending_tax_cnt = db.query(ConfigTaxRate).filter(ConfigTaxRate.status == "PENDING").count()
 
     # 9. Expense claims awaiting approval

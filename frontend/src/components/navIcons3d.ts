@@ -69,6 +69,15 @@ function render3dBody(name: string, p: string): string {
         <rect x="13.5" y="10.5" width="8" height="5.2" rx="2.2" fill="url(#${p}-amber)"/>
         <circle cx="16.5" cy="13.1" r="1.2" fill="#FFFBEB"/>`;
 
+    case 'hr':
+      return `
+        <circle cx="9.2" cy="7.5" r="3.4" fill="url(#${p}-teal)"/>
+        <circle cx="9.2" cy="7.5" r="3.4" fill="url(#${p}-shine)"/>
+        <circle cx="16.4" cy="8.8" r="2.5" fill="url(#${p}-amber)"/>
+        <path d="M2.6 19.6a6.6 6.6 0 0 1 13.2 0Z" fill="url(#${p}-sky)"/>
+        <path d="M2.6 19.6a6.6 6.6 0 0 1 13.2 0Z" fill="url(#${p}-shine)"/>
+        <path d="M15.2 19.6h6.2a4.6 4.6 0 0 0-5.4-4.5" stroke="url(#${p}-amber)" stroke-width="2.1" stroke-linecap="round" fill="none"/>`;
+
     case 'expenses':
       return `
         <rect x="2.2" y="4.8" width="19.6" height="14.4" rx="3" fill="url(#${p}-sky)"/>

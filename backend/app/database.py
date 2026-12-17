@@ -87,8 +87,13 @@ def init_db() -> None:
             "non_tax_research": "BIGINT NOT NULL DEFAULT 0",
             "custom_bonus": "BIGINT NOT NULL DEFAULT 0",
             "resign_date": "VARCHAR(10) NOT NULL DEFAULT ''",
+            "dept_id": "VARCHAR(36) NOT NULL DEFAULT ''",
+            "role_id": "VARCHAR(36) NOT NULL DEFAULT ''",
+            "job_grade": "VARCHAR(40) NOT NULL DEFAULT ''",
+            "manager_emp_id": "VARCHAR(32) NOT NULL DEFAULT ''",
         },
         "users": {
+            "role_id": "VARCHAR(36) NOT NULL DEFAULT ''",
             "access_level": "VARCHAR(16) NOT NULL DEFAULT ''",
             "permissions_json": "TEXT NOT NULL DEFAULT ''",
         },

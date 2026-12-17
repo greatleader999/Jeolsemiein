@@ -32,6 +32,9 @@ ASSIGNABLE_PERMISSIONS: list[dict[str, str]] = [
     {"key": "ledger_view", "label": "매입·매출·비용 조회", "group": "전표", "desc": "세금계산서·법인카드·현금영수증 원장 목록 열람"},
     {"key": "ledger_edit", "label": "매입·매출·비용 입력·수정", "group": "전표", "desc": "신규 전표 등록, CSV·엑셀 업로드, 계정과목·공제여부 변경"},
     {"key": "payroll", "label": "급여·보너스 관리", "group": "경영·세무·회계", "desc": "직원 급여명세·4대보험·인원 변동·보너스 배분 및 결산 반영"},
+    {"key": "hr_self", "label": "인사 셀프서비스 (ESS·본인)", "group": "경영·세무·회계", "desc": "인사·HR 메뉴 열람, 조직도 확인 및 본인 출퇴근·휴가·증명서 신청"},
+    {"key": "hr_team", "label": "팀·부서 인사 결재 (MSS·팀장)", "group": "경영·세무·회계", "desc": "소속 부서·팀원 근태·휴가 조회 및 1차 승인·반려"},
+    {"key": "hr_admin", "label": "전사 인사·조직·직무 관리 (HR)", "group": "경영·세무·회계", "desc": "회사별 직무 역할 편집, 부서 조직도, 전사 인사기록·발령 관리"},
     {"key": "expense", "label": "경비 지출결의 (개인별)", "group": "경영·세무·회계", "desc": "경영·세무·회계 메뉴의 본인 법인·개인카드·영수증·차량·출장 경비 지출결의 작성·상신·조회"},
     {"key": "taxrates_view", "label": "세율·4대보험 조회", "group": "세율", "desc": "현재 적용 세율·4대보험 기준표 열람"},
     {"key": "taxrates_edit", "label": "세율·4대보험 등록·승인", "group": "세율", "desc": "개정 세율 초안 승인 및 신규 세율 등록"},
@@ -61,6 +64,7 @@ DEFAULT_USER_PERMISSIONS: list[str] = [
     "dashboard",
     "ledger_view",
     "ledger_edit",
+    "hr_self",
     "expense",
     "taxrates_view",
     "grants",
@@ -101,6 +105,11 @@ def normalize_permissions(perms: list[str] | None) -> list[str]:
         selected.add("qc_view")
     if "as_edit" in selected:
         selected.add("as_view")
+    if "hr_admin" in selected:
+        selected.add("hr_team")
+        selected.add("hr_self")
+    if "hr_team" in selected:
+        selected.add("hr_self")
     return [k for k in ALL_ASSIGNABLE_PERM_KEYS if k in selected]
 
 
@@ -138,6 +147,10 @@ def user_has_permission(db: Session | None, user: User, perm: str) -> bool:
         return True
     perms = resolve_user_permissions(db, user)
     if perm in {"payroll_view", "payroll_edit"} and "payroll" in perms:
+        return True
+    if perm == "hr_self" and ("hr_team" in perms or "hr_admin" in perms):
+        return True
+    if perm == "hr_team" and "hr_admin" in perms:
         return True
     return perm in perms
 
@@ -197,6 +210,7 @@ def serialize_user(u: User, db: Session | None = None) -> dict[str, Any]:
         "email": u.email,
         "name": u.name,
         "role": u.role,
+        "roleId": getattr(u, "role_id", "") or "",
         "kind": u.kind,
         "accessLevel": level,
         "isAdmin": level == "ADMIN",

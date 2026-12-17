@@ -24,6 +24,7 @@ class User(Base):
     email: Mapped[str] = mapped_column(String(255), unique=True, nullable=False, index=True)
     name: Mapped[str] = mapped_column(String(100), nullable=False)
     role: Mapped[str] = mapped_column(String(64), nullable=False, default="대표자")
+    role_id: Mapped[str] = mapped_column(String(36), nullable=False, default="")
     kind: Mapped[str] = mapped_column(String(32), nullable=False, default="사내")
     password_hash: Mapped[str] = mapped_column(String(256), nullable=False, default="")
     avatar_color: Mapped[str] = mapped_column(String(16), nullable=False, default="#0F766E")
@@ -79,6 +80,10 @@ class MasterEmployee(Base):
     emp_id: Mapped[str] = mapped_column(String(32), primary_key=True)
     name: Mapped[str] = mapped_column(String(80), nullable=False)
     email: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    dept_id: Mapped[str] = mapped_column(String(36), nullable=False, default="")
+    role_id: Mapped[str] = mapped_column(String(36), nullable=False, default="")
+    job_grade: Mapped[str] = mapped_column(String(40), nullable=False, default="")
+    manager_emp_id: Mapped[str] = mapped_column(String(32), nullable=False, default="")
     employment_type: Mapped[str] = mapped_column(String(32), nullable=False, default="일반 근로")
     raw_type: Mapped[str] = mapped_column(String(32), nullable=False, default="REGULAR")
     hire_date: Mapped[str] = mapped_column(String(10), nullable=False, default="2026-01-01")
@@ -1497,3 +1502,41 @@ class ErpReimburseBatch(Base):
     total_krw: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
     executed_by: Mapped[str] = mapped_column(String(100), nullable=False, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class ErpJobRole(Base):
+    """Company-customizable job role master driving RBAC presets and workflow tiers."""
+
+    __tablename__ = "erp_job_roles"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    role_code: Mapped[str] = mapped_column(String(40), unique=True, nullable=False, index=True)
+    name: Mapped[str] = mapped_column(String(64), unique=True, nullable=False, index=True)
+    category: Mapped[str] = mapped_column(String(32), nullable=False, default="실무직")
+    default_access_level: Mapped[str] = mapped_column(String(16), nullable=False, default="USER")
+    default_permissions_json: Mapped[list] = mapped_column(PortableJSON, nullable=False, default=list)
+    approval_tier: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    description: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    is_system: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    sort_order: Mapped[int] = mapped_column(Integer, nullable=False, default=50)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class ErpDepartment(Base):
+    """Hierarchical department tree supporting managers, cost centers, and team-scoped HR."""
+
+    __tablename__ = "erp_departments"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    dept_code: Mapped[str] = mapped_column(String(40), unique=True, nullable=False, index=True)
+    name: Mapped[str] = mapped_column(String(100), nullable=False)
+    parent_id: Mapped[str] = mapped_column(String(36), nullable=False, default="")
+    manager_emp_id: Mapped[str] = mapped_column(String(32), nullable=False, default="")
+    manager_name: Mapped[str] = mapped_column(String(80), nullable=False, default="")
+    cost_center_code: Mapped[str] = mapped_column(String(40), nullable=False, default="")
+    sort_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)

@@ -32,8 +32,10 @@ from app.models import (
     ErpBomOccurrence,
     ErpCapaAction,
     ErpCurrencyRate,
+    ErpDepartment,
     ErpEcoChangeOrder,
     ErpItem,
+    ErpJobRole,
     ErpNcrReport,
     ErpPartner,
     ErpPeriodLock,
@@ -211,6 +213,18 @@ from app.services.expense_v6_service import (
     mark_expense_reimbursed,
     update_expense_batch,
     upsert_expense_card,
+)
+from app.services.hr_org_role_service import (
+    create_department,
+    create_job_role,
+    delete_department,
+    delete_job_role,
+    ensure_default_job_roles_and_departments,
+    get_hr_overview,
+    list_departments,
+    list_job_roles,
+    update_department,
+    update_job_role,
 )
 from app.services.quality_service import (
     calibrate_gauge,
@@ -945,6 +959,7 @@ def list_users(
         "isAdmin": is_admin,
         "permissionCatalog": ASSIGNABLE_PERMISSIONS,
         "defaultUserPermissions": DEFAULT_USER_PERMISSIONS,
+        "jobRoles": list_job_roles(db)["roles"],
         "users": [
             {
                 **serialize_user(u, db),
@@ -981,9 +996,21 @@ def create_managed_user(
     email = req.email.strip().lower()
     if "@" not in email or not email.split("@", 1)[0] or "." not in email.split("@", 1)[1]:
         raise HTTPException(status_code=400, detail="올바른 이메일 주소를 입력하세요.")
+    ensure_default_job_roles_and_departments(db)
     role_val = req.role.strip() or "경리담당"
-    level = req.accessLevel or ("ADMIN" if role_val in ADMIN_ROLES else "USER")
-    perms_list = normalize_permissions(req.permissions) if req.permissions is not None else list(DEFAULT_USER_PERMISSIONS)
+    matched_role = db.query(ErpJobRole).filter(ErpJobRole.name == role_val).first()
+    inferred_level = (
+        matched_role.default_access_level
+        if matched_role
+        else ("ADMIN" if role_val in ADMIN_ROLES else "USER")
+    )
+    level = req.accessLevel or inferred_level
+    default_role_perms = (
+        list(matched_role.default_permissions_json or [])
+        if matched_role and matched_role.default_access_level == "USER" and matched_role.default_permissions_json
+        else list(DEFAULT_USER_PERMISSIONS)
+    )
+    perms_list = normalize_permissions(req.permissions) if req.permissions is not None else default_role_perms
     perms_json = "" if level == "ADMIN" else json.dumps(perms_list, ensure_ascii=False)
 
     existing = db.query(User).filter(User.email == email).first()
@@ -993,6 +1020,7 @@ def create_managed_user(
         existing.password_hash = hash_password(req.password)
         existing.name = req.name.strip() or existing.name
         existing.role = role_val
+        existing.role_id = matched_role.id if matched_role else ""
         existing.access_level = level
         existing.permissions_json = perms_json
         existing.is_active = True
@@ -1006,6 +1034,7 @@ def create_managed_user(
         email=email,
         name=req.name.strip() or email.split("@")[0],
         role=role_val,
+        role_id=matched_role.id if matched_role else "",
         kind=kind,
         password_hash=hash_password(req.password),
         avatar_color="#0F766E",
@@ -1038,8 +1067,14 @@ def patch_managed_user(
         target.name = req.name.strip()
     if req.role is not None and req.role.strip():
         target.role = req.role.strip()
+        matched_role = db.query(ErpJobRole).filter(ErpJobRole.name == target.role).first()
+        target.role_id = matched_role.id if matched_role else ""
         if req.accessLevel is None and not (target.access_level or "").strip():
-            inferred = "ADMIN" if target.role in ADMIN_ROLES else "USER"
+            inferred = (
+                matched_role.default_access_level
+                if matched_role
+                else ("ADMIN" if target.role in ADMIN_ROLES else "USER")
+            )
             if target.id == current_user.id and inferred == "USER":
                 inferred = "ADMIN"
             target.access_level = inferred
@@ -1200,6 +1235,8 @@ def bootstrap(user: User = Depends(get_current_user), db: Session = Depends(get_
     return {
         "user": serialize_user(user, db),
         "permissionCatalog": ASSIGNABLE_PERMISSIONS,
+        "defaultUserPermissions": DEFAULT_USER_PERMISSIONS,
+        "jobRoles": list_job_roles(db)["roles"],
         "usersCount": db.query(User).count() if is_admin else 1,
         "companyProfile": company,
         "ledgerRows": ledger,
@@ -2007,6 +2044,7 @@ def _user_allowed_search_domains(db: Session, user: User) -> set[str]:
             "ledger",
             "payroll",
             "expense",
+            "hr",
         }
     domains: set[str] = set()
     if user_has_permission(db, user, "workflow_use"):
@@ -2033,6 +2071,8 @@ def _user_allowed_search_domains(db: Session, user: User) -> set[str]:
         domains.add("payroll")
     if user_has_permission(db, user, "expense"):
         domains.add("expense")
+    if user_has_permission(db, user, "hr_self") or user_has_permission(db, user, "hr_team") or user_has_permission(db, user, "hr_admin"):
+        domains.add("hr")
     return domains
 
 
@@ -7589,6 +7629,189 @@ def post_execute_reimburse_batch_route(
             entity_type="REIMBURSE_BATCH",
             entity_id=res["batch"]["batchNo"],
             summary=f"개인카드 일괄환급 {res['batch']['totalClaims']}건 ({res['batch']['totalKrw']:,}원)",
+        )
+        return res
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+# ==================== Sprint 7-1 Routes: Company Job Roles, Departments & 3-Tier HR Overview ====================
+
+
+@router.get("/auth/roles")
+def get_job_roles_route(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _ = current_user
+    return list_job_roles(db)
+
+
+@router.post("/auth/roles")
+def post_job_role_route(
+    payload: dict[str, Any],
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_any_permission(db, current_user, ["hr_admin"], "직무 역할 추가")
+    try:
+        res = create_job_role(db, payload)
+        record_audit_log(
+            db,
+            actor_email=current_user.email,
+            actor_name=current_user.name,
+            module="HR_ROLE",
+            action="CREATE",
+            entity_type="JOB_ROLE",
+            entity_id=res["role"]["roleCode"],
+            summary=f"직무 역할 추가 ({res['role']['name']} · Tier {res['role']['approvalTier']})",
+        )
+        return res
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.put("/auth/roles/{role_id}")
+def put_job_role_route(
+    role_id: str,
+    payload: dict[str, Any],
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_any_permission(db, current_user, ["hr_admin"], "직무 역할 수정")
+    try:
+        res = update_job_role(db, role_id, payload)
+        record_audit_log(
+            db,
+            actor_email=current_user.email,
+            actor_name=current_user.name,
+            module="HR_ROLE",
+            action="UPDATE",
+            entity_type="JOB_ROLE",
+            entity_id=res["role"]["roleCode"],
+            summary=f"직무 역할 수정 ({res['role']['name']})",
+        )
+        return res
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.delete("/auth/roles/{role_id}")
+def delete_job_role_route(
+    role_id: str,
+    reassignToRoleId: str = "",
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_any_permission(db, current_user, ["hr_admin"], "직무 역할 삭제")
+    try:
+        res = delete_job_role(db, role_id, reassign_to_role_id=reassignToRoleId)
+        record_audit_log(
+            db,
+            actor_email=current_user.email,
+            actor_name=current_user.name,
+            module="HR_ROLE",
+            action="DELETE",
+            entity_type="JOB_ROLE",
+            entity_id=role_id,
+            summary=f"직무 역할 삭제 ({res['name']} · 이관 {res['reassignedUsers']}명)",
+        )
+        return res
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/hr/overview")
+def get_hr_overview_route(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_any_permission(db, current_user, ["hr_self", "hr_team", "hr_admin"], "인사·HR 조회")
+    return get_hr_overview(
+        db,
+        current_user=current_user,
+        is_admin=_is_admin_user(db, current_user),
+        can_hr_admin=user_has_permission(db, current_user, "hr_admin"),
+        can_hr_team=user_has_permission(db, current_user, "hr_team"),
+    )
+
+
+@router.get("/hr/departments")
+def get_hr_departments_route(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_any_permission(db, current_user, ["hr_self", "hr_team", "hr_admin"], "부서·조직도 조회")
+    return list_departments(db)
+
+
+@router.post("/hr/departments")
+def post_hr_department_route(
+    payload: dict[str, Any],
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_any_permission(db, current_user, ["hr_admin"], "부서·팀 등록")
+    try:
+        res = create_department(db, payload)
+        record_audit_log(
+            db,
+            actor_email=current_user.email,
+            actor_name=current_user.name,
+            module="HR_ORG",
+            action="CREATE",
+            entity_type="DEPARTMENT",
+            entity_id=res["department"]["deptCode"],
+            summary=f"부서 등록 ({res['department']['name']})",
+        )
+        return res
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.put("/hr/departments/{dept_id}")
+def put_hr_department_route(
+    dept_id: str,
+    payload: dict[str, Any],
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_any_permission(db, current_user, ["hr_admin"], "부서·팀 수정")
+    try:
+        res = update_department(db, dept_id, payload)
+        record_audit_log(
+            db,
+            actor_email=current_user.email,
+            actor_name=current_user.name,
+            module="HR_ORG",
+            action="UPDATE",
+            entity_type="DEPARTMENT",
+            entity_id=res["department"]["deptCode"],
+            summary=f"부서 수정 ({res['department']['name']})",
+        )
+        return res
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.delete("/hr/departments/{dept_id}")
+def delete_hr_department_route(
+    dept_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_any_permission(db, current_user, ["hr_admin"], "부서·팀 삭제")
+    try:
+        res = delete_department(db, dept_id)
+        record_audit_log(
+            db,
+            actor_email=current_user.email,
+            actor_name=current_user.name,
+            module="HR_ORG",
+            action="DELETE",
+            entity_type="DEPARTMENT",
+            entity_id=dept_id,
+            summary=f"부서 삭제 ({res['name']})",
         )
         return res
     except ValueError as exc:

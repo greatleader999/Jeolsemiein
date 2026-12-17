@@ -44,6 +44,7 @@ const ICONS: Record<string, string> = {
   dashboard: '<rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/>',
   ledger: '<path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z"/><path d="M8 7h8"/><path d="M8 11h8"/><path d="M8 15h5"/>',
   payroll: '<path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1"/><path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4"/>',
+  hr: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
   expenses: '<rect width="20" height="14" x="2" y="5" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/><line x1="6" y1="15" x2="10" y2="15"/>',
   grants: '<path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"/>',
   rates: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/>',
@@ -181,6 +182,7 @@ const TABS = [
   { id: 'dashboard', group: 'CORE', label: '경영 대시보드', meta: '2026년 12월 누적 가결산', icon: 'dashboard', tip: '누적 손익, 부가세·법인세 예상액과 월별 추이를 한눈에 확인합니다.' },
   { id: 'ledger', group: 'CORE', label: '매입·매출·비용', meta: '세금계산서·법인카드·현금 영수증 원장', icon: 'ledger', tip: '매출·매입뿐 아니라 관리비·인건비·접대비 등 모든 비용을 입력·분류합니다.' },
   { id: 'payroll', group: 'CORE', label: '급여·보너스', meta: '임직원 4대보험·절세 시뮬레이션', icon: 'payroll', tip: '보너스 지급액에 따른 4대보험·법인세 절감액과 현금유출을 계산합니다.' },
+  { id: 'hr', group: 'CORE', label: '인사 · HR', meta: '조직도 · 회사별 직무 역할 · 인사기록 · ESS/MSS', icon: 'hr', tip: '회사별 직무 역할(팀장·팀원 등) 편집, 부서 조직도 및 임직원 HR을 관리합니다.' },
   { id: 'expenses', group: 'CORE', label: '경비 지출결의', meta: '법인·개인카드 · 영수증 OCR · 스캔PDF · 차량 · 출장', icon: 'expenses', tip: '개인별 법인카드·개인카드·영수증 OCR·스캔 PDF·차량운행·출장비 지출결의를 작성·결재하고 회사 비용에 합산합니다.' },
   { id: 'taxrates', group: 'CORE', label: '세율·4대보험', meta: '유효기간별 법령 기준표', icon: 'rates', tip: '개정 세율 초안을 검토·승인하고 기준표를 관리합니다.' },
   { id: 'grants', group: 'CORE', label: '지원사업', meta: '정부·지자체 매칭 공고', icon: 'grants', tip: '기업 조건에 맞는 지원사업을 탐색하고 예상 손익에 반영합니다.' },
@@ -225,7 +227,12 @@ let editingUserId: number | null = null;
 let isCurrentUserAdmin = false;
 let currentUserPermissions = new Set<string>();
 const ADMIN_ROLE_SET = new Set(['대표자', '관리임원', 'CFO']);
-const USER_ROLES = ['대표자', '관리임원', 'CFO', '경리담당', '인사담당', '외부 세무사'];
+let USER_ROLES = ['대표자', '관리임원', 'CFO', '본부장', '팀장', '생산반장', '팀원', '경리담당', '인사담당', '외부 세무사'];
+let jobRolesCatalog: any[] = [];
+let cachedHrDepartments: any[] = [];
+let cachedHrTree: any[] = [];
+let cachedHrEmployees: any[] = [];
+let pendingDeleteJobRoleId = '';
 
 interface PermissionDef {
   key: string;
@@ -239,6 +246,9 @@ let PERMISSION_CATALOG: PermissionDef[] = [
   { key: 'ledger_view', label: '매입·매출·비용 조회', group: '전표', desc: '세금계산서·법인카드·현금영수증 원장 목록 열람' },
   { key: 'ledger_edit', label: '매입·매출·비용 입력·수정', group: '전표', desc: '신규 전표 등록, CSV·엑셀 업로드, 계정과목·공제여부 변경' },
   { key: 'payroll', label: '급여·보너스 관리', group: '경영·세무·회계', desc: '직원 급여명세·4대보험·인원 변동·보너스 배분 및 결산 반영' },
+  { key: 'hr_self', label: '인사 셀프서비스 (ESS·본인)', group: '경영·세무·회계', desc: '인사·HR 메뉴 열람, 조직도 확인 및 본인 출퇴근·휴가·증명서 신청' },
+  { key: 'hr_team', label: '팀·부서 인사 결재 (MSS·팀장)', group: '경영·세무·회계', desc: '소속 부서·팀원 근태·휴가 조회 및 1차 승인·반려' },
+  { key: 'hr_admin', label: '전사 인사·조직·직무 관리 (HR)', group: '경영·세무·회계', desc: '회사별 직무 역할 편집, 부서 조직도, 전사 인사기록·발령 관리' },
   { key: 'expense', label: '경비 지출결의 (개인별)', group: '경영·세무·회계', desc: '경영·세무·회계 메뉴의 본인 법인·개인카드·영수증·차량·출장 경비 지출결의 작성·상신·조회' },
   { key: 'taxrates_view', label: '세율·4대보험 조회', group: '세율', desc: '현재 적용 세율·4대보험 기준표 열람' },
   { key: 'taxrates_edit', label: '세율·4대보험 등록·승인', group: '세율', desc: '개정 세율 초안 승인 및 신규 세율 등록' },
@@ -267,6 +277,7 @@ let DEFAULT_USER_PERMISSIONS: string[] = [
   'dashboard',
   'ledger_view',
   'ledger_edit',
+  'hr_self',
   'expense',
   'taxrates_view',
   'grants',
@@ -311,6 +322,8 @@ function hasPerm(perm: string): boolean {
   if (perm === 'qc_view' && currentUserPermissions.has('qc_edit')) return true;
   if (perm === 'as_view' && currentUserPermissions.has('as_edit')) return true;
   if ((perm === 'payroll_view' || perm === 'payroll_edit') && currentUserPermissions.has('payroll')) return true;
+  if (perm === 'hr_self' && (currentUserPermissions.has('hr_team') || currentUserPermissions.has('hr_admin'))) return true;
+  if (perm === 'hr_team' && currentUserPermissions.has('hr_admin')) return true;
   return currentUserPermissions.has(perm);
 }
 
@@ -320,6 +333,7 @@ function canAccessTab(tabId: string): boolean {
   if (tabId === 'dashboard') return hasPerm('dashboard');
   if (tabId === 'ledger') return hasPerm('ledger_view') || hasPerm('ledger_edit');
   if (tabId === 'payroll') return hasPerm('payroll');
+  if (tabId === 'hr') return hasPerm('hr_self') || hasPerm('hr_team') || hasPerm('hr_admin');
   if (tabId === 'expenses') return hasPerm('expense');
   if (tabId === 'taxrates') return hasPerm('taxrates_view') || hasPerm('taxrates_edit');
   if (tabId === 'grants') return hasPerm('grants');
@@ -752,6 +766,12 @@ function renderHeaderActions(tabId: string): void {
       <button onclick="generateBonusAdvisory()" class="btn-primary h-9 px-3.5 rounded-lg inline-flex items-center gap-1.5 text-xs font-medium focus-ring">
         ${svgIcon('wand')}<span>절세 의견 생성</span>
       </button>`;
+  } else if (tabId === 'hr') {
+    box.innerHTML = `
+      ${hasPerm('hr_admin') ? `<button type="button" onclick="openJobRolesModal()" class="btn-secondary h-9 px-3 rounded-lg inline-flex items-center gap-1.5 text-xs font-medium focus-ring">${svgIcon('sliders')}<span>직무 역할 관리</span></button>` : ''}
+      <button type="button" onclick="loadHrOverview()" class="btn-secondary h-9 px-3 rounded-lg inline-flex items-center gap-1.5 text-xs font-medium focus-ring">
+        ${svgIcon('refresh')}<span>새로고침</span>
+      </button>`;
   } else if (tabId === 'expenses') {
     box.innerHTML = `
       <button type="button" onclick="loadExpenseClaims()" class="btn-secondary h-9 px-3 rounded-lg inline-flex items-center gap-1.5 text-xs font-medium focus-ring">
@@ -804,6 +824,7 @@ function switchTab(tabId: string): void {
     renderDashboardWorkflowProgress();
   }
   if (tabId === 'workflow') loadWorkflowRadar();
+  if (tabId === 'hr') void loadHrOverview();
   if (tabId === 'expenses') void loadExpenseClaims();
   if (tabId === 'sales') loadSalesOverview();
   if (tabId === 'engineering') loadEngineeringOverview();
@@ -5140,12 +5161,41 @@ function onNewUserAccessLevelChange(): void {
   if (box) box.classList.toggle('hidden', lvl === 'ADMIN');
 }
 
+function applyJobRolesCatalog(roles: any[]): void {
+  if (!Array.isArray(roles) || roles.length === 0) return;
+  jobRolesCatalog = roles;
+  USER_ROLES = roles.filter((r) => r.isActive !== false).map((r) => String(r.name));
+  syncRoleDropdowns();
+}
+
+function syncRoleDropdowns(): void {
+  const newSel = document.getElementById('new-user-role') as HTMLSelectElement | null;
+  if (newSel && USER_ROLES.length > 0) {
+    const prev = newSel.value;
+    newSel.innerHTML = USER_ROLES.map((r) => `<option value="${escHtml(r)}">${escHtml(r)}</option>`).join('');
+    if (prev && USER_ROLES.includes(prev)) newSel.value = prev;
+    else if (USER_ROLES.includes('경리담당')) newSel.value = '경리담당';
+  }
+  const editSel = document.querySelector<HTMLSelectElement>('#modal-form select[name="role"]');
+  if (editSel && USER_ROLES.length > 0) {
+    const prev = editSel.value;
+    const opts = USER_ROLES.includes(prev) ? USER_ROLES : prev ? [prev, ...USER_ROLES] : USER_ROLES;
+    editSel.innerHTML = opts.map((r) => `<option value="${escHtml(r)}">${escHtml(r)}</option>`).join('');
+    if (prev) editSel.value = prev;
+  }
+}
+
 function syncNewUserAccessLevelFromRole(): void {
   const roleVal = (document.getElementById('new-user-role') as HTMLSelectElement | null)?.value || '경리담당';
+  const roleObj = jobRolesCatalog.find((r) => r.name === roleVal);
   const lvlEl = document.getElementById('new-user-access-level') as HTMLSelectElement | null;
+  const targetLevel = roleObj ? String(roleObj.defaultAccessLevel || 'USER') : ADMIN_ROLE_SET.has(roleVal) ? 'ADMIN' : 'USER';
   if (lvlEl) {
-    lvlEl.value = ADMIN_ROLE_SET.has(roleVal) ? 'ADMIN' : 'USER';
+    lvlEl.value = targetLevel;
     onNewUserAccessLevelChange();
+  }
+  if (targetLevel === 'USER' && roleObj && Array.isArray(roleObj.defaultPermissions) && roleObj.defaultPermissions.length > 0) {
+    renderNewUserPermCheckboxes(roleObj.defaultPermissions);
   }
 }
 
@@ -5229,13 +5279,16 @@ function renderManagedUsers(): void {
 
 async function loadManagedUsers(): Promise<void> {
   try {
-    const res = await apiGet<{ isAdmin?: boolean; permissionCatalog?: PermissionDef[]; defaultUserPermissions?: string[]; users: any[] }>('/api/auth/users');
+    const res = await apiGet<{ isAdmin?: boolean; permissionCatalog?: PermissionDef[]; defaultUserPermissions?: string[]; jobRoles?: any[]; users: any[] }>('/api/auth/users');
     isCurrentUserAdmin = Boolean(res.isAdmin);
     if (Array.isArray(res.permissionCatalog) && res.permissionCatalog.length > 0) {
       PERMISSION_CATALOG = res.permissionCatalog;
     }
     if (Array.isArray(res.defaultUserPermissions)) {
       DEFAULT_USER_PERMISSIONS = res.defaultUserPermissions;
+    }
+    if (Array.isArray(res.jobRoles) && res.jobRoles.length > 0) {
+      applyJobRolesCatalog(res.jobRoles);
     }
     managedUsers = res.users || [];
     const selfRow = managedUsers.find((item) => item.isSelf);
@@ -5261,7 +5314,8 @@ function openEditManagedUserModal(userId: number): void {
   const isUAdmin = typeof u.isAdmin === 'boolean' ? u.isAdmin : String(u.accessLevel || '') === 'ADMIN' || ADMIN_ROLE_SET.has(String(u.role || ''));
   const accessLevel = isUAdmin ? 'ADMIN' : 'USER';
   const curPerms: string[] = Array.isArray(u.permissions) ? u.permissions : DEFAULT_USER_PERMISSIONS;
-  const roleOpts = USER_ROLES.map((r) => `<option value="${r}" ${u.role === r ? 'selected' : ''}>${r}</option>`).join('');
+  const roleList = USER_ROLES.includes(String(u.role || '')) ? USER_ROLES : [String(u.role || ''), ...USER_ROLES].filter(Boolean);
+  const roleOpts = roleList.map((r) => `<option value="${escHtml(r)}" ${u.role === r ? 'selected' : ''}>${escHtml(r)}</option>`).join('');
   title.textContent = `계정 · 접근 권한 편집 (${u.email})`;
   form.innerHTML = `
     <div class="pl-2.5 border-l-2 border-[var(--card-border)] text-[var(--muted-foreground)]">↳ 관리자 권한으로 계정의 권한 구분(관리자/사용자), 허용 기능, 상태·비밀번호를 수정합니다</div>
@@ -5273,7 +5327,7 @@ function openEditManagedUserModal(userId: number): void {
       <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">성명</span>
         <input name="name" required value="${escHtml(u.name)}" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" />
       </label>
-      <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">직무 역할</span>
+      <label class="space-y-1 block"><div class="flex items-center justify-between"><span class="text-[var(--muted-foreground)]">직무 역할</span><button type="button" onclick="openJobRolesModal()" class="text-[11px] font-medium text-[var(--primary)] hover:underline">역할 편집</button></div>
         <select name="role" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]">${roleOpts}</select>
       </label>
       <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">권한 구분</span>
@@ -9415,6 +9469,12 @@ async function loadAuthenticatedApp(): Promise<void> {
   if (Array.isArray(boot.permissionCatalog) && boot.permissionCatalog.length > 0) {
     PERMISSION_CATALOG = boot.permissionCatalog;
   }
+  if (Array.isArray(boot.defaultUserPermissions) && boot.defaultUserPermissions.length > 0) {
+    DEFAULT_USER_PERMISSIONS = boot.defaultUserPermissions;
+  }
+  if (Array.isArray(boot.jobRoles) && boot.jobRoles.length > 0) {
+    applyJobRolesCatalog(boot.jobRoles);
+  }
   currentUser = boot.user;
   syncCurrentUserAccess(currentUser);
   Object.assign(companyProfile, boot.companyProfile || {});
@@ -12313,8 +12373,426 @@ async function deleteEliminationNow(elimId: string): Promise<void> {
   }
 }
 
+// ==================== Sprint 7-1: 동적 직무 역할 편집기 & 계층 조직도 · Core HR ====================
+function setHrSubTab(sub: 'ORG' | 'PROFILE' | 'ATTEND'): void {
+  (['ORG', 'PROFILE', 'ATTEND'] as const).forEach((k) => {
+    document.getElementById(`hr-sub-${k}`)?.classList.toggle('hidden', k !== sub);
+    const btn = document.getElementById(`btn-hr-sub-${k}`);
+    if (btn) {
+      btn.className =
+        k === sub
+          ? 'px-3 py-1.5 rounded-lg text-[11px] font-semibold bg-[var(--primary)] text-[var(--primary-foreground)]'
+          : 'px-3 py-1.5 rounded-lg text-[11px] font-medium bg-[var(--content)] text-[var(--muted-foreground)] border border-[var(--card-border)]';
+    }
+  });
+}
+
+function renderHrDeptTreeHtml(nodes: any[], depth = 0, canAdmin = false): string {
+  return nodes
+    .map((n) => {
+      const pad = depth * 14;
+      const mgrBadge = n.managerName
+        ? `<span class="px-1.5 py-0.5 rounded bg-[var(--primary)]/12 text-[var(--primary)] text-[10px] font-medium">리더: ${escHtml(n.managerName)}</span>`
+        : `<span class="text-[10px] text-[var(--muted-foreground)]">리더 미지정</span>`;
+      const adminActions = canAdmin
+        ? `<div class="table-action-group">
+            <button type="button" onclick="editHrDepartment('${escHtml(n.id)}')" class="btn-secondary h-6 px-2 rounded text-[10px]">수정</button>
+            <button type="button" onclick="deleteHrDepartmentRow('${escHtml(n.id)}')" class="btn-secondary h-6 px-2 rounded text-[10px] text-[var(--error)]">삭제</button>
+          </div>`
+        : '';
+      const childHtml = Array.isArray(n.children) && n.children.length > 0 ? renderHrDeptTreeHtml(n.children, depth + 1, canAdmin) : '';
+      return `<div style="margin-left:${pad}px" class="p-2.5 rounded-lg bg-[var(--content)]/60 border border-[var(--card-border)] flex flex-wrap items-center justify-between gap-2">
+        <div class="min-w-0">
+          <div class="flex flex-wrap items-center gap-1.5">
+            <span class="font-mono text-[10px] text-[var(--muted-foreground)]">${escHtml(n.deptCode)}</span>
+            <span class="font-semibold">${depth > 0 ? '↳ ' : ''}${escHtml(n.name)}</span>
+            <span class="px-1.5 py-0.5 rounded bg-[var(--card)] border border-[var(--card-border)] text-[10px] tabular-nums">${n.memberCount || 0}명</span>
+            ${n.costCenterCode ? `<span class="px-1.5 py-0.5 rounded bg-[var(--card)] text-[10px] font-mono text-[var(--muted-foreground)]">${escHtml(n.costCenterCode)}</span>` : ''}
+          </div>
+          <div class="mt-0.5">${mgrBadge}</div>
+        </div>
+        ${adminActions}
+      </div>${childHtml}`;
+    })
+    .join('');
+}
+
+async function loadHrOverview(): Promise<void> {
+  if (!canAccessTab('hr')) return;
+  try {
+    const res = await apiGet<any>('/api/hr/overview');
+    const canAdmin = hasPerm('hr_admin');
+    if (Array.isArray(res.roles)) applyJobRolesCatalog(res.roles);
+    cachedHrDepartments = res.departments || [];
+    cachedHrTree = res.tree || [];
+    cachedHrEmployees = res.employees || [];
+
+    const scopeEl = document.getElementById('hr-scope-badge');
+    if (scopeEl) {
+      scopeEl.textContent =
+        res.scopeMode === 'ADMIN_ALL'
+          ? '전사 HR 관리자'
+          : res.scopeMode === 'TEAM_SCOPE'
+            ? '소속 팀·부서 결재 (MSS)'
+            : '본인 셀프서비스 (ESS)';
+    }
+    document.getElementById('btn-hr-open-roles')?.classList.toggle('hidden', !canAdmin);
+    document.getElementById('btn-hr-roles-manage')?.classList.toggle('hidden', !canAdmin);
+    document.getElementById('hr-dept-form-card')?.classList.toggle('hidden', !canAdmin);
+
+    const k = res.kpis || {};
+    const kpiBox = document.getElementById('hr-v7-kpis');
+    if (kpiBox) {
+      kpiBox.innerHTML = `
+        <div class="p-3 rounded-xl bg-[var(--card)] border border-[var(--border)]"><div class="text-[var(--muted-foreground)]">재직 임직원</div><div class="text-base font-semibold tabular-nums mt-0.5">${k.activeEmployees || 0}명</div></div>
+        <div class="p-3 rounded-xl bg-[var(--card)] border border-[var(--border)]"><div class="text-[var(--muted-foreground)]">조직 · 부서 수</div><div class="text-base font-semibold tabular-nums mt-0.5">${k.departmentCount || 0}개</div></div>
+        <div class="p-3 rounded-xl bg-[var(--card)] border border-[var(--border)]"><div class="text-[var(--muted-foreground)]">활성 직무 역할</div><div class="text-base font-semibold tabular-nums mt-0.5 text-[var(--primary)]">${k.jobRoleCount || 0}종</div></div>
+        <div class="p-3 rounded-xl bg-[var(--card)] border border-[var(--border)]"><div class="text-[var(--muted-foreground)]">내 소속 · 역할</div><div class="text-sm font-semibold mt-0.5 truncate">${escHtml(res.myProfile?.deptName || '미배정')} · ${escHtml(res.myProfile?.role || '-')}</div></div>`;
+    }
+
+    const treeEl = document.getElementById('hr-dept-tree');
+    if (treeEl) {
+      treeEl.innerHTML = cachedHrTree.length
+        ? renderHrDeptTreeHtml(cachedHrTree, 0, canAdmin)
+        : `<div class="py-4 text-center text-[var(--muted-foreground)]">등록된 부서가 없습니다.</div>`;
+    }
+
+    const pSel = document.getElementById('hr-dept-parent') as HTMLSelectElement | null;
+    if (pSel) {
+      const prev = pSel.value;
+      pSel.innerHTML = `<option value="">최상위 본부</option>` + cachedHrDepartments.map((d) => `<option value="${escHtml(d.id)}">${escHtml(d.name)} (${escHtml(d.deptCode)})</option>`).join('');
+      if (prev) pSel.value = prev;
+    }
+    const mSel = document.getElementById('hr-dept-mgr') as HTMLSelectElement | null;
+    if (mSel) {
+      const prev = mSel.value;
+      const mgrPool = employeesSample.length > 0 ? employeesSample : cachedHrEmployees;
+      mSel.innerHTML = `<option value="">미지정</option>` + mgrPool.map((e: any) => `<option value="${escHtml(e.id || e.empId)}">${escHtml(e.name)} (${escHtml(e.id || e.empId)})</option>`).join('');
+      if (prev) mSel.value = prev;
+    }
+
+    const roleBody = document.getElementById('hr-roles-tbody');
+    if (roleBody) {
+      const roles: any[] = res.roles || [];
+      roleBody.innerHTML = roles.length
+        ? roles
+            .map((r) => {
+              const lvlBadge = r.defaultAccessLevel === 'ADMIN'
+                ? `<span class="px-1.5 py-0.5 rounded bg-[var(--primary)]/15 text-[var(--primary)] text-[10px] font-semibold">관리자 · T${r.approvalTier}</span>`
+                : `<span class="px-1.5 py-0.5 rounded bg-[var(--content)] border border-[var(--card-border)] text-[10px] font-medium">사용자 · T${r.approvalTier}</span>`;
+              const permPreview = r.defaultAccessLevel === 'ADMIN'
+                ? '전사 전체 권한'
+                : `${(r.defaultPermissions || []).length}개 메뉴·기능 프리셋`;
+              const acts = canAdmin
+                ? `<button type="button" onclick="openJobRolesModal('${escHtml(r.id)}')" class="btn-secondary h-6 px-2 rounded text-[10px]">편집</button>`
+                : '-';
+              return `<tr class="hover:bg-[var(--content)]/50">
+                <td class="p-2.5 whitespace-nowrap"><div class="font-semibold">${escHtml(r.name)} ${r.isSystem ? '<span class="ml-1 px-1 py-0.2 rounded bg-[var(--content)] text-[9px] text-[var(--muted-foreground)]">기본</span>' : ''}</div><div class="font-mono text-[10px] text-[var(--muted-foreground)]">${escHtml(r.roleCode)}</div></td>
+                <td class="p-2.5 whitespace-nowrap">${escHtml(r.category)}</td>
+                <td class="p-2.5 whitespace-nowrap">${lvlBadge}</td>
+                <td class="p-2.5 text-[11px] text-[var(--muted-foreground)]">${escHtml(permPreview)}</td>
+                <td class="p-2.5 text-right tabular-nums whitespace-nowrap">${r.userCount || 0}명</td>
+                <td class="p-2.5 text-right whitespace-nowrap"><div class="table-action-group">${acts}</div></td>
+              </tr>`;
+            })
+            .join('')
+        : `<tr><td colspan="6" class="py-5 text-center text-[var(--muted-foreground)]">등록된 직무 역할이 없습니다.</td></tr>`;
+    }
+
+    const empBody = document.getElementById('hr-emp-summary-tbody');
+    if (empBody) {
+      empBody.innerHTML = cachedHrEmployees.length
+        ? cachedHrEmployees
+            .map(
+              (e) => `<tr class="hover:bg-[var(--content)]/50">
+                <td class="p-2.5 whitespace-nowrap font-medium"><span class="font-mono text-[11px] text-[var(--primary)] mr-1">${escHtml(e.empId)}</span>${escHtml(e.name)}</td>
+                <td class="p-2.5 whitespace-nowrap text-[var(--muted-foreground)]">${escHtml(e.email || '-')}</td>
+                <td class="p-2.5 whitespace-nowrap">${escHtml(e.deptName || '미배정')}</td>
+                <td class="p-2.5 whitespace-nowrap">${escHtml(e.roleName || e.employmentType)}${e.jobGrade ? ` · ${escHtml(e.jobGrade)}` : ''}</td>
+                <td class="p-2.5 whitespace-nowrap tabular-nums">${escHtml(e.hireDate || '-')}</td>
+                <td class="p-2.5 whitespace-nowrap"><span class="px-1.5 py-0.5 rounded text-[10px] font-semibold ${e.status === 'ACTIVE' ? 'bg-[var(--success)]/15 text-[var(--success)]' : 'bg-[var(--content)] text-[var(--muted-foreground)]'}">${escHtml(e.status)}</span></td>
+              </tr>`
+            )
+            .join('')
+        : `<tr><td colspan="6" class="py-6 text-center text-[var(--muted-foreground)]">조회 범위 내 임직원 소속 정보가 없습니다.</td></tr>`;
+    }
+  } catch (err: any) {
+    showToast(err?.message || '인사·HR 현황 조회 실패');
+  }
+}
+
+function resetHrDepartmentForm(): void {
+  (document.getElementById('hr-dept-id') as HTMLInputElement).value = '';
+  (document.getElementById('hr-dept-code') as HTMLInputElement).value = '';
+  (document.getElementById('hr-dept-code') as HTMLInputElement).disabled = false;
+  (document.getElementById('hr-dept-name') as HTMLInputElement).value = '';
+  (document.getElementById('hr-dept-parent') as HTMLSelectElement).value = '';
+  (document.getElementById('hr-dept-mgr') as HTMLSelectElement).value = '';
+  (document.getElementById('hr-dept-cc') as HTMLInputElement).value = '';
+  const t = document.getElementById('hr-dept-form-title');
+  if (t) t.textContent = '부서·팀 등록';
+}
+
+function editHrDepartment(deptId: string): void {
+  const d = cachedHrDepartments.find((x) => x.id === deptId);
+  if (!d) return;
+  (document.getElementById('hr-dept-id') as HTMLInputElement).value = d.id;
+  const codeEl = document.getElementById('hr-dept-code') as HTMLInputElement;
+  codeEl.value = d.deptCode || '';
+  codeEl.disabled = true;
+  (document.getElementById('hr-dept-name') as HTMLInputElement).value = d.name || '';
+  (document.getElementById('hr-dept-parent') as HTMLSelectElement).value = d.parentId || '';
+  (document.getElementById('hr-dept-mgr') as HTMLSelectElement).value = d.managerEmpId || '';
+  (document.getElementById('hr-dept-cc') as HTMLInputElement).value = d.costCenterCode || '';
+  const t = document.getElementById('hr-dept-form-title');
+  if (t) t.textContent = `부서 수정 (${d.name})`;
+}
+
+async function saveHrDepartment(): Promise<void> {
+  const id = (document.getElementById('hr-dept-id') as HTMLInputElement | null)?.value.trim() || '';
+  const body = {
+    deptCode: (document.getElementById('hr-dept-code') as HTMLInputElement | null)?.value.trim().toUpperCase() || '',
+    name: (document.getElementById('hr-dept-name') as HTMLInputElement | null)?.value.trim() || '',
+    parentId: (document.getElementById('hr-dept-parent') as HTMLSelectElement | null)?.value || '',
+    managerEmpId: (document.getElementById('hr-dept-mgr') as HTMLSelectElement | null)?.value || '',
+    costCenterCode: (document.getElementById('hr-dept-cc') as HTMLInputElement | null)?.value.trim().toUpperCase() || '',
+  };
+  try {
+    if (id) {
+      await apiPut(`/api/hr/departments/${encodeURIComponent(id)}`, body);
+      showToast(`부서 '${body.name}' 수정 완료`);
+    } else {
+      await apiPost('/api/hr/departments', body);
+      showToast(`부서 '${body.name}' 등록 완료`);
+    }
+    resetHrDepartmentForm();
+    await loadHrOverview();
+  } catch (err: any) {
+    showToast(err?.message || '부서 저장 실패');
+  }
+}
+
+async function deleteHrDepartmentRow(deptId: string): Promise<void> {
+  const d = cachedHrDepartments.find((x) => x.id === deptId);
+  if (!window.confirm(`'${d?.name || deptId}' 부서를 삭제하시겠습니까?`)) return;
+  try {
+    await apiDelete(`/api/hr/departments/${encodeURIComponent(deptId)}`);
+    resetHrDepartmentForm();
+    await loadHrOverview();
+    showToast('부서가 삭제되었습니다.');
+  } catch (err: any) {
+    showToast(err?.message || '부서 삭제 실패');
+  }
+}
+
+function renderJobRolePermGrid(selectedKeys: string[]): void {
+  const wrap = document.getElementById('jr-perms-list');
+  if (!wrap) return;
+  const sel = new Set(selectedKeys);
+  wrap.innerHTML = PERMISSION_CATALOG.map((p) => {
+    const on = sel.has(p.key);
+    return `<label class="flex items-start gap-1.5 p-1.5 rounded bg-[var(--content)]/60 border border-[var(--card-border)] cursor-pointer text-[11px]">
+      <input type="checkbox" name="jr-perm" value="${escHtml(p.key)}" ${on ? 'checked' : ''} class="mt-0.5 accent-[var(--primary)] shrink-0" />
+      <span class="leading-tight">${escHtml(p.label)}</span>
+    </label>`;
+  }).join('');
+}
+
+function onJobRoleAccessLevelChange(): void {
+  const lvl = (document.getElementById('jr-access-level') as HTMLSelectElement | null)?.value || 'USER';
+  document.getElementById('jr-perms-box')?.classList.toggle('hidden', lvl === 'ADMIN');
+}
+
+function resetJobRoleForm(): void {
+  (document.getElementById('jr-id') as HTMLInputElement).value = '';
+  (document.getElementById('jr-name') as HTMLInputElement).value = '';
+  (document.getElementById('jr-category') as HTMLSelectElement).value = '리더·관리직';
+  (document.getElementById('jr-access-level') as HTMLSelectElement).value = 'USER';
+  (document.getElementById('jr-tier') as HTMLSelectElement).value = '2';
+  (document.getElementById('jr-sort') as HTMLInputElement).value = '55';
+  (document.getElementById('jr-desc') as HTMLInputElement).value = '';
+  (document.getElementById('jr-sync-users') as HTMLInputElement).checked = false;
+  document.getElementById('jr-sync-wrap')?.classList.add('hidden');
+  const titleEl = document.getElementById('jr-form-title');
+  if (titleEl) titleEl.textContent = '새 직무 역할 추가';
+  renderJobRolePermGrid(DEFAULT_USER_PERMISSIONS);
+  onJobRoleAccessLevelChange();
+}
+
+function editJobRoleInModal(roleId: string): void {
+  const r = jobRolesCatalog.find((x) => x.id === roleId);
+  if (!r) return;
+  (document.getElementById('jr-id') as HTMLInputElement).value = r.id;
+  (document.getElementById('jr-name') as HTMLInputElement).value = r.name || '';
+  (document.getElementById('jr-category') as HTMLSelectElement).value = r.category || '실무직';
+  (document.getElementById('jr-access-level') as HTMLSelectElement).value = r.defaultAccessLevel || 'USER';
+  (document.getElementById('jr-tier') as HTMLSelectElement).value = String(r.approvalTier ?? 0);
+  (document.getElementById('jr-sort') as HTMLInputElement).value = String(r.sortOrder ?? 50);
+  (document.getElementById('jr-desc') as HTMLInputElement).value = r.description || '';
+  (document.getElementById('jr-sync-users') as HTMLInputElement).checked = false;
+  document.getElementById('jr-sync-wrap')?.classList.remove('hidden');
+  const titleEl = document.getElementById('jr-form-title');
+  if (titleEl) titleEl.textContent = `직무 역할 수정 (${r.name})`;
+  renderJobRolePermGrid(Array.isArray(r.defaultPermissions) ? r.defaultPermissions : DEFAULT_USER_PERMISSIONS);
+  onJobRoleAccessLevelChange();
+}
+
+function renderJobRolesModalTable(): void {
+  const tbody = document.getElementById('jr-tbody');
+  if (!tbody) return;
+  tbody.innerHTML = jobRolesCatalog.length
+    ? jobRolesCatalog
+        .map((r) => {
+          const lvl = r.defaultAccessLevel === 'ADMIN' ? '관리자(전체)' : `사용자(${(r.defaultPermissions || []).length}권한)`;
+          const delBtn = r.isSystem
+            ? `<span class="text-[10px] text-[var(--muted-foreground)] px-1.5">보호</span>`
+            : `<button type="button" onclick="requestDeleteJobRole('${escHtml(r.id)}')" class="btn-secondary h-6 px-2 rounded text-[10px] text-[var(--error)]">삭제</button>`;
+          return `<tr class="hover:bg-[var(--content)]/50">
+            <td class="p-2.5 whitespace-nowrap"><div class="font-semibold">${escHtml(r.name)}</div><div class="font-mono text-[10px] text-[var(--muted-foreground)]">${escHtml(r.roleCode)}</div></td>
+            <td class="p-2.5 whitespace-nowrap">${escHtml(r.category)}</td>
+            <td class="p-2.5 whitespace-nowrap"><span class="px-1.5 py-0.5 rounded bg-[var(--content)] border border-[var(--card-border)] text-[10px] font-medium">${escHtml(lvl)} · T${r.approvalTier}</span></td>
+            <td class="p-2.5 text-[11px] text-[var(--muted-foreground)]">${escHtml(r.description || '-')}</td>
+            <td class="p-2.5 text-right tabular-nums whitespace-nowrap">${r.userCount || 0}명</td>
+            <td class="p-2.5 text-right whitespace-nowrap"><div class="table-action-group"><button type="button" onclick="editJobRoleInModal('${escHtml(r.id)}')" class="btn-secondary h-6 px-2 rounded text-[10px]">수정</button>${delBtn}</div></td>
+          </tr>`;
+        })
+        .join('')
+    : `<tr><td colspan="6" class="py-5 text-center text-[var(--muted-foreground)]">등록된 직무 역할이 없습니다.</td></tr>`;
+}
+
+async function openJobRolesModal(editRoleId = ''): Promise<void> {
+  if (!hasPerm('hr_admin') && !isCurrentUserAdmin) {
+    showToast('직무 역할 편집은 관리자 또는 전사 HR 권한이 필요합니다.');
+    return;
+  }
+  try {
+    const res = await apiGet<{ roles: any[] }>('/api/auth/roles');
+    applyJobRolesCatalog(res.roles || []);
+  } catch {}
+  cancelDeleteJobRole();
+  renderJobRolesModalTable();
+  if (editRoleId) editJobRoleInModal(editRoleId);
+  else resetJobRoleForm();
+  document.getElementById('job-roles-modal')?.classList.remove('hidden');
+}
+
+function closeJobRolesModal(): void {
+  cancelDeleteJobRole();
+  document.getElementById('job-roles-modal')?.classList.add('hidden');
+}
+
+async function saveJobRoleFromModal(): Promise<void> {
+  const id = (document.getElementById('jr-id') as HTMLInputElement | null)?.value.trim() || '';
+  const name = (document.getElementById('jr-name') as HTMLInputElement | null)?.value.trim() || '';
+  if (!name) {
+    showToast('직무 역할명을 입력하세요.');
+    return;
+  }
+  const defaultPermissions = Array.from(document.querySelectorAll<HTMLInputElement>('#jr-perms-list input[name="jr-perm"]:checked')).map((el) => el.value);
+  const payload = {
+    name,
+    category: (document.getElementById('jr-category') as HTMLSelectElement | null)?.value || '실무직',
+    defaultAccessLevel: (document.getElementById('jr-access-level') as HTMLSelectElement | null)?.value || 'USER',
+    approvalTier: Number((document.getElementById('jr-tier') as HTMLSelectElement | null)?.value || 0),
+    sortOrder: Number((document.getElementById('jr-sort') as HTMLInputElement | null)?.value || 55),
+    description: (document.getElementById('jr-desc') as HTMLInputElement | null)?.value.trim() || '',
+    defaultPermissions,
+    syncUsers: Boolean((document.getElementById('jr-sync-users') as HTMLInputElement | null)?.checked),
+  };
+  try {
+    if (id) {
+      await apiPut(`/api/auth/roles/${encodeURIComponent(id)}`, payload);
+      showToast(`직무 역할 '${name}' 수정 완료`);
+    } else {
+      await apiPost('/api/auth/roles', payload);
+      showToast(`새 직무 역할 '${name}' 추가 완료`);
+    }
+    const rolesRes = await apiGet<{ roles: any[] }>('/api/auth/roles');
+    applyJobRolesCatalog(rolesRes.roles || []);
+    renderJobRolesModalTable();
+    resetJobRoleForm();
+    if (isCurrentUserAdmin) void loadManagedUsers();
+    if (currentTab === 'hr') void loadHrOverview();
+  } catch (err: any) {
+    showToast(err?.message || '직무 역할 저장 실패');
+  }
+}
+
+function cancelDeleteJobRole(): void {
+  pendingDeleteJobRoleId = '';
+  const bar = document.getElementById('jr-reassign-bar');
+  if (bar) {
+    bar.classList.add('hidden');
+    bar.classList.remove('flex');
+  }
+}
+
+async function requestDeleteJobRole(roleId: string): Promise<void> {
+  const r = jobRolesCatalog.find((x) => x.id === roleId);
+  if (!r) return;
+  const used = Number(r.userCount || 0) + Number(r.employeeCount || 0);
+  if (used > 0) {
+    pendingDeleteJobRoleId = roleId;
+    const lbl = document.getElementById('jr-reassign-label');
+    if (lbl) lbl.textContent = `'${r.name}' 직무를 사용 중인 계정/직원(${used}건)을 아래 역할로 이관한 뒤 삭제합니다.`;
+    const sel = document.getElementById('jr-reassign-target') as HTMLSelectElement | null;
+    if (sel) {
+      sel.innerHTML = jobRolesCatalog
+        .filter((x) => x.id !== roleId)
+        .map((x) => `<option value="${escHtml(x.id)}">${escHtml(x.name)}</option>`)
+        .join('');
+    }
+    const bar = document.getElementById('jr-reassign-bar');
+    if (bar) {
+      bar.classList.remove('hidden');
+      bar.classList.add('flex');
+    }
+    return;
+  }
+  if (!window.confirm(`'${r.name}' 직무 역할을 삭제하시겠습니까?`)) return;
+  pendingDeleteJobRoleId = roleId;
+  await confirmDeleteJobRole('');
+}
+
+async function confirmDeleteJobRole(explicitTargetId?: string): Promise<void> {
+  if (!pendingDeleteJobRoleId) return;
+  const targetId =
+    explicitTargetId !== undefined
+      ? explicitTargetId
+      : (document.getElementById('jr-reassign-target') as HTMLSelectElement | null)?.value || '';
+  try {
+    const qs = targetId ? `?reassignToRoleId=${encodeURIComponent(targetId)}` : '';
+    await apiDelete(`/api/auth/roles/${encodeURIComponent(pendingDeleteJobRoleId)}${qs}`);
+    cancelDeleteJobRole();
+    const rolesRes = await apiGet<{ roles: any[] }>('/api/auth/roles');
+    applyJobRolesCatalog(rolesRes.roles || []);
+    renderJobRolesModalTable();
+    resetJobRoleForm();
+    if (isCurrentUserAdmin) void loadManagedUsers();
+    if (currentTab === 'hr') void loadHrOverview();
+    showToast('직무 역할이 삭제되었습니다.');
+  } catch (err: any) {
+    showToast(err?.message || '직무 역할 삭제 실패');
+  }
+}
+
 Object.assign(window, {
   setPayrollSubTab,
+  setHrSubTab,
+  loadHrOverview,
+  saveHrDepartment,
+  editHrDepartment,
+  resetHrDepartmentForm,
+  deleteHrDepartmentRow,
+  openJobRolesModal,
+  closeJobRolesModal,
+  editJobRoleInModal,
+  resetJobRoleForm,
+  saveJobRoleFromModal,
+  requestDeleteJobRole,
+  confirmDeleteJobRole,
+  cancelDeleteJobRole,
+  onJobRoleAccessLevelChange,
   loadHrAttendance,
   saveAttendanceRow,
   submitLeaveRequest,

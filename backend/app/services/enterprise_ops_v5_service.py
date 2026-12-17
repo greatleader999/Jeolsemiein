@@ -619,3 +619,52 @@ def decide_expense_claim(
         "ledgerRow": ledger_row,
         "budgetWarning": budget_warn,
     }
+
+
+def update_expense_claim(db: Session, claim_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+    row = db.query(ErpExpenseClaim).filter(ErpExpenseClaim.id == claim_id).first()
+    if not row:
+        raise ValueError("수정할 경비 지출결의를 찾을 수 없습니다.")
+    if row.state == "APPROVED":
+        raise ValueError("승인·원장 전기된 경비 지출결의는 수정할 수 없습니다.")
+    if "vendor" in payload and payload["vendor"] is not None:
+        v = str(payload["vendor"]).strip()
+        if not v:
+            raise ValueError("가맹점·거래처명을 입력하세요.")
+        row.vendor = v
+    if "claimDate" in payload and payload["claimDate"]:
+        row.claim_date = str(payload["claimDate"]).strip()[:10]
+    if "supplyAmt" in payload and payload["supplyAmt"] is not None:
+        sup = int(round(float(payload["supplyAmt"])))
+        if sup <= 0:
+            raise ValueError("공급가액은 0보다 커야 합니다.")
+        row.supply_amt = sup
+    if "vatAmt" in payload and payload["vatAmt"] is not None:
+        row.vat_amt = max(0, int(round(float(payload["vatAmt"]))))
+    if "accountCode" in payload and payload["accountCode"] is not None:
+        row.account_code = str(payload["accountCode"]).strip() or "관리비"
+    if "projectCode" in payload and payload["projectCode"] is not None:
+        row.project_code = str(payload["projectCode"]).strip().upper()
+    if "description" in payload and payload["description"] is not None:
+        row.description = str(payload["description"]).strip()
+    if "deduct" in payload and payload["deduct"] is not None:
+        dv = str(payload["deduct"]).strip().upper()
+        if dv in {"Y", "N"}:
+            row.deduct = dv
+    if "evidenceType" in payload and payload["evidenceType"] is not None:
+        row.evidence_type = str(payload["evidenceType"]).strip() or "법인카드"
+    row.updated_at = datetime.now(timezone.utc)
+    db.commit()
+    return {"claim": next(c for c in list_expense_claims(db)["claims"] if c["id"] == row.id)}
+
+
+def delete_expense_claim(db: Session, claim_id: str) -> dict[str, Any]:
+    row = db.query(ErpExpenseClaim).filter(ErpExpenseClaim.id == claim_id).first()
+    if not row:
+        raise ValueError("삭제할 경비 지출결의를 찾을 수 없습니다.")
+    if row.state == "APPROVED":
+        raise ValueError("승인·원장 전기된 경비 지출결의는 삭제할 수 없습니다.")
+    cno = row.claim_no
+    db.delete(row)
+    db.commit()
+    return {"deleted": True, "id": claim_id, "claimNo": cno}

@@ -174,11 +174,13 @@ from app.services.enterprise_ops_v5_service import (
     decide_expense_claim,
     decide_leave_request,
     delete_budget,
+    delete_expense_claim,
     delete_project,
     get_hr_attendance_overview,
     list_budgets_bva,
     list_expense_claims,
     list_projects_pnl,
+    update_expense_claim,
     upsert_attendance_log,
     upsert_budget,
     upsert_project,
@@ -6599,6 +6601,55 @@ def post_decide_expense_claim_route(
         return res
     except HTTPException:
         raise
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.put("/payroll/expenses/{claim_id}")
+def put_expense_claim_route(
+    claim_id: str,
+    payload: dict[str, Any],
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_any_permission(db, current_user, ["payroll_view", "payroll_edit", "ledger_view", "ledger_edit"], "경비 지출결의 수정")
+    try:
+        res = update_expense_claim(db, claim_id, payload)
+        record_audit_log(
+            db,
+            actor_email=current_user.email,
+            actor_name=current_user.name,
+            module="EXPENSE",
+            action="UPDATE",
+            entity_type="EXPENSE_CLAIM",
+            entity_id=res["claim"]["claimNo"],
+            summary=f"지출결의 수정 ({res['claim']['vendor']} {res['claim']['supplyAmt']:,}원)",
+        )
+        return res
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.delete("/payroll/expenses/{claim_id}")
+def delete_expense_claim_route(
+    claim_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_any_permission(db, current_user, ["payroll_edit", "ledger_edit", "payroll_view"], "경비 지출결의 삭제")
+    try:
+        res = delete_expense_claim(db, claim_id)
+        record_audit_log(
+            db,
+            actor_email=current_user.email,
+            actor_name=current_user.name,
+            module="EXPENSE",
+            action="DELETE",
+            entity_type="EXPENSE_CLAIM",
+            entity_id=res["claimNo"],
+            summary=f"지출결의 삭제 ({res['claimNo']})",
+        )
+        return res
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 

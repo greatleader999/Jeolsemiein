@@ -154,6 +154,43 @@ def test_post5_ai_session_autosave_sort_and_broken_linkages_e2e(monkeypatch):
             ).json()["item"]
             search_dsp = client.get(f"/api/search?q={disp['dispatchNo']}").json()["results"]
             assert any(r["code"] == disp["dispatchNo"] and r["action"]["subTab"] == "CLOSING" for r in search_dsp)
+
+            # 6. Bulk paste ledger propagates projectCode + checks blockOverBudget
+            paste_res = client.post(
+                "/api/ledger/bulk-paste",
+                json={
+                    "rows": [
+                        {"date": "2026-12-16", "vendor": "대성전기", "supply": 55_000, "acct": "소모품비", "projectCode": prj_code},
+                        {"date": "2026-12-16", "vendor": "교보문고", "supply": 90_000, "acct": "도서인쇄비", "projectCode": prj_code},
+                    ]
+                },
+            )
+            assert paste_res.status_code == 200
+            pdata = paste_res.json()
+            assert pdata["createdCount"] == 1
+            assert pdata["rows"][0]["projectCode"] == prj_code
+            assert len(pdata["errors"]) == 1
+
+            # 7. Expense Claim Edit & Delete (allowed on SUBMITTED, blocked after APPROVED)
+            ec1 = client.post(
+                "/api/payroll/expenses",
+                json={"empId": "EMP002", "vendor": "스타벅스", "accountCode": "복리후생비", "supplyAmt": 18000, "vatAmt": 1800},
+            ).json()["claim"]
+            ec1_upd = client.put(
+                f"/api/payroll/expenses/{ec1['id']}",
+                json={"vendor": "스타벅스 강남점", "supplyAmt": 22000, "projectCode": prj_code},
+            )
+            assert ec1_upd.status_code == 200
+            assert ec1_upd.json()["claim"]["vendor"] == "스타벅스 강남점"
+            assert client.post(f"/api/payroll/expenses/{ec1['id']}/decide", json={"decision": "APPROVE"}).status_code == 200
+            assert client.put(f"/api/payroll/expenses/{ec1['id']}", json={"vendor": "변경시도"}).status_code == 400
+            assert client.delete(f"/api/payroll/expenses/{ec1['id']}").status_code == 400
+
+            ec2 = client.post(
+                "/api/payroll/expenses",
+                json={"empId": "EMP002", "vendor": "임시영수증", "accountCode": "소모품비", "supplyAmt": 5000, "vatAmt": 500},
+            ).json()["claim"]
+            assert client.delete(f"/api/payroll/expenses/{ec2['id']}").status_code == 200
     finally:
         try:
             get_engine().dispose()

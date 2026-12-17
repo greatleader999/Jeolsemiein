@@ -2284,7 +2284,7 @@ function renderDartStatements(stats: any, taxSum: any): void {
               return `<tr class="hover:bg-[var(--content)]/50">
               <td class="py-2.5 px-4 whitespace-nowrap"><div class="tabular-nums font-medium leading-tight">${escHtml(r.date)}</div><div class="text-[var(--muted-foreground)] leading-tight">↳ ${escHtml(r.evidence)}</div></td>
               <td class="py-2.5 px-3 whitespace-nowrap">${escHtml(r.type)}</td>
-              <td class="py-2.5 px-3 max-w-[220px]"><div class="font-medium truncate leading-tight">${escHtml(r.vendor)}</div><div class="text-[var(--muted-foreground)] truncate leading-tight">↳ ${escHtml(r.desc)}</div></td>
+              <td class="py-2.5 px-3 max-w-[220px]"><div class="font-medium truncate leading-tight flex items-center gap-1.5"><span class="truncate">${escHtml(r.vendor)}</span>${r.projectCode ? `<button type="button" onclick="switchTab('mdm'); setMdmSubTab('PROJECT');" class="px-1.5 py-0.5 rounded bg-[var(--primary)]/12 text-[var(--primary)] text-[10px] font-mono shrink-0" title="프로젝트 손익 보기">${escHtml(r.projectCode)}</button>` : ''}</div><div class="text-[var(--muted-foreground)] truncate leading-tight">↳ ${escHtml(r.desc)}</div></td>
               <td class="py-2.5 px-3 whitespace-nowrap">${escHtml(r.acct)}</td>
               <td class="py-2.5 px-4 text-right tabular-nums font-medium whitespace-nowrap">${fmt(recAmt)}</td>
             </tr>`;
@@ -2500,7 +2500,7 @@ function renderLedger(): void {
         <td class="py-2.5 pl-3 pr-1 text-center"><input type="checkbox" class="ledger-row-cb accent-[var(--primary)] cursor-pointer" data-txid="${escHtml(r.id)}" ${isChecked ? 'checked' : ''} ${canEditLedger ? `onchange="toggleLedgerRowCheck('${escHtml(r.id)}', this.checked)"` : 'disabled'} aria-label="전표 선택" /></td>
         <td class="py-2.5 px-4 whitespace-nowrap"><div class="font-medium tabular-nums leading-tight">${escHtml(r.date)}</div><div class="text-[var(--muted-foreground)] leading-tight truncate max-w-[115px]">↳ ${escHtml(r.evidence)}</div></td>
         <td class="py-2.5 px-3 whitespace-nowrap">${escHtml(r.type)}</td>
-        <td class="py-2.5 px-3 max-w-[220px]"><div class="font-medium truncate leading-tight">${escHtml(r.vendor)}</div><div class="text-[var(--muted-foreground)] truncate leading-tight">↳ ${escHtml(r.desc)}</div></td>
+        <td class="py-2.5 px-3 max-w-[220px]"><div class="font-medium truncate leading-tight flex items-center gap-1.5"><span class="truncate">${escHtml(r.vendor)}</span>${r.projectCode ? `<button type="button" onclick="switchTab('mdm'); setMdmSubTab('PROJECT');" class="px-1.5 py-0.5 rounded bg-[var(--primary)]/12 text-[var(--primary)] text-[10px] font-mono shrink-0" title="프로젝트 손익 보기">${escHtml(r.projectCode)}</button>` : ''}</div><div class="text-[var(--muted-foreground)] truncate leading-tight">↳ ${escHtml(r.desc)}</div></td>
         <td class="py-2.5 px-3 text-right tabular-nums whitespace-nowrap">${fmt(r.supply)}</td>
         <td class="py-2.5 px-3 text-right tabular-nums whitespace-nowrap">${fmt(r.vat)}</td>
         <td class="py-2.5 px-3 whitespace-nowrap">
@@ -2910,6 +2910,7 @@ async function postMonthlyPayrollToLedger(): Promise<void> {
       employeeCount: number;
       grossPay: number;
       grossBonus: number;
+      overtimePayKrw?: number;
       employerIns: number;
       rows: any[];
       schedule: Record<string, { mode: string; total: number }>;
@@ -2928,7 +2929,9 @@ async function postMonthlyPayrollToLedger(): Promise<void> {
     syncYearOptions(String(yearNum));
     renderLedger();
     renderDashboard();
-    showToast(`${yearNum}년 ${payrollMonth}월(${res.employeeCount}명) 급여·상여(${fmt(res.grossPay)}) + 4대보험(${fmt(res.employerIns)}) 결산 반영 완료`);
+    const otAmt = Number(res.overtimePayKrw || 0);
+    const otNote = otAmt > 0 ? ` + 연장수당(${fmt(otAmt)})` : '';
+    showToast(`${yearNum}년 ${payrollMonth}월(${res.employeeCount}명) 급여·상여(${fmt(res.grossPay)})${otNote} + 4대보험(${fmt(res.employerIns)}) 결산 반영 완료`);
   } catch (err: any) {
     showToast(err?.message || '급여 결산 반영 중 오류가 발생했습니다');
   }
@@ -5707,8 +5710,8 @@ function openAiSessionMenu(sessionId: string, ev: MouseEvent): void {
   }
   aiSessionCtxTargetId = sessionId;
   const target = aiSessions.find((s) => s.id === sessionId);
-  const pinBtn = document.getElementById('ai-ctx-pin-btn');
-  if (pinBtn) pinBtn.textContent = target?.isPinned ? '고정 해제' : '상단 고정';
+  const pinLabel = document.getElementById('ai-ctx-pin-label');
+  if (pinLabel) pinLabel.textContent = target?.isPinned ? '고정 해제' : '상단 고정';
   const rect = (ev.currentTarget as HTMLElement).getBoundingClientRect();
   menu.classList.remove('hidden');
   menu.style.left = `${Math.max(8, Math.min(window.innerWidth - 156, rect.right - 140))}px`;
@@ -7224,9 +7227,11 @@ async function loadExpenseClaims(): Promise<void> {
                 <td class="p-2.5 text-right tabular-nums font-semibold">${fmt((c.supplyAmt || 0) + (c.vatAmt || 0))}</td>
                 <td class="p-2.5"><span class="px-1.5 py-0.5 rounded text-[10px] font-semibold ${badgeCls}">${escHtml(c.state)}</span>${c.linkedTxId ? `<div class="font-mono text-[10px] text-[var(--muted-foreground)] mt-0.5">${escHtml(c.linkedTxId)}</div>` : ''}</td>
                 <td class="p-2.5 text-right space-x-1">${
-                  c.state === 'SUBMITTED' && canApprove
-                    ? `<button type="button" onclick="decideExpenseClaim('${escHtml(c.id)}','APPROVE')" class="btn-primary h-6 px-2 rounded text-[10px]">승인·전기</button><button type="button" onclick="decideExpenseClaim('${escHtml(c.id)}','REJECT')" class="btn-secondary h-6 px-2 rounded text-[10px] text-[var(--error)]">반려</button>`
-                    : '-'
+                  c.state === 'SUBMITTED'
+                    ? `${canApprove ? `<button type="button" onclick="decideExpenseClaim('${escHtml(c.id)}','APPROVE')" class="btn-primary h-6 px-2 rounded text-[10px]">승인·전기</button><button type="button" onclick="decideExpenseClaim('${escHtml(c.id)}','REJECT')" class="btn-secondary h-6 px-2 rounded text-[10px] text-[var(--error)]">반려</button>` : ''}<button type="button" onclick="deleteExpenseClaimRow('${escHtml(c.id)}')" class="btn-secondary h-6 px-2 rounded text-[10px]">삭제</button>`
+                    : c.state === 'REJECTED'
+                      ? `<button type="button" onclick="deleteExpenseClaimRow('${escHtml(c.id)}')" class="btn-secondary h-6 px-2 rounded text-[10px]">삭제</button>`
+                      : '-'
                 }</td>
               </tr>`;
             })
@@ -7284,6 +7289,17 @@ async function decideExpenseClaim(claimId: string, decision: 'APPROVE' | 'REJECT
     );
   } catch (err: any) {
     showToast(err?.message || '지출결의 결재 실패');
+  }
+}
+
+async function deleteExpenseClaimRow(claimId: string): Promise<void> {
+  try {
+    await apiDelete(`/api/payroll/expenses/${encodeURIComponent(claimId)}`);
+    await loadExpenseClaims();
+    void loadUnifiedNotifications();
+    showToast('지출결의가 삭제되었습니다.');
+  } catch (err: any) {
+    showToast(err?.message || '지출결의 삭제 실패');
   }
 }
 
@@ -11002,6 +11018,7 @@ Object.assign(window, {
   loadExpenseClaims,
   submitExpenseClaim,
   decideExpenseClaim,
+  deleteExpenseClaimRow,
   loadBudgetBva,
   saveBudgetRow,
   deleteBudgetRow,

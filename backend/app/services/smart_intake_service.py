@@ -16,6 +16,7 @@ from app.models import (
     TxLedger,
     User,
 )
+from app.services.enterprise_ops_v5_service import check_budget_status
 from app.services.inventory_service import assert_period_unlocked
 from app.services.ledger_service import (
     _decode_bytes,
@@ -180,6 +181,7 @@ def bulk_paste_ledger(db: Session, rows: list[dict[str, Any]], actor: User) -> d
     # Pre-validate period locks before inserting any rows
     parsed_rows: list[dict[str, Any]] = []
     errors: list[str] = []
+    budget_warnings: list[dict[str, Any]] = []
     for idx, r in enumerate(rows, start=1):
         vendor = str(r.get("vendor") or r.get("partner") or "").strip()
         if not vendor:
@@ -197,6 +199,13 @@ def bulk_paste_ledger(db: Session, rows: list[dict[str, Any]], actor: User) -> d
             vat = int(round(float(vat_raw)))
         acct = str(r.get("acct") or "").strip() or "미분류"
         deduct = str(r.get("deduct") or ("N" if evidence == "간이영수증·현금" else "Y")).strip().upper()
+        if raw_type not in {"매출", "매출취소"} and supply > 0 and tx_date[:4].isdigit():
+            b_chk = check_budget_status(db, int(tx_date[:4]), acct, add_amt_krw=supply)
+            if b_chk and b_chk.get("blockOverBudget") and b_chk.get("isOver"):
+                errors.append(f"{idx}행: [{acct}] 연간 예산 한도를 초과하여 차단되었습니다 ({b_chk.get('utilizationPct')}%).")
+                continue
+            if b_chk and (b_chk.get("isOver") or b_chk.get("isWarn")):
+                budget_warnings.append({"row": idx, **b_chk})
         parsed_rows.append(
             {
                 "date": tx_date,
@@ -209,6 +218,7 @@ def bulk_paste_ledger(db: Session, rows: list[dict[str, Any]], actor: User) -> d
                 "acct": acct,
                 "deduct": deduct if deduct in {"Y", "N"} else "Y",
                 "confirmed": str(r.get("confirmed") or "N").strip().upper() or "N",
+                "projectCode": str(r.get("projectCode") or "").strip().upper(),
                 "conf": 0.92 if acct != "미분류" else 0.72,
             }
         )
@@ -230,6 +240,7 @@ def bulk_paste_ledger(db: Session, rows: list[dict[str, Any]], actor: User) -> d
         "createdCount": len(created),
         "rows": created,
         "errors": errors,
+        "budgetWarnings": budget_warnings,
         "actor": actor.email,
     }
 

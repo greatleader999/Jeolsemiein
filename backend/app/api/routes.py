@@ -181,6 +181,14 @@ from app.services.enterprise_ops_v5_service import (
     upsert_budget,
     upsert_project,
 )
+from app.services.closing_dispatch_service import (
+    compute_fx_revaluation,
+    dispatch_erp_document,
+    get_closing_cockpit,
+    list_doc_dispatches,
+    post_fx_revaluation_to_ledger,
+    preview_doc_dispatch,
+)
 from app.services.quality_service import (
     calibrate_gauge,
     create_capa_from_ncr,
@@ -6516,5 +6524,133 @@ def post_decide_expense_claim_route(
         return res
     except HTTPException:
         raise
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+# ==================== Sprint 5-4 Routes: Closing Cockpit, FX Revaluation & Document Dispatch ====================
+
+
+@router.get("/finance/closing-cockpit")
+def get_closing_cockpit_route(
+    periodYm: str = "2026-12",
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_any_permission(db, current_user, ["dashboard", "ledger_view", "mdm_view"], "월말·연말 결산 콕핏 조회")
+    try:
+        return get_closing_cockpit(db, periodYm)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/finance/fx-revaluation")
+def get_fx_revaluation_route(
+    periodYm: str = "2026-12",
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_any_permission(db, current_user, ["dashboard", "ledger_view", "mdm_view"], "기말 외화 환산평가 조회")
+    try:
+        return compute_fx_revaluation(db, periodYm)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/finance/fx-revaluation/post")
+def post_fx_revaluation_route(
+    payload: dict[str, Any],
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, current_user, "ledger_edit", "기말 외화 환산평가 전표 원장 반영")
+    try:
+        res = post_fx_revaluation_to_ledger(
+            db,
+            str(payload.get("periodYm") or "2026-12"),
+            current_user,
+            closing_rates=payload.get("closingRates") if isinstance(payload.get("closingRates"), dict) else None,
+        )
+        record_audit_log(
+            db,
+            actor_email=current_user.email,
+            actor_name=current_user.name,
+            module="CLOSING",
+            action="FX_REVAL_POST",
+            entity_type="TX_LEDGER",
+            entity_id=res["txId"],
+            summary=f"{res['periodYm']} 외화환산평가 {res['accountCode']} ({res['netFxDiffKrw']:+,}원)",
+        )
+        return res
+    except HTTPException:
+        raise
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/erp/doc-dispatch")
+def get_doc_dispatches_route(
+    docType: str = "",
+    docNo: str = "",
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_any_permission(
+        db,
+        current_user,
+        ["sales_view", "purch_view", "payroll_view", "ledger_view", "mdm_view"],
+        "거래문서 발송 이력 조회",
+    )
+    return list_doc_dispatches(db, doc_type=docType, doc_no=docNo)
+
+
+@router.post("/erp/doc-dispatch/preview")
+def post_preview_doc_dispatch_route(
+    payload: dict[str, Any],
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_any_permission(
+        db,
+        current_user,
+        ["sales_view", "purch_view", "payroll_view", "ledger_view", "mdm_view"],
+        "거래문서 발송 미리보기",
+    )
+    try:
+        return preview_doc_dispatch(
+            db,
+            str(payload.get("docType") or "SO"),
+            str(payload.get("docNo") or ""),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/erp/doc-dispatch")
+def post_dispatch_erp_doc_route(
+    payload: dict[str, Any],
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_any_permission(
+        db,
+        current_user,
+        ["sales_edit", "purch_edit", "ledger_edit", "payroll_edit"],
+        "거래문서 발송 및 이력 기록",
+    )
+    try:
+        res = dispatch_erp_document(db, payload, current_user)
+        item = res["item"]
+        record_audit_log(
+            db,
+            actor_email=current_user.email,
+            actor_name=current_user.name,
+            module="DISPATCH",
+            action="SEND_DOC",
+            entity_type=item["docType"],
+            entity_id=item["docNo"],
+            summary=f"{item['docTypeLabel']} {item['docNo']} {item['channel']} ({item['status']})",
+        )
+        return res
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

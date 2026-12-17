@@ -1340,3 +1340,24 @@ class ErpExpenseClaim(Base):
     approved_by: Mapped[str] = mapped_column(String(100), nullable=False, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+# ==================== Sprint 5-4: Closing Cockpit, FX Revaluation & Document Dispatch ====================
+
+
+class ErpDocDispatchLog(Base):
+    __tablename__ = "erp_doc_dispatch_logs"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    dispatch_no: Mapped[str] = mapped_column(String(40), unique=True, nullable=False, index=True)
+    doc_type: Mapped[str] = mapped_column(String(24), nullable=False, index=True)
+    doc_no: Mapped[str] = mapped_column(String(40), nullable=False, index=True)
+    partner_name: Mapped[str] = mapped_column(String(160), nullable=False, default="")
+    recipient_email: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    channel: Mapped[str] = mapped_column(String(24), nullable=False, default="MANUAL_PDF_COPY")
+    subject: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    body_preview: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="RECORDED_MANUAL")
+    error_message: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    sent_by: Mapped[str] = mapped_column(String(100), nullable=False, default="")
+    sent_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)

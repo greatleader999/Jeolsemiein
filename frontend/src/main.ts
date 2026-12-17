@@ -6911,8 +6911,8 @@ function openWorkflowResubmitModal(): void {
 // ---------- MDM · 기준정보 · 월마감 잠금 ----------
 let mdmData: any = { items: [], partners: [], currencies: [], periodLocks: [] };
 
-function setMdmSubTab(tab: 'ITEMS' | 'PARTNERS' | 'PERIOD' | 'ASSETS' | 'CASHFLOW' | 'BUDGET' | 'PROJECT' | 'AUDIT'): void {
-  (['ITEMS', 'PARTNERS', 'PERIOD', 'ASSETS', 'CASHFLOW', 'BUDGET', 'PROJECT', 'AUDIT'] as const).forEach((t) => {
+function setMdmSubTab(tab: 'ITEMS' | 'PARTNERS' | 'PERIOD' | 'ASSETS' | 'CASHFLOW' | 'BUDGET' | 'PROJECT' | 'CLOSING' | 'AUDIT'): void {
+  (['ITEMS', 'PARTNERS', 'PERIOD', 'ASSETS', 'CASHFLOW', 'BUDGET', 'PROJECT', 'CLOSING', 'AUDIT'] as const).forEach((t) => {
     const btn = document.getElementById('mdm-sub-' + t);
     const view = document.getElementById('mdm-view-' + t);
     const on = t === tab;
@@ -6926,7 +6926,11 @@ function setMdmSubTab(tab: 'ITEMS' | 'PARTNERS' | 'PERIOD' | 'ASSETS' | 'CASHFLO
   else if (tab === 'CASHFLOW') void loadCashflow13w();
   else if (tab === 'BUDGET') void loadBudgetBva();
   else if (tab === 'PROJECT') void loadProjectsPnl();
-  else if (tab === 'AUDIT') void loadAuditLogs();
+  else if (tab === 'CLOSING') {
+    void loadClosingCockpit();
+    void loadFxRevaluation();
+    void loadDocDispatches();
+  } else if (tab === 'AUDIT') void loadAuditLogs();
 }
 
 function setPayrollSubTab(tab: 'PAYROLL' | 'ATTEND' | 'EXPENSE'): void {
@@ -7307,6 +7311,276 @@ async function deleteProjectRow(projectId: string): Promise<void> {
     showToast('프로젝트가 삭제되었습니다.');
   } catch (err: any) {
     showToast(err?.message || '프로젝트 삭제 실패');
+  }
+}
+
+function _selectedClosingYm(): string {
+  const el = document.getElementById('closing-period-ym') as HTMLInputElement | null;
+  return el?.value?.trim() || '2026-12';
+}
+
+async function loadClosingCockpit(): Promise<void> {
+  const ym = _selectedClosingYm();
+  try {
+    const res = await apiGet<any>(`/api/finance/closing-cockpit?periodYm=${encodeURIComponent(ym)}`);
+    const bar = document.getElementById('closing-progress-bar');
+    const lbl = document.getElementById('closing-progress-label');
+    const lockTxt = document.getElementById('closing-lock-status-text');
+    const lockBtn = document.getElementById('btn-closing-lock') as HTMLButtonElement | null;
+    if (bar) bar.style.width = `${Math.min(100, Number(res.readinessPct || 0))}%`;
+    if (lbl) lbl.textContent = `${res.doneCount || 0} / ${res.totalSteps || 10} (${res.readinessPct || 0}%)`;
+    if (lockTxt) {
+      lockTxt.textContent = res.isLocked
+        ? `${res.periodYm} 회계·재고 기간 마감 잠금됨 (${res.lockNote || '소급 수정 차단'})`
+        : `${res.periodYm} 마감 점검 진행 중 — 미완료 항목을 조치한 뒤 잠금할 수 있습니다.`;
+    }
+    if (lockBtn) {
+      lockBtn.disabled = Boolean(res.isLocked);
+      lockBtn.textContent = res.isLocked ? '마감 잠금 완료' : '당월 마감 잠금';
+    }
+    const tbody = document.getElementById('closing-steps-tbody');
+    if (tbody) {
+      tbody.innerHTML = (res.steps || [])
+        .map((s: any) => {
+          const isDone = s.status === 'DONE';
+          const isInfo = s.status === 'INFO';
+          const badgeStyle = isDone
+            ? 'background:color-mix(in srgb,var(--primary) 16%,transparent);color:var(--primary)'
+            : isInfo
+              ? 'background:var(--content);color:var(--muted-foreground)'
+              : 'background:color-mix(in srgb,var(--warning) 18%,transparent);color:var(--warning)';
+          const badgeText = isDone ? '완료' : isInfo ? '참고' : `확인 (${s.pendingCount || 0})`;
+          return `<tr class="hover:bg-[var(--content)]/60">
+            <td class="p-2.5 font-mono font-semibold">${s.stepNo}단계</td>
+            <td class="p-2.5 font-medium">${escHtml(s.title)}</td>
+            <td class="p-2.5"><span class="px-2 py-0.5 rounded text-[11px] font-semibold whitespace-nowrap" style="${badgeStyle}">${escHtml(badgeText)}</span></td>
+            <td class="p-2.5 text-[var(--muted-foreground)]">${escHtml(s.detail)}</td>
+            <td class="p-2.5 text-right"><button type="button" onclick="jumpToClosingStep('${escHtml(s.actionTab)}','${escHtml(s.actionSubTab || '')}')" class="btn-secondary h-7 px-2.5 rounded text-[11px] font-medium whitespace-nowrap">바로 이동</button></td>
+          </tr>`;
+        })
+        .join('');
+    }
+  } catch (err: any) {
+    showToast(err?.message || '결산 콕핏 조회 실패');
+  }
+}
+
+function jumpToClosingStep(tab: string, subTab: string): void {
+  if (!tab) return;
+  switchTab(tab);
+  if (tab === 'mdm' && subTab) {
+    setMdmSubTab(subTab as any);
+  } else if (tab === 'payroll' && subTab) {
+    setPayrollSubTab(subTab as any);
+  } else if (tab === 'purchasing' && subTab) {
+    setPurchSubTab(subTab as any);
+  } else if (tab === 'inventory' && subTab) {
+    setInvSubTab(subTab as any);
+  }
+}
+
+async function lockClosingPeriodNow(): Promise<void> {
+  const ym = _selectedClosingYm();
+  try {
+    await apiPost('/api/mdm/period-locks', {
+      periodYm: ym,
+      locked: true,
+      note: `${ym} 결산 마감 콕핏 원클릭 잠금`,
+    });
+    showToast(`${ym} 기간 마감 잠금이 완료되었습니다.`);
+    await Promise.all([loadClosingCockpit(), loadMdmSummary()]);
+  } catch (err: any) {
+    showToast(err?.message || '마감 잠금 실패');
+  }
+}
+
+function _readFxRatesOverride(): Record<string, number> | undefined {
+  const usd = Number((document.getElementById('fx-rate-usd') as HTMLInputElement | null)?.value || 0);
+  const eur = Number((document.getElementById('fx-rate-eur') as HTMLInputElement | null)?.value || 0);
+  const out: Record<string, number> = {};
+  if (usd > 0) out.USD = usd;
+  if (eur > 0) out.EUR = eur;
+  return Object.keys(out).length ? out : undefined;
+}
+
+function _renderFxRevaluation(res: any): void {
+  const usdInput = document.getElementById('fx-rate-usd') as HTMLInputElement | null;
+  const eurInput = document.getElementById('fx-rate-eur') as HTMLInputElement | null;
+  if (usdInput && res.ratesUsed?.USD && !usdInput.dataset.edited) usdInput.value = String(res.ratesUsed.USD);
+  if (eurInput && res.ratesUsed?.EUR && !eurInput.dataset.edited) eurInput.value = String(res.ratesUsed.EUR);
+  const postBtn = document.getElementById('btn-fx-post') as HTMLButtonElement | null;
+  if (postBtn) {
+    const posted = Boolean(res.alreadyPostedTxId);
+    postBtn.disabled = posted;
+    postBtn.textContent = posted ? `전기 완료 (${res.alreadyPostedTxId})` : '외화평가 전표 원장 반영';
+  }
+  const kpiEl = document.getElementById('fx-reval-kpis');
+  if (kpiEl) {
+    const net = Number(res.netFxDiffKrw || 0);
+    const netColor = net >= 0 ? 'var(--primary)' : 'var(--danger)';
+    kpiEl.innerHTML = `
+      <div class="p-3 rounded-lg bg-[var(--content)] border border-[var(--border)]"><div class="text-[11px] text-[var(--muted-foreground)]">미결 외화 채권·채무</div><div class="text-base font-semibold tabular-nums mt-0.5">${res.openDocCount || 0}건</div></div>
+      <div class="p-3 rounded-lg bg-[var(--content)] border border-[var(--border)]"><div class="text-[11px] text-[var(--muted-foreground)]">외화환산이익 합계</div><div class="text-base font-semibold tabular-nums mt-0.5 text-[var(--primary)]">+${fmt(res.totalGainKrw || 0)}원</div></div>
+      <div class="p-3 rounded-lg bg-[var(--content)] border border-[var(--border)]"><div class="text-[11px] text-[var(--muted-foreground)]">외화환산손실 합계</div><div class="text-base font-semibold tabular-nums mt-0.5 text-[var(--danger)]">-${fmt(res.totalLossKrw || 0)}원</div></div>
+      <div class="p-3 rounded-lg bg-[var(--content)] border border-[var(--border)]"><div class="text-[11px] text-[var(--muted-foreground)]">순 외화평가손익</div><div class="text-base font-semibold tabular-nums mt-0.5" style="color:${netColor}">${net >= 0 ? '+' : ''}${fmt(net)}원</div></div>`;
+  }
+  const tbody = document.getElementById('fx-reval-tbody');
+  if (tbody) {
+    const rows = res.items || [];
+    tbody.innerHTML = rows.length
+      ? rows
+          .map((x: any) => {
+            const diff = Number(x.fxDiffKrw || 0);
+            const c = diff >= 0 ? 'var(--primary)' : 'var(--danger)';
+            return `<tr class="hover:bg-[var(--content)]/60">
+              <td class="p-2.5 whitespace-nowrap font-medium">${escHtml(x.categoryLabel)}</td>
+              <td class="p-2.5"><span class="font-mono font-semibold">${escHtml(x.docNo)}</span> · ${escHtml(x.partnerName)}</td>
+              <td class="p-2.5 text-right tabular-nums">${Number(x.foreignOpenAmt || 0).toLocaleString()} ${escHtml(x.currency)}</td>
+              <td class="p-2.5 text-right tabular-nums">${x.bookRate} → ${x.closingRate}</td>
+              <td class="p-2.5 text-right tabular-nums">${fmt(x.bookKrw)}원</td>
+              <td class="p-2.5 text-right tabular-nums">${fmt(x.revaluedKrw)}원</td>
+              <td class="p-2.5 text-right tabular-nums font-semibold" style="color:${c}">${diff >= 0 ? '+' : ''}${fmt(diff)}원 (${escHtml(x.effectLabel)})</td>
+            </tr>`;
+          })
+          .join('')
+      : `<tr><td colspan="7" class="p-4 text-center text-[var(--muted-foreground)]">미결 외화 채권/채무 내역이 없습니다.</td></tr>`;
+  }
+}
+
+async function loadFxRevaluation(useCustomRates = false): Promise<void> {
+  const ym = _selectedClosingYm();
+  try {
+    if (useCustomRates) {
+      const base = await apiGet<any>(`/api/finance/fx-revaluation?periodYm=${encodeURIComponent(ym)}`);
+      const rates = _readFxRatesOverride() || base.ratesUsed || {};
+      const items = (base.items || []).map((item: any) => {
+        const cr = Number(rates[item.currency] || item.closingRate || item.bookRate || 1);
+        const revalued = Math.round(Number(item.foreignOpenAmt || 0) * cr);
+        const book = Number(item.bookKrw || 0);
+        const fxDiff = item.category === 'AP' ? book - revalued : revalued - book;
+        return {
+          ...item,
+          closingRate: cr,
+          revaluedKrw: revalued,
+          fxDiffKrw: fxDiff,
+          effectLabel: fxDiff > 0 ? '외화환산이익' : fxDiff < 0 ? '외화환산손실' : '변동없음',
+        };
+      });
+      const totalGainKrw = items.filter((x: any) => x.fxDiffKrw > 0).reduce((s: number, x: any) => s + x.fxDiffKrw, 0);
+      const totalLossKrw = items.filter((x: any) => x.fxDiffKrw < 0).reduce((s: number, x: any) => s + Math.abs(x.fxDiffKrw), 0);
+      const netFxDiffKrw = items.reduce((s: number, x: any) => s + x.fxDiffKrw, 0);
+      _renderFxRevaluation({ ...base, items, totalGainKrw, totalLossKrw, netFxDiffKrw });
+    } else {
+      const res = await apiGet<any>(`/api/finance/fx-revaluation?periodYm=${encodeURIComponent(ym)}`);
+      _renderFxRevaluation(res);
+    }
+  } catch (err: any) {
+    showToast(err?.message || '외화 환산평가 조회 실패');
+  }
+}
+
+async function postFxRevaluationNow(): Promise<void> {
+  const ym = _selectedClosingYm();
+  try {
+    const res = await apiPost<any>('/api/finance/fx-revaluation/post', {
+      periodYm: ym,
+      closingRates: _readFxRatesOverride(),
+    });
+    showToast(`${res.accountCode} 전표(${res.txId})가 원장에 반영되었습니다.`);
+    await Promise.all([loadFxRevaluation(), loadClosingCockpit()]);
+  } catch (err: any) {
+    showToast(err?.message || '외화평가 전표 반영 실패');
+  }
+}
+
+async function previewDocDispatchNow(): Promise<void> {
+  const docType = (document.getElementById('dispatch-doc-type') as HTMLSelectElement | null)?.value || 'SO';
+  const docNo = (document.getElementById('dispatch-doc-no') as HTMLInputElement | null)?.value.trim() || '';
+  try {
+    const res = await apiPost<any>('/api/erp/doc-dispatch/preview', { docType, docNo });
+    const emailEl = document.getElementById('dispatch-email') as HTMLInputElement | null;
+    const subjEl = document.getElementById('dispatch-subject') as HTMLInputElement | null;
+    const bodyEl = document.getElementById('dispatch-body') as HTMLTextAreaElement | null;
+    if (emailEl && res.recipientEmail) emailEl.value = res.recipientEmail;
+    if (subjEl) subjEl.value = res.subject || '';
+    if (bodyEl) bodyEl.value = res.bodyPreview || '';
+    showToast(`${res.docTypeLabel} (${res.docNo}) 발송 본문을 생성했습니다.`);
+  } catch (err: any) {
+    showToast(err?.message || '문서 미리보기 실패');
+  }
+}
+
+async function copyDocDispatchBody(): Promise<void> {
+  const subj = (document.getElementById('dispatch-subject') as HTMLInputElement | null)?.value || '';
+  const body = (document.getElementById('dispatch-body') as HTMLTextAreaElement | null)?.value || '';
+  const full = subj ? `[제목] ${subj}\n\n${body}` : body;
+  if (!full.trim()) {
+    showToast('복사할 발송 내용이 없습니다. 먼저 미리보기를 실행하세요.');
+    return;
+  }
+  try {
+    await navigator.clipboard.writeText(full);
+    showToast('발송 제목·본문을 클립보드에 복사했습니다.');
+  } catch {
+    showToast('클립보드 복사를 사용할 수 없는 환경입니다.');
+  }
+}
+
+async function submitDocDispatchNow(): Promise<void> {
+  const docType = (document.getElementById('dispatch-doc-type') as HTMLSelectElement | null)?.value || 'SO';
+  const docNo = (document.getElementById('dispatch-doc-no') as HTMLInputElement | null)?.value.trim() || '';
+  const recipientEmail = (document.getElementById('dispatch-email') as HTMLInputElement | null)?.value.trim() || '';
+  const channel = (document.getElementById('dispatch-channel') as HTMLSelectElement | null)?.value || 'AUTO';
+  const subject = (document.getElementById('dispatch-subject') as HTMLInputElement | null)?.value.trim() || '';
+  const bodyPreview = (document.getElementById('dispatch-body') as HTMLTextAreaElement | null)?.value.trim() || '';
+  try {
+    const res = await apiPost<any>('/api/erp/doc-dispatch', {
+      docType,
+      docNo,
+      recipientEmail,
+      channel,
+      subject,
+      bodyPreview,
+    });
+    const it = res.item || {};
+    showToast(`${it.dispatchNo || ''} (${it.status || ''}) 처리 완료`);
+    await loadDocDispatches();
+  } catch (err: any) {
+    showToast(err?.message || '문서 발송·기록 실패');
+  }
+}
+
+async function loadDocDispatches(): Promise<void> {
+  try {
+    const res = await apiGet<any>('/api/erp/doc-dispatch');
+    const smtpEl = document.getElementById('dispatch-smtp-badge');
+    if (smtpEl) {
+      smtpEl.textContent = res.smtpConfigured
+        ? 'SMTP 메일 서버 연결됨 — 수신 이메일 입력 시 자동 발송 및 이력이 기록됩니다.'
+        : '중소기업 무설정(Zero-Config) 모드 — SMTP 없이도 한국어 안내문 생성·복사 및 발송 이력을 즉시 기록합니다.';
+    }
+    const tbody = document.getElementById('dispatch-logs-tbody');
+    if (tbody) {
+      const items = res.items || [];
+      tbody.innerHTML = items.length
+        ? items
+            .map((it: any) => {
+              const st = it.status || 'RECORDED_MANUAL';
+              const stColor =
+                st === 'SENT' ? 'var(--primary)' : st === 'FAILED' ? 'var(--danger)' : 'var(--warning)';
+              return `<tr class="hover:bg-[var(--content)]/60">
+                <td class="p-2.5 font-mono font-semibold whitespace-nowrap">${escHtml(it.dispatchNo)}</td>
+                <td class="p-2.5 whitespace-nowrap">${escHtml(it.docTypeLabel)} · <span class="font-mono">${escHtml(it.docNo)}</span></td>
+                <td class="p-2.5">${escHtml(it.partnerName || '-')} <span class="text-[11px] text-[var(--muted-foreground)]">${escHtml(it.recipientEmail || '')}</span></td>
+                <td class="p-2.5 whitespace-nowrap"><span class="font-semibold" style="color:${stColor}">${escHtml(st)}</span> · <span class="text-[11px] text-[var(--muted-foreground)]">${escHtml(it.channel)}</span></td>
+                <td class="p-2.5 text-[var(--muted-foreground)] whitespace-nowrap">${escHtml(it.sentBy || '-')} · ${escHtml(String(it.sentAt || '').slice(0, 16).replace('T', ' '))}</td>
+              </tr>`;
+            })
+            .join('')
+        : `<tr><td colspan="5" class="p-4 text-center text-[var(--muted-foreground)]">아직 발송 기록이 없습니다.</td></tr>`;
+    }
+  } catch (err: any) {
+    showToast(err?.message || '발송 이력 조회 실패');
   }
 }
 
@@ -10503,6 +10777,15 @@ Object.assign(window, {
   loadProjectsPnl,
   saveProjectRow,
   deleteProjectRow,
+  loadClosingCockpit,
+  jumpToClosingStep,
+  lockClosingPeriodNow,
+  loadFxRevaluation,
+  postFxRevaluationNow,
+  previewDocDispatchNow,
+  copyDocDispatchBody,
+  submitDocDispatchNow,
+  loadDocDispatches,
   toggleLedgerRowCheck,
   toggleAllLedgerChecks,
   runLedgerBulkAction,

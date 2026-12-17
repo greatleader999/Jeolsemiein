@@ -1151,6 +1151,7 @@
               <button type="button" id="mdm-sub-CASHFLOW" onclick="setMdmSubTab('CASHFLOW')" class="mdm-sub-btn px-3 py-1.5 rounded-lg font-medium transition-colors">13주 통합 현금흐름 예측</button>
               <button type="button" id="mdm-sub-BUDGET" onclick="setMdmSubTab('BUDGET')" class="mdm-sub-btn px-3 py-1.5 rounded-lg font-medium transition-colors">부서·계정 예산 (BVA)</button>
               <button type="button" id="mdm-sub-PROJECT" onclick="setMdmSubTab('PROJECT')" class="mdm-sub-btn px-3 py-1.5 rounded-lg font-medium transition-colors">프로젝트 · 수주별 손익</button>
+              <button type="button" id="mdm-sub-CLOSING" onclick="setMdmSubTab('CLOSING')" class="mdm-sub-btn px-3 py-1.5 rounded-lg font-medium transition-colors">결산 콕핏 · 외화평가 · 문서발송</button>
               <button type="button" id="mdm-sub-AUDIT" onclick="setMdmSubTab('AUDIT')" class="mdm-sub-btn px-3 py-1.5 rounded-lg font-medium transition-colors">전사 감사로그</button>
             </div>
             <button type="button" onclick="loadMdmSummary()" class="btn-secondary h-8 px-3 rounded-lg inline-flex items-center gap-1.5 font-medium">
@@ -1376,6 +1377,117 @@
                 </thead>
                 <tbody id="mdm-project-tbody" class="divide-y divide-[var(--card-border)]"></tbody>
               </table>
+            </div>
+          </div>
+
+          <!-- Sprint 5-4: 월말·연말 결산 마감 콕핏 · 기말 외화 환산평가 · 거래문서 원클릭 발송 -->
+          <div id="mdm-view-CLOSING" class="hidden space-y-5">
+            <!-- A. 10단계 결산 마감 콕핏 -->
+            <div class="p-4 rounded-xl bg-[var(--card)] border border-[var(--border)] space-y-3">
+              <div class="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 class="text-sm font-semibold">월말 · 연말 결산 마감 콕핏 (10단계 자동 점검)</h2>
+                  <p id="closing-lock-status-text" class="text-[var(--muted-foreground)] mt-0.5">전표, 3-Way 매칭, 재고실사, 감가상각, 급여, 외화평가, 지출결의, 기간잠금을 한눈에 확인합니다.</p>
+                </div>
+                <div class="flex flex-wrap items-center gap-2">
+                  <label class="inline-flex items-center gap-1.5">
+                    <span class="text-[var(--muted-foreground)]">결산 연월</span>
+                    <input id="closing-period-ym" type="month" value="2026-12" onchange="loadClosingCockpit(); loadFxRevaluation();" class="px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" />
+                  </label>
+                  <button type="button" onclick="loadClosingCockpit()" class="btn-secondary h-8 px-3 rounded-lg font-medium">재점검</button>
+                  <button type="button" id="btn-closing-lock" onclick="lockClosingPeriodNow()" class="btn-primary h-8 px-3 rounded-lg font-semibold">당월 마감 잠금</button>
+                </div>
+              </div>
+              <div class="space-y-1.5">
+                <div class="flex items-center justify-between text-[11px]">
+                  <span class="text-[var(--muted-foreground)]">결산 준비율</span>
+                  <span id="closing-progress-label" class="font-semibold tabular-nums">0 / 10 (0%)</span>
+                </div>
+                <div class="h-2.5 w-full rounded-full bg-[var(--content)] overflow-hidden border border-[var(--border)]">
+                  <div id="closing-progress-bar" class="h-full rounded-full transition-all duration-500" style="width:0%;background:var(--primary)"></div>
+                </div>
+              </div>
+              <div class="rounded-lg border border-[var(--card-border)] overflow-x-auto">
+                <table class="w-full text-left border-collapse">
+                  <thead class="bg-[var(--content)] text-[var(--muted-foreground)]">
+                    <tr><th class="p-2.5 w-14">단계</th><th class="p-2.5">결산 점검 항목</th><th class="p-2.5 w-28">상태</th><th class="p-2.5">실시간 DB 진단 현황</th><th class="p-2.5 w-28 text-right">조치</th></tr>
+                  </thead>
+                  <tbody id="closing-steps-tbody" class="divide-y divide-[var(--card-border)]"></tbody>
+                </table>
+              </div>
+            </div>
+
+            <!-- B. 기말 외화 환산·외화평가손익 자동 계산 & 원장 전기 -->
+            <div class="p-4 rounded-xl bg-[var(--card)] border border-[var(--border)] space-y-3">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 class="text-sm font-semibold">기말 외화 환산 · 외화평가손익 자동 계산 (AR / AP)</h2>
+                  <p class="text-[var(--muted-foreground)] mt-0.5">미수 수주(AR)와 미지급 발주(AP)의 장부 환율 대비 기말 환율 차액을 계산하고 원장 대체전표로 전기합니다.</p>
+                </div>
+                <div class="flex flex-wrap items-end gap-2">
+                  <label class="space-y-0.5"><span class="text-[11px] text-[var(--muted-foreground)] block">USD 환율</span><input id="fx-rate-usd" type="number" step="0.1" value="1380" oninput="this.dataset.edited='1'" class="w-24 px-2 py-1 rounded-lg bg-[var(--content)] border border-[var(--border)] text-right tabular-nums" /></label>
+                  <label class="space-y-0.5"><span class="text-[11px] text-[var(--muted-foreground)] block">EUR 환율</span><input id="fx-rate-eur" type="number" step="0.1" value="1520" oninput="this.dataset.edited='1'" class="w-24 px-2 py-1 rounded-lg bg-[var(--content)] border border-[var(--border)] text-right tabular-nums" /></label>
+                  <button type="button" onclick="loadFxRevaluation(true)" class="btn-secondary h-8 px-3 rounded-lg font-medium">가환율 시뮬레이션</button>
+                  <button type="button" id="btn-fx-post" onclick="postFxRevaluationNow()" class="btn-primary h-8 px-3 rounded-lg font-semibold">외화평가 전표 원장 반영</button>
+                </div>
+              </div>
+              <div id="fx-reval-kpis" class="grid grid-cols-2 lg:grid-cols-4 gap-3"></div>
+              <div class="rounded-lg border border-[var(--card-border)] overflow-x-auto">
+                <table class="w-full text-left border-collapse">
+                  <thead class="bg-[var(--content)] text-[var(--muted-foreground)]">
+                    <tr><th class="p-2.5">구분</th><th class="p-2.5">문서번호 · 거래처</th><th class="p-2.5 text-right">미결 외화금액</th><th class="p-2.5 text-right">장부→기말 환율</th><th class="p-2.5 text-right">장부 원화</th><th class="p-2.5 text-right">평가 원화</th><th class="p-2.5 text-right">평가손익</th></tr>
+                  </thead>
+                  <tbody id="fx-reval-tbody" class="divide-y divide-[var(--card-border)]"></tbody>
+                </table>
+              </div>
+            </div>
+
+            <!-- C. 거래문서 원클릭 발송 & 발송 이력 관리 -->
+            <div class="p-4 rounded-xl bg-[var(--card)] border border-[var(--border)] space-y-3">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 class="text-sm font-semibold">거래문서 원클릭 발송 &amp; 발송 이력 (견적 · 수주 · 발주 · 명세서)</h2>
+                  <p id="dispatch-smtp-badge" class="text-[var(--muted-foreground)] mt-0.5">SMTP 미설정 시에도 한국어 안내문 자동 생성 및 수동 발송(PDF·복사) 이력을 즉시 기록합니다.</p>
+                </div>
+                <button type="button" onclick="loadDocDispatches()" class="btn-secondary h-8 px-3 rounded-lg font-medium">이력 새로고침</button>
+              </div>
+              <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 items-end">
+                <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">문서 유형</span>
+                  <select id="dispatch-doc-type" class="w-full px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]">
+                    <option value="SO">수주확인서(SO)</option>
+                    <option value="QUOTE">견적서(QUOTE)</option>
+                    <option value="PO">구매발주서(PO)</option>
+                    <option value="STATEMENT">거래명세서</option>
+                    <option value="PAYSLIP">급여명세서</option>
+                  </select>
+                </label>
+                <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">문서번호/사번</span><input id="dispatch-doc-no" type="text" value="SO-2026-002" placeholder="SO-2026-002" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] uppercase" /></label>
+                <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">수신 이메일</span><input id="dispatch-email" type="email" placeholder="partner@company.com" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" /></label>
+                <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">발송 방식</span>
+                  <select id="dispatch-channel" class="w-full px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]">
+                    <option value="AUTO">자동 선택 (SMTP/수동)</option>
+                    <option value="MANUAL_PDF_COPY">수동 발송 · PDF/복사 기록</option>
+                    <option value="EMAIL_SMTP">SMTP 직접 발송</option>
+                  </select>
+                </label>
+                <button type="button" onclick="previewDocDispatchNow()" class="btn-secondary h-8 px-3 rounded-lg font-medium">문서 조회·미리보기</button>
+                <button type="button" onclick="submitDocDispatchNow()" class="btn-primary h-8 px-3 rounded-lg font-semibold">발송 · 이력 기록</button>
+              </div>
+              <div class="p-3 rounded-lg bg-[var(--content)] border border-[var(--border)] space-y-2">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <input id="dispatch-subject" type="text" placeholder="제목 미리보기" class="flex-1 min-w-[220px] px-2.5 py-1.5 rounded bg-[var(--card)] border border-[var(--border)] font-medium" />
+                  <button type="button" onclick="copyDocDispatchBody()" class="btn-secondary h-8 px-3 rounded text-[11px] font-medium">본문 복사</button>
+                </div>
+                <textarea id="dispatch-body" rows="4" placeholder="문서 조회·미리보기 버튼을 누르면 발송 안내 본문이 자동 생성됩니다." class="w-full px-2.5 py-1.5 rounded bg-[var(--card)] border border-[var(--border)] text-xs leading-relaxed"></textarea>
+              </div>
+              <div class="rounded-lg border border-[var(--card-border)] overflow-x-auto">
+                <table class="w-full text-left border-collapse">
+                  <thead class="bg-[var(--content)] text-[var(--muted-foreground)]">
+                    <tr><th class="p-2.5">발송번호</th><th class="p-2.5">유형 · 문서번호</th><th class="p-2.5">수신처 · 이메일</th><th class="p-2.5">방식 · 상태</th><th class="p-2.5">발송자 · 일시</th></tr>
+                  </thead>
+                  <tbody id="dispatch-logs-tbody" class="divide-y divide-[var(--card-border)]"></tbody>
+                </table>
+              </div>
             </div>
           </div>
         </section>

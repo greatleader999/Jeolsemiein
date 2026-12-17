@@ -392,6 +392,7 @@ def commit_expense_batch(
     idx_set = set(selected_indices) if selected_indices is not None else None
     created_claims: list[dict[str, Any]] = []
     ledger_rows: list[dict[str, Any]] = []
+    claimed_receipt_ids: set[str] = set()
     skipped_dups = 0
 
     for i, it in enumerate(items):
@@ -437,12 +438,32 @@ def commit_expense_batch(
             if existing_rec_id
             else None
         )
-        if existing_rec:
+        if existing_rec and existing_rec.id not in claimed_receipt_ids and not existing_rec.claim_id:
+            claimed_receipt_ids.add(existing_rec.id)
             existing_rec.claim_id = clm["id"]
             existing_rec.dedup_key = str(it.get("dedupKey") or existing_rec.dedup_key or "")
             existing_rec.extracted_json = it
             clm["receiptId"] = existing_rec.id
             clm["receiptPreviewUrl"] = f"/api/expenses/receipts/{existing_rec.id}/file"
+            clm["receiptMimeType"] = existing_rec.mime_type or "image/jpeg"
+        elif existing_rec:
+            sib_id = str(uuid4())
+            sibling = ErpExpenseReceipt(
+                id=sib_id,
+                batch_id=row.id,
+                owner_email=row.owner_email or actor.email,
+                dedup_key=str(it.get("dedupKey") or existing_rec.dedup_key or ""),
+                file_path=existing_rec.file_path,
+                mime_type=existing_rec.mime_type or "application/pdf",
+                ocr_engine=existing_rec.ocr_engine or "PDF_STATEMENT",
+                confidence=float(it.get("confidence") or existing_rec.confidence or 0.9),
+                extracted_json=it,
+                claim_id=clm["id"],
+            )
+            db.add(sibling)
+            clm["receiptId"] = sib_id
+            clm["receiptPreviewUrl"] = f"/api/expenses/receipts/{sib_id}/file"
+            clm["receiptMimeType"] = sibling.mime_type
         else:
             rec = ErpExpenseReceipt(
                 id=str(uuid4()),

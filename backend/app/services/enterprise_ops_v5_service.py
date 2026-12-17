@@ -552,12 +552,15 @@ def list_expense_claims(
     for r in rows:
         item = _serialize_expense_claim(r)
         rec = rec_by_claim.get(r.id)
-        if rec and str(rec.mime_type or "").startswith("image/"):
+        mime_val = str(rec.mime_type or "") if rec else ""
+        if rec and (mime_val.startswith("image/") or mime_val == "application/pdf"):
             item["receiptId"] = rec.id
             item["receiptPreviewUrl"] = f"/api/expenses/receipts/{rec.id}/file"
+            item["receiptMimeType"] = mime_val
         else:
             item["receiptId"] = ""
             item["receiptPreviewUrl"] = ""
+            item["receiptMimeType"] = ""
         claims_out.append(item)
     return {
         "kpis": {

@@ -796,33 +796,29 @@ async def answer_jeolse_ai(
     return {"source": "절세AI 내장 엔진 (API 폴백)", "answer": f"[외부 API 연결 실패: {detail}]\n\n{fallback}", "actions": actions}
 
 
-def _extract_json_object(raw_text: str) -> dict[str, Any] | None:
+def _extract_json_payload(raw_text: str) -> Any:
     txt = str(raw_text or "").strip()
     if not txt:
         return None
-    fenced = re.search(r"```(?:json)?\s*(\{[\s\S]*?\})\s*```", txt, flags=re.IGNORECASE)
+    fenced = re.search(r"```(?:json)?\s*([\{\[][\s\S]*?[\}\]])\s*```", txt, flags=re.IGNORECASE)
     if fenced:
         txt = fenced.group(1).strip()
     else:
-        brace = re.search(r"(\{[\s\S]*\})", txt)
-        if brace:
-            txt = brace.group(1).strip()
+        match = re.search(r"([\{\[][\s\S]*[\}\]])", txt)
+        if match:
+            txt = match.group(1).strip()
     try:
-        parsed = json.loads(txt)
-        return parsed if isinstance(parsed, dict) else None
+        return json.loads(txt)
     except Exception:
         return None
 
 
-async def extract_receipt_with_vision_llm(
-    image_bytes: bytes,
-    mime_type: str,
-    runtime_ai: dict[str, Any] | None = None,
-    hint_text: str = "",
-) -> dict[str, Any] | None:
-    """Extract structured Korean receipt/card-slip fields via configured Vision LLM (Gemini/Claude/OpenAI)."""
-    if not image_bytes:
-        return None
+def _extract_json_object(raw_text: str) -> dict[str, Any] | None:
+    parsed = _extract_json_payload(raw_text)
+    return parsed if isinstance(parsed, dict) else None
+
+
+def _resolve_vision_candidates(runtime_ai: dict[str, Any] | None) -> tuple[list[tuple[str, str, str]], str]:
     settings = get_settings()
     rt = runtime_ai or {}
     keys = rt.get("keys") or {}
@@ -837,11 +833,22 @@ async def extract_receipt_with_vision_llm(
     ):
         candidates.append((fallback_provider, fallback_model))
 
-    active = [
-        (prov, mod, _resolve_api_key(prov, keys, settings))
-        for prov, mod in candidates
-    ]
+    active = [(prov, mod, _resolve_api_key(prov, keys, settings)) for prov, mod in candidates]
     active = [c for c in active if c[2]]
+    endpoint_override = str(rt.get("endpoint") or settings.ai_endpoint or "").strip()
+    return active, endpoint_override
+
+
+async def extract_receipt_with_vision_llm(
+    image_bytes: bytes,
+    mime_type: str,
+    runtime_ai: dict[str, Any] | None = None,
+    hint_text: str = "",
+) -> dict[str, Any] | None:
+    """Extract structured Korean receipt/card-slip fields via configured Vision LLM (Gemini/Claude/OpenAI)."""
+    if not image_bytes:
+        return None
+    active, endpoint_override = _resolve_vision_candidates(runtime_ai)
     if not active:
         return None
 
@@ -849,7 +856,6 @@ async def extract_receipt_with_vision_llm(
     clean_mime = (mime_type or "image/jpeg").split(";")[0].strip().lower()
     if clean_mime == "image/jpg":
         clean_mime = "image/jpeg"
-    endpoint_override = str(rt.get("endpoint") or settings.ai_endpoint or "").strip()
 
     hint_note = f"\n추가 힌트 텍스트:\n{hint_text.strip()[:500]}" if hint_text.strip() else ""
     prompt = (
@@ -954,4 +960,132 @@ async def extract_receipt_with_vision_llm(
                     return {"engine": f"VISION:{source}", "parsed": parsed}
             except Exception as exc:
                 logger.warning("Vision OCR failed for %s (%s): %s", prov, mod or "default", _extract_http_error_detail(exc))
+    return None
+
+
+async def extract_pdf_expenses_with_vision_llm(
+    pdf_bytes: bytes,
+    page_images: list[tuple[int, str, bytes]],
+    runtime_ai: dict[str, Any] | None = None,
+    hint_text: str = "",
+) -> dict[str, Any] | None:
+    """Extract multi-row Korean card statement or scanned receipt entries from a PDF via configured AI providers."""
+    if not pdf_bytes:
+        return None
+    active, endpoint_override = _resolve_vision_candidates(runtime_ai)
+    if not active:
+        return None
+
+    pdf_b64 = base64.b64encode(pdf_bytes).decode("ascii")
+    hint_note = f"\n추가 텍스트 힌트:\n{hint_text.strip()[:800]}" if hint_text.strip() else ""
+    prompt = (
+        "당신은 한국 법인카드·개인카드 스캔 PDF 청구명세서 및 다건 영수증 추출기입니다. "
+        "첨부 PDF(또는 추출된 페이지 이미지)에서 합계/총계/취소 행을 제외한 실제 승인 내역을 모두 추출해 순수 JSON 객체 하나만 응답하세요.\n"
+        '응답 형식: {"cardIssuer": "신한|삼성|현대|KB국민|롯데|하나|우리|BC|NH농협|기타", '
+        '"rows": [{"pageNo": 1, "claimDate": "YYYY-MM-DD", "vendor": "가맹점명", '
+        '"bizNo": "", "totalAmt": 0, "supplyAmt": 0, "vatAmt": 0, '
+        '"approvalNo": "", "cardLast4": "", "description": "", "confidence": 0.9}]}.'
+        f"{hint_note}"
+    )
+
+    timeout = httpx.Timeout(connect=10.0, read=60.0, write=20.0, pool=10.0)
+    async with httpx.AsyncClient(timeout=timeout) as client:
+        for prov, mod, api_key in active:
+            try:
+                if prov == "gemini":
+                    model = mod or DEFAULT_MODELS["gemini"]
+                    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
+                    resp = await client.post(
+                        url,
+                        json={
+                            "contents": [
+                                {
+                                    "role": "user",
+                                    "parts": [
+                                        {"text": prompt},
+                                        {"inline_data": {"mime_type": "application/pdf", "data": pdf_b64}},
+                                    ],
+                                }
+                            ]
+                        },
+                    )
+                    resp.raise_for_status()
+                    raw_text = _extract_gemini_text(resp.json())
+                    source = f"Gemini ({model})"
+                elif prov == "claude":
+                    model = mod or DEFAULT_MODELS["claude"]
+                    resp = await client.post(
+                        "https://api.anthropic.com/v1/messages",
+                        headers={
+                            "x-api-key": api_key,
+                            "anthropic-version": "2023-06-01",
+                            "content-type": "application/json",
+                        },
+                        json={
+                            "model": model,
+                            "max_tokens": 2200,
+                            "messages": [
+                                {
+                                    "role": "user",
+                                    "content": [
+                                        {
+                                            "type": "document",
+                                            "source": {
+                                                "type": "base64",
+                                                "media_type": "application/pdf",
+                                                "data": pdf_b64,
+                                            },
+                                        },
+                                        {"type": "text", "text": prompt},
+                                    ],
+                                }
+                            ],
+                        },
+                    )
+                    resp.raise_for_status()
+                    blocks = resp.json().get("content") or []
+                    raw_text = "\n".join(str(b.get("text") or "") for b in blocks if isinstance(b, dict))
+                    source = f"Claude ({model})"
+                else:
+                    if not page_images:
+                        continue
+                    endpoint = _validate_custom_endpoint(endpoint_override or "https://api.openai.com/v1/chat/completions")
+                    model = mod or DEFAULT_MODELS["openai"]
+                    content_blocks: list[dict[str, Any]] = [{"type": "text", "text": prompt}]
+                    for _pno, pmime, pbytes in page_images[:6]:
+                        pb64 = base64.b64encode(pbytes).decode("ascii")
+                        content_blocks.append(
+                            {"type": "image_url", "image_url": {"url": f"data:{pmime};base64,{pb64}"}}
+                        )
+                    resp = await client.post(
+                        endpoint,
+                        headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+                        json={"model": model, "messages": [{"role": "user", "content": content_blocks}]},
+                    )
+                    resp.raise_for_status()
+                    choices = resp.json().get("choices") or []
+                    raw_content = ((choices[0].get("message") or {}).get("content") if choices else "") or ""
+                    if isinstance(raw_content, list):
+                        raw_text = "\n".join(str(b.get("text") or "") for b in raw_content if isinstance(b, dict))
+                    else:
+                        raw_text = str(raw_content)
+                    source = f"{prov.upper()} ({model})"
+
+                payload = _extract_json_payload(raw_text)
+                rows_list: list[dict[str, Any]] = []
+                card_issuer = ""
+                if isinstance(payload, dict):
+                    card_issuer = str(payload.get("cardIssuer") or "").strip()
+                    if isinstance(payload.get("rows"), list):
+                        rows_list = [r for r in payload["rows"] if isinstance(r, dict)]
+                elif isinstance(payload, list):
+                    rows_list = [r for r in payload if isinstance(r, dict)]
+                if rows_list:
+                    return {
+                        "engine": f"PDF_VISION:{source}",
+                        "cardIssuer": card_issuer,
+                        "rows": rows_list,
+                    }
+            except Exception as exc:
+                logger.warning("Vision PDF extraction failed for %s (%s): %s", prov, mod or "default", _extract_http_error_detail(exc))
     return None

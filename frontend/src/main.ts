@@ -7269,6 +7269,8 @@ let activeExpenseBatch: any = null;
 let activeExpenseReceiptIdx = 0;
 let receiptViewerZoom = 1.0;
 let receiptViewerRotate = 0;
+let cachedDraftBatches: any[] = [];
+let pendingSplitRowIdx: number | null = null;
 
 async function loadExpenseCards(): Promise<void> {
   try {
@@ -7320,24 +7322,21 @@ async function deleteExpenseCardRow(cardId: string): Promise<void> {
   }
 }
 
-function switchExpenseInputMode(mode: 'csv' | 'ocr'): void {
-  const csvBox = document.getElementById('exp-mode-csv');
-  const ocrBox = document.getElementById('exp-mode-ocr');
-  const csvBtn = document.getElementById('btn-exp-mode-csv');
-  const ocrBtn = document.getElementById('btn-exp-mode-ocr');
-  if (csvBox) csvBox.classList.toggle('hidden', mode !== 'csv');
-  if (ocrBox) ocrBox.classList.toggle('hidden', mode !== 'ocr');
-  if (csvBtn) {
-    csvBtn.className =
-      mode === 'csv'
-        ? 'px-2.5 py-1 rounded-md text-[11px] font-semibold bg-[var(--primary)] text-[var(--primary-foreground)]'
-        : 'px-2.5 py-1 rounded-md text-[11px] font-medium text-[var(--muted-foreground)]';
-  }
-  if (ocrBtn) {
-    ocrBtn.className =
-      mode === 'ocr'
-        ? 'px-2.5 py-1 rounded-md text-[11px] font-semibold bg-[var(--primary)] text-[var(--primary-foreground)]'
-        : 'px-2.5 py-1 rounded-md text-[11px] font-medium text-[var(--muted-foreground)]';
+function switchExpenseInputMode(mode: 'csv' | 'ocr' | 'pdf'): void {
+  const map: Array<['csv' | 'ocr' | 'pdf', string, string]> = [
+    ['csv', 'exp-mode-csv', 'btn-exp-mode-csv'],
+    ['ocr', 'exp-mode-ocr', 'btn-exp-mode-ocr'],
+    ['pdf', 'exp-mode-pdf', 'btn-exp-mode-pdf'],
+  ];
+  for (const [m, boxId, btnId] of map) {
+    document.getElementById(boxId)?.classList.toggle('hidden', m !== mode);
+    const btn = document.getElementById(btnId);
+    if (btn) {
+      btn.className =
+        m === mode
+          ? 'px-2.5 py-1 rounded-md text-[11px] font-semibold bg-[var(--primary)] text-[var(--primary-foreground)]'
+          : 'px-2.5 py-1 rounded-md text-[11px] font-medium text-[var(--muted-foreground)]';
+    }
   }
 }
 
@@ -7366,6 +7365,8 @@ function renderExpenseReceiptViewer(): void {
   const viewer = document.getElementById('exp-receipt-viewer');
   const wrap = document.getElementById('exp-batch-table-wrap');
   const img = document.getElementById('exp-viewer-img') as HTMLImageElement | null;
+  const pdfFrame = document.getElementById('exp-viewer-pdf') as HTMLIFrameElement | null;
+  const imgTools = document.getElementById('exp-viewer-img-tools');
   const engEl = document.getElementById('exp-viewer-engine');
   const capEl = document.getElementById('exp-viewer-caption');
   if (!viewer || !wrap) return;
@@ -7380,13 +7381,29 @@ function renderExpenseReceiptViewer(): void {
   viewer.classList.remove('hidden');
   wrap.classList.remove('lg:col-span-12');
   wrap.classList.add('lg:col-span-8');
+  const isPdf = selected.previewMime === 'application/pdf' || activeExpenseBatch?.sourceKind === 'SCAN_PDF';
+  const pageHash = isPdf && selected.pageNo ? `#page=${Number(selected.pageNo)}` : '';
+  if (imgTools) imgTools.classList.toggle('hidden', isPdf);
   if (img) {
-    img.src = selected.previewUrl;
-    img.style.transform = `scale(${receiptViewerZoom}) rotate(${receiptViewerRotate}deg)`;
+    img.classList.toggle('hidden', isPdf);
+    if (!isPdf) {
+      img.src = selected.previewUrl;
+      img.style.transform = `scale(${receiptViewerZoom}) rotate(${receiptViewerRotate}deg)`;
+    }
+  }
+  if (pdfFrame) {
+    pdfFrame.classList.toggle('hidden', !isPdf);
+    if (isPdf) {
+      const targetSrc = `${selected.previewUrl}${pageHash}`;
+      if (pdfFrame.getAttribute('data-loaded-src') !== targetSrc) {
+        pdfFrame.setAttribute('data-loaded-src', targetSrc);
+        pdfFrame.src = targetSrc;
+      }
+    }
   }
   if (engEl) {
     const pct = Math.round(Number(selected.confidence || 0) * 100);
-    engEl.textContent = `${selected.ocrEngine || 'OCR'} · ${pct}%`;
+    engEl.textContent = `${selected.ocrEngine || 'OCR'}${isPdf && selected.pageNo ? ` p.${selected.pageNo}` : ''} · ${pct}%`;
   }
   if (capEl) {
     capEl.innerHTML = `<span>${escHtml(selected.vendor || '가맹점 확인필요')}${selected.bizNo ? ` · ${escHtml(selected.bizNo)}` : ''}</span><span class="font-mono">${escHtml(selected.approvalNo || '승인번호 없음')}</span>`;
@@ -7443,7 +7460,7 @@ function renderActiveExpenseBatch(): void {
         <td class="p-2 space-y-1"><select onchange="updateExpenseBatchCell(${idx}, 'accountCode', this.value)" class="px-1.5 py-0.5 rounded bg-[var(--content)] border border-[var(--border)] block">${acctOpts}</select><select onchange="updateExpenseBatchCell(${idx}, 'expenseCategory', this.value)" class="px-1.5 py-0.5 rounded bg-[var(--content)] border border-[var(--border)] text-[10px] block">${catOpts}</select></td>
         <td class="p-2"><select onchange="updateExpenseBatchCell(${idx}, 'deduct', this.value)" class="px-1.5 py-1 rounded bg-[var(--content)] border border-[var(--border)]"><option value="Y" ${it.deduct === 'Y' ? 'selected' : ''}>공제(Y)</option><option value="N" ${it.deduct === 'N' ? 'selected' : ''}>불공제(N)</option></select></td>
         <td class="p-2 text-right space-y-1 whitespace-nowrap"><input type="number" min="0" value="${Number(it.supplyAmt || 0)}" onchange="updateExpenseBatchAmount(${idx}, 'supplyAmt', this.value)" class="w-24 px-1.5 py-0.5 rounded bg-[var(--content)] border ${amtMissing ? 'border-[var(--error)]' : 'border-[var(--border)]'} text-right tabular-nums font-semibold block ml-auto" /><input type="number" min="0" value="${Number(it.vatAmt || 0)}" onchange="updateExpenseBatchAmount(${idx}, 'vatAmt', this.value)" class="w-20 px-1.5 py-0.5 rounded bg-[var(--content)] border border-[var(--border)] text-right tabular-nums text-[10px] text-[var(--muted-foreground)] block ml-auto" /></td>
-        <td class="p-2 space-y-1"><input type="text" value="${escHtml(it.projectCode || '')}" onchange="updateExpenseBatchCell(${idx}, 'projectCode', this.value.toUpperCase())" placeholder="PRJ-..." class="w-20 px-1.5 py-0.5 rounded bg-[var(--content)] border border-[var(--border)] uppercase font-mono block" /><div class="flex items-center gap-1">${it.previewUrl ? `<button type="button" onclick="event.stopPropagation(); selectExpenseReceiptRow(${idx})" class="btn-secondary h-5 px-1.5 rounded text-[10px]">원본</button>` : ''}<button type="button" onclick="event.stopPropagation(); removeExpenseBatchRow(${idx})" class="btn-secondary h-5 px-1.5 rounded text-[10px] text-[var(--error)]">제외</button></div></td>
+        <td class="p-2 space-y-1"><input type="text" value="${escHtml(it.projectCode || '')}" onchange="updateExpenseBatchCell(${idx}, 'projectCode', this.value.toUpperCase())" placeholder="PRJ-..." class="w-20 px-1.5 py-0.5 rounded bg-[var(--content)] border border-[var(--border)] uppercase font-mono block" /><div class="flex flex-wrap items-center gap-1">${it.previewUrl ? `<button type="button" onclick="event.stopPropagation(); selectExpenseReceiptRow(${idx})" class="btn-secondary h-5 px-1.5 rounded text-[10px]">원본</button>` : ''}<button type="button" onclick="event.stopPropagation(); openSplitExpenseBatchRow(${idx})" class="btn-secondary h-5 px-1.5 rounded text-[10px]">분할</button><button type="button" onclick="event.stopPropagation(); removeExpenseBatchRow(${idx})" class="btn-secondary h-5 px-1.5 rounded text-[10px] text-[var(--error)]">제외</button></div></td>
       </tr>`;
     })
     .join('');
@@ -7516,14 +7533,178 @@ async function uploadExpenseReceipts(inputId: string): Promise<void> {
   }
 }
 
-function openClaimReceiptPreview(url: string, title: string): void {
+function openClaimReceiptPreview(url: string, title: string, mime = ''): void {
   const modal = document.getElementById('exp-claim-receipt-modal');
   const img = document.getElementById('exp-modal-img') as HTMLImageElement | null;
+  const pdf = document.getElementById('exp-modal-pdf') as HTMLIFrameElement | null;
   const titleEl = document.getElementById('exp-modal-title');
-  if (!modal || !img || !url) return;
-  img.src = url;
-  if (titleEl) titleEl.textContent = title || '영수증 원본 증빙';
+  if (!modal || !url) return;
+  const isPdf = mime === 'application/pdf';
+  if (img) {
+    img.classList.toggle('hidden', isPdf);
+    if (!isPdf) img.src = url;
+  }
+  if (pdf) {
+    pdf.classList.toggle('hidden', !isPdf);
+    if (isPdf) pdf.src = url;
+  }
+  if (titleEl) titleEl.textContent = title || '영수증 · PDF 원본 증빙';
   modal.classList.remove('hidden');
+}
+
+async function loadDraftExpenseBatches(): Promise<void> {
+  const bar = document.getElementById('exp-draft-batches-bar');
+  if (!bar) return;
+  try {
+    const res = await apiGet<{ batches: any[] }>('/api/expenses/batches');
+    cachedDraftBatches = (res.batches || []).filter((b) => b.state !== 'COMMITTED').slice(0, 6);
+    if (cachedDraftBatches.length === 0) {
+      bar.classList.add('hidden');
+      bar.classList.remove('flex');
+      return;
+    }
+    bar.classList.remove('hidden');
+    bar.classList.add('flex');
+    bar.innerHTML =
+      `<span class="text-[var(--muted-foreground)] font-medium">임시저장 배치:</span>` +
+      cachedDraftBatches
+        .map(
+          (b) =>
+            `<button type="button" onclick="openSavedExpenseBatch('${escHtml(b.id)}')" class="btn-secondary h-6 px-2 rounded text-[10px] font-mono">${escHtml(b.batchNo)} · ${escHtml(b.cardIssuer)}(${b.parsedRows}건)</button>`
+        )
+        .join('');
+  } catch {
+    // Non-fatal
+  }
+}
+
+function openSavedExpenseBatch(batchId: string): void {
+  const found = cachedDraftBatches.find((b) => b.id === batchId);
+  if (!found) return;
+  activeExpenseBatch = JSON.parse(JSON.stringify(found));
+  activeExpenseReceiptIdx = 0;
+  receiptViewerZoom = 1.0;
+  receiptViewerRotate = 0;
+  cancelSplitExpenseBatchRow();
+  renderActiveExpenseBatch();
+  showToast(`[${found.batchNo}] 임시저장 배치를 불러왔습니다.`);
+}
+
+async function uploadExpensePdfStatement(): Promise<void> {
+  const fileEl = document.getElementById('exp-pdf-file') as HTMLInputElement | null;
+  const f = fileEl?.files?.[0];
+  if (!f) {
+    showToast('분석할 PDF 명세서 또는 스캔 영수증 PDF를 선택하세요.');
+    return;
+  }
+  const fd = new FormData();
+  fd.append('file', f);
+  fd.append('cardKind', (document.getElementById('exp-pdf-kind') as HTMLSelectElement | null)?.value || 'CORP_CARD');
+  fd.append('cardLast4', (document.getElementById('exp-pdf-last4') as HTMLInputElement | null)?.value.trim() || '');
+  fd.append('empId', (document.getElementById('exp-emp') as HTMLSelectElement | null)?.value || '');
+  fd.append('projectCode', (document.getElementById('exp-pdf-project') as HTMLInputElement | null)?.value.trim().toUpperCase() || '');
+  fd.append('pdfTextHint', (document.getElementById('exp-pdf-hint') as HTMLInputElement | null)?.value.trim() || '');
+  try {
+    const res = await apiPostForm<{ batch: any; pageCount: number; track: string }>('/api/expenses/pdf/scan', fd);
+    activeExpenseBatch = res.batch;
+    activeExpenseReceiptIdx = 0;
+    cancelSplitExpenseBatchRow();
+    renderActiveExpenseBatch();
+    void loadDraftExpenseBatches();
+    if (fileEl) fileEl.value = '';
+    const needCnt = (res.batch?.items || []).filter((r: any) => r.needsReview).length;
+    showToast(`PDF ${res.pageCount}페이지 분석 완료 · ${res.batch?.parsedRows || 0}건 추출${needCnt > 0 ? ` (보완필요 ${needCnt}건)` : ''}`);
+  } catch (err: any) {
+    showToast(err?.message || 'PDF 명세서 자동 분석 실패');
+  }
+}
+
+async function saveActiveExpenseBatchDraft(): Promise<void> {
+  if (!activeExpenseBatch?.id) return;
+  try {
+    const res = await apiPut<{ batch: any }>(`/api/expenses/batches/${encodeURIComponent(activeExpenseBatch.id)}`, {
+      items: activeExpenseBatch.items,
+    });
+    activeExpenseBatch = res.batch;
+    renderActiveExpenseBatch();
+    void loadDraftExpenseBatches();
+    showToast(`[${res.batch.batchNo}] 편집 내용을 임시 저장했습니다.`);
+  } catch (err: any) {
+    showToast(err?.message || '임시 저장 실패');
+  }
+}
+
+function applyBulkToExpenseBatch(): void {
+  if (!activeExpenseBatch?.items?.length) return;
+  const acct = (document.getElementById('exp-bulk-acct') as HTMLSelectElement | null)?.value || '';
+  const deduct = (document.getElementById('exp-bulk-deduct') as HTMLSelectElement | null)?.value || '';
+  const proj = (document.getElementById('exp-bulk-project') as HTMLInputElement | null)?.value.trim().toUpperCase() || '';
+  let changed = 0;
+  activeExpenseBatch.items.forEach((it: any) => {
+    if (!it.selected) return;
+    if (acct) it.accountCode = acct;
+    if (deduct) it.deduct = deduct;
+    if (proj) it.projectCode = proj;
+    changed += 1;
+  });
+  renderActiveExpenseBatch();
+  showToast(`체크된 ${changed}건에 일괄 속성을 반영했습니다.`);
+}
+
+function openSplitExpenseBatchRow(idx: number): void {
+  const it = activeExpenseBatch?.items?.[idx];
+  if (!it) return;
+  const total = Number(it.supplyAmt || 0) + Number(it.vatAmt || 0);
+  if (total <= 1) {
+    showToast('2원 이상의 금액 행만 분할할 수 있습니다.');
+    return;
+  }
+  pendingSplitRowIdx = idx;
+  const bar = document.getElementById('exp-split-bar');
+  const lbl = document.getElementById('exp-split-target-label');
+  const amtEl = document.getElementById('exp-split-amount') as HTMLInputElement | null;
+  if (lbl) lbl.textContent = `[행 #${idx + 1} · ${it.vendor || '미입력'}] 합계 ${fmt(total)} 중 분리 금액:`;
+  if (amtEl) {
+    amtEl.max = String(total - 1);
+    amtEl.value = String(Math.max(1, Math.floor(total / 2)));
+  }
+  if (bar) {
+    bar.classList.remove('hidden');
+    bar.classList.add('flex');
+  }
+}
+
+function cancelSplitExpenseBatchRow(): void {
+  pendingSplitRowIdx = null;
+  const bar = document.getElementById('exp-split-bar');
+  if (bar) {
+    bar.classList.add('hidden');
+    bar.classList.remove('flex');
+  }
+}
+
+async function confirmSplitExpenseBatchRow(): Promise<void> {
+  if (!activeExpenseBatch?.id || pendingSplitRowIdx === null) return;
+  const splitTotalKrw = Number((document.getElementById('exp-split-amount') as HTMLInputElement | null)?.value || 0);
+  const splitLabel = (document.getElementById('exp-split-label') as HTMLInputElement | null)?.value.trim() || '사적사용·분리';
+  const excludeSplitRow = Boolean((document.getElementById('exp-split-exclude') as HTMLInputElement | null)?.checked);
+  try {
+    await apiPut(`/api/expenses/batches/${encodeURIComponent(activeExpenseBatch.id)}`, {
+      items: activeExpenseBatch.items,
+    });
+    const res = await apiPost<{ batch: any }>(`/api/expenses/batches/${encodeURIComponent(activeExpenseBatch.id)}/split-row`, {
+      rowIndex: pendingSplitRowIdx,
+      splitTotalKrw,
+      splitLabel,
+      excludeSplitRow,
+    });
+    activeExpenseBatch = res.batch;
+    cancelSplitExpenseBatchRow();
+    renderActiveExpenseBatch();
+    showToast('경비 행이 두 건으로 정확히 분할되었습니다.');
+  } catch (err: any) {
+    showToast(err?.message || '행 분할 실패');
+  }
 }
 
 function toggleAllExpenseBatchRows(checked: boolean): void {
@@ -7598,6 +7779,7 @@ async function reimburseExpenseClaimRow(claimId: string): Promise<void> {
 async function loadExpenseClaims(): Promise<void> {
   populatePayrollEmployeeSelectors();
   void loadExpenseCards();
+  void loadDraftExpenseBatches();
   try {
     const res = await apiGet<any>('/api/payroll/expenses');
     const k = res.kpis || {};
@@ -7634,7 +7816,7 @@ async function loadExpenseClaims(): Promise<void> {
                 ? `<div class="text-[10px] mt-0.5 font-semibold ${c.reimbState === 'PAID' ? 'text-[var(--success)]' : 'text-[var(--warning)]'}">${c.reimbState === 'PAID' ? '환급완료' : '개인 미환급'}</div>`
                 : '';
               const receiptBtn = c.receiptPreviewUrl
-                ? `<button type="button" onclick="openClaimReceiptPreview('${escHtml(c.receiptPreviewUrl)}', '${escHtml(c.claimNo)} · ${escHtml(c.vendor)}')" class="btn-secondary h-6 px-2 rounded text-[10px]">영수증</button>`
+                ? `<button type="button" onclick="openClaimReceiptPreview('${escHtml(c.receiptPreviewUrl)}', '${escHtml(c.claimNo)} · ${escHtml(c.vendor)}', '${escHtml(c.receiptMimeType || '')}')" class="btn-secondary h-6 px-2 rounded text-[10px]">${c.receiptMimeType === 'application/pdf' ? 'PDF' : '영수증'}</button>`
                 : '';
               return `<tr class="hover:bg-[var(--content)]/50">
                 <td class="p-2.5"><div class="font-mono font-semibold">${escHtml(c.claimNo)}</div><div class="text-[10px] text-[var(--muted-foreground)] tabular-nums">${escHtml(c.claimDate)}</div></td>
@@ -11446,6 +11628,14 @@ Object.assign(window, {
   uploadExpenseCardStatement,
   switchExpenseInputMode,
   uploadExpenseReceipts,
+  uploadExpensePdfStatement,
+  loadDraftExpenseBatches,
+  openSavedExpenseBatch,
+  saveActiveExpenseBatchDraft,
+  applyBulkToExpenseBatch,
+  openSplitExpenseBatchRow,
+  confirmSplitExpenseBatchRow,
+  cancelSplitExpenseBatchRow,
   selectExpenseReceiptRow,
   adjustReceiptViewer,
   updateExpenseBatchCell,

@@ -355,6 +355,10 @@ from app.services.expense_ocr_service import (
     reparse_receipt_item,
     scan_receipt_images_to_batch,
 )
+from app.services.expense_pdf_service import (
+    scan_pdf_statement_to_batch,
+    split_expense_batch_row,
+)
 from app.services.grant_service import (
     get_grant_sync_meta,
     load_grant_detail_map,
@@ -7142,4 +7146,89 @@ async def post_reparse_receipt_route(
     except PermissionError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     except (ValueError, FileNotFoundError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+# ==================== Sprint 6-3 Routes: 2-Track Scanned PDF Analyzer & Row Split ====================
+
+
+@router.post("/expenses/pdf/scan")
+async def post_scan_pdf_statement_route(
+    file: UploadFile = File(...),
+    cardKind: str = Form(default="CORP_CARD"),
+    cardLast4: str = Form(default=""),
+    empId: str = Form(default=""),
+    dept: str = Form(default="전사공통"),
+    projectCode: str = Form(default=""),
+    pdfTextHint: str = Form(default=""),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_any_permission(
+        db,
+        current_user,
+        ["payroll_view", "payroll_edit", "ledger_view", "ledger_edit", "dashboard"],
+        "스캔 PDF 명세서 자동 분석",
+    )
+    pdf_bytes = await file.read()
+    runtime_ai = _merge_runtime_ai_config(db, None)
+    try:
+        res = await scan_pdf_statement_to_batch(
+            db,
+            filename=file.filename or "statement.pdf",
+            pdf_bytes=pdf_bytes,
+            actor=current_user,
+            card_kind=cardKind,
+            card_last4=cardLast4,
+            emp_id=empId,
+            dept=dept,
+            project_code=projectCode,
+            pdf_text_hint=pdfTextHint,
+            runtime_ai=runtime_ai,
+        )
+        record_audit_log(
+            db,
+            actor_email=current_user.email,
+            actor_name=current_user.name,
+            module="EXPENSE_PDF",
+            action="SCAN",
+            entity_type="EXPENSE_BATCH",
+            entity_id=res["batch"]["batchNo"],
+            summary=f"PDF 명세서 분석 {res['batch']['parsedRows']}건 ({res['pageCount']}p · {res['track']})",
+        )
+        return res
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/expenses/batches/{batch_id}/split-row")
+def post_split_expense_batch_row_route(
+    batch_id: str,
+    payload: dict[str, Any],
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_any_permission(
+        db,
+        current_user,
+        ["payroll_view", "payroll_edit", "ledger_view", "ledger_edit", "dashboard"],
+        "경비 행 분할(사적금액·프로젝트 분리)",
+    )
+    try:
+        row_index = int(payload.get("rowIndex", -1))
+        split_total = int(round(float(payload.get("splitTotalKrw") or 0)))
+        return split_expense_batch_row(
+            db,
+            batch_id,
+            row_index,
+            split_total,
+            current_user,
+            is_admin=_is_admin_user(db, current_user),
+            split_label=str(payload.get("splitLabel") or "사적사용·분리"),
+            exclude_split_row=bool(payload.get("excludeSplitRow", True)),
+            split_project_code=str(payload.get("splitProjectCode") or ""),
+        )
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

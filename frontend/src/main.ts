@@ -6213,6 +6213,12 @@ function navigateToErpDeepLink(action: ErpDeepLinkAction): void {
     }
   } else if (action.tab === 'mdm' && (sub === 'ITEMS' || sub === 'PARTNERS' || sub === 'PERIOD' || sub === 'ASSETS' || sub === 'CASHFLOW' || sub === 'BUDGET' || sub === 'PROJECT' || sub === 'AUDIT')) {
     setMdmSubTab(sub);
+  } else if (action.tab === 'hr' && (sub === 'ORG' || sub === 'PROFILE' || sub === 'ATTEND')) {
+    setHrSubTab(sub as 'ORG' | 'PROFILE' | 'ATTEND');
+  } else if (action.tab === 'payroll' && sub === 'ATTEND' && canAccessTab('hr')) {
+    // Sprint 7-3: 근태·연차 딥링크는 인사·HR > 출퇴근·주 52시간 화면으로 연결한다.
+    switchTab('hr');
+    setHrSubTab('ATTEND');
   } else if (action.tab === 'payroll' && (sub === 'PAYROLL' || sub === 'ATTEND')) {
     setPayrollSubTab(sub as any);
   } else if (action.tab === 'expenses' || (action.tab === 'payroll' && (sub === 'EXPENSE' || sub.startsWith('EXPENSE_')))) {
@@ -12391,6 +12397,9 @@ function setHrSubTab(sub: 'ORG' | 'PROFILE' | 'ATTEND'): void {
   if (sub === 'PROFILE') {
     void loadHrAppointmentsAndDocs();
   }
+  if (sub === 'ATTEND') {
+    void loadHrTime52h();
+  }
 }
 
 function renderHrDeptTreeHtml(nodes: any[], depth = 0, canAdmin = false): string {
@@ -12531,6 +12540,398 @@ async function loadHrOverview(): Promise<void> {
     }
   } catch (err: any) {
     showToast(err?.message || '인사·HR 현황 조회 실패');
+  }
+}
+
+// ==================== Sprint 7-3: 출퇴근 펀치 · 주 52시간 · 휴가 1차 결재 ====================
+let cachedHrTime: any = null;
+
+const HR_RISK_META: Record<string, { label: string; bar: string; badge: string }> = {
+  SAFE: { label: '안정', bar: 'bg-[var(--success)]', badge: 'bg-[var(--success)]/15 text-[var(--success)]' },
+  CAUTION: { label: '주의', bar: 'bg-[var(--warning)]', badge: 'bg-[var(--warning)]/15 text-[var(--warning)]' },
+  WARNING: { label: '경고', bar: 'bg-[var(--warning)]', badge: 'bg-[var(--warning)]/20 text-[var(--warning)] dash-pulse-warn' },
+  CRITICAL: { label: '한도 임박', bar: 'bg-[var(--error)]', badge: 'bg-[var(--error)]/15 text-[var(--error)]' },
+};
+
+const HR_LEAVE_TYPE_LABEL: Record<string, string> = {
+  ANNUAL: '연차',
+  HALF_AM: '오전 반차',
+  HALF_PM: '오후 반차',
+  SICK: '병가',
+  SPECIAL: '경조·특별',
+};
+
+function localIsoDate(d: Date = new Date()): string {
+  const tz = d.getTimezoneOffset() * 60000;
+  return new Date(d.getTime() - tz).toISOString().slice(0, 10);
+}
+
+function fmtPunchTime(iso: string): string {
+  if (!iso) return '-';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '-';
+  return d.toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' });
+}
+
+function hr52hGaugeHtml(totalHours: number, risk: string): string {
+  const meta = HR_RISK_META[risk] || HR_RISK_META.SAFE;
+  const pct = Math.max(0, Math.min(100, (Number(totalHours || 0) / 52) * 100));
+  return `<div class="flex items-center gap-2 min-w-[180px]">
+    <div class="relative flex-1 h-2 rounded-full bg-[var(--content)] border border-[var(--card-border)] overflow-hidden">
+      <div class="absolute inset-y-0 left-0 ${meta.bar}" style="width:${pct.toFixed(1)}%"></div>
+      <div class="absolute inset-y-0 border-l border-[var(--muted-foreground)]/50" style="left:${((40 / 52) * 100).toFixed(1)}%"></div>
+    </div>
+    <span class="tabular-nums font-semibold whitespace-nowrap">${Number(totalHours || 0).toFixed(1)}h</span>
+  </div>`;
+}
+
+function initHrTimeFilters(): void {
+  const wk = document.getElementById('hr-time-week') as HTMLInputElement | null;
+  if (wk && !wk.value) wk.value = localIsoDate();
+  const ym = document.getElementById('hr-time-ym') as HTMLInputElement | null;
+  if (ym && !ym.value) ym.value = localIsoDate().slice(0, 7);
+  ['hr-tlv-start', 'hr-mp-date', 'hr-ot-date'].forEach((id) => {
+    const el = document.getElementById(id) as HTMLInputElement | null;
+    if (el && !el.value) el.value = localIsoDate();
+  });
+}
+
+async function loadHrTime52h(): Promise<void> {
+  if (!canAccessTab('hr')) return;
+  initHrTimeFilters();
+  const weekDate = (document.getElementById('hr-time-week') as HTMLInputElement | null)?.value || '';
+  const workYm = (document.getElementById('hr-time-ym') as HTMLInputElement | null)?.value || '';
+  try {
+    const res = await apiGet<any>(
+      `/api/hr/weekly-hours?weekDate=${encodeURIComponent(weekDate)}&workYm=${encodeURIComponent(workYm)}`
+    );
+    cachedHrTime = res;
+    const canAdmin = hasPerm('hr_admin');
+    const canTeam = hasPerm('hr_team');
+
+    const rangeEl = document.getElementById('hr-time-range');
+    if (rangeEl) rangeEl.textContent = `${res.weekStart} ~ ${res.weekEnd} · 귀속 ${res.workYm}`;
+    const scopeEl = document.getElementById('hr-time-scope');
+    if (scopeEl) {
+      scopeEl.textContent =
+        res.scopeMode === 'ADMIN_ALL' ? '전사' : res.scopeMode === 'TEAM_SCOPE' ? '소속 팀·부서' : '본인';
+    }
+
+    // 오늘 출퇴근 카드
+    const tp = res.todayPunch;
+    const stEl = document.getElementById('hr-punch-status');
+    if (stEl) {
+      const [txt, cls] = !res.myEmpId
+        ? ['사번 미연결', 'bg-[var(--error)]/15 text-[var(--error)]']
+        : tp?.clockOutAt
+          ? ['퇴근 완료', 'bg-[var(--content)] text-[var(--muted-foreground)]']
+          : tp?.clockInAt
+            ? ['근무 중', 'bg-[var(--success)]/15 text-[var(--success)]']
+            : ['미출근', 'bg-[var(--content)] text-[var(--muted-foreground)]'];
+      stEl.textContent = txt;
+      stEl.className = `px-2 py-0.5 rounded text-[10px] font-semibold ${cls}`;
+    }
+    const timesEl = document.getElementById('hr-punch-times');
+    if (timesEl) {
+      const cell = (label: string, val: string) =>
+        `<div class="p-2.5 rounded-lg bg-[var(--content)]/60 border border-[var(--card-border)]"><div class="text-[10px] text-[var(--muted-foreground)]">${label}</div><div class="font-semibold">${val}</div></div>`;
+      timesEl.innerHTML = cell('출근', fmtPunchTime(tp?.clockInAt || '')) + cell('퇴근', fmtPunchTime(tp?.clockOutAt || ''));
+    }
+    const inBtn = document.getElementById('btn-hr-clock-in') as HTMLButtonElement | null;
+    const outBtn = document.getElementById('btn-hr-clock-out') as HTMLButtonElement | null;
+    if (inBtn) inBtn.disabled = !res.myEmpId || !!tp?.clockInAt;
+    if (outBtn) outBtn.disabled = !res.myEmpId || !tp?.clockInAt;
+    const modeSel = document.getElementById('hr-punch-mode') as HTMLSelectElement | null;
+    if (modeSel && tp?.workMode) modeSel.value = tp.workMode;
+
+    const myWeek = document.getElementById('hr-my-week');
+    if (myWeek) {
+      const m = res.myWeeklySummary;
+      myWeek.innerHTML = m
+        ? `<div class="flex items-center justify-between"><span class="text-[var(--muted-foreground)]">이번 주 내 근로시간</span><span class="tabular-nums">잔여 ${m.remaining52h}h</span></div>
+           ${hr52hGaugeHtml(m.weekTotalHours, m.riskLevel)}
+           <div class="text-[11px] text-[var(--muted-foreground)] tabular-nums">잔여 연차 ${m.remainingLeaveDays}일 / 발생 ${m.annualQuotaDays}일</div>`
+        : `<div class="text-[11px] text-[var(--muted-foreground)]">로그인 계정과 연결된 사번이 없습니다. 인사기록카드의 이메일을 확인하세요.</div>`;
+    }
+
+    const k = res.kpis || {};
+    const kpiBox = document.getElementById('hr-time-kpis');
+    if (kpiBox) {
+      const tile = (label: string, val: string, cls = '') =>
+        `<div class="p-3 rounded-xl bg-[var(--card)] border border-[var(--border)]"><div class="text-[var(--muted-foreground)]">${label}</div><div class="text-base font-semibold tabular-nums mt-0.5 ${cls}">${val}</div></div>`;
+      kpiBox.innerHTML =
+        tile('한도 임박 (50h 이상)', `${k.critical52hCount || 0}명`, k.critical52hCount ? 'text-[var(--error)]' : '') +
+        tile('경고 (45~50h)', `${k.warning52hCount || 0}명`, k.warning52hCount ? 'text-[var(--warning)]' : '') +
+        tile('결재 대기 휴가', `${k.pendingLeaveCount || 0}건`) +
+        (k.totalMonthlyOvertimePayKrw === null || k.totalMonthlyOvertimePayKrw === undefined
+          ? tile('연차촉진 대상', `${k.promotionTargetCount || 0}명`)
+          : tile('월 연장수당 합계', fmt(k.totalMonthlyOvertimePayKrw), 'text-[var(--primary)]'));
+    }
+
+    const tBody = document.getElementById('hr-time-tbody');
+    if (tBody) {
+      const emps: any[] = res.employees || [];
+      tBody.innerHTML = emps.length
+        ? emps
+            .map((e) => {
+              const meta = HR_RISK_META[e.riskLevel] || HR_RISK_META.SAFE;
+              const pay = e.monthlyOvertimePayKrw === null || e.monthlyOvertimePayKrw === undefined ? '-' : fmt(e.monthlyOvertimePayKrw);
+              return `<tr class="hover:bg-[var(--content)]/50">
+                <td class="p-2.5 whitespace-nowrap"><div class="font-medium">${escHtml(e.empName)}</div><div class="text-[10px] text-[var(--muted-foreground)]">${escHtml(e.empId)} · ${escHtml(e.deptName)}</div></td>
+                <td class="p-2.5">${hr52hGaugeHtml(e.weekTotalHours, e.riskLevel)}</td>
+                <td class="p-2.5 text-right tabular-nums whitespace-nowrap">${e.weekRegularHours}h / ${e.weekOvertimeHours}h${e.weekNightHours ? `<div class="text-[10px] text-[var(--muted-foreground)]">야간 ${e.weekNightHours}h</div>` : ''}${e.weekUnapprovedExtraHours ? `<div class="text-[10px] text-[var(--warning)]">미승인 ${e.weekUnapprovedExtraHours}h</div>` : ''}</td>
+                <td class="p-2.5 text-right tabular-nums whitespace-nowrap">${pay}</td>
+                <td class="p-2.5 text-right tabular-nums whitespace-nowrap">${e.remainingLeaveDays}일</td>
+                <td class="p-2.5 whitespace-nowrap"><span class="px-1.5 py-0.5 rounded text-[10px] font-semibold ${meta.badge}">${meta.label}</span></td>
+              </tr>`;
+            })
+            .join('')
+        : `<tr><td colspan="6" class="py-6 text-center text-[var(--muted-foreground)]">조회 범위 안에 재직 임직원이 없습니다.</td></tr>`;
+    }
+
+    const lvBody = document.getElementById('hr-tlv-tbody');
+    if (lvBody) {
+      const leaves: any[] = res.leaves || [];
+      lvBody.innerHTML = leaves.length
+        ? leaves
+            .map((lv) => {
+              const badgeCls =
+                lv.state === 'APPROVED'
+                  ? 'bg-[var(--success)]/15 text-[var(--success)]'
+                  : lv.state === 'REJECTED'
+                    ? 'bg-[var(--error)]/15 text-[var(--error)]'
+                    : 'bg-[var(--warning)]/15 text-[var(--warning)]';
+              const stateLbl = lv.state === 'APPROVED' ? '승인' : lv.state === 'REJECTED' ? '반려' : '대기';
+              const isOwn = !!res.myEmpId && lv.empId === res.myEmpId;
+              const canDecide = lv.state === 'PENDING' && (canAdmin || (canTeam && !isOwn));
+              const acts = canDecide
+                ? `<button type="button" onclick="decideHrLeave('${escHtml(lv.id)}','APPROVE')" class="btn-primary h-6 px-2 rounded text-[10px]">승인</button><button type="button" onclick="decideHrLeave('${escHtml(lv.id)}','REJECT')" class="btn-secondary h-6 px-2 rounded text-[10px] text-[var(--error)]">반려</button>`
+                : '-';
+              return `<tr class="hover:bg-[var(--content)]/50">
+                <td class="p-2.5 font-mono whitespace-nowrap">${escHtml(lv.requestNo)}</td>
+                <td class="p-2.5 whitespace-nowrap font-medium">${escHtml(lv.empName)}</td>
+                <td class="p-2.5 whitespace-nowrap">${escHtml(HR_LEAVE_TYPE_LABEL[lv.leaveType] || lv.leaveType)} · ${escHtml(lv.startDate)}${lv.endDate && lv.endDate !== lv.startDate ? ` ~ ${escHtml(lv.endDate)}` : ''} (${lv.days}일)</td>
+                <td class="p-2.5 text-[var(--muted-foreground)]">${escHtml(lv.reason || '-')}</td>
+                <td class="p-2.5 whitespace-nowrap"><span class="px-1.5 py-0.5 rounded text-[10px] font-semibold ${badgeCls}">${stateLbl}</span></td>
+                <td class="p-2.5 text-right whitespace-nowrap"><div class="table-action-group">${acts}</div></td>
+              </tr>`;
+            })
+            .join('')
+        : `<tr><td colspan="6" class="py-6 text-center text-[var(--muted-foreground)]">올해 휴가 신청 이력이 없습니다.</td></tr>`;
+    }
+
+    const promoBody = document.getElementById('hr-promo-tbody');
+    if (promoBody) {
+      const promos: any[] = res.promotionList || [];
+      promoBody.innerHTML = promos.length
+        ? promos
+            .map(
+              (p) => `<tr class="hover:bg-[var(--content)]/50">
+                ${canAdmin ? `<td class="p-2.5"><input type="checkbox" class="hr-promo-check" value="${escHtml(p.empId)}" aria-label="${escHtml(p.empName)} 선택" /></td>` : ''}
+                <td class="p-2.5 whitespace-nowrap font-medium">${escHtml(p.empName)} <span class="font-mono text-[10px] text-[var(--muted-foreground)]">${escHtml(p.empId)}</span></td>
+                <td class="p-2.5 whitespace-nowrap">${escHtml(p.deptName)}</td>
+                <td class="p-2.5 text-right tabular-nums whitespace-nowrap">${p.annualQuotaDays} / ${p.usedLeaveDays} / <strong>${p.remainingLeaveDays}</strong>일</td>
+                <td class="p-2.5 whitespace-nowrap text-[11px]">${escHtml(p.noticeStage)}</td>
+                <td class="p-2.5 text-right tabular-nums whitespace-nowrap">${p.estUnusedLeaveAllowanceKrw === undefined ? '-' : fmt(p.estUnusedLeaveAllowanceKrw)}</td>
+              </tr>`
+            )
+            .join('')
+        : `<tr><td colspan="${canAdmin ? 6 : 5}" class="py-5 text-center text-[var(--muted-foreground)]">촉진 대상자가 없습니다.</td></tr>`;
+    }
+    document.getElementById('hr-promo-actions')?.classList.toggle('hidden', !canAdmin);
+    document.getElementById('hr-promo-check-th')?.classList.toggle('hidden', !canAdmin);
+
+    const otBody = document.getElementById('hr-ot-tbody');
+    if (otBody) {
+      const reqs: any[] = res.overtimeRequests || [];
+      otBody.innerHTML = reqs.length
+        ? reqs
+            .map((r) => {
+              const badgeCls =
+                r.state === 'APPROVED'
+                  ? 'bg-[var(--success)]/15 text-[var(--success)]'
+                  : r.state === 'REJECTED'
+                    ? 'bg-[var(--error)]/15 text-[var(--error)]'
+                    : 'bg-[var(--warning)]/15 text-[var(--warning)]';
+              const stateLbl = r.state === 'APPROVED' ? '승인' : r.state === 'REJECTED' ? '반려' : '대기';
+              const isOwn = !!res.myEmpId && r.empId === res.myEmpId;
+              const canDecide = r.state === 'PENDING' && (canAdmin || (canTeam && !isOwn));
+              const acts = canDecide
+                ? `<button type="button" onclick="decideHrOvertime('${escHtml(r.id)}','APPROVE')" class="btn-primary h-6 px-2 rounded text-[10px]">승인</button><button type="button" onclick="decideHrOvertime('${escHtml(r.id)}','REJECT')" class="btn-secondary h-6 px-2 rounded text-[10px] text-[var(--error)]">반려</button>`
+                : '-';
+              return `<tr class="hover:bg-[var(--content)]/50">
+                <td class="p-2.5 font-mono whitespace-nowrap">${escHtml(r.requestNo)}</td>
+                <td class="p-2.5 whitespace-nowrap font-medium">${escHtml(r.empName)}</td>
+                <td class="p-2.5 whitespace-nowrap tabular-nums">${escHtml(r.workDate)} · ${escHtml(r.otTypeLabel)} ${r.hours}h</td>
+                <td class="p-2.5 text-[var(--muted-foreground)]">${escHtml(r.reason || '-')}</td>
+                <td class="p-2.5 whitespace-nowrap"><span class="px-1.5 py-0.5 rounded text-[10px] font-semibold ${badgeCls}">${stateLbl}</span></td>
+                <td class="p-2.5 text-right whitespace-nowrap"><div class="table-action-group">${acts}</div></td>
+              </tr>`;
+            })
+            .join('')
+        : `<tr><td colspan="6" class="py-6 text-center text-[var(--muted-foreground)]">올해 연장근로 신청 이력이 없습니다.</td></tr>`;
+    }
+
+    // HR 관리자 전용: 대리 휴가 신청 · 수기 보정
+    document.getElementById('hr-tlv-emp-wrap')?.classList.toggle('hidden', !canAdmin);
+    document.getElementById('hr-ot-emp-wrap')?.classList.toggle('hidden', !canAdmin);
+    document.getElementById('hr-manual-punch-card')?.classList.toggle('hidden', !canAdmin);
+    document.getElementById('btn-hr-open-payroll-attend')?.classList.toggle('hidden', !hasPerm('payroll_view'));
+    if (canAdmin) {
+      const empPool = employeesSample.length > 0 ? employeesSample : cachedHrEmployees;
+      const opts = empPool
+        .map((e: any) => `<option value="${escHtml(e.id || e.empId)}">${escHtml(e.name)} (${escHtml(e.id || e.empId)})</option>`)
+        .join('');
+      ['hr-tlv-emp', 'hr-ot-emp', 'hr-mp-emp'].forEach((sid) => {
+        const sel = document.getElementById(sid) as HTMLSelectElement | null;
+        if (!sel) return;
+        const prev = sel.value;
+        sel.innerHTML = (sid !== 'hr-mp-emp' ? `<option value="">본인</option>` : '') + opts;
+        if (prev && Array.from(sel.options).some((o) => o.value === prev)) sel.value = prev;
+      });
+    }
+  } catch (err: any) {
+    showToast(err?.message || '출퇴근·주 52시간 현황 조회 실패');
+  }
+}
+
+async function hrClockIn(): Promise<void> {
+  const workMode = (document.getElementById('hr-punch-mode') as HTMLSelectElement | null)?.value || 'OFFICE';
+  try {
+    const res = await apiPost<any>('/api/hr/punches/clock-in', { workMode });
+    showToast(`출근 체크 완료 (${fmtPunchTime(res.punch?.clockInAt || '')})`);
+    await loadHrTime52h();
+  } catch (err: any) {
+    showToast(err?.message || '출근 체크 실패');
+  }
+}
+
+async function hrClockOut(): Promise<void> {
+  try {
+    const res = await apiPost<any>('/api/hr/punches/clock-out', {});
+    const p = res.punch || {};
+    showToast(`퇴근 체크 완료 (오늘 ${Number(p.totalHours || 0).toFixed(1)}h, 연장 ${Number(p.overtimeHours || 0).toFixed(1)}h)`);
+    await loadHrTime52h();
+  } catch (err: any) {
+    showToast(err?.message || '퇴근 체크 실패');
+  }
+}
+
+async function submitHrLeave(): Promise<void> {
+  const empId = hasPerm('hr_admin') ? (document.getElementById('hr-tlv-emp') as HTMLSelectElement | null)?.value || '' : '';
+  const leaveType = (document.getElementById('hr-tlv-type') as HTMLSelectElement | null)?.value || 'ANNUAL';
+  const days = Number((document.getElementById('hr-tlv-days') as HTMLInputElement | null)?.value || 1);
+  const startDate = (document.getElementById('hr-tlv-start') as HTMLInputElement | null)?.value || '';
+  const endDate = (document.getElementById('hr-tlv-end') as HTMLInputElement | null)?.value || startDate;
+  const reason = (document.getElementById('hr-tlv-reason') as HTMLInputElement | null)?.value.trim() || '';
+  if (!startDate) {
+    showToast('휴가 시작일을 입력하세요.');
+    return;
+  }
+  try {
+    const res = await apiPost<any>('/api/hr/leaves', { empId, leaveType, days, startDate, endDate, reason });
+    showToast(`휴가 상신 완료 (${res.leave?.requestNo || ''})`);
+    const rEl = document.getElementById('hr-tlv-reason') as HTMLInputElement | null;
+    if (rEl) rEl.value = '';
+    await loadHrTime52h();
+  } catch (err: any) {
+    showToast(err?.message || '휴가 상신 실패');
+  }
+}
+
+async function decideHrLeave(reqId: string, decision: 'APPROVE' | 'REJECT'): Promise<void> {
+  try {
+    await apiPost(`/api/hr/leaves/${encodeURIComponent(reqId)}/decide`, { decision });
+    showToast(decision === 'APPROVE' ? '휴가를 승인했습니다. 잔여 연차에 반영됩니다.' : '휴가 신청을 반려했습니다.');
+    await loadHrTime52h();
+  } catch (err: any) {
+    showToast(err?.message || '휴가 결재 실패');
+  }
+}
+
+async function submitHrOvertime(): Promise<void> {
+  const val = (id: string) => (document.getElementById(id) as HTMLInputElement | HTMLSelectElement | null)?.value || '';
+  const payload = {
+    empId: hasPerm('hr_admin') ? val('hr-ot-emp') : '',
+    workDate: val('hr-ot-date'),
+    otType: val('hr-ot-type') || 'OVERTIME',
+    hours: Number(val('hr-ot-hours') || 0),
+    reason: val('hr-ot-reason').trim(),
+  };
+  if (!payload.workDate) {
+    showToast('근무일을 입력하세요.');
+    return;
+  }
+  try {
+    const res = await apiPost<any>('/api/hr/overtime-requests', payload);
+    showToast(`연장근로 신청 완료 (${res.request?.requestNo || ''} · 주 예상 ${res.projectedWeekHours}h)`);
+    const rEl = document.getElementById('hr-ot-reason') as HTMLInputElement | null;
+    if (rEl) rEl.value = '';
+    await loadHrTime52h();
+  } catch (err: any) {
+    showToast(err?.message || '연장근로 신청 실패');
+  }
+}
+
+async function decideHrOvertime(reqId: string, decision: 'APPROVE' | 'REJECT'): Promise<void> {
+  try {
+    await apiPost(`/api/hr/overtime-requests/${encodeURIComponent(reqId)}/decide`, { decision });
+    showToast(decision === 'APPROVE' ? '연장근로를 승인했습니다. 승인 시간까지 급여 연장수당에 반영됩니다.' : '연장근로 신청을 반려했습니다.');
+    await loadHrTime52h();
+  } catch (err: any) {
+    showToast(err?.message || '연장근로 결재 실패');
+  }
+}
+
+function toggleAllHrPromo(checked: boolean): void {
+  document.querySelectorAll<HTMLInputElement>('.hr-promo-check').forEach((el) => {
+    el.checked = checked;
+  });
+}
+
+async function recordLeavePromotion(stage: 1 | 2): Promise<void> {
+  const empIds = Array.from(document.querySelectorAll<HTMLInputElement>('.hr-promo-check:checked')).map((el) => el.value);
+  if (empIds.length === 0) {
+    showToast('통보를 기록할 직원을 선택하세요.');
+    return;
+  }
+  const refYear = Number(((document.getElementById('hr-time-ym') as HTMLInputElement | null)?.value || '').slice(0, 4)) || new Date().getFullYear();
+  try {
+    const res = await apiPost<any>('/api/hr/leave-promotion/notices', { empIds, stage, refYear });
+    const made = (res.created || []).length;
+    const skipped: any[] = res.skipped || [];
+    showToast(
+      skipped.length
+        ? `${stage}차 통보 ${made}명 기록, ${skipped.length}명 제외 (${skipped.map((s) => `${s.empId}: ${s.reason}`).join(' / ')})`
+        : `${stage}차 통보 ${made}명 기록 완료`
+    );
+    await loadHrTime52h();
+  } catch (err: any) {
+    showToast(err?.message || '연차촉진 통보 기록 실패');
+  }
+}
+
+async function saveHrManualPunch(): Promise<void> {
+  const val = (id: string) => (document.getElementById(id) as HTMLInputElement | HTMLSelectElement | null)?.value || '';
+  const payload = {
+    empId: val('hr-mp-emp'),
+    workDate: val('hr-mp-date'),
+    regularHours: Number(val('hr-mp-reg') || 0),
+    overtimeHours: Number(val('hr-mp-ot') || 0),
+    nightHours: Number(val('hr-mp-night') || 0),
+    holidayHours: Number(val('hr-mp-hol') || 0),
+    note: val('hr-mp-note').trim(),
+  };
+  if (!payload.empId || !payload.workDate) {
+    showToast('직원과 근무일을 선택하세요.');
+    return;
+  }
+  try {
+    const res = await apiPost<any>('/api/hr/punches/manual', payload);
+    showToast(`출퇴근 보정 저장 (${res.punch?.empName || ''} · ${res.punch?.workDate || ''} · ${res.punch?.totalHours || 0}h)`);
+    await loadHrTime52h();
+  } catch (err: any) {
+    showToast(err?.message || '출퇴근 보정 실패');
   }
 }
 
@@ -13151,6 +13552,16 @@ Object.assign(window, {
   cancelDeleteJobRole,
   onJobRoleAccessLevelChange,
   loadHrAttendance,
+  loadHrTime52h,
+  hrClockIn,
+  hrClockOut,
+  submitHrLeave,
+  decideHrLeave,
+  saveHrManualPunch,
+  submitHrOvertime,
+  decideHrOvertime,
+  toggleAllHrPromo,
+  recordLeavePromotion,
   saveAttendanceRow,
   submitLeaveRequest,
   decideLeaveRequest,
@@ -15524,7 +15935,8 @@ function renderNotificationCenterDrawer(bodyEl: HTMLElement): void {
     { key: 'INVENTORY', label: `재고·체화 (${counts.INVENTORY || 0})` },
     { key: 'SALES', label: `여신·연체 (${counts.SALES || 0})` },
     { key: 'QUALITY', label: `품질·계측 (${counts.QUALITY || 0})` },
-    { key: 'AS', label: `AS·PM (${counts.AS || 0})` }
+    { key: 'AS', label: `AS·PM (${counts.AS || 0})` },
+    { key: 'HR', label: `인사·근태 (${counts.HR || 0})` }
   ];
   const filtered =
     notifCategoryFilter === 'ALL'

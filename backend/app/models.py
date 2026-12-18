@@ -1600,3 +1600,65 @@ class ErpHrDocument(Base):
     signature_hash: Mapped[str] = mapped_column(String(64), nullable=False, default="")
     issued_by: Mapped[str] = mapped_column(String(120), nullable=False, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class ErpDailyPunch(Base):
+    """Daily ESS clock-in/out & work hours tracking 52-hour cap and syncing monthly payroll overtime."""
+
+    __tablename__ = "erp_daily_punches"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    emp_id: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+    emp_name: Mapped[str] = mapped_column(String(80), nullable=False, default="")
+    work_date: Mapped[str] = mapped_column(String(10), nullable=False, index=True)
+    work_mode: Mapped[str] = mapped_column(String(16), nullable=False, default="OFFICE")
+    clock_in_at: Mapped[str] = mapped_column(String(32), nullable=False, default="")
+    clock_out_at: Mapped[str] = mapped_column(String(32), nullable=False, default="")
+    regular_hours: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    overtime_hours: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    night_hours: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    holiday_hours: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    total_hours: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    note: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    # OPEN(출근만) · CLOSED(퇴근 완료) · ADJUSTED(HR 수기 보정, 연장시간 확정 인정)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="OPEN")
+    clock_in_ip: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    clock_out_ip: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class ErpOvertimeRequest(Base):
+    """연장·야간·휴일근로 사전 신청. 승인된 시간까지만 월 급여 연장수당에 반영된다."""
+
+    __tablename__ = "erp_overtime_requests"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    request_no: Mapped[str] = mapped_column(String(40), unique=True, nullable=False, index=True)
+    emp_id: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+    emp_name: Mapped[str] = mapped_column(String(80), nullable=False, default="")
+    work_date: Mapped[str] = mapped_column(String(10), nullable=False, index=True)
+    ot_type: Mapped[str] = mapped_column(String(16), nullable=False, default="OVERTIME")
+    hours: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    reason: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    state: Mapped[str] = mapped_column(String(16), nullable=False, default="PENDING")
+    approved_by: Mapped[str] = mapped_column(String(100), nullable=False, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class ErpLeavePromotionNotice(Base):
+    """근로기준법 제61조 연차사용촉진 통보 기록 (1차 서면촉진 · 2차 사용시기 지정)."""
+
+    __tablename__ = "erp_leave_promotion_notices"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    notice_no: Mapped[str] = mapped_column(String(40), unique=True, nullable=False, index=True)
+    emp_id: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+    emp_name: Mapped[str] = mapped_column(String(80), nullable=False, default="")
+    ref_year: Mapped[int] = mapped_column(Integer, nullable=False, index=True)
+    stage: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    remaining_days: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    note: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    notified_by: Mapped[str] = mapped_column(String(100), nullable=False, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

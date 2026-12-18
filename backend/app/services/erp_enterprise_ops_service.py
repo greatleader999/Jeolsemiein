@@ -467,6 +467,7 @@ def get_unified_notifications(db: Session, user: User, allowed_domains: set[str]
         "QUALITY": 0,
         "AS": 0,
         "FINANCE_OPS": 0,
+        "HR": 0,
     }
 
     # 1) Data completeness / validation alerts (from Sprint 4-2)
@@ -791,6 +792,23 @@ def get_unified_notifications(db: Session, user: User, allowed_domains: set[str]
                     "action": {"tab": "payroll", "subTab": "ATTEND", "entityId": lv.id},
                 }
             )
+
+    # 8) Sprint 7-3: 주 52시간 경보 · 휴가·연장근로 결재 대기 (HR 권한 범위)
+    if "hr" in allowed_domains and user is not None:
+        from app.services.auth_service import resolve_access_level, user_has_permission
+        from app.services.hr_time_52h_service import build_hr_time_notifications
+
+        hr_items = build_hr_time_notifications(
+            db,
+            user,
+            is_admin=resolve_access_level(db, user) == "ADMIN",
+            can_hr_admin=user_has_permission(db, user, "hr_admin"),
+            can_hr_team=user_has_permission(db, user, "hr_team"),
+            # 급여·원장 권한자는 위 7)에서 전사 휴가 대기 알림을 이미 받는다.
+            include_leaves=not ("payroll" in allowed_domains or "ledger" in allowed_domains),
+        )
+        cat_counts["HR"] += len(hr_items)
+        items.extend(hr_items)
 
     sev_rank = {"error": 0, "warning": 1, "info": 2}
     items.sort(key=lambda x: (sev_rank.get(x["severity"], 9), x["category"], x["docCode"]))

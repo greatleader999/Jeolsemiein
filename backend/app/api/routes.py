@@ -237,6 +237,17 @@ from app.services.hr_profile_doc_service import (
     sign_hr_document,
     update_employee_hr_profile,
 )
+from app.services.hr_time_52h_service import (
+    decide_hr_leave_scoped,
+    decide_overtime_request,
+    get_hr_time_52h_overview,
+    record_clock_in,
+    record_clock_out,
+    record_leave_promotion_notices,
+    submit_hr_leave_scoped,
+    submit_overtime_request,
+    upsert_manual_punch,
+)
 from app.services.quality_service import (
     calibrate_gauge,
     create_capa_from_ncr,
@@ -8044,5 +8055,309 @@ def delete_hr_document_route(
     _require_any_permission(db, current_user, ["hr_admin"], "인사 문서 삭제")
     try:
         return delete_hr_document(db, doc_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+# ==================== Sprint 7-3 Routes: Clock Punch, 52-Hour Workweek Monitor & MSS Leave Approval ====================
+
+
+def _client_ip(request: Request) -> str:
+    fwd = (request.headers.get("x-forwarded-for") or "").split(",")[0].strip()
+    return fwd or (request.client.host if request.client else "")
+
+
+def _hr_time_flags(db: Session, user: User) -> dict[str, bool]:
+    return {
+        "is_admin": _is_admin_user(db, user),
+        "can_hr_admin": user_has_permission(db, user, "hr_admin"),
+        "can_hr_team": user_has_permission(db, user, "hr_team"),
+    }
+
+
+@router.get("/hr/weekly-hours")
+def get_hr_weekly_hours_route(
+    workYm: str = "",
+    weekDate: str = "",
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_any_permission(db, current_user, ["hr_self", "hr_team", "hr_admin"], "출퇴근·주 52시간 현황 조회")
+    return get_hr_time_52h_overview(db, current_user, work_ym=workYm, week_date=weekDate, **_hr_time_flags(db, current_user))
+
+
+@router.get("/hr/punches/today")
+def get_hr_today_punch_route(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_any_permission(db, current_user, ["hr_self", "hr_team", "hr_admin"], "오늘 출퇴근 조회")
+    ov = get_hr_time_52h_overview(db, current_user, **_hr_time_flags(db, current_user))
+    return {"myEmpId": ov["myEmpId"], "todayPunch": ov["todayPunch"], "myWeeklySummary": ov["myWeeklySummary"]}
+
+
+@router.post("/hr/punches/clock-in")
+def post_hr_clock_in_route(
+    payload: dict[str, Any],
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_any_permission(db, current_user, ["hr_self", "hr_team", "hr_admin"], "출근 체크")
+    flags = _hr_time_flags(db, current_user)
+    is_mgr = flags["is_admin"] or flags["can_hr_admin"]
+    try:
+        res = record_clock_in(
+            db,
+            current_user,
+            # 근무일자 지정과 타인 대리 펀치는 HR 관리자만 허용하고, 본인은 항상 오늘 날짜로 기록한다.
+            work_date=str(payload.get("workDate") or "") if is_mgr else "",
+            work_mode=str(payload.get("workMode") or "OFFICE"),
+            note=str(payload.get("note") or ""),
+            emp_id=str(payload.get("empId") or ""),
+            is_admin=flags["is_admin"],
+            can_hr_admin=flags["can_hr_admin"],
+            client_ip=_client_ip(request),
+        )
+        p = res["punch"]
+        record_audit_log(
+            db,
+            actor_email=current_user.email,
+            actor_name=current_user.name,
+            module="HR_TIME",
+            action="CLOCK_IN",
+            entity_type="PUNCH",
+            entity_id=p["id"],
+            summary=f"출근 체크 ({p['empName']} · {p['workDate']} · {p['workMode']})",
+        )
+        return res
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/hr/punches/clock-out")
+def post_hr_clock_out_route(
+    payload: dict[str, Any],
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_any_permission(db, current_user, ["hr_self", "hr_team", "hr_admin"], "퇴근 체크")
+    flags = _hr_time_flags(db, current_user)
+    is_mgr = flags["is_admin"] or flags["can_hr_admin"]
+
+    def _opt_float(key: str) -> float | None:
+        raw = payload.get(key)
+        return None if raw is None or raw == "" else float(raw)
+
+    try:
+        res = record_clock_out(
+            db,
+            current_user,
+            work_date=str(payload.get("workDate") or "") if is_mgr else "",
+            # 본인 퇴근 체크는 출퇴근 시각 차이로만 계산하고, 시간 직접 지정은 HR 관리자만 허용한다.
+            regular_hours=_opt_float("regularHours") if is_mgr else None,
+            overtime_hours=_opt_float("overtimeHours") if is_mgr else None,
+            night_hours=float(payload.get("nightHours") or 0.0) if is_mgr else 0.0,
+            holiday_hours=float(payload.get("holidayHours") or 0.0) if is_mgr else 0.0,
+            note=str(payload.get("note") or ""),
+            emp_id=str(payload.get("empId") or ""),
+            is_admin=flags["is_admin"],
+            can_hr_admin=flags["can_hr_admin"],
+            client_ip=_client_ip(request),
+        )
+        p = res["punch"]
+        record_audit_log(
+            db,
+            actor_email=current_user.email,
+            actor_name=current_user.name,
+            module="HR_TIME",
+            action="CLOCK_OUT",
+            entity_type="PUNCH",
+            entity_id=p["id"],
+            summary=f"퇴근 체크 ({p['empName']} · {p['workDate']} · 총 {p['totalHours']}h)",
+        )
+        return res
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/hr/punches/manual")
+def post_hr_manual_punch_route(
+    payload: dict[str, Any],
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_any_permission(db, current_user, ["hr_admin"], "출퇴근 기록 수기 보정")
+    flags = _hr_time_flags(db, current_user)
+    try:
+        res = upsert_manual_punch(
+            db,
+            payload,
+            current_user,
+            is_admin=flags["is_admin"],
+            can_hr_admin=flags["can_hr_admin"],
+        )
+        p = res["punch"]
+        record_audit_log(
+            db,
+            actor_email=current_user.email,
+            actor_name=current_user.name,
+            module="HR_TIME",
+            action="MANUAL",
+            entity_type="PUNCH",
+            entity_id=p["id"],
+            summary=f"출퇴근 수기 보정 ({p['empName']} · {p['workDate']} · 정규 {p['regularHours']}h · 연장 {p['overtimeHours']}h)",
+        )
+        return res
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/hr/leaves")
+def post_hr_leave_route(
+    payload: dict[str, Any],
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_any_permission(db, current_user, ["hr_self", "hr_team", "hr_admin"], "휴가 신청")
+    flags = _hr_time_flags(db, current_user)
+    try:
+        return submit_hr_leave_scoped(
+            db,
+            payload,
+            current_user,
+            is_admin=flags["is_admin"],
+            can_hr_admin=flags["can_hr_admin"],
+        )
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/hr/leaves/{req_id}/decide")
+def post_hr_leave_decide_route(
+    req_id: str,
+    payload: dict[str, Any],
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_any_permission(db, current_user, ["hr_team", "hr_admin"], "휴가 1차 결재")
+    try:
+        res = decide_hr_leave_scoped(
+            db,
+            req_id,
+            str(payload.get("decision") or "APPROVE"),
+            current_user,
+            **_hr_time_flags(db, current_user),
+        )
+        record_audit_log(
+            db,
+            actor_email=current_user.email,
+            actor_name=current_user.name,
+            module="HR_LEAVE",
+            action=res["state"],
+            entity_type="LEAVE",
+            entity_id=res["requestNo"],
+            summary=f"휴가 결재 ({res['requestNo']} · {res['state']})",
+        )
+        return res
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/hr/overtime-requests")
+def post_hr_overtime_request_route(
+    payload: dict[str, Any],
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_any_permission(db, current_user, ["hr_self", "hr_team", "hr_admin"], "연장근로 사전 신청")
+    flags = _hr_time_flags(db, current_user)
+    try:
+        res = submit_overtime_request(
+            db, payload, current_user, is_admin=flags["is_admin"], can_hr_admin=flags["can_hr_admin"]
+        )
+        r = res["request"]
+        record_audit_log(
+            db,
+            actor_email=current_user.email,
+            actor_name=current_user.name,
+            module="HR_OT",
+            action="SUBMIT",
+            entity_type="OVERTIME",
+            entity_id=r["requestNo"],
+            summary=f"연장근로 신청 ({r['empName']} · {r['workDate']} · {r['otTypeLabel']} {r['hours']}h)",
+        )
+        return res
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/hr/overtime-requests/{req_id}/decide")
+def post_hr_overtime_decide_route(
+    req_id: str,
+    payload: dict[str, Any],
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_any_permission(db, current_user, ["hr_team", "hr_admin"], "연장근로 1차 결재")
+    try:
+        res = decide_overtime_request(
+            db,
+            req_id,
+            str(payload.get("decision") or "APPROVE"),
+            current_user,
+            **_hr_time_flags(db, current_user),
+        )
+        record_audit_log(
+            db,
+            actor_email=current_user.email,
+            actor_name=current_user.name,
+            module="HR_OT",
+            action=res["state"],
+            entity_type="OVERTIME",
+            entity_id=res["requestNo"],
+            summary=f"연장근로 결재 ({res['requestNo']} · {res['state']})",
+        )
+        return res
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/hr/leave-promotion/notices")
+def post_hr_leave_promotion_notices_route(
+    payload: dict[str, Any],
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_any_permission(db, current_user, ["hr_admin"], "연차사용촉진 통보 기록")
+    try:
+        res = record_leave_promotion_notices(db, payload, current_user)
+        for c in res["created"]:
+            record_audit_log(
+                db,
+                actor_email=current_user.email,
+                actor_name=current_user.name,
+                module="HR_LEAVE",
+                action=f"PROMOTION_{c['stage']}",
+                entity_type="LEAVE_PROMOTION",
+                entity_id=c["noticeNo"],
+                summary=f"연차촉진 {c['stage']}차 통보 ({c['empName']} · 잔여 {c['remainingDays']}일)",
+            )
+        return res
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

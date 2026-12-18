@@ -162,6 +162,11 @@ def init_db() -> None:
             "wo_no": "VARCHAR(40) NOT NULL DEFAULT ''",
             "lot_no": "VARCHAR(48) NOT NULL DEFAULT ''",
         },
+        "erp_daily_punches": {
+            "status": "VARCHAR(16) NOT NULL DEFAULT 'OPEN'",
+            "clock_in_ip": "VARCHAR(64) NOT NULL DEFAULT ''",
+            "clock_out_ip": "VARCHAR(64) NOT NULL DEFAULT ''",
+        },
     }
     for tbl, cols in migrations.items():
         _ensure_table_columns(engine, tbl, cols)

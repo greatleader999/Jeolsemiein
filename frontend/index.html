@@ -939,7 +939,7 @@
           <div class="flex flex-wrap items-center gap-1.5 pb-1 border-b border-[var(--card-border)]">
             <button type="button" id="btn-hr-sub-ORG" onclick="setHrSubTab('ORG')" class="px-3 py-1.5 rounded-lg text-[11px] font-semibold bg-[var(--primary)] text-[var(--primary-foreground)]">조직도 · 직무 역할</button>
             <button type="button" id="btn-hr-sub-PROFILE" onclick="setHrSubTab('PROFILE')" class="px-3 py-1.5 rounded-lg text-[11px] font-medium bg-[var(--content)] text-[var(--muted-foreground)] border border-[var(--card-border)]">인사기록 · 발령 · 증명서</button>
-            <button type="button" id="btn-hr-sub-ATTEND" onclick="setHrSubTab('ATTEND')" class="px-3 py-1.5 rounded-lg text-[11px] font-medium bg-[var(--content)] text-[var(--muted-foreground)] border border-[var(--card-border)]">근태 · 연차 연계</button>
+            <button type="button" id="btn-hr-sub-ATTEND" onclick="setHrSubTab('ATTEND')" class="px-3 py-1.5 rounded-lg text-[11px] font-medium bg-[var(--content)] text-[var(--muted-foreground)] border border-[var(--card-border)]">출퇴근 · 주 52시간 · 휴가</button>
           </div>
 
           <div id="hr-sub-ORG" class="space-y-4">
@@ -1149,13 +1149,153 @@
             </div>
           </div>
 
-          <div id="hr-sub-ATTEND" class="hidden space-y-3">
-            <div class="p-4 rounded-xl bg-[var(--card)] border border-[var(--border)] flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <div class="font-semibold">근태 · 연차 · 연장수당 통합 관리 (Sprint 7-3 주 52시간 확장 예정)</div>
-                <div class="text-[11px] text-[var(--muted-foreground)]">현재 월별 근태·연차·연장수당 기록 및 승인은 급여 연계 근태 메뉴에서 바로 처리할 수 있습니다.</div>
+          <div id="hr-sub-ATTEND" class="hidden space-y-4">
+            <!-- Sprint 7-3: 출퇴근 펀치 · 주 52시간 · 휴가 1차 결재 -->
+            <div class="flex flex-wrap items-end justify-between gap-2">
+              <div class="flex flex-wrap items-end gap-2">
+                <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">기준 주</span><input id="hr-time-week" type="date" class="px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] tabular-nums" /></label>
+                <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">급여 귀속월</span><input id="hr-time-ym" type="month" class="px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] tabular-nums" /></label>
+                <button type="button" onclick="loadHrTime52h()" class="btn-secondary h-8 px-3 rounded-lg font-medium">조회</button>
               </div>
-              <button type="button" onclick="switchTab('payroll'); setPayrollSubTab('ATTEND');" class="btn-primary h-8 px-3.5 rounded-lg font-medium">근태 · 연차 화면 열기</button>
+              <span id="hr-time-range" class="px-2.5 py-1 rounded-md bg-[var(--content)] border border-[var(--card-border)] tabular-nums text-[var(--muted-foreground)]">-</span>
+            </div>
+
+            <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+              <div class="p-4 rounded-xl bg-[var(--card)] border border-[var(--border)] space-y-3">
+                <div class="flex items-center justify-between gap-2">
+                  <div class="font-semibold">오늘 출퇴근</div>
+                  <span id="hr-punch-status" class="px-2 py-0.5 rounded text-[10px] font-semibold bg-[var(--content)] text-[var(--muted-foreground)]">미출근</span>
+                </div>
+                <div id="hr-punch-times" class="grid grid-cols-2 gap-2 tabular-nums">
+                  <div class="p-2.5 rounded-lg bg-[var(--content)]/60 border border-[var(--card-border)]"><div class="text-[10px] text-[var(--muted-foreground)]">출근</div><div class="font-semibold">-</div></div>
+                  <div class="p-2.5 rounded-lg bg-[var(--content)]/60 border border-[var(--card-border)]"><div class="text-[10px] text-[var(--muted-foreground)]">퇴근</div><div class="font-semibold">-</div></div>
+                </div>
+                <div class="grid grid-cols-2 gap-2">
+                  <select id="hr-punch-mode" class="col-span-2 px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]">
+                    <option value="OFFICE">사내</option><option value="REMOTE">재택</option><option value="FIELD">외근</option>
+                  </select>
+                  <button type="button" id="btn-hr-clock-in" onclick="hrClockIn()" class="btn-primary h-8 px-3 rounded-lg font-medium">출근 체크</button>
+                  <button type="button" id="btn-hr-clock-out" onclick="hrClockOut()" class="btn-secondary h-8 px-3 rounded-lg font-medium">퇴근 체크</button>
+                </div>
+                <div id="hr-my-week" class="space-y-1.5 pt-1 border-t border-[var(--card-border)]"></div>
+              </div>
+
+              <div class="lg:col-span-2 space-y-3">
+                <div id="hr-time-kpis" class="grid grid-cols-2 lg:grid-cols-4 gap-3"></div>
+                <div class="p-3 rounded-xl bg-[var(--content)]/50 border border-[var(--card-border)] text-[11px] text-[var(--muted-foreground)] flex flex-wrap gap-x-3 gap-y-1">
+                  <span><span class="inline-block w-2 h-2 rounded-full bg-[var(--success)] mr-1"></span>40h 이하 안정</span>
+                  <span><span class="inline-block w-2 h-2 rounded-full bg-[var(--warning)] mr-1"></span>40~45h 주의</span>
+                  <span><span class="inline-block w-2 h-2 rounded-full bg-[var(--warning)] dash-pulse-warn mr-1"></span>45~50h 경고</span>
+                  <span><span class="inline-block w-2 h-2 rounded-full bg-[var(--error)] mr-1"></span>50h 이상 한도 임박</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="p-4 rounded-xl bg-[var(--card)] border border-[var(--border)] space-y-2.5">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="font-semibold">주 52시간 현황</div>
+                <span id="hr-time-scope" class="px-2 py-0.5 rounded bg-[var(--content)] border border-[var(--card-border)] text-[11px] text-[var(--muted-foreground)]">-</span>
+              </div>
+              <div class="overflow-x-auto">
+                <table class="w-full min-w-[760px] text-left">
+                  <thead class="text-[var(--muted-foreground)] border-b border-[var(--card-border)]">
+                    <tr><th class="p-2.5 font-medium">임직원</th><th class="p-2.5 font-medium w-[34%]">금주 근로시간</th><th class="p-2.5 font-medium text-right">정규 / 연장</th><th class="p-2.5 font-medium text-right">월 연장수당</th><th class="p-2.5 font-medium text-right">잔여 연차</th><th class="p-2.5 font-medium">상태</th></tr>
+                  </thead>
+                  <tbody id="hr-time-tbody" class="divide-y divide-[var(--card-border)]"></tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+              <div class="p-4 rounded-xl bg-[var(--card)] border border-[var(--border)] space-y-2.5">
+                <div class="font-semibold">휴가 신청</div>
+                <label id="hr-tlv-emp-wrap" class="hidden space-y-1 block"><span class="text-[var(--muted-foreground)]">대상 직원 (HR 관리자 대리 신청)</span><select id="hr-tlv-emp" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]"></select></label>
+                <div class="grid grid-cols-2 gap-2">
+                  <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">유형</span><select id="hr-tlv-type" class="w-full px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]"><option value="ANNUAL">연차</option><option value="HALF_AM">오전 반차</option><option value="HALF_PM">오후 반차</option><option value="SICK">병가</option><option value="SPECIAL">경조·특별</option></select></label>
+                  <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">일수</span><input id="hr-tlv-days" type="number" min="0.5" step="0.5" value="1" class="w-full px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] text-right tabular-nums" /></label>
+                  <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">시작일</span><input id="hr-tlv-start" type="date" class="w-full px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] tabular-nums" /></label>
+                  <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">종료일</span><input id="hr-tlv-end" type="date" class="w-full px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] tabular-nums" /></label>
+                </div>
+                <input id="hr-tlv-reason" type="text" maxlength="200" placeholder="사유" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" />
+                <button type="button" onclick="submitHrLeave()" class="btn-primary w-full h-8 rounded-lg font-medium">휴가 상신</button>
+              </div>
+
+              <div class="lg:col-span-2 p-4 rounded-xl bg-[var(--card)] border border-[var(--border)] space-y-2.5">
+                <div class="font-semibold">휴가 신청 · 결재</div>
+                <div class="overflow-x-auto">
+                  <table class="w-full min-w-[620px] text-left">
+                    <thead class="text-[var(--muted-foreground)] border-b border-[var(--card-border)]">
+                      <tr><th class="p-2.5 font-medium">문서번호</th><th class="p-2.5 font-medium">신청자</th><th class="p-2.5 font-medium">유형 · 기간</th><th class="p-2.5 font-medium">사유</th><th class="p-2.5 font-medium">상태</th><th class="p-2.5 font-medium text-right">결재</th></tr>
+                    </thead>
+                    <tbody id="hr-tlv-tbody" class="divide-y divide-[var(--card-border)]"></tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+              <div class="p-4 rounded-xl bg-[var(--card)] border border-[var(--border)] space-y-2.5">
+                <div class="font-semibold">연장·야간·휴일근로 신청</div>
+                <div class="text-[11px] text-[var(--muted-foreground)]">승인된 시간까지만 월 연장수당에 반영됩니다. 주 52시간을 넘기는 신청은 접수되지 않습니다.</div>
+                <label id="hr-ot-emp-wrap" class="hidden space-y-1 block"><span class="text-[var(--muted-foreground)]">대상 직원 (HR 관리자 대리 신청)</span><select id="hr-ot-emp" class="w-full px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]"></select></label>
+                <div class="grid grid-cols-2 gap-2">
+                  <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">근무일</span><input id="hr-ot-date" type="date" class="w-full px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] tabular-nums" /></label>
+                  <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">유형</span><select id="hr-ot-type" class="w-full px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]"><option value="OVERTIME">연장근로</option><option value="NIGHT">야간근로</option><option value="HOLIDAY">휴일근로</option></select></label>
+                  <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">시간</span><input id="hr-ot-hours" type="number" min="0.5" max="12" step="0.5" value="2" class="w-full px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] text-right tabular-nums" /></label>
+                  <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">사유</span><input id="hr-ot-reason" type="text" maxlength="200" placeholder="업무 내용" class="w-full px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" /></label>
+                </div>
+                <button type="button" onclick="submitHrOvertime()" class="btn-primary w-full h-8 rounded-lg font-medium">연장근로 신청</button>
+              </div>
+
+              <div class="lg:col-span-2 p-4 rounded-xl bg-[var(--card)] border border-[var(--border)] space-y-2.5">
+                <div class="font-semibold">연장근로 신청 · 결재</div>
+                <div class="overflow-x-auto">
+                  <table class="w-full min-w-[620px] text-left">
+                    <thead class="text-[var(--muted-foreground)] border-b border-[var(--card-border)]">
+                      <tr><th class="p-2.5 font-medium">문서번호</th><th class="p-2.5 font-medium">신청자</th><th class="p-2.5 font-medium">근무일 · 유형</th><th class="p-2.5 font-medium">사유</th><th class="p-2.5 font-medium">상태</th><th class="p-2.5 font-medium text-right">결재</th></tr>
+                    </thead>
+                    <tbody id="hr-ot-tbody" class="divide-y divide-[var(--card-border)]"></tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+
+            <div class="p-4 rounded-xl bg-[var(--card)] border border-[var(--border)] space-y-2.5">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="font-semibold">연차사용촉진 대상 (근로기준법 제61조)</div>
+                <div class="flex flex-wrap items-center gap-2">
+                  <span class="text-[11px] text-[var(--muted-foreground)]">잔여 연차 5일 이상</span>
+                  <div id="hr-promo-actions" class="hidden table-action-group">
+                    <button type="button" onclick="recordLeavePromotion(1)" class="btn-secondary h-7 px-2.5 rounded-lg text-[11px]">선택 1차 통보 기록</button>
+                    <button type="button" onclick="recordLeavePromotion(2)" class="btn-secondary h-7 px-2.5 rounded-lg text-[11px]">선택 2차 통보 기록</button>
+                  </div>
+                </div>
+              </div>
+              <div class="overflow-x-auto">
+                <table class="w-full min-w-[620px] text-left">
+                  <thead class="text-[var(--muted-foreground)] border-b border-[var(--card-border)]">
+                    <tr><th id="hr-promo-check-th" class="hidden p-2.5 w-8"><input type="checkbox" onchange="toggleAllHrPromo(this.checked)" aria-label="전체 선택" /></th><th class="p-2.5 font-medium">임직원</th><th class="p-2.5 font-medium">부서</th><th class="p-2.5 font-medium text-right">발생 / 사용 / 잔여</th><th class="p-2.5 font-medium">촉진 단계</th><th class="p-2.5 font-medium text-right">예상 미사용수당</th></tr>
+                  </thead>
+                  <tbody id="hr-promo-tbody" class="divide-y divide-[var(--card-border)]"></tbody>
+                </table>
+              </div>
+            </div>
+
+            <div id="hr-manual-punch-card" class="hidden p-4 rounded-xl bg-[var(--card)] border border-[var(--border)] space-y-2.5">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="font-semibold">출퇴근 수기 보정 (HR 관리자)</div>
+                <button type="button" id="btn-hr-open-payroll-attend" onclick="switchTab('payroll'); setPayrollSubTab('ATTEND');" class="btn-secondary h-7 px-2.5 rounded-lg text-[11px]">급여 연계 월 근태 화면</button>
+              </div>
+              <div class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2 items-end">
+                <label class="col-span-2 space-y-1 block"><span class="text-[var(--muted-foreground)]">직원</span><select id="hr-mp-emp" class="w-full px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]"></select></label>
+                <label class="col-span-2 space-y-1 block"><span class="text-[var(--muted-foreground)]">근무일</span><input id="hr-mp-date" type="date" class="w-full px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] tabular-nums" /></label>
+                <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">정규h</span><input id="hr-mp-reg" type="number" min="0" max="24" step="0.5" value="8" class="w-full px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] text-right tabular-nums" /></label>
+                <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">연장h</span><input id="hr-mp-ot" type="number" min="0" max="24" step="0.5" value="0" class="w-full px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] text-right tabular-nums" /></label>
+                <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">야간h</span><input id="hr-mp-night" type="number" min="0" max="24" step="0.5" value="0" class="w-full px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] text-right tabular-nums" /></label>
+                <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">휴일h</span><input id="hr-mp-hol" type="number" min="0" max="24" step="0.5" value="0" class="w-full px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] text-right tabular-nums" /></label>
+                <input id="hr-mp-note" type="text" maxlength="200" placeholder="보정 사유" class="col-span-2 sm:col-span-3 lg:col-span-6 px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" />
+                <button type="button" onclick="saveHrManualPunch()" class="btn-primary col-span-2 h-8 px-3 rounded-lg font-medium">보정 저장</button>
+              </div>
             </div>
           </div>
         </section>

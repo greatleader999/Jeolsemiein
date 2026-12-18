@@ -3983,7 +3983,7 @@ async function postMonthlyPayrollToLedger(): Promise<void> {
     : '';
   if (
     !window.confirm(
-      `${yearNum}년 ${payrollMonth}월 급여를 원장에 등록합니다.\n\n재직 ${p.count}명 · 급여+상여 ${fmt(p.gross)} (상여 ${fmt(p.bonus)})${p.ot ? ` · 연장수당 ${fmt(p.ot)}` : ''} · 사업주 4대보험 ${fmt(p.erIns)}\n\n원장에 '미확정'으로 들어가며, 매입·매출·비용 화면에서 확정해야 손익·세금·재무제표에 반영됩니다.${dupNote}`
+      `${yearNum}년 ${payrollMonth}월 급여를 원장에 등록합니다.\n\n재직 ${p.count}명 · 급여+상여 ${fmt(p.gross)} (상여 ${fmt(p.bonus)})${p.ot ? ` · 연장수당 ${fmt(p.ot)}` : ''} · 사업주 4대보험 ${fmt(p.erIns)}\n\n확인을 누르면 확정 전표로 원장에 등록되어 대시보드·재무제표·세금 계산에 바로 반영됩니다. 같은 달을 이미 반영했다면 이번 금액으로 바뀝니다.${dupNote}`
     )
   )
     return;
@@ -4016,7 +4016,7 @@ async function postMonthlyPayrollToLedger(): Promise<void> {
     renderDashboard();
     const otAmt = Number(res.overtimePayKrw || 0);
     const otNote = otAmt > 0 ? ` + 연장수당(${fmt(otAmt)})` : '';
-    showToast(`${yearNum}년 ${payrollMonth}월(${res.employeeCount}명) 급여·상여(${fmt(res.grossPay)})${otNote} + 4대보험(${fmt(res.employerIns)}) 원장 등록 · 확정하면 손익에 반영됩니다`);
+    showToast(`${yearNum}년 ${payrollMonth}월(${res.employeeCount}명) 급여·상여(${fmt(res.grossPay)})${otNote} + 4대보험(${fmt(res.employerIns)}) 결산 반영 완료 (대시보드·재무제표 반영)`);
   } catch (err: any) {
     showToast(err?.message || '급여 결산 반영 중 오류가 발생했습니다');
   }
@@ -4026,7 +4026,7 @@ async function postAnnualPayrollToLedger(): Promise<void> {
   const yearNum = Number(dashYear) || 2026;
   if (
     !window.confirm(
-      `${yearNum}년 1~12월 급여를 월별 인원변동과 월별 보너스 설정대로 원장에 등록합니다. 현재 ${payrollMonth}월 보너스 설정(${fmt(getEffectiveMonthBonusTotal())})도 함께 저장됩니다.\n\n금액이 바뀐 달은 '미확정'으로 들어가며, 확정해야 손익·세금·재무제표에 반영됩니다.`
+      `${yearNum}년 1~12월 급여를 월별 인원변동과 월별 보너스 설정대로 원장에 등록합니다. 현재 ${payrollMonth}월 보너스 설정(${fmt(getEffectiveMonthBonusTotal())})도 함께 저장됩니다.\n\n확인을 누르면 12개월 모두 확정 전표로 등록되어 대시보드·재무제표·세금 계산에 바로 반영됩니다.`
     )
   )
     return;
@@ -4052,7 +4052,7 @@ async function postAnnualPayrollToLedger(): Promise<void> {
     syncYearOptions(String(yearNum));
     renderLedger();
     renderDashboard();
-    showToast(`${yearNum}년 1~12월 급여 원장 등록 완료, 금액이 바뀐 달은 확정 후 반영 (연간 급여 ${fmt(res.annualGrossPay)} · 사업주 4대보험 ${fmt(res.annualEmployerIns)})`);
+    showToast(`${yearNum}년 1~12월 급여 결산 반영 완료 (연간 급여 ${fmt(res.annualGrossPay)} · 사업주 4대보험 ${fmt(res.annualEmployerIns)})`);
   } catch (err: any) {
     showToast(err?.message || '연간 급여 일괄 결산 반영 실패');
   }
@@ -10471,7 +10471,8 @@ async function postFxRevaluationNow(): Promise<void> {
       closingRates: _readFxRatesOverride(),
     });
     showToast(`${res.accountCode} 전표(${res.txId})가 원장에 반영되었습니다.`);
-    await Promise.all([loadFxRevaluation(), loadClosingCockpit()]);
+    // 새 전표를 대시보드·재무제표 계산에도 바로 반영한다
+    await Promise.all([loadFxRevaluation(), loadClosingCockpit(), loadAuthenticatedAppDataRefreshLedger()]);
   } catch (err: any) {
     showToast(err?.message || '외화평가 전표 반영 실패');
   }
@@ -13071,7 +13072,7 @@ async function submitRapidPasteGrid(): Promise<void> {
       }
       renderLedger();
       renderDashboard(false);
-      showToast(`원장 ${res.createdCount || 0}건 일괄 등록 완료`);
+      showToast(`원장 ${res.createdCount || 0}건 일괄 등록 완료 · 검토 후 확정하면 손익·세금에 반영됩니다`);
     } else {
       const res = await apiPost<any>('/api/erp/orders/bulk-paste', { kind: rapidPasteKind, rows: rapidPasteRows });
       if (rapidPasteKind === 'SO') await loadSalesOverview();
@@ -15429,7 +15430,7 @@ async function postHrSeveranceAccrual(): Promise<void> {
   try {
     const res = await apiPost<any>('/api/hr/retirement-accrual/post', { refDate });
     showToast(`퇴직급여충당부채 ${fmt(res.amountKrw)} 원장 반영 (${res.txId})`);
-    await loadHrRetirement();
+    await Promise.all([loadHrRetirement(), loadAuthenticatedAppDataRefreshLedger()]);
   } catch (err: any) {
     showToast(err?.message || '원장 반영 실패');
   }

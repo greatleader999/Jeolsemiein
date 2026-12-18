@@ -1753,12 +1753,10 @@ def _upsert_payroll_ledger_month(
     )
     tx_date = f"{year:04d}-{month:02d}-25"
 
-    # 급여 결산 전표는 '미확정'으로 넣고, 사용자가 원장에서 확정해야 손익·세금에 반영된다.
-    # 이미 확정한 달을 다시 반영해도 금액·적요가 같으면 확정 상태를 유지하고, 바뀌면 다시 미확정으로 돌린다.
+    # 결산 반영은 화면 확인 창에서 금액을 보고 승인한 뒤에만 호출되므로 확정 전표로 넣어 바로 손익·세금에 반영한다
     def _upsert_tx(tx_id: str, account: str, vendor: str, desc: str, amt: int) -> TxLedger:
         row = db.query(TxLedger).filter(TxLedger.tx_id == tx_id).first()
         if row:
-            changed = int(row.supply_amt or 0) != int(amt) or str(row.description or "") != desc or str(row.account_code or "") != account
             row.tx_date = tx_date
             row.evidence_type = "급여대장·원천징수"
             row.tx_type = "비용"
@@ -1768,8 +1766,7 @@ def _upsert_payroll_ledger_month(
             row.vat_amt = 0
             row.account_code = account
             row.vat_deductible = "N"
-            if changed:
-                row.confirmed = "N"
+            row.confirmed = "Y"
         else:
             row = TxLedger(
                 tx_id=tx_id,
@@ -1783,7 +1780,7 @@ def _upsert_payroll_ledger_month(
                 account_code=account,
                 vat_deductible="N",
                 ai_confidence=1.0,
-                confirmed="N",
+                confirmed="Y",
             )
             db.add(row)
         return row

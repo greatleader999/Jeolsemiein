@@ -6625,27 +6625,32 @@ function initMainSidebarResizer(): void {
   let startX = 0;
   let startW = 256;
 
-  resizer.addEventListener('mousedown', (e) => {
+  resizer.addEventListener('pointerdown', (e) => {
     if (sidebarCollapsed) return;
     e.preventDefault();
+    try {
+      resizer.setPointerCapture(e.pointerId);
+    } catch {}
     dragging = true;
     startX = e.clientX;
     startW = sidebar.getBoundingClientRect().width || 256;
     resizer.setAttribute('data-dragging', 'true');
+    sidebar.style.transition = 'none'; // 끄는 동안 너비 애니메이션을 꺼서 손가락·마우스를 바로 따라오게 한다
     document.body.style.userSelect = 'none';
     document.body.style.cursor = 'col-resize';
   });
 
-  window.addEventListener('mousemove', (e) => {
+  resizer.addEventListener('pointermove', (e) => {
     if (!dragging) return;
     const nextW = Math.max(190, Math.min(360, startW + (e.clientX - startX)));
     sidebar.style.width = `${Math.round(nextW)}px`;
   });
 
-  window.addEventListener('mouseup', () => {
+  const endDrag = () => {
     if (!dragging) return;
     dragging = false;
     resizer.removeAttribute('data-dragging');
+    sidebar.style.transition = '';
     document.body.style.userSelect = '';
     document.body.style.cursor = '';
     try {
@@ -6654,7 +6659,8 @@ function initMainSidebarResizer(): void {
     } catch {
       // ignore
     }
-  });
+  };
+  ['pointerup', 'pointercancel', 'lostpointercapture'].forEach((evt) => resizer.addEventListener(evt, endDrag));
 }
 
 function initAiSidebarResizer(): void {
@@ -6674,17 +6680,21 @@ function initAiSidebarResizer(): void {
   let startX = 0;
   let startW = 215;
 
-  resizer.addEventListener('mousedown', (e) => {
+  resizer.addEventListener('pointerdown', (e) => {
     e.preventDefault();
+    try {
+      resizer.setPointerCapture(e.pointerId);
+    } catch {}
     dragging = true;
     startX = e.clientX;
     startW = sidebar.getBoundingClientRect().width || 215;
     resizer.setAttribute('data-dragging', 'true');
+    sidebar.style.transition = 'none'; // 끄는 동안 너비 애니메이션을 꺼서 손가락·마우스를 바로 따라오게 한다
     document.body.style.userSelect = 'none';
     document.body.style.cursor = 'col-resize';
   });
 
-  window.addEventListener('mousemove', (e) => {
+  resizer.addEventListener('pointermove', (e) => {
     if (!dragging) return;
     const panel = document.getElementById('jeolse-ai-panel');
     const maxW = Math.min(360, Math.max(180, (panel?.getBoundingClientRect().width || 740) - 260));
@@ -6692,10 +6702,11 @@ function initAiSidebarResizer(): void {
     sidebar.style.width = `${Math.round(nextW)}px`;
   });
 
-  window.addEventListener('mouseup', () => {
+  const endDrag = () => {
     if (!dragging) return;
     dragging = false;
     resizer.removeAttribute('data-dragging');
+    sidebar.style.transition = '';
     document.body.style.userSelect = '';
     document.body.style.cursor = '';
     try {
@@ -6704,7 +6715,210 @@ function initAiSidebarResizer(): void {
     } catch {
       // ignore
     }
+  };
+  ['pointerup', 'pointercancel', 'lostpointercapture'].forEach((evt) => resizer.addEventListener(evt, endDrag));
+}
+
+// ==================== 손가락 끌어서 놓기 (HTML5 드래그를 지원하지 않는 휴대폰·태블릿용) ====================
+// ondragstart 가 달린 요소를 길게 누르면(약 0.25초) 끌기가 시작된다. 그 전에 손가락이 움직이면 평소처럼 화면이 스크롤된다.
+// 끌기 중에는 손가락 아래 요소에 dragover/dragleave/drop 이벤트를 만들어 보내므로, 마우스용 처리 함수를 그대로 쓴다.
+function initTouchDragDrop(): void {
+  const LONG_PRESS_MS = 250;
+  const MOVE_TOLERANCE = 8;
+  let pressTimer = 0;
+  let source: HTMLElement | null = null;
+  let startX = 0;
+  let startY = 0;
+  let curX = 0;
+  let curY = 0;
+  let dragging = false;
+  let dt: DataTransfer | null = null;
+  let ghost: HTMLElement | null = null;
+  let ghostOffX = 0;
+  let ghostOffY = 0;
+  let overEl: HTMLElement | null = null;
+  let overAccepted = false;
+  let raf = 0;
+  let suppressClickUntil = 0;
+
+  const makeDragEvent = (type: string, cancelable: boolean, related: Element | null = null): DragEvent => {
+    const init: any = { bubbles: true, cancelable, clientX: curX, clientY: curY, dataTransfer: dt, relatedTarget: related };
+    try {
+      return new DragEvent(type, init);
+    } catch {
+      const ev: any = new Event(type, { bubbles: true, cancelable });
+      ev.dataTransfer = dt;
+      ev.clientX = curX;
+      ev.clientY = curY;
+      return ev as DragEvent;
+    }
+  };
+
+  const reset = () => {
+    window.clearTimeout(pressTimer);
+    pressTimer = 0;
+    if (raf) cancelAnimationFrame(raf);
+    raf = 0;
+    ghost?.remove();
+    ghost = null;
+    source?.classList.remove('touch-dnd-lifted');
+    source = null;
+    dragging = false;
+    dt = null;
+    overEl = null;
+    overAccepted = false;
+    document.body.classList.remove('touch-dnd-active');
+  };
+
+  const dropTargetAt = (x: number, y: number): HTMLElement | null => {
+    const el = document.elementFromPoint(x, y) as HTMLElement | null;
+    return (el?.closest('[ondrop]') as HTMLElement | null) || null;
+  };
+
+  // 화면 가장자리에 손가락이 가까우면 조직도 영역과 페이지를 함께 스크롤한다
+  const autoScroll = () => {
+    const edge = 48;
+    const speed = 14;
+    const box = source?.closest('.overflow-auto, .overflow-y-auto, .overflow-x-auto') as HTMLElement | null;
+    if (box) {
+      const r = box.getBoundingClientRect();
+      if (curX < r.left + edge) box.scrollLeft -= speed;
+      else if (curX > r.right - edge) box.scrollLeft += speed;
+      if (curY < r.top + edge && curY > r.top) box.scrollTop -= speed;
+      else if (curY > r.bottom - edge && curY < r.bottom) box.scrollTop += speed;
+    }
+    const vh = window.visualViewport?.height || window.innerHeight;
+    if (curY < edge) window.scrollBy(0, -speed);
+    else if (curY > vh - edge) window.scrollBy(0, speed);
+  };
+
+  const frame = () => {
+    raf = 0;
+    if (!dragging) return;
+    if (ghost) ghost.style.transform = `translate3d(${Math.round(curX - ghostOffX)}px, ${Math.round(curY - ghostOffY)}px, 0) scale(1.03)`;
+    const target = dropTargetAt(curX, curY);
+    if (target !== overEl) {
+      if (overEl) overEl.dispatchEvent(makeDragEvent('dragleave', false, target));
+      overEl = target;
+      overAccepted = false;
+    }
+    if (overEl) {
+      const ev = makeDragEvent('dragover', true);
+      overEl.dispatchEvent(ev);
+      overAccepted = ev.defaultPrevented;
+    }
+    autoScroll();
+    raf = requestAnimationFrame(frame);
+  };
+
+  const beginDrag = () => {
+    if (!source) return;
+    dragging = true;
+    dt = new DataTransfer();
+    document.body.classList.add('touch-dnd-active');
+    source.dispatchEvent(makeDragEvent('dragstart', true));
+    const node = (source.classList.contains('org-link-handle') ? source.closest('.org-node') : source) as HTMLElement | null;
+    const r = (node || source).getBoundingClientRect();
+    ghost = (node || source).cloneNode(true) as HTMLElement;
+    ghost.classList.add('touch-dnd-ghost');
+    ghost.classList.remove('org-dragging', 'org-drop-hover', 'org-invalid');
+    ghost.style.width = `${r.width}px`;
+    ghostOffX = Math.min(r.width / 2, startX - r.left);
+    ghostOffY = Math.min(24, Math.max(8, startY - r.top));
+    document.body.appendChild(ghost);
+    source.classList.add('touch-dnd-lifted');
+    try {
+      navigator.vibrate?.(12);
+    } catch {}
+    raf = requestAnimationFrame(frame);
+  };
+
+  document.addEventListener(
+    'touchstart',
+    (e) => {
+      if (e.touches.length !== 1) {
+        if (dragging) {
+          source?.dispatchEvent(makeDragEvent('dragend', false));
+        }
+        reset();
+        return;
+      }
+      const el = (e.target as HTMLElement | null)?.closest('[ondragstart]') as HTMLElement | null;
+      if (!el || el.getAttribute('data-touch-dnd') === 'off') return;
+      reset();
+      source = el;
+      source.classList.add('touch-dnd-source');
+      startX = curX = e.touches[0].clientX;
+      startY = curY = e.touches[0].clientY;
+      pressTimer = window.setTimeout(beginDrag, LONG_PRESS_MS);
+    },
+    { passive: true },
+  );
+
+  document.addEventListener(
+    'touchmove',
+    (e) => {
+      if (!source) return;
+      const t = e.touches[0];
+      curX = t.clientX;
+      curY = t.clientY;
+      if (!dragging) {
+        // 길게 누르기 전에 움직이면 스크롤로 보고 끌기를 취소한다
+        if (Math.abs(curX - startX) > MOVE_TOLERANCE || Math.abs(curY - startY) > MOVE_TOLERANCE) reset();
+        return;
+      }
+      if (e.cancelable) e.preventDefault();
+      // 손가락이 움직일 때마다 바로 반영하고, 가장자리 자동 스크롤은 화면 갱신 주기로 이어 간다
+      if (raf) cancelAnimationFrame(raf);
+      frame();
+    },
+    { passive: false },
+  );
+
+  const finish = (e: TouchEvent, cancelled: boolean) => {
+    if (!source) return;
+    if (!dragging) {
+      reset();
+      return;
+    }
+    if (e.cancelable) e.preventDefault();
+    suppressClickUntil = Date.now() + 400;
+    const target = dropTargetAt(curX, curY) || overEl;
+    if (!cancelled && target) {
+      const over = makeDragEvent('dragover', true);
+      target.dispatchEvent(over);
+      if (over.defaultPrevented || overAccepted) target.dispatchEvent(makeDragEvent('drop', true));
+      else target.dispatchEvent(makeDragEvent('dragleave', false));
+    }
+    const src = source;
+    reset();
+    src.dispatchEvent(makeDragEvent('dragend', false));
+  };
+  document.addEventListener('touchend', (e) => finish(e, false), { passive: false });
+  document.addEventListener('touchcancel', (e) => finish(e, true), { passive: false });
+
+  // 끌어서 놓은 직후 손을 뗄 때 생기는 클릭(메뉴 열기 등)과 길게 누르기 메뉴를 막는다
+  document.addEventListener(
+    'click',
+    (e) => {
+      if (Date.now() < suppressClickUntil) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    },
+    true,
+  );
+  document.addEventListener('contextmenu', (e) => {
+    if (source || dragging) e.preventDefault();
   });
+  // 브라우저 자체 HTML5 끌기와 겹치지 않게, 터치로 시작된 기본 dragstart 는 무시한다
+  document.addEventListener(
+    'dragstart',
+    (e) => {
+      if (source && e.isTrusted) e.preventDefault();
+    },
+    true,
+  );
 }
 
 function toggleAiSessionsSidebar(): void {
@@ -13436,7 +13650,10 @@ function orgDeptNodeHtml(node: any, depth: number, membersByDept: Record<string,
       </div>`
     : '';
   const kids = Array.isArray(node.children) && node.children.length ? `<ul>${node.children.map((c: any) => `<li>${orgDeptNodeHtml(c, depth + 1, membersByDept)}</li>`).join('')}</ul>` : '';
-  return `<div class="org-node" data-org-dept="${escHtml(node.id)}" ${dragAttrs} ${dropAttrs}>
+  const linkHandle = orgCanEdit
+    ? `<span class="org-link-handle" draggable="true" title="연결점을 다른 부서로 끌어다 놓으면 그 부서의 하위로 연결됩니다" ondragstart="orgDragStart(event, 'dept', '${escHtml(node.id)}')" ondragend="orgDragEnd(event)"></span>`
+    : '';
+  return `<div class="org-node" data-org-dept="${escHtml(node.id)}" ${dragAttrs} ${dropAttrs}>${linkHandle}
       <div class="org-node-head org-depth-${Math.min(depth, 1)}" onclick="${orgCanEdit ? `editHrDepartment('${escHtml(node.id)}')` : ''}" title="${orgCanEdit ? '눌러서 아래 부서 수정 양식에 불러오기' : ''}">
         <div class="flex items-center justify-between gap-1"><span class="font-semibold truncate">${escHtml(node.name)}</span><span class="text-[10px] tabular-nums text-[var(--muted-foreground)]">${members.length}명</span></div>
         <div class="font-mono text-[9px] text-[var(--muted-foreground)] truncate">${escHtml(node.deptCode)}${node.costCenterCode ? ' · ' + escHtml(node.costCenterCode) : ''}</div>
@@ -13495,35 +13712,94 @@ function orgZoom(delta: number): void {
   if (z) z.textContent = `${Math.round(orgChartZoom * 100)}%`;
 }
 
+// 끌고 있는 부서와 그 하위 부서 (여기로는 연결할 수 없다)
+function orgDescendantIds(deptId: string): Set<string> {
+  const out = new Set<string>([deptId]);
+  let grew = true;
+  while (grew) {
+    grew = false;
+    cachedHrDepartments.forEach((d) => {
+      if (d.parentId && out.has(d.parentId) && !out.has(d.id)) {
+        out.add(d.id);
+        grew = true;
+      }
+    });
+  }
+  return out;
+}
+
+function orgClearDragMarks(): void {
+  document.querySelectorAll('.org-drop-hover, .org-dragging, .org-invalid, .org-linking').forEach((el) =>
+    el.classList.remove('org-drop-hover', 'org-dragging', 'org-invalid', 'org-linking'),
+  );
+  document.getElementById('org-tree-inner')?.classList.remove('org-dragging-dept');
+}
+
 function orgDragStart(ev: DragEvent, kind: string, id: string): void {
   ev.stopPropagation();
   orgDragPayload = `${kind}:${id}`;
   ev.dataTransfer?.setData('text/plain', orgDragPayload);
   if (ev.dataTransfer) ev.dataTransfer.effectAllowed = 'move';
-  if (kind === 'dept') (ev.currentTarget as HTMLElement)?.classList.add('org-dragging');
+  if (kind === 'dept') {
+    const src = ev.currentTarget as HTMLElement;
+    const node = src.classList.contains('org-node') ? src : (src.closest('.org-node') as HTMLElement | null);
+    if (src.classList.contains('org-link-handle')) {
+      src.classList.add('org-linking');
+      if (node && ev.dataTransfer) ev.dataTransfer.setDragImage(node, node.offsetWidth / 2, 10);
+    }
+    // 끌어다 놓을 수 없는 자기 자신과 하위 부서는 흐리게 표시
+    const blocked = orgDescendantIds(id);
+    requestAnimationFrame(() => {
+      node?.classList.add('org-dragging');
+      document.getElementById('org-tree-inner')?.classList.add('org-dragging-dept');
+      document.querySelectorAll<HTMLElement>('#hr-orgchart .org-node[data-org-dept]').forEach((el) => {
+        if (blocked.has(el.dataset.orgDept || '') && el !== node) el.classList.add('org-invalid');
+      });
+    });
+  }
 }
 
-function orgDragEnd(ev: DragEvent): void {
-  (ev.currentTarget as HTMLElement)?.classList.remove('org-dragging');
+function orgDragEnd(_ev: DragEvent): void {
+  orgClearDragMarks();
+  orgDragPayload = '';
+}
+
+function orgDropAllowed(el: HTMLElement): boolean {
+  const [kind, srcId] = (orgDragPayload || ':').split(':');
+  const deptTarget = el.dataset.orgDept || '';
+  if (kind === 'dept') {
+    if (el.classList.contains('org-root')) return true;
+    if (!deptTarget) return false; // 리더 칸·미배정 칸에는 부서를 놓을 수 없다
+    return !orgDescendantIds(srcId).has(deptTarget);
+  }
+  return kind === 'emp' || !orgDragPayload;
 }
 
 function orgDragOver(ev: DragEvent): void {
+  const el = ev.currentTarget as HTMLElement;
+  if (!orgDropAllowed(el)) return; // preventDefault 하지 않으면 놓을 수 없음 표시가 뜬다
   ev.preventDefault();
   ev.stopPropagation();
   if (ev.dataTransfer) ev.dataTransfer.dropEffect = 'move';
-  (ev.currentTarget as HTMLElement)?.classList.add('org-drop-hover');
+  if (!el.classList.contains('org-drop-hover')) {
+    document.querySelectorAll('.org-drop-hover').forEach((x) => x !== el && x.classList.remove('org-drop-hover'));
+    el.classList.add('org-drop-hover');
+  }
 }
 
 function orgDragLeave(ev: DragEvent): void {
-  (ev.currentTarget as HTMLElement)?.classList.remove('org-drop-hover');
+  const el = ev.currentTarget as HTMLElement;
+  const to = ev.relatedTarget as Node | null;
+  // 상자 안의 글자·버튼으로 옮겨 갈 때는 강조를 유지한다
+  if (to && el.contains(to)) return;
+  el.classList.remove('org-drop-hover');
 }
 
 async function orgDrop(ev: DragEvent, target: string, id: string): Promise<void> {
   ev.preventDefault();
   ev.stopPropagation();
-  (ev.currentTarget as HTMLElement)?.classList.remove('org-drop-hover');
-  document.querySelectorAll('.org-dragging').forEach((el) => el.classList.remove('org-dragging'));
   const payload = ev.dataTransfer?.getData('text/plain') || orgDragPayload;
+  orgClearDragMarks();
   orgDragPayload = '';
   const [kind, srcId] = payload.split(':');
   if (!kind || !srcId) return;
@@ -13578,7 +13854,9 @@ async function orgMoveDept(deptId: string, parentId: string): Promise<void> {
   if (!d || d.parentId === parentId) return;
   try {
     await apiPut(`/api/hr/departments/${encodeURIComponent(deptId)}`, { parentId });
-    await orgAfterChange(`'${d.name}'을(를) ${p ? `'${p.name}' 아래로` : '최상위로'} 옮겼습니다. 보고라인도 갱신했습니다.`);
+    await orgAfterChange(
+      `'${d.name}'을(를) ${p ? `'${p.name}'의 하위 부서로 연결` : '대표이사 직속 최상위로 이동'}했습니다. ${d.name} 리더는 ${p ? (p.managerName ? p.managerName + '님' : `'${p.name}'의 상위 리더`) : '대표이사'}에게 보고하도록 보고라인을 갱신했습니다.`,
+    );
   } catch (err: any) {
     showToast(err?.message || '부서 이동 실패');
   }
@@ -13670,12 +13948,17 @@ async function orgMenuApply(empId: string, what: string): Promise<void> {
 function openOrgAddMember(ev: Event, deptId: string): void {
   const dept = cachedHrDepartments.find((d) => d.id === deptId);
   // 대표이사는 조직도 맨 위에 따로 표시하므로 부서 배치 대상에서 뺀다 (미배정 인원 수와 맞춘다)
-  const pool = cachedHrEmployees.filter((e) => String(e.status || 'ACTIVE') !== 'RESIGNED' && e.deptId !== deptId && !orgIsCeo(e));
+  // 다른 부서에 배치된 인원은 빼고, 부서에서 빠져 미배정인 인원만 보여 준다 (대표이사 제외)
+  const deptIdSet = new Set(cachedHrDepartments.map((d) => d.id));
+  const pool = cachedHrEmployees.filter(
+    (e) => String(e.status || 'ACTIVE') !== 'RESIGNED' && !(e.deptId && deptIdSet.has(e.deptId)) && !orgIsCeo(e),
+  );
   const sel = 'w-full h-8 px-2 rounded-lg bg-[var(--content)] border border-[var(--border)]';
   orgShowMenu(
     ev,
     `<div class="flex items-center justify-between"><span class="font-semibold">'${escHtml(dept?.name || '')}'에 인원 추가</span><button type="button" onclick="closeOrgMenu()" aria-label="닫기">✕</button></div>
-    <select id="org-add-emp" class="${sel}">${pool.map((e) => `<option value="${escHtml(e.empId)}">${escHtml(e.name)} · ${escHtml(e.deptName || '미배정')}</option>`).join('') || '<option value="">추가할 인원이 없습니다</option>'}</select>
+    <select id="org-add-emp" class="${sel}">${pool.map((e) => `<option value="${escHtml(e.empId)}">${escHtml(e.name)} · 미배정${e.jobGrade ? ' · ' + escHtml(e.jobGrade) : ''}</option>`).join('') || '<option value="">미배정 인원이 없습니다</option>'}</select>
+    ${pool.length ? '' : '<div class="text-[10px] text-[var(--muted-foreground)]">다른 부서 인원을 옮기려면 그 인원을 이 부서로 끌어다 놓거나, 신규 등록하세요.</div>'}
     <div class="grid grid-cols-2 gap-1.5">
       <button type="button" onclick="orgAddMemberApply('${escHtml(deptId)}')" class="btn-primary h-8 rounded-lg" ${pool.length ? '' : 'disabled'}>배치</button>
       <button type="button" onclick="closeOrgMenu(); orgOpenNewEmployee()" class="btn-secondary h-8 rounded-lg">신규 등록</button>
@@ -18259,6 +18542,7 @@ window.addEventListener('DOMContentLoaded', async () => {
   window.visualViewport?.addEventListener('resize', syncViewportHeight);
   hydrateIcons();
   initJeolseAiResize();
+  initTouchDragDrop();
   initMainSidebarResizer();
   initAiSidebarResizer();
   initJeolseAiComposerEvents();

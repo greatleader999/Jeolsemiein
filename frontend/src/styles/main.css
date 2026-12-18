@@ -701,7 +701,13 @@ table th button {
 .org-tree li:first-child::after { border-radius: 6px 0 0 0; }
 .org-tree ul ul::before { content: ''; position: absolute; top: 0; left: 50%; height: 18px; border-left: 1px solid var(--border); }
 .org-node { width: 176px; background: var(--card); border: 1px solid var(--border); border-radius: 10px; overflow: hidden; text-align: left; }
-.org-node.org-drop-hover, .org-leader.org-drop-hover, .org-tray.org-drop-hover { outline: 2px solid var(--primary); outline-offset: 1px; }
+.org-node.org-drop-hover, .org-leader.org-drop-hover, .org-tray.org-drop-hover { outline: 3px solid var(--primary); outline-offset: 2px; box-shadow: 0 0 0 7px rgb(20 184 166 / 0.22); }
+.org-node { position: relative; overflow: visible; transition: box-shadow 0.12s ease, outline-color 0.12s ease; }
+.org-node-head { border-radius: 9px 9px 0 0; }
+.org-link-handle { position: absolute; top: -9px; left: 50%; width: 16px; height: 16px; margin-left: -8px; border-radius: 9999px; background: var(--card); border: 2px solid var(--border); cursor: grab; z-index: 2; }
+.org-link-handle:hover, .org-link-handle.org-linking { border-color: var(--primary); background: var(--primary); }
+.org-tree.org-dragging-dept .org-node:not(.org-dragging):not(.org-invalid) { outline: 1px dashed var(--border); outline-offset: 2px; }
+.org-node.org-invalid { opacity: 0.45; }
 .org-node.org-dragging { opacity: 0.45; }
 .org-node-head { padding: 7px 9px; cursor: pointer; border-bottom: 1px solid var(--card-border); }
 .org-node-head.org-depth-0 { background: var(--content); }
@@ -729,6 +735,15 @@ table th button {
   #ai-resize-tl { width: 34px; height: 34px; top: -6px; left: -6px; }
   #kpi-drawer-resizer { width: 28px; left: -14px; }
   #kpi-drawer-resizer > div { width: 5px; height: 64px; }
+}
+/* 손가락 끌어서 놓기 (조직도 등): 길게 누르면 끌기 시작, 길게 누를 때 뜨는 복사·선택 메뉴는 막는다 */
+.touch-dnd-source { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+.touch-dnd-ghost { position: fixed; left: 0; top: 0; z-index: 9999; pointer-events: none; opacity: 0.9; box-shadow: 0 12px 28px rgb(0 0 0 / 0.35); border-radius: 10px; will-change: transform; transition: none; }
+.touch-dnd-lifted { opacity: 0.4; }
+body.touch-dnd-active, body.touch-dnd-active * { -webkit-user-select: none !important; user-select: none !important; }
+#main-sidebar-resizer, #ai-sidebar-resizer { touch-action: none; }
+@media (pointer: coarse) {
+  #main-sidebar-resizer, #ai-sidebar-resizer { width: 18px; }
 }
 #jeolse-ai-panel[data-touch-layout='stack'] #ai-resize-left,
 #jeolse-ai-panel[data-touch-layout='stack'] #ai-resize-tl { display: none; }

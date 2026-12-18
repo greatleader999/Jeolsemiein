@@ -942,9 +942,9 @@ function corpTaxRates(year = Number(dashYear) || new Date().getFullYear()): [num
   return year >= 2026 ? [0.1, 0.2, 0.22, 0.25] : [0.09, 0.19, 0.21, 0.24];
 }
 
-function calcCorpTaxBreakdown(taxable: number) {
+function calcCorpTaxBreakdown(taxable: number, year?: number) {
   if (taxable <= 0) return { national: 0, local: 0, total: 0, taxLabel: '법인세' };
-  const [r1, r2, r3, r4] = corpTaxRates();
+  const [r1, r2, r3, r4] = year ? corpTaxRates(year) : corpTaxRates();
   const t1 = 200000000 * r1;
   const t2 = t1 + (20000000000 - 200000000) * r2;
   const t3 = t2 + (300000000000 - 20000000000) * r3;
@@ -974,8 +974,9 @@ function calcIncomeTaxBreakdown(taxable: number) {
   return { national, local, total: national + local, taxLabel: '종합소득세' };
 }
 
-function calcEntityTaxBreakdown(taxable: number) {
-  return companyProfile.bizType === 'INDIVIDUAL' ? calcIncomeTaxBreakdown(taxable) : calcCorpTaxBreakdown(taxable);
+// year를 주면 그 사업연도 세율로 계산한다 (전기 비교 열은 전기 세율)
+function calcEntityTaxBreakdown(taxable: number, year?: number) {
+  return companyProfile.bizType === 'INDIVIDUAL' ? calcIncomeTaxBreakdown(taxable) : calcCorpTaxBreakdown(taxable, year);
 }
 
 function calcEntertainmentLimit(annualRev: number, isSme: boolean, monthsCount = 12) {
@@ -1063,11 +1064,15 @@ function setDashPeriodType(type: 'MONTH' | 'QUARTER' | 'HALF' | 'YEAR'): void {
   renderDashboard();
 }
 
+// 외화환산이익·손실은 영업외손익이라 매출·영업비용에 넣지 않는다
+const NON_OP_ACCTS = ['외화환산이익', '외화환산손실', '외환차익', '외환차손', '이자수익', '이자비용'];
+const isNonOpRow = (r: any): boolean => NON_OP_ACCTS.includes(String(r.acct || ''));
+
 function getMonthlyTotals() {
   const buckets = Array.from({ length: 12 }, (_, i) => ({ m: `${i + 1}월`, revWon: 0, costWon: 0, rev: 0, cost: 0 }));
   ledgerRows.filter((r) => isActiveYearRow(r) && isPostedRow(r)).forEach((r) => {
     const mIdx = Number(String(r.date).slice(5, 7)) - 1;
-    if (mIdx < 0 || mIdx > 11) return;
+    if (mIdx < 0 || mIdx > 11 || isNonOpRow(r)) return;
     const sup = Number(r.supply) || 0;
     const v = Number(r.vat) || 0;
     if (r.type === '매출') buckets[mIdx].revWon += sup;
@@ -1083,7 +1088,8 @@ function getMonthlyTotals() {
 function classifyCostBucket(r: any): 'REVENUE' | 'PURCHASE' | 'LABOR' | 'SALES' | 'RENT' | 'ADMIN' {
   const acct = String(r.acct || '');
   if (r.type === '매출') return 'REVENUE';
-  if (r.type === '매입' || acct === '외주용역비') return 'PURCHASE';
+  // 매입 유형이라도 지급수수료 등 판관비 계정이면 계정대로 분류한다 (원가는 상품·원재료 매입과 외주용역비)
+  if (acct === '외주용역비' || (r.type === '매입' && (acct === '' || acct === '미분류' || acct.includes('매입')))) return 'PURCHASE';
   if (acct.includes('인건비') || acct.includes('복지')) return 'LABOR';
   if (['판매비', '판촉비', '판촉비(광고선전비)', '접대비', '출장비', '출장비(여비교통비)'].includes(acct)) return 'SALES';
   if (acct.includes('차량') || acct.includes('장비')) return 'RENT';
@@ -1116,10 +1122,15 @@ function getSelectedPeriodStats(override?: {
   const periodRows = ledgerRows.filter((r) => isPostedRow(r) && rowInYear(r, statYear) && chosen.months.includes(Number(String(r.date).slice(5, 7)) - 1));
   let revenue = 0, totalCost = 0, cogs = 0, labor = 0, sales = 0, rent = 0, admin = 0;
   let vatOut = 0, vatIn = 0, deductiblePurchaseGross = 0, cardSalesGross = 0;
+  let nonOpLedger = 0;
 
   periodRows.forEach((r) => {
     const sup = Number(r.supply) || 0;
     const v = Number(r.vat) || 0;
+    if (isNonOpRow(r)) {
+      nonOpLedger += r.type === '매출' ? sup : -(r.deduct === 'N' ? sup + v : sup);
+      return;
+    }
     if (r.type === '매출') {
       revenue += sup;
       vatOut += v;
@@ -1161,10 +1172,15 @@ function getSelectedPeriodStats(override?: {
     } else {
       simplifiedOut = Math.max(0, Math.round((revenue + vatOut) * 0.3 * 0.1));
       simplifiedCredit = Math.round(Math.max(0, deductiblePurchaseGross) * 0.005);
-      estVat = floor10(Math.max(0, simplifiedOut - simplifiedCredit));
+      // 신용카드 등 발행세액공제는 간이과세자도 받는다 (부가가치세법 제46조, 연 1천만원 한도)
+      if (cardSalesGross > 0) {
+        cardIssuanceCredit = Math.min(Math.round(10000000 * (chosen.months.length / 12)), Math.round(cardSalesGross * 0.013));
+      }
+      estVat = floor10(Math.max(0, simplifiedOut - simplifiedCredit - cardIssuanceCredit));
     }
   } else {
-    const annualGrossEst = (revenue + vatOut) * (12 / chosen.months.length);
+    // 직전연도 공급가액 10억원 기준이라 부가세를 뺀 공급가액으로 본다
+    const annualGrossEst = revenue * (12 / chosen.months.length);
     const positiveCardSales = Math.max(0, cardSalesGross);
     if (companyProfile.bizType === 'INDIVIDUAL' && annualGrossEst <= 1000000000 && positiveCardSales > 0) {
       cardIssuanceCredit = Math.min(Math.round(10000000 * (chosen.months.length / 12)), Math.round(positiveCardSales * 0.013));
@@ -1190,6 +1206,7 @@ function getSelectedPeriodStats(override?: {
 
   const shortMap: Record<string, string> = { MONTH: '월간', QUARTER: '분기', HALF: '반기', YEAR: '연간 누적' };
   return {
+    nonOpLedger,
     label: chosen.label,
     shortLabel: shortMap[statType],
     year: statYear,
@@ -1216,7 +1233,9 @@ function computeTaxCheckData(stats: any, grantIncomeAdd = 0) {
   // 1. 접대비: 3만원 초과 비적격(간이영수증·현금) 전액 손금불산입 선차감 후 적격분에 매출연동 한도 적용
   const entRows = periodRows.filter((r: any) => r.acct === '접대비');
   const entUsed = entRows.reduce((s: number, r: any) => s + rowCost(r), 0);
-  const nonQualEntRows = entRows.filter((r: any) => r.evidence === '간이영수증·현금' && rowCost(r) > 30000);
+  // 3만원 초과 접대비는 카드·현금영수증·(세금)계산서만 적격증빙이다. 계좌이체·간이영수증 등은 손금불산입
+  const QUAL_ENT_EVIDENCE = ['법인카드', '신용카드', '현금영수증', '전자세금계산서', '수정세금계산서(취소)', '세금계산서', '계산서'];
+  const nonQualEntRows = entRows.filter((r: any) => !QUAL_ENT_EVIDENCE.includes(String(r.evidence || '')) && rowCost(r) > 30000);
   const nonQualEntDisallowed = nonQualEntRows.reduce((s: number, r: any) => s + rowCost(r), 0);
   const qualifiedEntUsed = Math.max(0, entUsed - nonQualEntDisallowed);
   const ent = calcEntertainmentLimit(annualRev, companyProfile.isSme, stats.monthsCount);
@@ -1354,9 +1373,15 @@ function computeDashboardTaxSummary(stats: any) {
 
   const chk = computeTaxCheckData(stats, grantIncomeAdd);
   const totalDisallowed =
-    chk.entDisallowed + chk.carDisallowed + chk.donationDisallowed + chk.provisionalInterest + chk.sevProvisionDisallowed;
-  const taxable = Math.max(0, stats.opProfit + totalDisallowed + grantIncomeAdd);
-  const taxInfo = calcEntityTaxBreakdown(taxable);
+    chk.entDisallowed +
+    chk.carDisallowed +
+    chk.donationDisallowed +
+    // 가지급금 인정이자는 법인에만 적용된다
+    (companyProfile.bizType === 'INDIVIDUAL' ? 0 : chk.provisionalInterest) +
+    chk.sevProvisionDisallowed;
+  const nonOpLedger = Number(stats.nonOpLedger) || 0;
+  const taxable = Math.max(0, stats.opProfit + nonOpLedger + totalDisallowed + grantIncomeAdd);
+  const taxInfo = calcEntityTaxBreakdown(taxable, Number(stats.year) || undefined);
   const isCorpSme = companyProfile.bizType !== 'INDIVIDUAL' && companyProfile.isSme;
   const minTaxFloor = isCorpSme ? floor10(taxable * 0.07) : 0;
 
@@ -1390,7 +1415,7 @@ function computeDashboardTaxSummary(stats: any) {
     finalLocal = Math.max(0, after.finalLocal - before.finalLocal);
   }
   const finalTaxTotal = finalNational + finalLocal;
-  const net = stats.opProfit + grantIncomeAdd + voucherSaving + nonTax - finalTaxTotal;
+  const net = stats.opProfit + nonOpLedger + grantIncomeAdd + voucherSaving + nonTax - finalTaxTotal;
 
   return {
     entUsed: chk.entUsed,
@@ -1644,7 +1669,10 @@ async function refreshConsolidationBanner(): Promise<void> {
   if (!banner) return;
   try {
     const yr = Number(dashYear || 2026) || 2026;
-    const res = await apiGet<any>(`/api/finance/consolidation/statements?year=${yr}&scope=${dartScope}`);
+    // 배너도 대시보드에서 고른 기간(월·분기·반기)만 집계한다
+    const selMonths: number[] = (getSelectedPeriodStats() as any)?.months || [];
+    const monthsQs = selMonths.length && selMonths.length < 12 ? `&months=${selMonths.map((m) => m + 1).join(',')}` : '';
+    const res = await apiGet<any>(`/api/finance/consolidation/statements?year=${yr}&scope=${dartScope}${monthsQs}`);
     consolidationStmtCache = res;
     if (!res || Number(res.subsidiaryCount || 0) === 0) {
       banner.classList.add('hidden');
@@ -2331,6 +2359,7 @@ function renderDartStatements(_dashStats?: any, _dashTaxSum?: any): void {
   const rent = stats.rent;
   const op = stats.opProfit;
   const nonOpNet =
+    (Number(stats.nonOpLedger) || 0) +
     (Number(taxSum?.grantIncomeAdd) || 0) +
     (Number(taxSum?.voucherSaving) || 0) +
     (Number(taxSum?.nonTax) || 0);
@@ -2352,11 +2381,16 @@ function renderDartStatements(_dashStats?: any, _dashTaxSum?: any): void {
     prevAdmin = ps.admin;
     prevSales = ps.sales;
     prevRent = ps.rent;
-    prevNonOpNet = 0;
+    prevNonOpNet = Number(ps.nonOpLedger) || 0;
     const cumOp = (m: number) =>
-      m <= 0 ? 0 : getSelectedPeriodStats({ chosen: { val: 'PREV_YTD', label: '', months: monthRange(0, m) }, type: dartPeriodType, year: prevYear }).opProfit;
-    const taxOn = (v: number) => calcEntityTaxBreakdown(Math.max(0, v)).total;
-    prevTaxOverride = taxOn(cumOp(endM)) - taxOn(cumOp(startM));
+      m <= 0 ? 0 : getSelectedPeriodStats({ chosen: { val: 'PREV_YTD', label: '', months: monthRange(0, m) }, type: dartPeriodType, year: prevYear });
+    const cumBase = (m: number) => {
+      if (m <= 0) return 0;
+      const st: any = cumOp(m);
+      return st.opProfit + (Number(st.nonOpLedger) || 0);
+    };
+    const taxOn = (v: number) => calcEntityTaxBreakdown(Math.max(0, v), Number(prevYear)).total;
+    prevTaxOverride = taxOn(cumBase(endM)) - taxOn(cumBase(startM));
   } else {
     prevRev = Math.round(rev * 0.87);
     prevCogs = Math.round(cogs * 0.89);
@@ -2370,7 +2404,7 @@ function renderDartStatements(_dashStats?: any, _dashTaxSum?: any): void {
   const prevSga = prevLabor + prevAdmin + prevSales + prevRent;
   const prevOp = prevGross - prevSga;
   const prevEbt = prevOp + prevNonOpNet;
-  const prevTax = prevTaxOverride ?? calcEntityTaxBreakdown(Math.max(0, prevEbt)).total;
+  const prevTax = prevTaxOverride ?? calcEntityTaxBreakdown(Math.max(0, prevEbt), Number(prevYear)).total;
   const prevNi = prevEbt - prevTax;
   const prevOci = 0;
   const prevTotalComp = prevNi + prevOci;
@@ -2858,6 +2892,10 @@ async function runAiClassify(): Promise<void> {
 
 // ==================== 8. 급여·보너스 · 지원사업 · 세율 ====================
 function isEmpActiveInMonth(e: any, year: number, month: number): boolean {
+  // 백엔드 is_employee_active_in_month와 같은 기준: 휴직자는 무급, 퇴사일 없는 퇴사자는 제외
+  const status = String(e.status || 'ACTIVE').toUpperCase();
+  if (status === 'RESIGNED' && !String(e.resignDate || '').trim()) return false;
+  if (status !== 'ACTIVE' && status !== 'RESIGNED') return false;
   const targetYm = `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}`;
   const hireYm = String(e.hireDate || '2000-01-01').trim().slice(0, 7) || '2000-01';
   if (hireYm > targetYm) return false;
@@ -3103,20 +3141,22 @@ function estimateMonthlyWithholdingTax(monthlyTaxable: number, monthBonus: numbe
   return parts.incomeTax + parts.localTax;
 }
 
-function withholdingParts(monthlyTaxable: number, monthBonus: number, depCount: number, empInsMonthly: number): { incomeTax: number; localTax: number } {
+// empInsMonthly는 정기 급여분 근로자 4대보험, insExtra는 상여·연장수당 때문에 이번 달에 더 낸 보험료(연 1회로 본다)
+function withholdingParts(monthlyTaxable: number, monthBonus: number, depCount: number, empInsMonthly: number, insExtra = 0): { incomeTax: number; localTax: number } {
   // 상여를 매달 받는 것으로 연환산하지 않는다. 정기 급여분 세액 + 상여로 늘어나는 연간 세액을 지급월에 원천징수한다.
-  const regularAnnual = annualEarnedIncomeTax(Math.max(0, monthlyTaxable) * 12, depCount, empInsMonthly);
+  const regularAnnual = annualEarnedIncomeTax(Math.max(0, monthlyTaxable) * 12, depCount, empInsMonthly * 12);
   const regularMonthly = floor10(regularAnnual / 12);
   const bonusExtra =
     monthBonus > 0
-      ? floor10(Math.max(0, annualEarnedIncomeTax(Math.max(0, monthlyTaxable) * 12 + monthBonus, depCount, empInsMonthly) - regularAnnual))
+      ? floor10(Math.max(0, annualEarnedIncomeTax(Math.max(0, monthlyTaxable) * 12 + monthBonus, depCount, empInsMonthly * 12 + Math.max(0, insExtra)) - regularAnnual))
       : 0;
   const monthlyIncomeTax = Math.max(0, monthlyTaxable) <= 1060000 && monthBonus <= 0 ? 0 : regularMonthly + bonusExtra;
   const localTax = floor10(monthlyIncomeTax * 0.1);
   return { incomeTax: monthlyIncomeTax, localTax };
 }
 
-function annualEarnedIncomeTax(ann: number, depCount: number, empInsMonthly: number): number {
+// annualIns: 연간 근로자 4대보험 공제액 (정기 급여분 12개월 + 상여·연장수당 달에 더 낸 금액 1회)
+function annualEarnedIncomeTax(ann: number, depCount: number, annualIns: number): number {
   if (ann <= 0) return 0;
   let earnedDed = 0;
   if (ann <= 5000000) earnedDed = ann * 0.7;
@@ -3124,8 +3164,10 @@ function annualEarnedIncomeTax(ann: number, depCount: number, empInsMonthly: num
   else if (ann <= 45000000) earnedDed = 7500000 + (ann - 15000000) * 0.15;
   else if (ann <= 100000000) earnedDed = 12000000 + (ann - 45000000) * 0.05;
   else earnedDed = 14750000 + (ann - 100000000) * 0.02;
+  // 근로소득공제는 2천만원 한도 (소득세법 제47조)
+  earnedDed = Math.min(earnedDed, 20000000);
 
-  const taxBase = Math.max(0, ann - earnedDed - Math.max(1, depCount) * 1500000 - empInsMonthly * 12);
+  const taxBase = Math.max(0, ann - earnedDed - Math.max(1, depCount) * 1500000 - annualIns);
   let annTax = 0;
   if (taxBase <= 14000000) annTax = taxBase * 0.06;
   else if (taxBase <= 50000000) annTax = taxBase * 0.15 - 1260000;
@@ -3777,7 +3819,12 @@ function renderPayrollSim(): void {
       const empLtc = skipSoleOwner ? 0 : floor10(empNhis * ins.ltcRateOfNhis);
       const empEi = noEiIaci ? 0 : floor10(insPay * ins.eiWorkerRate);
       const empInsOnly = empNps + empNhis + empLtc + empEi;
-      const taxParts = skipSoleOwner ? { incomeTax: 0, localTax: 0 } : withholdingParts(monthlyTaxable, monthBonus + ot, Number(e.dep) || 1, empInsOnly);
+      // 원천징수 연환산에는 정기 급여분 보험료만 12배하고, 상여·연장수당으로 늘어난 보험료는 한 번만 공제한다
+      const regNhis = skipSoleOwner ? 0 : floor10(monthlyTaxable * ins.nhisRate);
+      const empInsRegular = empNps + regNhis + (skipSoleOwner ? 0 : floor10(regNhis * ins.ltcRateOfNhis)) + (noEiIaci ? 0 : floor10(monthlyTaxable * ins.eiWorkerRate));
+      const taxParts = skipSoleOwner
+        ? { incomeTax: 0, localTax: 0 }
+        : withholdingParts(monthlyTaxable, monthBonus + ot, Number(e.dep) || 1, empInsRegular, Math.max(0, empInsOnly - empInsRegular));
       const empTax = taxParts.incomeTax + taxParts.localTax;
       const empDeductTotal = empInsOnly + empTax;
       const netPay = Math.max(0, base + monthBonus + ot - empDeductTotal);
@@ -10594,7 +10641,7 @@ async function runWhatIfSimNow(): Promise<void> {
   const capexMan = Number((document.getElementById('wi-capex-man') as HTMLInputElement | null)?.value || 0);
   try {
     const res = await apiPost<any>('/api/ai/what-if', {
-      year: 2026,
+      year: Number(dashYear) || new Date().getFullYear(),
       salesDeltaPct,
       costDeltaPct,
       extraHeadcount,
@@ -10632,7 +10679,9 @@ async function runWhatIfSimNow(): Promise<void> {
 
 async function loadAiAnomaliesModal(): Promise<void> {
   try {
-    const res = await apiGet<any>('/api/ai/anomalies?periodYm=2026-12');
+    const ymNow = new Date();
+    const anomYm = String(dashYear) === String(ymNow.getFullYear()) ? `${ymNow.getFullYear()}-${String(ymNow.getMonth() + 1).padStart(2, '0')}` : `${dashYear}-12`;
+    const res = await apiGet<any>(`/api/ai/anomalies?periodYm=${anomYm}`);
     const sumEl = document.getElementById('wi-anom-summary');
     if (sumEl) {
       sumEl.textContent = `총 ${res.totalCount || 0}건 (위험 ${res.highCount || 0} · 주의 ${res.mediumCount || 0} · 참고 ${res.lowCount || 0})`;

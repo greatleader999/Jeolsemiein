@@ -223,6 +223,14 @@ def record_inventory_txn(db: Session, payload: dict[str, Any], actor_name: str, 
     )
     if payload.get("locationBin"):
         lot = lot_q.filter(ErpStockLot.location_bin == loc_bin).first() or lot_q.first()
+    elif txn_type in {"ISSUE", "SCRAP", "TRANSFER"}:
+        # Bin 지정 없는 출고는 요청 수량을 감당할 가용 재고가 있는 Bin 행을 고른다
+        def _lot_avail(r: ErpStockLot) -> float:
+            held = float(r.qty_reserved or 0) + (0.0 if txn_type == "SCRAP" else float(r.qty_quarantine or 0))
+            return float(r.qty_on_hand or 0) - held
+
+        lot_rows = lot_q.all()
+        lot = next((r for r in lot_rows if _lot_avail(r) >= qty - 1e-9), None) or (lot_rows[0] if lot_rows else None)
     else:
         lot = lot_q.first()
 
@@ -264,7 +272,8 @@ def record_inventory_txn(db: Session, payload: dict[str, Any], actor_name: str, 
         if txn_type == "ISSUE":
             avail = max(0.0, float(lot.qty_on_hand) - float(lot.qty_reserved) - float(lot.qty_quarantine)) if lot else 0.0
         else:
-            avail = float(lot.qty_on_hand) if lot else 0.0
+            # 폐기도 예약된 수량은 건드리지 않는다
+            avail = max(0.0, float(lot.qty_on_hand) - float(lot.qty_reserved or 0)) if lot else 0.0
         if not lot or avail < qty:
             raise ValueError(f"재고 부족: {item_code} ({wh_code}/{lot_no}) 가용 {avail:g}, 요청 {qty:g}")
         txn_unit_cost = float(lot.unit_cost or item.standard_cost)

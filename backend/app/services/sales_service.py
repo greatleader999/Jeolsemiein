@@ -588,9 +588,19 @@ def bill_sales_order(db: Session, *, so_id: str, bill_date: str, invoice_no: str
         .all()
     )
     billed_supply = sum(int(t.supply_amt or 0) for t in billed_rows)
-    if so.linked_tx_id and not any(t.tx_id == so.linked_tx_id for t in billed_rows):
+    billed_ids = {t.tx_id for t in billed_rows}
+    if so.linked_tx_id and so.linked_tx_id not in billed_ids:
         linked = db.query(TxLedger).filter(TxLedger.tx_id == so.linked_tx_id).first()
         billed_supply += int(linked.supply_amt or 0) if linked else 0
+        billed_ids.add(so.linked_tx_id)
+    # 연결된 세금계산서를 취소한 금액(-CXL 전표)은 청구액에서 빼서 다시 매출 확정할 수 있게 한다
+    if billed_ids:
+        cxl_rows = (
+            db.query(TxLedger)
+            .filter(TxLedger.source_doc_type == "ETAX_CANCEL", TxLedger.tx_id.in_([f"{i}-CXL" for i in billed_ids]))
+            .all()
+        )
+        billed_supply += sum(int(t.supply_amt or 0) for t in cxl_rows)
     if so.linked_tx_id and shipped_total_krw - billed_supply <= 10:
         return {"billed": True, "deduplicated": True, "ledgerTxId": so.linked_tx_id, "so": _serialize_order(so, lines, pays)}
 
@@ -613,6 +623,10 @@ def bill_sales_order(db: Session, *, so_id: str, bill_date: str, invoice_no: str
     linked_elsewhere = {
         x.linked_tx_id for x in db.query(ErpSalesOrder).filter(ErpSalesOrder.id != so.id, ErpSalesOrder.linked_tx_id != "").all()
     }
+    # 이 수주로 이미 매출 확정한 전표는 추가 청구분의 중복 후보에서 뺀다
+    linked_elsewhere |= {t.tx_id for t in billed_rows}
+    if so.linked_tx_id:
+        linked_elsewhere.add(so.linked_tx_id)
     matched = next(
         (
             t
@@ -701,7 +715,8 @@ def record_ar_payment(
         )
     )
     so.paid_krw = round(float(so.paid_krw) + amount_krw)
-    if so.paid_krw >= so.total_krw - 1:
+    # 전량 출하·매출 확정(BILLED)된 수주만 종결한다. 선수금이면 상태를 유지해 출하·청구를 이어간다.
+    if so.paid_krw >= so.total_krw - 1 and so.state == "BILLED":
         so.state = "CLOSED"
     db.commit()
     lines = db.query(ErpSalesOrderLine).filter(ErpSalesOrderLine.so_id == so.id).all()

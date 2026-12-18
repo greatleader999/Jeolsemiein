@@ -67,7 +67,8 @@ def _classify_cost_bucket(tx_type: str, acct: str) -> str:
     if tx_type == "매출":
         return "REVENUE"
     a = str(acct or "").strip()
-    if tx_type == "매입" or a == "외주용역비":
+    # 매입 유형이라도 지급수수료 등 판관비 계정이면 계정대로 분류한다 (화면 classifyCostBucket과 같은 기준)
+    if a == "외주용역비" or (tx_type == "매입" and (a in {"", "미분류"} or "매입" in a)):
         return "PURCHASE"
     if "인건비" in a or "복지" in a:
         return "LABOR"

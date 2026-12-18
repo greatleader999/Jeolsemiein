@@ -8,7 +8,7 @@ import os
 import re
 import signal
 import threading
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import quote
@@ -6299,7 +6299,8 @@ def post_fin_eliminations_auto(
     db: Session = Depends(get_db),
 ):
     _require_permission(db, current_user, "ledger_edit", "내부거래 자동 탐지")
-    yr = str((payload or {}).get("year") or datetime.now(timezone.utc).year)
+    # 연도 기본값은 한국 시간 기준 (1월 1일 0~9시에 전년도로 잡히지 않게)
+    yr = str((payload or {}).get("year") or datetime.now(timezone(timedelta(hours=9))).year)
     return auto_detect_intercompany_eliminations(db, yr, current_user)
 
 

@@ -327,8 +327,11 @@ def sync_external_transactions(db: Session, provider_code: str, payload: dict[st
     dup_skipped = 0
     entity_code = str(payload.get("entityCode") or "HQ").strip().upper()
     # 지출결의 승인으로 이미 원장에 오른 카드 사용분 (같은 날짜·합계 금액이면 같은 거래로 본다)
+    # 이미 다른 카드 거래와 연결된(external_tx_id 있는) 지출결의는 다시 매칭하지 않는다
     claim_rows = [
-        t for t in db.query(TxLedger).filter(TxLedger.source_doc_type == "EXPENSE_CLAIM").all()
+        t
+        for t in db.query(TxLedger).filter(TxLedger.source_doc_type == "EXPENSE_CLAIM").all()
+        if not t.external_tx_id
     ]
     used_claim_ids: set[str] = set()
     for item in passed_rows:
@@ -454,10 +457,16 @@ def issue_etax_invoice(db: Session, payload: dict[str, Any], user: User) -> dict
     already_linked = {r.linked_tx_id for r in db.query(ErpEtaxInvoice).filter(ErpEtaxInvoice.linked_tx_id != "").all()}
     existing_doc_tx = None
     if src_type and src_id:
-        existing_doc_tx = (
-            db.query(TxLedger)
+        # 같은 문서의 부분 청구 전표가 여럿이면 아직 다른 세금계산서에 연결되지 않은 전표(금액 일치 우선)를 고른다
+        src_rows = [
+            t
+            for t in db.query(TxLedger)
             .filter(TxLedger.tx_type == tx_type_v, TxLedger.source_doc_type == src_type, TxLedger.source_doc_id == src_id)
-            .first()
+            .all()
+            if t.tx_id not in already_linked
+        ]
+        existing_doc_tx = next((t for t in src_rows if abs(int(t.supply_amt or 0) - supply_amt) <= 10), None) or (
+            src_rows[0] if src_rows else None
         )
     if existing_doc_tx is None:
         existing_doc_tx = next(
@@ -528,7 +537,9 @@ def cancel_etax_invoice(db: Session, invoice_id: str) -> dict[str, Any]:
         raise ValueError("전자세금계산서를 찾을 수 없습니다.")
     if inv.state == "CANCELLED":
         return {"invoice": _serialize_etax(inv)}
-    assert_period_unlocked(db, inv.issue_date)
+    # 취소 전표는 취소일에 기표하므로 취소일 기준으로 마감 여부를 본다
+    cancel_date = datetime.now(timezone.utc).date().isoformat()
+    assert_period_unlocked(db, cancel_date)
     inv.state = "CANCELLED"
     if inv.linked_tx_id:
         cancel_tx_id = f"{inv.linked_tx_id}-CXL"
@@ -536,7 +547,7 @@ def cancel_etax_invoice(db: Session, invoice_id: str) -> dict[str, Any]:
             db.add(
                 TxLedger(
                     tx_id=cancel_tx_id,
-                    tx_date=datetime.now(timezone.utc).date().isoformat(),
+                    tx_date=cancel_date,
                     evidence_type="수정세금계산서(취소)",
                     tx_type="매출" if inv.direction == "SALES" else "매입",
                     vendor=inv.partner_name,

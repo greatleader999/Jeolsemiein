@@ -375,9 +375,11 @@ def match_po_invoice_3way(
     allowed_tol = max(10.0, received_krw_supply * (max(0.0, tolerance_pct) / 100.0))
 
     if variance > allowed_tol and not force_approve:
-        for ln in lines:
+        # 이미 매칭·전기한 품목은 그대로 두고 이번에 매칭하려던 품목만 보류한다
+        hold_lines = [ln for ln in lines if ln.match_state != "MATCHED"]
+        for ln in hold_lines:
             ln.match_state = "VARIANCE_HOLD"
-            ln.invoice_matched_amt = round(float(invoice_supply_amt) / max(1, len(lines)), 2)
+            ln.invoice_matched_amt = round(float(invoice_supply_amt) / max(1, len(hold_lines)), 2)
         db.commit()
         return {
             "matched": False,
@@ -405,6 +407,13 @@ def match_po_invoice_3way(
     linked_elsewhere = {
         x.linked_tx_id for x in db.query(ErpPurchaseOrder).filter(ErpPurchaseOrder.id != po.id, ErpPurchaseOrder.linked_tx_id != "").all()
     }
+    # 이 발주로 이미 전기한 전표는 추가 입고분 매칭의 중복 후보에서 뺀다
+    linked_elsewhere |= {
+        t.tx_id
+        for t in db.query(TxLedger).filter(TxLedger.source_doc_type == "PO", TxLedger.source_doc_id == po.po_no).all()
+    }
+    if po.linked_tx_id:
+        linked_elsewhere.add(po.linked_tx_id)
     matched_existing = next(
         (
             t

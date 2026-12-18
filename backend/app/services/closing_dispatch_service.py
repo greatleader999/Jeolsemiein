@@ -314,6 +314,7 @@ def get_closing_cockpit(db: Session, period_ym: str) -> dict[str, Any]:
         db.query(TxLedger)
         .filter(
             TxLedger.tx_date.like(f"{ym}-%"),
+            TxLedger.confirmed != "N",
             (TxLedger.tx_id == f"TXDEPR-{ym.replace('-', '')}")
             | (TxLedger.description.like("%감가상각%")),
         )
@@ -326,6 +327,9 @@ def get_closing_cockpit(db: Session, period_ym: str) -> dict[str, Any]:
         db.query(TxLedger)
         .filter(
             TxLedger.tx_date.like(f"{ym}-%"),
+            TxLedger.confirmed != "N",
+            # 퇴직급여충당금 전입 전표만 있는 달을 급여 반영 완료로 보지 않는다
+            ~TxLedger.account_code.like("%퇴직%"),
             (TxLedger.account_code.like("%급여%")) | (TxLedger.account_code == "인건비"),
         )
         .count()

@@ -363,7 +363,20 @@ def bill_as_ticket(db: Session, *, ticket_id: str, bill_date: str, invoice_no: s
         )
         .all()
     )
-    matched = next((row for row in existing if abs(int(row.supply_amt) - supply_amt) <= 10), None)
+    # 다른 원천 문서(수주·세금계산서 등)에서 온 전표나 다른 AS 티켓에 이미 연결된 전표는 중복으로 보지 않는다
+    linked_other = {
+        x.linked_tx_id for x in db.query(ErpAsTicket).filter(ErpAsTicket.id != t.id, ErpAsTicket.linked_tx_id != "").all()
+    }
+    matched = next(
+        (
+            row
+            for row in existing
+            if abs(int(row.supply_amt) - supply_amt) <= 10
+            and not row.source_doc_type
+            and row.tx_id not in linked_other
+        ),
+        None,
+    )
     deduplicated = False
 
     if matched:

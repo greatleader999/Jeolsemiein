@@ -46,7 +46,27 @@ def list_budgets_bva(db: Session, year: int = 2026) -> dict[str, Any]:
     actual_by_acct: dict[str, int] = {}
     for row in ledger_rows:
         acct = str(row.account_code or "관리비").strip()
-        actual_by_acct[acct] = actual_by_acct.get(acct, 0) + int(row.supply_amt or 0)
+        # 대시보드와 같은 기준: 매입세액 불공제 전표는 부가세까지 비용으로 본다
+        cost = int(row.supply_amt or 0) + (int(row.vat_amt or 0) if str(row.vat_deductible or "Y").upper() == "N" else 0)
+        actual_by_acct[acct] = actual_by_acct.get(acct, 0) + cost
+
+    # 원장에는 부서가 없으므로 같은 계정 예산이 여러 부서에 있으면 실적을 예산 비율로 나눈다 (부서마다 전액을 잡아 합계가 부풀던 문제)
+    from app.services.payroll_service import allocate_by_weights
+
+    actual_by_budget: dict[str, int] = {}
+    budgets_by_acct: dict[str, list] = {}
+    for b in budgets:
+        budgets_by_acct.setdefault(b.account_code, []).append(b)
+    for acct, blist in budgets_by_acct.items():
+        total_act = int(actual_by_acct.get(acct, 0))
+        if len(blist) == 1:
+            actual_by_budget[blist[0].id] = total_act
+            continue
+        weights = [max(0, int(b.annual_budget_krw or 0)) for b in blist]
+        if sum(weights) <= 0:
+            weights = [1] * len(blist)
+        for b, amt in zip(blist, allocate_by_weights(max(0, total_act), weights)):
+            actual_by_budget[b.id] = amt if total_act >= 0 else 0
 
     items: list[dict[str, Any]] = []
     tot_budget = 0
@@ -55,7 +75,7 @@ def list_budgets_bva(db: Session, year: int = 2026) -> dict[str, Any]:
     warn_cnt = 0
     for b in budgets:
         b_amt = int(b.annual_budget_krw or 0)
-        act_amt = int(actual_by_acct.get(b.account_code, 0))
+        act_amt = int(actual_by_budget.get(b.id, 0))
         rem_amt = b_amt - act_amt
         pct = round((act_amt / b_amt) * 100.0, 1) if b_amt > 0 else (100.0 if act_amt > 0 else 0.0)
         if b_amt > 0 and pct >= 100.0:
@@ -191,7 +211,8 @@ def list_projects_pnl(db: Session) -> dict[str, Any]:
     tot_cost = 0
     for p in projects:
         linked_so = sos_by_no.get(p.linked_so_no) if p.linked_so_no else None
-        so_rev = round(float(linked_so.total_krw or 0)) if linked_so else 0
+        # 매출은 부가세를 뺀 공급가액(원화)으로 잡는다. total_krw에는 부가세가 들어 있다
+        so_rev = round(float(linked_so.total_supply or 0) * float(linked_so.exchange_rate or 1.0)) if linked_so else 0
         wo_cost = 0
         if p.linked_so_no:
             for w in wos:
@@ -207,9 +228,12 @@ def list_projects_pnl(db: Session) -> dict[str, Any]:
             if t.project_code == p.project_code:
                 seen_tx_ids.add(t.tx_id)
                 if t.tx_type == "매출":
+                    # 연결 수주의 매출 계산서 전표는 수주 금액에 이미 들어 있으므로 다시 더하지 않는다
+                    if linked_so is not None and str(getattr(t, "source_doc_type", "") or "") == "SO" and str(getattr(t, "source_doc_id", "") or "") in {linked_so.id, linked_so.so_no}:
+                        continue
                     ledger_rev += int(t.supply_amt or 0)
                 else:
-                    ledger_exp += int(t.supply_amt or 0)
+                    ledger_exp += int(t.supply_amt or 0) + (int(t.vat_amt or 0) if str(t.vat_deductible or "Y").upper() == "N" else 0)
 
         claim_exp = 0
         for c in claims:
@@ -422,8 +446,10 @@ def upsert_attendance_log(db: Session, payload: dict[str, Any]) -> dict[str, Any
     ot_h = max(0.0, float(payload.get("overtimeHours") or 0.0))
     night_h = max(0.0, float(payload.get("nightHours") or 0.0))
     hol_h = max(0.0, float(payload.get("holidayHours") or 0.0))
+    # 휴일 하루 8시간을 넘긴 시간(2.0배 대상)은 따로 받아 가산한다
+    hol_over8_h = min(hol_h, max(0.0, float(payload.get("holidayOver8Hours") or 0.0)))
     late = max(0, int(payload.get("lateCount") or 0))
-    ot_pay = calc_overtime_pay_krw(int(emp.base_salary or 0), ot_h, night_h, hol_h)
+    ot_pay = calc_overtime_pay_krw(int(emp.base_salary or 0), ot_h, night_h, hol_h, hol_over8_h)
 
     row = (
         db.query(ErpAttendanceLog)

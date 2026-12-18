@@ -73,8 +73,15 @@ def run_what_if_simulation(db: Session, params: dict[str, Any] | None = None) ->
 
     yr_prefix = f"{year_i}-"
     rows = db.query(TxLedger).filter(TxLedger.tx_date.like(f"{yr_prefix}%"), TxLedger.confirmed != "N").all()
-    base_sales = sum(int(r.supply_amt or 0) for r in rows if r.tx_type == "매출")
-    base_cost = sum(int(r.supply_amt or 0) for r in rows if r.tx_type != "매출")
+    # 대시보드와 같은 기준: 외화환산·이자 등 영업외 계정은 빼고, 불공제 매입세액은 비용에 더한다
+    non_op_accts = {"외화환산이익", "외화환산손실", "외환차익", "외환차손", "이자수익", "이자비용"}
+    op_rows = [r for r in rows if str(r.account_code or "") not in non_op_accts]
+    base_sales = sum(int(r.supply_amt or 0) for r in op_rows if r.tx_type == "매출")
+    base_cost = sum(
+        int(r.supply_amt or 0) + (int(r.vat_amt or 0) if str(r.vat_deductible or "Y").upper() == "N" else 0)
+        for r in op_rows
+        if r.tx_type != "매출"
+    )
     base_op = base_sales - base_cost
 
     applied_grants = db.query(GrantMatched).filter(GrantMatched.apply_to_sim.is_(True)).all()
@@ -84,6 +91,7 @@ def run_what_if_simulation(db: Session, params: dict[str, Any] | None = None) ->
         max(0, base_op),
         entity_type=biz_type,
         is_sme=is_sme,
+        tax_year=year_i,
     )
     base_tax = int(base_tax_res["total"])
     base_net = base_op + grant_benefit - base_tax

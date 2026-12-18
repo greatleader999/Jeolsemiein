@@ -208,7 +208,8 @@ def calc_retirement_income_tax(retire_income: int, service_years: int) -> dict[s
 
 def _tax_service_years(hire: date, ref: date) -> int:
     """근속연수: 1년 미만 끝수는 1년으로 본다."""
-    months = (ref.year - hire.year) * 12 + (ref.month - hire.month) + (1 if ref.day >= hire.day else 0)
+    # 퇴직금 근속일수((ref − hire).days)와 같은 기준으로 센다: 기준일이 입사 기념일이면 끝수가 없다
+    months = (ref.year - hire.year) * 12 + (ref.month - hire.month) + (1 if ref.day > hire.day else 0)
     return max(0, -(-max(0, months) // 12))
 
 
@@ -217,6 +218,7 @@ def calc_severance(
     ref: date,
     unused_leave_days: float = 0.0,
     annual_bonus: int | None = None,
+    overtime_3m: int = 0,
 ) -> dict[str, Any]:
     hire = _parse_date(e.hire_date, ref) or ref
     service_days = max(0, (ref - hire).days)
@@ -229,7 +231,8 @@ def calc_severance(
     leave_allowance = round(max(0.0, unused_leave_days) * ordinary_daily)
     three_m_start = _add_months(ref, -3)
     days_3m = max(1, (ref - three_m_start).days)
-    wage_3m = monthly_wage * 3 + round(annual_bonus * 3 / 12) + round(leave_allowance * 3 / 12)
+    # 연장·야간·휴일수당도 임금이므로 최근 3개월 지급분을 평균임금에 넣는다
+    wage_3m = monthly_wage * 3 + max(0, int(overtime_3m or 0)) + round(annual_bonus * 3 / 12) + round(leave_allowance * 3 / 12)
     avg_daily = round(wage_3m / days_3m)
     daily = max(avg_daily, ordinary_daily)
     eligible = service_days >= 365
@@ -324,6 +327,13 @@ def get_retirement_simulation(
     depts = {d.id: d.name for d in db.query(ErpDepartment).all()}
     used = _used_annual_leave(db, ref.year)
     bonuses = annual_bonus_by_employee(db)
+    # 기준일 직전 3개월 근태의 연장수당 합계 (평균임금 산정용)
+    from app.models import ErpAttendanceLog
+
+    ot_months = [_add_months(ref, -k).isoformat()[:7] for k in (1, 2, 3)]
+    ot_3m: dict[str, int] = {}
+    for lg in db.query(ErpAttendanceLog).filter(ErpAttendanceLog.work_ym.in_(ot_months)).all():
+        ot_3m[lg.emp_id] = ot_3m.get(lg.emp_id, 0) + int(lg.overtime_pay_krw or 0)
 
     rows: list[dict[str, Any]] = []
     total_liab = 0
@@ -331,7 +341,7 @@ def get_retirement_simulation(
     exec_alerts = 0
     for e in emps:
         remain = max(0.0, calc_legal_annual_leave(e.hire_date, ref.year) - used.get(e.emp_id, 0.0))
-        sev = calc_severance(e, ref, remain, bonuses.get(e.emp_id, 0))
+        sev = calc_severance(e, ref, remain, bonuses.get(e.emp_id, 0), ot_3m.get(e.emp_id, 0))
         row: dict[str, Any] = {
             "empId": e.emp_id,
             "empName": e.name,

@@ -226,6 +226,9 @@ def delete_elimination_entry(db: Session, elim_id: str) -> dict[str, Any]:
     return {"ok": True}
 
 
+_NON_OP_ACCTS = {"외화환산이익", "외화환산손실", "외환차익", "외환차손", "이자수익", "이자비용"}
+
+
 def auto_detect_intercompany_eliminations(db: Session, year: str, user: User) -> dict[str, Any]:
     from app.services.erp_crud_service import next_doc_no
 
@@ -306,11 +309,26 @@ def get_consolidated_statements(
     for ent in entities:
         e_txs = [t for t in all_txs if (getattr(t, "entity_code", "") or "HQ").strip().upper() == ent.entity_code]
         fx = float(ent.fx_rate_to_krw or 1.0)
-        rev = round(sum(int(t.supply_amt or 0) for t in e_txs if t.tx_type == "매출") * fx)
-        cogs = round(sum(int(t.supply_amt or 0) for t in e_txs if t.tx_type == "매입") * fx)
-        exp = round(sum(int(t.supply_amt or 0) for t in e_txs if t.tx_type in {"비용", "급여", "인건비"}) * fx)
+        # 원장 금액은 전기할 때 이미 원화로 바꿔 저장되므로 환율을 다시 곱하지 않는다.
+        # 매출·원가·판관비 구분과 불공제 부가세 처리는 대시보드(classifyCostBucket)와 같은 기준이다
+        rev = 0
+        cogs = 0
+        exp = 0
+        non_op = 0
+        for t in e_txs:
+            sup = int(t.supply_amt or 0)
+            acct = str(t.account_code or "")
+            cost = sup + (int(t.vat_amt or 0) if str(t.vat_deductible or "Y").upper() == "N" else 0)
+            if acct in _NON_OP_ACCTS:
+                non_op += sup if t.tx_type == "매출" else -cost
+            elif t.tx_type == "매출":
+                rev += sup
+            elif acct == "외주용역비" or (t.tx_type == "매입" and (acct in {"", "미분류"} or "매입" in acct)):
+                cogs += cost
+            else:
+                exp += cost
         op_inc = rev - cogs - exp
-        net_inc = op_inc  # Simplified entity pre-consolidation net income before parent corporate tax
+        net_inc = op_inc + non_op  # 법인세 차감 전 순이익 (영업외손익 포함)
         entity_breakdown.append(
             {
                 "entityCode": ent.entity_code,
@@ -331,8 +349,21 @@ def get_consolidated_statements(
             }
         )
 
-    elims = db.query(ErpEliminationEntry).filter(ErpEliminationEntry.period_ym.like(f"{yr_str}%")).all()
+    all_elims = db.query(ErpEliminationEntry).filter(ErpEliminationEntry.period_ym.like(f"{yr_str}%")).all()
+    full_year = len(m_set) == 12
+    # 월별 상계는 조회 기간의 달만, 연 단위 상계는 1년 전체를 볼 때만 적용한다
+    elims = [e for e in all_elims if (len(e.period_ym or "") >= 7 and (e.period_ym or "")[5:7] in m_set) or (len(e.period_ym or "") == 4 and full_year)]
     ic_rev_cogs = sum(int(e.amount_krw or 0) for e in elims if e.elim_type == "IC_REVENUE_COGS")
+    if not full_year:
+        # 연 단위 자동탐지 상계 대신 조회 기간의 내부거래 매출을 바로 집계한다
+        name_to_code = {e.name.strip().lower(): e.entity_code for e in entities if e.name.strip()}
+        for t in all_txs:
+            if t.tx_type != "매출":
+                continue
+            from_c = (getattr(t, "entity_code", "") or "HQ").strip().upper()
+            cp_c = (getattr(t, "counterparty_entity_code", "") or "").strip().upper() or name_to_code.get((t.vendor or "").strip().lower(), "")
+            if bool(getattr(t, "is_intercompany", False)) or (cp_c and cp_c != from_c):
+                ic_rev_cogs += int(t.supply_amt or 0)
     ic_ar_ap = sum(int(e.amount_krw or 0) for e in elims if e.elim_type == "IC_AR_AP")
     unrealized_profit = sum(int(e.amount_krw or 0) for e in elims if e.elim_type == "UNREALIZED_PROFIT")
     inv_equity_elim = sum(int(e.amount_krw or 0) for e in elims if e.elim_type == "INVESTMENT_EQUITY")
@@ -360,7 +391,7 @@ def get_consolidated_statements(
     cons_rev = gross_rev - ic_rev_cogs
     cons_cogs = max(0, gross_cogs - ic_rev_cogs + unrealized_profit)
     cons_op_inc = cons_rev - cons_cogs - gross_exp
-    cons_net_inc = cons_op_inc
+    cons_net_inc = cons_op_inc + sum(e["netIncomeKrw"] - e["operatingIncomeKrw"] for e in full_members)
     parent_net_inc = cons_net_inc - nci_net_income
 
     target_sep = next((e for e in entity_breakdown if e["entityCode"] == entity_code.upper()), entity_breakdown[0])

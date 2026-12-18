@@ -674,6 +674,13 @@ def complete_subcontract_order(db: Session, sub_id: str, payload: dict[str, Any]
     if qty_recv <= 0:
         raise ValueError("입고 수량은 0보다 커야 합니다.")
 
+    if sub.state == "OPEN":
+        # 사급 자재 출고 없이 완료하면 원자재 재고가 그대로 남는다. 완료 시점에 백플러시로 출고한다.
+        issue_subcontract_materials(db, sub.id, recv_date, actor_email)
+        db.refresh(sub)
+    if sub.state != "ISSUED":
+        raise ValueError(f"사급 자재 출고가 끝나지 않은 외주 오더({sub.state})는 완료 입고할 수 없습니다.")
+
     item = db.query(ErpItem).filter(ErpItem.item_code == sub.product_item_code).first()
     wh_target = "WH-SEMI" if (item and item.item_type == "SEMI") else "WH-FG"
     unit_cost = float(item.standard_cost if item else 0.0) + float(sub.unit_fee_krw or 0.0)

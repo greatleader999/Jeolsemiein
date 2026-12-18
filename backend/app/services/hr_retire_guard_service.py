@@ -1,0 +1,495 @@
+"""Sprint 7-4 Service: Severance Simulator, Executive Retirement Limits, Social Insurance & Youth Tax Guards, Org-Based Approvers.
+
+계산 기준과 단순화 가정
+- 평균임금: 기준일 직전 3개월 임금총액(기본급 + 정기 비과세 수당) + 연간 상여(인사카드 개인 상여 x 12)의 3/12
+  + 미사용 연차수당 추정액의 3/12 를 그 3개월 일수로 나눈다. 통상임금(기본급 / 209h x 8h)보다 낮으면 통상임금을 쓴다.
+- 법정 퇴직금: 1일 평균임금 x 30일 x 재직일수 / 365 (근로자퇴직급여 보장법 제8조, 1년 이상 재직자).
+- 임원 퇴직소득 한도(소득세법 제22조 제3항): 2012~2019 근무분은 연평균급여 x 10% x 근속연수 x 3,
+  2020년 이후 근무분은 x 2. 과거 3년 평균급여 대신 현재 연간 총급여를 쓴다.
+- 임원 퇴직급여 손금 한도(법인세법 시행령 제44조 제4항 제2호, 정관 규정이 없는 경우): 직전 1년 총급여 x 10% x 근속연수.
+- 4대보험: 취득·상실 신고는 사유 발생일이 속한 달의 다음 달 15일, 건강보험 상실은 14일 이내로 체크리스트를 만든다.
+- 청년 소득세 감면(조세특례제한법 제30조): 취업일부터 5년이 되는 날이 속한 달의 말일까지로 본다.
+"""
+
+from __future__ import annotations
+
+import calendar
+from datetime import date, datetime, timedelta, timezone
+from typing import Any
+from uuid import uuid4
+
+from sqlalchemy.orm import Session
+
+from app.models import (
+    ErpDepartment,
+    ErpHrAppointment,
+    ErpHrInsuranceTask,
+    ErpLeaveRequest,
+    MasterEmployee,
+    User,
+)
+from app.services.enterprise_ops_v5_service import calc_legal_annual_leave
+from app.services.hr_profile_doc_service import _resolve_my_employee
+
+KST = timezone(timedelta(hours=9))
+EXECUTIVE_RAW_TYPES = {"CORP_CEO", "EXECUTIVE"}
+
+
+def _today() -> date:
+    return datetime.now(KST).date()
+
+
+def _parse_date(raw: str, fallback: date | None = None) -> date | None:
+    try:
+        return date.fromisoformat(str(raw or "")[:10])
+    except ValueError:
+        return fallback
+
+
+def _add_months(d: date, months: int) -> date:
+    y, m = divmod(d.month - 1 + months, 12)
+    y += d.year
+    m += 1
+    return date(y, m, min(d.day, calendar.monthrange(y, m)[1]))
+
+
+def _month_end(d: date) -> date:
+    return date(d.year, d.month, calendar.monthrange(d.year, d.month)[1])
+
+
+def _next_month_15(d: date) -> date:
+    nm = _add_months(date(d.year, d.month, 1), 1)
+    return date(nm.year, nm.month, 15)
+
+
+def _years_between(start: date, end: date) -> float:
+    """근속연수: 1년 미만 개월은 월할(12분의 개월수), 1개월 미만 일수는 1개월로 본다."""
+    if end <= start:
+        return 0.0
+    months = (end.year - start.year) * 12 + (end.month - start.month)
+    if end.day < start.day:
+        months -= 1
+    if _add_months(start, months) < end:
+        months += 1  # 1개월 미만 끝수는 1개월로 본다
+    return round(max(0, months) / 12.0, 4)
+
+
+def is_executive(e: MasterEmployee) -> bool:
+    raw = str(e.raw_type or "").upper()
+    return raw in EXECUTIVE_RAW_TYPES or "임원" in str(e.employment_type or "") or "대표" in str(e.employment_type or "")
+
+
+def _used_annual_leave(db: Session, year: int) -> dict[str, float]:
+    out: dict[str, float] = {}
+    for lv in (
+        db.query(ErpLeaveRequest)
+        .filter(ErpLeaveRequest.start_date.like(f"{year:04d}-%"), ErpLeaveRequest.state == "APPROVED")
+        .all()
+    ):
+        if lv.leave_type in {"ANNUAL", "HALF_AM", "HALF_PM"}:
+            out[lv.emp_id] = out.get(lv.emp_id, 0.0) + float(lv.days or 0.0)
+    return out
+
+
+def calc_severance(
+    e: MasterEmployee,
+    ref: date,
+    unused_leave_days: float = 0.0,
+) -> dict[str, Any]:
+    hire = _parse_date(e.hire_date, ref) or ref
+    service_days = max(0, (ref - hire).days)
+    monthly_wage = int(e.base_salary or 0) + int(e.non_tax_meal or 0) + int(e.non_tax_car or 0) + int(
+        e.non_tax_childcare or 0
+    ) + int(e.non_tax_research or 0)
+    annual_bonus = int(e.custom_bonus or 0) * 12
+    ordinary_daily = round(int(e.base_salary or 0) / 209.0 * 8.0)
+    leave_allowance = round(max(0.0, unused_leave_days) * ordinary_daily)
+    three_m_start = _add_months(ref, -3)
+    days_3m = max(1, (ref - three_m_start).days)
+    wage_3m = monthly_wage * 3 + round(annual_bonus * 3 / 12) + round(leave_allowance * 3 / 12)
+    avg_daily = round(wage_3m / days_3m)
+    daily = max(avg_daily, ordinary_daily)
+    eligible = service_days >= 365
+    severance = round(daily * 30 * service_days / 365) if eligible else 0
+    return {
+        "hireDate": hire.isoformat(),
+        "serviceDays": service_days,
+        "serviceYears": round(service_days / 365.0, 2),
+        "eligible": eligible,
+        "monthlyWageKrw": monthly_wage,
+        "annualBonusKrw": annual_bonus,
+        "unusedLeaveAllowanceKrw": leave_allowance,
+        "threeMonthDays": days_3m,
+        "threeMonthWageKrw": wage_3m,
+        "avgDailyWageKrw": avg_daily,
+        "ordinaryDailyWageKrw": ordinary_daily,
+        "appliedDailyWageKrw": daily,
+        "dailyWageBasis": "AVERAGE" if avg_daily >= ordinary_daily else "ORDINARY",
+        "severanceKrw": severance,
+    }
+
+
+def calc_executive_limits(e: MasterEmployee, ref: date, planned_pay: int, articles_rule: bool) -> dict[str, Any]:
+    hire = _parse_date(e.hire_date, ref) or ref
+    annual_taxable = int(e.base_salary or 0) * 12 + int(e.custom_bonus or 0) * 12
+    part_a_start = max(hire, date(2012, 1, 1))
+    part_a_end = min(ref, date(2019, 12, 31) + timedelta(days=1))
+    years_a = _years_between(part_a_start, part_a_end) if part_a_start < part_a_end else 0.0
+    part_b_start = max(hire, date(2020, 1, 1))
+    years_b = _years_between(part_b_start, ref) if part_b_start < ref else 0.0
+    income_limit = round(annual_taxable * 0.1 * years_a * 3 + annual_taxable * 0.1 * years_b * 2)
+    total_years = _years_between(hire, ref)
+    corp_limit = None if articles_rule else round(annual_taxable * 0.1 * total_years)
+
+    over_income = max(0, planned_pay - income_limit)
+    over_corp = 0 if corp_limit is None else max(0, planned_pay - corp_limit)
+    flags: list[str] = []
+    if over_corp > 0:
+        flags.append(f"법인세 손금불산입 예상 {over_corp:,}원 (정관 규정 없음 기준 한도 {corp_limit:,}원 초과)")
+    if over_income > 0:
+        flags.append(f"퇴직소득 한도 초과분 {over_income:,}원은 근로소득으로 과세")
+    return {
+        "annualTaxablePayKrw": annual_taxable,
+        "yearsBefore2020": round(years_a, 2),
+        "yearsSince2020": round(years_b, 2),
+        "totalYears": round(total_years, 2),
+        "plannedPayKrw": planned_pay,
+        "incomeTaxLimitKrw": income_limit,
+        "corpTaxLimitKrw": corp_limit,
+        "articlesRule": articles_rule,
+        "overIncomeLimitKrw": over_income,
+        "overCorpLimitKrw": over_corp,
+        "flags": flags,
+    }
+
+
+def get_retirement_simulation(
+    db: Session,
+    current_user: User,
+    ref_date: str = "",
+    exec_multiplier: float = 1.0,
+    articles_rule: bool = False,
+    is_admin: bool = False,
+    can_hr_admin: bool = False,
+) -> dict[str, Any]:
+    ref = _parse_date(ref_date, _today()) or _today()
+    is_mgr = is_admin or can_hr_admin
+    mult = max(0.0, min(10.0, float(exec_multiplier or 1.0)))
+    emps = db.query(MasterEmployee).filter(MasterEmployee.status == "ACTIVE").order_by(MasterEmployee.emp_id.asc()).all()
+    if not is_mgr:
+        me = _resolve_my_employee(db, current_user)
+        emps = [e for e in emps if me and e.emp_id == me.emp_id]
+    depts = {d.id: d.name for d in db.query(ErpDepartment).all()}
+    used = _used_annual_leave(db, ref.year)
+
+    rows: list[dict[str, Any]] = []
+    total_liab = 0
+    total_monthly_accrual = 0
+    exec_alerts = 0
+    for e in emps:
+        remain = max(0.0, calc_legal_annual_leave(e.hire_date, ref.year) - used.get(e.emp_id, 0.0))
+        sev = calc_severance(e, ref, remain)
+        row: dict[str, Any] = {
+            "empId": e.emp_id,
+            "empName": e.name,
+            "deptName": depts.get(e.dept_id, "미배정"),
+            "employmentType": e.employment_type,
+            "isExecutive": is_executive(e),
+            **sev,
+        }
+        if row["isExecutive"]:
+            planned = round(sev["severanceKrw"] * mult)
+            row["executive"] = calc_executive_limits(e, ref, planned, articles_rule)
+            if row["executive"]["flags"]:
+                exec_alerts += 1
+        total_liab += sev["severanceKrw"]
+        if sev["eligible"]:
+            total_monthly_accrual += round(sev["appliedDailyWageKrw"] * 30 / 12)
+        rows.append(row)
+
+    return {
+        "refDate": ref.isoformat(),
+        "scopeMode": "ADMIN_ALL" if is_mgr else "SELF_ONLY",
+        "execMultiplier": mult,
+        "articlesRule": articles_rule,
+        "kpis": {
+            "employeeCount": len(rows),
+            "eligibleCount": sum(1 for r in rows if r["eligible"]),
+            "totalSeveranceLiabilityKrw": total_liab,
+            "monthlyAccrualKrw": total_monthly_accrual,
+            "executiveAlertCount": exec_alerts,
+        },
+        "journalSuggestion": {
+            "memo": f"{ref.strftime('%Y-%m')} 퇴직급여충당부채 월 적립 추천",
+            "debit": {"account": "퇴직급여", "amountKrw": total_monthly_accrual},
+            "credit": {"account": "퇴직급여충당부채", "amountKrw": total_monthly_accrual},
+        }
+        if is_mgr
+        else None,
+        "employees": rows,
+    }
+
+
+# ==================== 4대보험 취득·상실 체크리스트 ====================
+
+
+def _insurance_templates(app_type: str, eff: date) -> list[tuple[str, str, date]]:
+    if app_type == "HIRE":
+        return [("ACQUIRE_ALL", "4대보험 자격취득 신고 (국민연금·건강·고용·산재)", _next_month_15(eff))]
+    if app_type == "RESIGN":
+        return [
+            ("LOSS_HEALTH", "건강보험 자격상실 신고 (14일 이내)", eff + timedelta(days=14)),
+            ("LOSS_OTHERS", "국민연금·고용·산재 자격상실 신고", _next_month_15(eff)),
+            ("SEVERANCE_PAY", "퇴직금 지급 (퇴직일부터 14일 이내)", eff + timedelta(days=14)),
+        ]
+    return []
+
+
+def _serialize_task(t: ErpHrInsuranceTask, today: date) -> dict[str, Any]:
+    due = _parse_date(t.due_date, today) or today
+    d_left = (due - today).days
+    return {
+        "id": t.id,
+        "appointmentId": t.appointment_id,
+        "empId": t.emp_id,
+        "empName": t.emp_name,
+        "eventType": t.event_type,
+        "taskCode": t.task_code,
+        "title": t.title,
+        "eventDate": t.event_date,
+        "dueDate": t.due_date,
+        "daysLeft": d_left,
+        "status": "DONE" if t.done else ("OVERDUE" if d_left < 0 else ("DUE_SOON" if d_left <= 7 else "OPEN")),
+        "done": bool(t.done),
+        "doneBy": t.done_by,
+        "doneAt": t.done_at.isoformat() if t.done_at else "",
+    }
+
+
+def sync_insurance_tasks(db: Session) -> int:
+    """입사·퇴직 발령마다 신고 체크리스트를 만든다. 이미 있는 항목은 건드리지 않는다."""
+    existing = {(t.appointment_id, t.task_code) for t in db.query(ErpHrInsuranceTask).all()}
+    created = 0
+    for a in db.query(ErpHrAppointment).filter(ErpHrAppointment.app_type.in_(["HIRE", "RESIGN"])).all():
+        eff = _parse_date(a.effective_date)
+        if eff is None:
+            continue
+        for code, title, due in _insurance_templates(a.app_type, eff):
+            if (a.id, code) in existing:
+                continue
+            db.add(
+                ErpHrInsuranceTask(
+                    id=str(uuid4()),
+                    appointment_id=a.id,
+                    emp_id=a.emp_id,
+                    emp_name=a.emp_name,
+                    event_type=a.app_type,
+                    task_code=code,
+                    title=title,
+                    event_date=eff.isoformat(),
+                    due_date=due.isoformat(),
+                )
+            )
+            created += 1
+    if created:
+        db.commit()
+    return created
+
+
+def complete_insurance_task(db: Session, task_id: str, actor: User, done: bool = True) -> dict[str, Any]:
+    t = db.query(ErpHrInsuranceTask).filter(ErpHrInsuranceTask.id == task_id).first()
+    if not t:
+        raise ValueError("신고 체크리스트 항목을 찾을 수 없습니다.")
+    t.done = bool(done)
+    t.done_by = actor.email if done else ""
+    t.done_at = datetime.now(timezone.utc) if done else None
+    db.commit()
+    return {"task": _serialize_task(t, _today())}
+
+
+def youth_reduction_status(e: MasterEmployee, today: date) -> dict[str, Any] | None:
+    if str(e.is_youth or "N").upper() != "Y":
+        return None
+    hire = _parse_date(e.hire_date)
+    if hire is None:
+        return None
+    try:
+        five = date(hire.year + 5, hire.month, hire.day)
+    except ValueError:
+        five = date(hire.year + 5, hire.month, 28)
+    expiry = _month_end(five)
+    d_left = (expiry - today).days
+    return {
+        "empId": e.emp_id,
+        "empName": e.name,
+        "hireDate": hire.isoformat(),
+        "reductionRate": 90,
+        "expiryDate": expiry.isoformat(),
+        "daysLeft": d_left,
+        "status": "EXPIRED" if d_left < 0 else ("D60" if d_left <= 60 else "ACTIVE"),
+    }
+
+
+def get_hr_compliance_overview(db: Session, ref_date: str = "") -> dict[str, Any]:
+    today = _parse_date(ref_date, _today()) or _today()
+    sync_insurance_tasks(db)
+    tasks = [
+        _serialize_task(t, today)
+        for t in db.query(ErpHrInsuranceTask).order_by(ErpHrInsuranceTask.due_date.asc()).all()
+    ]
+    youth = [
+        y
+        for y in (
+            youth_reduction_status(e, today)
+            for e in db.query(MasterEmployee).filter(MasterEmployee.status == "ACTIVE").order_by(MasterEmployee.emp_id.asc()).all()
+        )
+        if y
+    ]
+    return {
+        "refDate": today.isoformat(),
+        "kpis": {
+            "openTaskCount": sum(1 for t in tasks if not t["done"]),
+            "overdueTaskCount": sum(1 for t in tasks if t["status"] == "OVERDUE"),
+            "youthCount": len(youth),
+            "youthExpiringCount": sum(1 for y in youth if y["status"] == "D60"),
+        },
+        "insuranceTasks": tasks,
+        "youthReductions": youth,
+    }
+
+
+def build_hr_compliance_notifications(db: Session, user: User) -> list[dict[str, Any]]:
+    """HR 관리자용 알림: 신고 기한 7일 이내·경과 항목, 청년 감면 만료 D-60, 임원 퇴직 한도 초과."""
+    ov = get_hr_compliance_overview(db)
+    action = {"tab": "hr", "subTab": "RETIRE", "entityId": "COMPLIANCE"}
+    items: list[dict[str, Any]] = []
+    for t in ov["insuranceTasks"]:
+        if t["status"] not in {"OVERDUE", "DUE_SOON"}:
+            continue
+        over = t["status"] == "OVERDUE"
+        items.append(
+            {
+                "id": f"notif-hrins-{t['id']}",
+                "category": "HR",
+                "categoryLabel": "4대보험·퇴직 신고",
+                "severity": "error" if over else "warning",
+                "docCode": t["empId"],
+                "title": f"{t['empName']} {t['title']} " + ("기한 경과" if over else f"D-{t['daysLeft']}"),
+                "detail": f"사유일 {t['eventDate']} · 기한 {t['dueDate']}",
+                "badge": "기한경과" if over else "기한임박",
+                "action": action,
+            }
+        )
+    for y in ov["youthReductions"]:
+        if y["status"] != "D60":
+            continue
+        items.append(
+            {
+                "id": f"notif-youth-{y['empId']}",
+                "category": "HR",
+                "categoryLabel": "청년 감면 만료",
+                "severity": "warning",
+                "docCode": y["empId"],
+                "title": f"{y['empName']} 중소기업 취업자 소득세 감면 만료 D-{y['daysLeft']}",
+                "detail": f"만료 {y['expiryDate']} 이후 급여부터 원천세 감면을 빼야 합니다.",
+                "badge": f"D-{y['daysLeft']}",
+                "action": action,
+            }
+        )
+    sim = get_retirement_simulation(db, user, is_admin=True)
+    for r in sim["employees"]:
+        ex = r.get("executive") or {}
+        if not ex.get("flags"):
+            continue
+        items.append(
+            {
+                "id": f"notif-execret-{r['empId']}",
+                "category": "HR",
+                "categoryLabel": "임원 퇴직 한도",
+                "severity": "warning",
+                "docCode": r["empId"],
+                "title": f"{r['empName']} 임원 퇴직급여 예상액이 세법 한도를 넘습니다",
+                "detail": " / ".join(ex["flags"]),
+                "badge": "세무조정",
+                "action": action,
+            }
+        )
+    return items
+
+
+# ==================== 조직도 기반 워크플로우 동적 결재자 ====================
+
+
+ASSIGNEE_RULES = {"FIXED_USER", "REQUESTER_TEAM_LEAD", "DEPT_HEAD", "HR_ADMIN", "ROLE_NAME"}
+
+
+def _user_for_emp(users: list[User], emp: MasterEmployee | None) -> User | None:
+    if emp is None:
+        return None
+    em = (emp.email or "").strip().lower()
+    if em:
+        hit = next((u for u in users if (u.email or "").strip().lower() == em), None)
+        if hit:
+            return hit
+    return next((u for u in users if (u.name or "").strip() == emp.name.strip()), None)
+
+
+def resolve_dynamic_assignee(
+    db: Session,
+    author: User | None,
+    rule: str,
+    users: list[User],
+    role_name: str = "",
+) -> User | None:
+    """기안자 기준으로 결재자를 찾는다. 못 찾으면 None을 돌려 기존 배정 규칙에 맡긴다."""
+    rule = str(rule or "").strip().upper()
+    if rule in {"", "FIXED_USER"} or rule not in ASSIGNEE_RULES:
+        return None
+    if rule == "ROLE_NAME":
+        target = str(role_name or "").strip()
+        return next((u for u in users if target and str(u.role or "").strip() == target), None)
+    if rule == "HR_ADMIN":
+        from app.services.auth_service import resolve_access_level, user_has_permission
+
+        hr_users = [u for u in users if user_has_permission(db, u, "hr_admin") and resolve_access_level(db, u) != "ADMIN"]
+        pick = next((u for u in hr_users if str(u.role or "") == "인사담당"), None) or (hr_users[0] if hr_users else None)
+        return pick or next((u for u in users if str(u.role or "") == "인사담당"), None)
+
+    if author is None:
+        return None
+    me = _resolve_my_employee(db, author)
+    if me is None:
+        return None
+    emps = {e.emp_id: e for e in db.query(MasterEmployee).filter(MasterEmployee.status == "ACTIVE").all()}
+    depts = {d.id: d for d in db.query(ErpDepartment).filter(ErpDepartment.is_active.is_(True)).all()}
+
+    def _dept_manager_chain(dept_id: str) -> list[str]:
+        chain: list[str] = []
+        seen: set[str] = set()
+        cur = depts.get(dept_id)
+        while cur is not None and cur.id not in seen:
+            seen.add(cur.id)
+            if cur.manager_emp_id:
+                chain.append(cur.manager_emp_id)
+            cur = depts.get(cur.parent_id or "")
+        return chain
+
+    def _first_user(candidates: list[str]) -> User | None:
+        for emp_id in candidates:
+            if not emp_id or emp_id == me.emp_id:
+                continue
+            u = _user_for_emp(users, emps.get(emp_id))
+            if u is not None and u.id != author.id:
+                return u
+        return None
+
+    chain = _dept_manager_chain(me.dept_id)
+    if rule == "REQUESTER_TEAM_LEAD":
+        return _first_user([me.manager_emp_id, *chain])
+    # DEPT_HEAD: 소속 부서의 상위 부서(본부)장 우선, 없으면 소속 부서장
+    own_head = chain[0] if chain else ""
+    if own_head == me.emp_id:
+        chain = chain[1:]
+        own_head = chain[0] if chain else ""
+    upper = chain[1:] if len(chain) > 1 else []
+    return _first_user([*upper, own_head])

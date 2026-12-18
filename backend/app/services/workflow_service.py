@@ -117,6 +117,17 @@ def validate_workflow_definition(defn: dict[str, Any]) -> dict[str, Any]:
             node_obj["quorum"] = quorum_val
         if assignee_ids:
             node_obj["assignee_ids"] = assignee_ids
+        # Sprint 7-4: 조직도 기반 동적 결재자 (기안자 팀장 · 부서장 · HR 관리자 · 직무 역할)
+        rule = str(raw.get("assignee_rule") or raw.get("assigneeRule") or "").strip().upper()
+        if rule and rule != "FIXED_USER":
+            if rule not in {"REQUESTER_TEAM_LEAD", "DEPT_HEAD", "HR_ADMIN", "ROLE_NAME"}:
+                raise ValueError(f"노드 '{key}'의 결재자 규칙({rule})이 올바르지 않습니다.")
+            node_obj["assignee_rule"] = rule
+            role_nm = str(raw.get("assignee_role") or raw.get("assigneeRole") or "").strip()
+            if rule == "ROLE_NAME":
+                if not role_nm:
+                    raise ValueError(f"노드 '{key}'는 ROLE_NAME 규칙에 직무 역할명(assignee_role)이 필요합니다.")
+                node_obj["assignee_role"] = role_nm
         when_expr = str(raw.get("when") or "").strip()
         if when_expr:
             node_obj["when"] = when_expr
@@ -877,6 +888,13 @@ def create_workflow_case(
     for n in nodes:
         explicit_ids = n.get("assignee_ids") or n.get("assigneeIds") or []
         picked_user = None
+        dyn_rule = str(n.get("assignee_rule") or "").strip().upper()
+        if dyn_rule and dyn_rule != "FIXED_USER":
+            from app.services.hr_retire_guard_service import resolve_dynamic_assignee
+
+            picked_user = resolve_dynamic_assignee(db, author, dyn_rule, users, str(n.get("assignee_role") or ""))
+        if picked_user is not None:
+            explicit_ids = []
         for aid in explicit_ids:
             try:
                 cand = user_by_id.get(int(aid))

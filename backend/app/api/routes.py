@@ -248,6 +248,11 @@ from app.services.hr_time_52h_service import (
     submit_overtime_request,
     upsert_manual_punch,
 )
+from app.services.hr_retire_guard_service import (
+    complete_insurance_task,
+    get_hr_compliance_overview,
+    get_retirement_simulation,
+)
 from app.services.quality_service import (
     calibrate_gauge,
     create_capa_from_ncr,
@@ -8361,3 +8366,63 @@ def post_hr_leave_promotion_notices_route(
         return res
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+# ==================== Sprint 7-4 Routes: Severance Simulator, Executive Limits, Insurance & Youth Guards ====================
+
+
+@router.get("/hr/retirement-simulation")
+def get_hr_retirement_simulation_route(
+    refDate: str = "",
+    execMultiplier: float = 1.0,
+    articlesRule: bool = False,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_any_permission(db, current_user, ["hr_self", "hr_team", "hr_admin"], "퇴직금 시뮬레이션 조회")
+    flags = _hr_time_flags(db, current_user)
+    return get_retirement_simulation(
+        db,
+        current_user,
+        ref_date=refDate,
+        exec_multiplier=execMultiplier,
+        articles_rule=articlesRule,
+        is_admin=flags["is_admin"],
+        can_hr_admin=flags["can_hr_admin"],
+    )
+
+
+@router.get("/hr/compliance")
+def get_hr_compliance_route(
+    refDate: str = "",
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_any_permission(db, current_user, ["hr_admin"], "4대보험·청년감면 가드 조회")
+    return get_hr_compliance_overview(db, ref_date=refDate)
+
+
+@router.post("/hr/insurance-tasks/{task_id}/done")
+def post_hr_insurance_task_done_route(
+    task_id: str,
+    payload: dict[str, Any],
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_any_permission(db, current_user, ["hr_admin"], "4대보험 신고 처리 기록")
+    try:
+        res = complete_insurance_task(db, task_id, current_user, done=bool(payload.get("done", True)))
+        t = res["task"]
+        record_audit_log(
+            db,
+            actor_email=current_user.email,
+            actor_name=current_user.name,
+            module="HR_INS",
+            action="DONE" if t["done"] else "REOPEN",
+            entity_type="INSURANCE_TASK",
+            entity_id=t["id"],
+            summary=f"{t['empName']} {t['title']} {'처리 완료' if t['done'] else '완료 취소'}",
+        )
+        return res
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc

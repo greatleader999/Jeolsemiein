@@ -6213,8 +6213,8 @@ function navigateToErpDeepLink(action: ErpDeepLinkAction): void {
     }
   } else if (action.tab === 'mdm' && (sub === 'ITEMS' || sub === 'PARTNERS' || sub === 'PERIOD' || sub === 'ASSETS' || sub === 'CASHFLOW' || sub === 'BUDGET' || sub === 'PROJECT' || sub === 'AUDIT')) {
     setMdmSubTab(sub);
-  } else if (action.tab === 'hr' && (sub === 'ORG' || sub === 'PROFILE' || sub === 'ATTEND')) {
-    setHrSubTab(sub as 'ORG' | 'PROFILE' | 'ATTEND');
+  } else if (action.tab === 'hr' && (sub === 'ORG' || sub === 'PROFILE' || sub === 'ATTEND' || sub === 'RETIRE')) {
+    setHrSubTab(sub as 'ORG' | 'PROFILE' | 'ATTEND' | 'RETIRE');
   } else if (action.tab === 'payroll' && sub === 'ATTEND' && canAccessTab('hr')) {
     // Sprint 7-3: 근태·연차 딥링크는 인사·HR > 출퇴근·주 52시간 화면으로 연결한다.
     switchTab('hr');
@@ -12383,8 +12383,8 @@ async function deleteEliminationNow(elimId: string): Promise<void> {
 }
 
 // ==================== Sprint 7-1 & 7-2: 동적 직무 역할 · 조직도 · 인사카드 · 발령 · 증명서 ====================
-function setHrSubTab(sub: 'ORG' | 'PROFILE' | 'ATTEND'): void {
-  (['ORG', 'PROFILE', 'ATTEND'] as const).forEach((k) => {
+function setHrSubTab(sub: 'ORG' | 'PROFILE' | 'ATTEND' | 'RETIRE'): void {
+  (['ORG', 'PROFILE', 'ATTEND', 'RETIRE'] as const).forEach((k) => {
     document.getElementById(`hr-sub-${k}`)?.classList.toggle('hidden', k !== sub);
     const btn = document.getElementById(`btn-hr-sub-${k}`);
     if (btn) {
@@ -12399,6 +12399,9 @@ function setHrSubTab(sub: 'ORG' | 'PROFILE' | 'ATTEND'): void {
   }
   if (sub === 'ATTEND') {
     void loadHrTime52h();
+  }
+  if (sub === 'RETIRE') {
+    void loadHrRetirement();
   }
 }
 
@@ -12908,6 +12911,156 @@ async function recordLeavePromotion(stage: 1 | 2): Promise<void> {
     await loadHrTime52h();
   } catch (err: any) {
     showToast(err?.message || '연차촉진 통보 기록 실패');
+  }
+}
+
+// ==================== Sprint 7-4: 퇴직금 · 임원 한도 · 4대보험 · 청년감면 가드 ====================
+async function loadHrRetirement(): Promise<void> {
+  if (!canAccessTab('hr')) return;
+  const canAdmin = hasPerm('hr_admin');
+  const dateEl = document.getElementById('hr-ret-date') as HTMLInputElement | null;
+  if (dateEl && !dateEl.value) dateEl.value = localIsoDate();
+  const refDate = dateEl?.value || '';
+  const mult = (document.getElementById('hr-ret-mult') as HTMLInputElement | null)?.value || '1';
+  const articles = !!(document.getElementById('hr-ret-articles') as HTMLInputElement | null)?.checked;
+  ['hr-ret-mult-wrap', 'hr-ret-articles-wrap', 'hr-compliance-card'].forEach((id) =>
+    document.getElementById(id)?.classList.toggle('hidden', !canAdmin)
+  );
+  try {
+    const res = await apiGet<any>(
+      `/api/hr/retirement-simulation?refDate=${encodeURIComponent(refDate)}&execMultiplier=${encodeURIComponent(mult)}&articlesRule=${articles}`
+    );
+    const k = res.kpis || {};
+    const tile = (label: string, val: string, cls = '') =>
+      `<div class="p-3 rounded-xl bg-[var(--card)] border border-[var(--border)]"><div class="text-[var(--muted-foreground)]">${label}</div><div class="text-base font-semibold tabular-nums mt-0.5 ${cls}">${val}</div></div>`;
+    const kpiBox = document.getElementById('hr-ret-kpis');
+    if (kpiBox) {
+      kpiBox.innerHTML =
+        tile(canAdmin ? '퇴직급여충당부채 추계' : '내 예상 퇴직금', fmt(k.totalSeveranceLiabilityKrw || 0), 'text-[var(--primary)]') +
+        tile('퇴직금 대상 (1년 이상)', `${k.eligibleCount || 0} / ${k.employeeCount || 0}명`) +
+        (canAdmin
+          ? tile('월 적립 추천액', fmt(k.monthlyAccrualKrw || 0)) +
+            tile('임원 한도 점검', `${k.executiveAlertCount || 0}건`, k.executiveAlertCount ? 'text-[var(--warning)]' : '')
+          : '');
+    }
+    const jEl = document.getElementById('hr-ret-journal');
+    if (jEl) {
+      const j = res.journalSuggestion;
+      jEl.classList.toggle('hidden', !j);
+      if (j) {
+        jEl.innerHTML = `<span class="font-semibold">${escHtml(j.memo)}</span> · 차변 ${escHtml(j.debit.account)} ${fmt(j.debit.amountKrw)} / 대변 ${escHtml(j.credit.account)} ${fmt(j.credit.amountKrw)}`;
+      }
+    }
+    const rows: any[] = res.employees || [];
+    const tBody = document.getElementById('hr-ret-tbody');
+    if (tBody) {
+      tBody.innerHTML = rows.length
+        ? rows
+            .map(
+              (r) => `<tr class="hover:bg-[var(--content)]/50">
+                <td class="p-2.5 whitespace-nowrap"><div class="font-medium">${escHtml(r.empName)}${r.isExecutive ? ' <span class="px-1 py-0.5 rounded bg-[var(--content)] border border-[var(--card-border)] text-[9px]">임원</span>' : ''}</div><div class="text-[10px] text-[var(--muted-foreground)]">${escHtml(r.empId)} · ${escHtml(r.deptName)} · 입사 ${escHtml(r.hireDate)}</div></td>
+                <td class="p-2.5 text-right tabular-nums whitespace-nowrap">${Number(r.serviceDays).toLocaleString('ko-KR')}일<div class="text-[10px] text-[var(--muted-foreground)]">${r.serviceYears}년</div></td>
+                <td class="p-2.5 text-right tabular-nums whitespace-nowrap">${fmt(r.threeMonthWageKrw)}<div class="text-[10px] text-[var(--muted-foreground)]">${r.threeMonthDays}일</div></td>
+                <td class="p-2.5 text-right tabular-nums whitespace-nowrap">${fmt(r.avgDailyWageKrw)}</td>
+                <td class="p-2.5 text-right tabular-nums whitespace-nowrap">${fmt(r.ordinaryDailyWageKrw)}</td>
+                <td class="p-2.5 whitespace-nowrap">${r.dailyWageBasis === 'AVERAGE' ? '평균임금' : '통상임금'}</td>
+                <td class="p-2.5 text-right tabular-nums whitespace-nowrap font-semibold">${r.eligible ? fmt(r.severanceKrw) : '<span class="text-[var(--muted-foreground)] font-normal">1년 미만</span>'}</td>
+              </tr>`
+            )
+            .join('')
+        : `<tr><td colspan="7" class="py-6 text-center text-[var(--muted-foreground)]">조회 범위 안에 재직 임직원이 없습니다.</td></tr>`;
+    }
+    const execRows = rows.filter((r) => r.executive);
+    document.getElementById('hr-exec-card')?.classList.toggle('hidden', !canAdmin || execRows.length === 0);
+    const eBody = document.getElementById('hr-exec-tbody');
+    if (eBody) {
+      eBody.innerHTML = execRows
+        .map((r) => {
+          const x = r.executive;
+          const verdict = x.flags.length
+            ? x.flags.map((f: string) => `<div class="text-[var(--warning)]">${escHtml(f)}</div>`).join('')
+            : '<span class="text-[var(--success)]">한도 이내</span>';
+          return `<tr class="hover:bg-[var(--content)]/50">
+            <td class="p-2.5 whitespace-nowrap font-medium">${escHtml(r.empName)}</td>
+            <td class="p-2.5 text-right tabular-nums whitespace-nowrap">${x.yearsBefore2020}년 / ${x.yearsSince2020}년</td>
+            <td class="p-2.5 text-right tabular-nums whitespace-nowrap">${fmt(x.plannedPayKrw)}</td>
+            <td class="p-2.5 text-right tabular-nums whitespace-nowrap">${x.corpTaxLimitKrw === null ? '정관 규정' : fmt(x.corpTaxLimitKrw)}</td>
+            <td class="p-2.5 text-right tabular-nums whitespace-nowrap">${fmt(x.incomeTaxLimitKrw)}</td>
+            <td class="p-2.5 text-[11px]">${verdict}</td>
+          </tr>`;
+        })
+        .join('');
+    }
+    if (canAdmin) await loadHrCompliance();
+  } catch (err: any) {
+    showToast(err?.message || '퇴직금 시뮬레이션 조회 실패');
+  }
+}
+
+async function loadHrCompliance(): Promise<void> {
+  try {
+    const res = await apiGet<any>('/api/hr/compliance');
+    const badge: Record<string, [string, string]> = {
+      DONE: ['완료', 'bg-[var(--success)]/15 text-[var(--success)]'],
+      OVERDUE: ['기한 경과', 'bg-[var(--error)]/15 text-[var(--error)]'],
+      DUE_SOON: ['기한 임박', 'bg-[var(--warning)]/15 text-[var(--warning)]'],
+      OPEN: ['대기', 'bg-[var(--content)] text-[var(--muted-foreground)]'],
+    };
+    const tasks: any[] = res.insuranceTasks || [];
+    const iBody = document.getElementById('hr-ins-tbody');
+    if (iBody) {
+      iBody.innerHTML = tasks.length
+        ? tasks
+            .map((t) => {
+              const [lbl, cls] = badge[t.status] || badge.OPEN;
+              const act = t.done
+                ? `<button type="button" onclick="toggleHrInsuranceTask('${escHtml(t.id)}', false)" class="btn-secondary h-6 px-2 rounded text-[10px]">완료 취소</button>`
+                : `<button type="button" onclick="toggleHrInsuranceTask('${escHtml(t.id)}', true)" class="btn-primary h-6 px-2 rounded text-[10px]">처리 완료</button>`;
+              return `<tr class="hover:bg-[var(--content)]/50">
+                <td class="p-2.5 whitespace-nowrap font-medium">${escHtml(t.empName)} <span class="text-[10px] text-[var(--muted-foreground)]">${t.eventType === 'HIRE' ? '입사' : '퇴직'}</span></td>
+                <td class="p-2.5">${escHtml(t.title)}</td>
+                <td class="p-2.5 whitespace-nowrap tabular-nums">${escHtml(t.eventDate)}</td>
+                <td class="p-2.5 whitespace-nowrap tabular-nums">${escHtml(t.dueDate)}${!t.done && t.daysLeft >= 0 ? ` <span class="text-[10px] text-[var(--muted-foreground)]">D-${t.daysLeft}</span>` : ''}</td>
+                <td class="p-2.5 whitespace-nowrap"><span class="px-1.5 py-0.5 rounded text-[10px] font-semibold ${cls}">${lbl}</span></td>
+                <td class="p-2.5 text-right whitespace-nowrap"><div class="table-action-group">${act}</div></td>
+              </tr>`;
+            })
+            .join('')
+        : `<tr><td colspan="6" class="py-6 text-center text-[var(--muted-foreground)]">입사·퇴직 발령이 등록되면 신고 항목이 자동으로 만들어집니다.</td></tr>`;
+    }
+    const yBox = document.getElementById('hr-youth-list');
+    if (yBox) {
+      const ys: any[] = res.youthReductions || [];
+      yBox.innerHTML = ys.length
+        ? ys
+            .map((y) => {
+              const cls =
+                y.status === 'EXPIRED'
+                  ? 'text-[var(--muted-foreground)]'
+                  : y.status === 'D60'
+                    ? 'text-[var(--warning)] font-semibold'
+                    : 'text-[var(--success)]';
+              const txt = y.status === 'EXPIRED' ? '만료' : `D-${y.daysLeft}`;
+              return `<div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 p-2 rounded-lg bg-[var(--content)]/60 border border-[var(--card-border)]">
+                <span class="min-w-0"><span class="font-medium">${escHtml(y.empName)}</span> <span class="text-[10px] text-[var(--muted-foreground)]">입사 ${escHtml(y.hireDate)}</span></span>
+                <span class="tabular-nums whitespace-nowrap ${cls}">${escHtml(y.expiryDate)} · ${txt}</span>
+              </div>`;
+            })
+            .join('')
+        : `<div class="text-[11px] text-[var(--muted-foreground)]">감면 대상 청년 직원이 없습니다.</div>`;
+    }
+  } catch (err: any) {
+    showToast(err?.message || '4대보험·청년감면 가드 조회 실패');
+  }
+}
+
+async function toggleHrInsuranceTask(taskId: string, done: boolean): Promise<void> {
+  try {
+    await apiPost(`/api/hr/insurance-tasks/${encodeURIComponent(taskId)}/done`, { done });
+    showToast(done ? '신고 처리 완료로 기록했습니다.' : '완료 기록을 취소했습니다.');
+    await loadHrCompliance();
+  } catch (err: any) {
+    showToast(err?.message || '신고 처리 기록 실패');
   }
 }
 
@@ -13559,6 +13712,8 @@ Object.assign(window, {
   decideHrLeave,
   saveHrManualPunch,
   submitHrOvertime,
+  loadHrRetirement,
+  toggleHrInsuranceTask,
   decideHrOvertime,
   toggleAllHrPromo,
   recordLeavePromotion,

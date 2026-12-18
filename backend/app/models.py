@@ -1662,3 +1662,23 @@ class ErpLeavePromotionNotice(Base):
     note: Mapped[str] = mapped_column(String(255), nullable=False, default="")
     notified_by: Mapped[str] = mapped_column(String(100), nullable=False, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class ErpHrInsuranceTask(Base):
+    """입사·퇴직 발령에서 만든 4대보험 취득·상실 신고 및 퇴직금 지급 체크리스트."""
+
+    __tablename__ = "erp_hr_insurance_tasks"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    appointment_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
+    emp_id: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+    emp_name: Mapped[str] = mapped_column(String(80), nullable=False, default="")
+    event_type: Mapped[str] = mapped_column(String(16), nullable=False, default="HIRE")
+    task_code: Mapped[str] = mapped_column(String(32), nullable=False, default="")
+    title: Mapped[str] = mapped_column(String(160), nullable=False, default="")
+    event_date: Mapped[str] = mapped_column(String(10), nullable=False, default="")
+    due_date: Mapped[str] = mapped_column(String(10), nullable=False, default="", index=True)
+    done: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    done_by: Mapped[str] = mapped_column(String(100), nullable=False, default="")
+    done_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

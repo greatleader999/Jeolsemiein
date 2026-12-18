@@ -26,9 +26,20 @@ export interface StudioStep {
   completion: StudioCompletion;
   quorum?: number;
   assignee_ids?: number[];
+  assignee_rule?: StudioAssigneeRule;
+  assignee_role?: string;
   when?: string;
   rework?: StudioReworkRule[];
 }
+
+export type StudioAssigneeRule = '' | 'REQUESTER_TEAM_LEAD' | 'DEPT_HEAD' | 'HR_ADMIN' | 'ROLE_NAME';
+
+const ASSIGNEE_RULE_LABELS: Record<string, string> = {
+  REQUESTER_TEAM_LEAD: '기안자 팀장',
+  DEPT_HEAD: '기안자 본부·부서장',
+  HR_ADMIN: 'HR 관리자',
+  ROLE_NAME: '직무 역할 지정',
+};
 
 export interface StudioBlueprint {
   id: string;
@@ -461,6 +472,10 @@ function normalizeStep(raw: any, idx: number): StudioStep {
     assignee_ids: Array.isArray(raw?.assignee_ids)
       ? raw.assignee_ids.map(Number).filter((x: number) => Number.isFinite(x) && x > 0)
       : [],
+    assignee_rule: (['REQUESTER_TEAM_LEAD', 'DEPT_HEAD', 'HR_ADMIN', 'ROLE_NAME'].includes(String(raw?.assignee_rule || '').toUpperCase())
+      ? String(raw.assignee_rule).toUpperCase()
+      : '') as StudioAssigneeRule,
+    assignee_role: raw?.assignee_role ? String(raw.assignee_role) : '',
     when: raw?.when ? String(raw.when) : '',
     rework: Array.isArray(raw?.rework)
       ? raw.rework.map((r: any) => ({
@@ -731,7 +746,15 @@ export class WorkflowStudioController {
           detail: '단계 제목 입력 필요',
         });
       }
-      if ((!s.assignee_ids || s.assignee_ids.length === 0) && !s.role.trim()) {
+      if (s.assignee_rule === 'ROLE_NAME' && !(s.assignee_role || '').trim()) {
+        issues.push({
+          nodeKey: s.key,
+          fieldId: 'wf-insp-rule-role',
+          label: `${s.title || s.key} 결재 역할 누락`,
+          detail: '직무 역할 지정 규칙에는 역할명이 필요',
+        });
+      }
+      if (!s.assignee_rule && (!s.assignee_ids || s.assignee_ids.length === 0) && !s.role.trim()) {
         issues.push({
           nodeKey: s.key,
           fieldId: 'wf-insp-people-filter',
@@ -896,6 +919,8 @@ export class WorkflowStudioController {
     copy.completion = src.completion;
     copy.quorum = src.quorum;
     copy.assignee_ids = [...(src.assignee_ids || [])];
+    copy.assignee_rule = src.assignee_rule || '';
+    copy.assignee_role = src.assignee_role || '';
     copy.after = [src.key];
     const dropPos = p
       ? { x: this.snapCoord(p.x + BOX.width + 48), y: this.snapCoord(p.y + 32) }
@@ -1343,7 +1368,7 @@ export class WorkflowStudioController {
                   <span class="font-mono text-[10px] text-[var(--muted-foreground)]">${e(s.key)}</span>
                 </div>
                 <div class="text-[11px] text-[var(--muted-foreground)] mt-0.5">
-                  ${e(s.dept)} · ${e(assignees || s.role || '역할 자동배정')} · 선행: ${s.after.length ? e(s.after.join(', ')) : '시작(Root)'} · SLA ${s.sla_hours}h
+                  ${e(s.dept)} · ${e(s.assignee_rule ? `조직도: ${ASSIGNEE_RULE_LABELS[s.assignee_rule]}${s.assignee_rule === 'ROLE_NAME' && s.assignee_role ? ` (${s.assignee_role})` : ''}` : assignees || s.role || '역할 자동배정')} · 선행: ${s.after.length ? e(s.after.join(', ')) : '시작(Root)'} · SLA ${s.sla_hours}h
                 </div>
               </div>
             </div>
@@ -1468,6 +1493,26 @@ export class WorkflowStudioController {
             <span class="text-[11px] text-[var(--muted-foreground)]">SLA (시간)</span>
             <input id="wf-insp-sla" type="number" min="1" max="720" value="${step.sla_hours}" ${ro ? 'disabled' : ''} class="mt-0.5 w-full px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" />
           </label>
+        </div>
+
+        <div class="grid grid-cols-2 gap-2">
+          <label class="block">
+            <span class="text-[11px] text-[var(--muted-foreground)]">결재자 배정 방식</span>
+            <select id="wf-insp-rule" ${ro ? 'disabled' : ''} class="mt-0.5 w-full px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]">
+              <option value="" ${!step.assignee_rule ? 'selected' : ''}>지정 담당자 · 역할 라벨</option>
+              ${Object.entries(ASSIGNEE_RULE_LABELS)
+                .map(([k, v]) => `<option value="${k}" ${step.assignee_rule === k ? 'selected' : ''}>조직도: ${e(v)}</option>`)
+                .join('')}
+            </select>
+          </label>
+          ${
+            step.assignee_rule === 'ROLE_NAME'
+              ? `<label class="block">
+                  <span class="text-[11px] text-[var(--muted-foreground)]">결재 직무 역할명</span>
+                  <input id="wf-insp-rule-role" type="text" value="${e(step.assignee_role || '')}" placeholder="예: 공장장" ${ro ? 'disabled' : ''} class="mt-0.5 w-full px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" />
+                </label>`
+              : `<div class="text-[10px] text-[var(--muted-foreground)] self-end pb-1">${step.assignee_rule ? '기안 시 인사·HR 조직도에서 결재자를 찾고, 못 찾으면 아래 지정 담당자로 배정합니다.' : ''}</div>`
+          }
         </div>
 
         <div class="grid grid-cols-2 gap-2">
@@ -2213,6 +2258,13 @@ export class WorkflowStudioController {
     }
     const slaIn = document.getElementById('wf-insp-sla') as HTMLInputElement | null;
     if (slaIn) slaIn.onchange = () => { this.pushHistory(); patchStep({ sla_hours: Math.max(1, Number(slaIn.value || 24)) }); };
+    const ruleSel = document.getElementById('wf-insp-rule') as HTMLSelectElement | null;
+    if (ruleSel) ruleSel.onchange = () => { this.pushHistory(); patchStep({ assignee_rule: ruleSel.value as StudioAssigneeRule }); };
+    const ruleRoleIn = document.getElementById('wf-insp-rule-role') as HTMLInputElement | null;
+    if (ruleRoleIn) {
+      ruleRoleIn.oninput = () => patchStep({ assignee_role: ruleRoleIn.value }, false);
+      ruleRoleIn.onblur = () => this.render();
+    }
     const sysSel = document.getElementById('wf-insp-system') as HTMLSelectElement | null;
     if (sysSel) sysSel.onchange = () => { this.pushHistory(); patchStep({ system: sysSel.value as 'JEOLSEMIEIN' | 'TECHMENTOR' }); };
     const compSel = document.getElementById('wf-insp-completion') as HTMLSelectElement | null;

@@ -807,6 +807,10 @@ def get_unified_notifications(db: Session, user: User, allowed_domains: set[str]
             # 급여·원장 권한자는 위 7)에서 전사 휴가 대기 알림을 이미 받는다.
             include_leaves=not ("payroll" in allowed_domains or "ledger" in allowed_domains),
         )
+        if resolve_access_level(db, user) == "ADMIN" or user_has_permission(db, user, "hr_admin"):
+            from app.services.hr_retire_guard_service import build_hr_compliance_notifications
+
+            hr_items.extend(build_hr_compliance_notifications(db, user))
         cat_counts["HR"] += len(hr_items)
         items.extend(hr_items)
 

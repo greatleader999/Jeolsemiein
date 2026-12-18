@@ -328,20 +328,43 @@ def delete_project(db: Session, project_id: str) -> dict[str, Any]:
 # ==================== 3. HR Lite: Attendance, Annual Leave & Expense Claims ====================
 
 
-def calc_legal_annual_leave(hire_date_str: str, ref_year: int = 2026) -> float:
-    """Korean Labor Standards Act Art. 60: <1yr up to 11 days; >=1yr 15 + floor((yrs-1)/2) max 25."""
+def calc_legal_annual_leave(hire_date_str: str, ref_year: int = 2026, as_of: date | None = None) -> float:
+    """Korean Labor Standards Act Art. 60: <1yr up to 11 days; >=1yr 15 + floor((yrs-1)/2) max 25.
+    as_of를 주면 연말이 아니라 그 날짜까지 실제로 생긴 연차만 센다 (퇴직금 추정 기준일용)."""
     try:
         hd = date.fromisoformat(str(hire_date_str or "2026-01-01")[:10])
     except ValueError:
         return 15.0
-    ref_end = date(int(ref_year), 12, 31)
+    ref_end = as_of or date(int(ref_year), 12, 31)
     if hd > ref_end:
         return 0.0
     completed_months = (ref_end.year - hd.year) * 12 + (ref_end.month - hd.month)
+    if as_of is not None and as_of.day < hd.day:
+        completed_months -= 1
     if completed_months < 12:
         return float(max(0, min(11, completed_months)))
     years = max(1, completed_months // 12)
     return float(min(25, 15 + max(0, (years - 1) // 2)))
+
+
+def overtime_premium_applies(db: Session) -> bool:
+    """가산수당 지급 여부. 설정이 AUTO면 대표·임원을 뺀 재직 근로자가 5명 이상일 때만 가산한다."""
+    from app.models import CompanyConfig
+
+    row = db.query(CompanyConfig).filter(CompanyConfig.key == "ot_premium_policy").first()
+    policy = str(row.value if row else "AUTO").strip().upper() or "AUTO"
+    if policy == "ALWAYS":
+        return True
+    if policy == "EXEMPT":
+        return False
+    workers = 0
+    for e in db.query(MasterEmployee).filter(MasterEmployee.status == "ACTIVE").all():
+        raw = str(e.raw_type or "").upper()
+        etype = str(e.employment_type or "")
+        if raw in {"CORP_CEO", "EXECUTIVE"} or "임원" in etype or "대표" in etype:
+            continue
+        workers += 1
+    return workers >= 5
 
 
 def calc_overtime_pay_krw(
@@ -350,9 +373,13 @@ def calc_overtime_pay_krw(
     night_hours: float,
     holiday_hours: float,
     holiday_over8_hours: float = 0.0,
+    premium: bool = True,
 ) -> int:
-    """근로기준법 제56조: 연장 1.5배, 야간 가산 0.5배, 휴일 8시간 이내 1.5배·8시간 초과분 2.0배."""
+    """근로기준법 제56조: 연장 1.5배, 야간 가산 0.5배, 휴일 8시간 이내 1.5배·8시간 초과분 2.0배.
+    상시 4명 이하 사업장은 제56조가 적용되지 않으므로(시행령 별표1) premium=False면 일한 시간만큼 1배로 준다."""
     hourly = max(0.0, float(base_salary or 0) / 209.0)
+    if not premium:
+        return round(hourly * (float(overtime_hours) + float(holiday_hours)))
     pay = hourly * (
         float(overtime_hours) * 1.5
         + float(night_hours) * 0.5
@@ -449,7 +476,7 @@ def upsert_attendance_log(db: Session, payload: dict[str, Any]) -> dict[str, Any
     # 휴일 하루 8시간을 넘긴 시간(2.0배 대상)은 따로 받아 가산한다
     hol_over8_h = min(hol_h, max(0.0, float(payload.get("holidayOver8Hours") or 0.0)))
     late = max(0, int(payload.get("lateCount") or 0))
-    ot_pay = calc_overtime_pay_krw(int(emp.base_salary or 0), ot_h, night_h, hol_h, hol_over8_h)
+    ot_pay = calc_overtime_pay_krw(int(emp.base_salary or 0), ot_h, night_h, hol_h, hol_over8_h, overtime_premium_applies(db))
 
     row = (
         db.query(ErpAttendanceLog)

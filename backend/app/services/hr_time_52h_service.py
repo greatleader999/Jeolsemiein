@@ -27,6 +27,7 @@ from app.services.enterprise_ops_v5_service import (
     calc_legal_annual_leave,
     calc_overtime_pay_krw,
     create_leave_request,
+    overtime_premium_applies,
     decide_leave_request,
 )
 from app.services.erp_crud_service import next_doc_no
@@ -257,7 +258,7 @@ def _sync_emp_monthly_attendance_from_punches(db: Session, emp: MasterEmployee, 
         hol_over8 += max(0.0, r_hol - 8.0)
         unapproved += (e_ot - r_ot) + (float(p.holiday_hours or 0.0) - r_hol)
     ot_h, night_h, hol_h = round(ot_h, 2), round(night_h, 2), round(hol_h, 2)
-    ot_pay = calc_overtime_pay_krw(int(emp.base_salary or 0), ot_h, night_h, hol_h, hol_over8)
+    ot_pay = calc_overtime_pay_krw(int(emp.base_salary or 0), ot_h, night_h, hol_h, hol_over8, overtime_premium_applies(db))
 
     row = (
         db.query(ErpAttendanceLog)

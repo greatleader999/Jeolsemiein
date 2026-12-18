@@ -340,7 +340,7 @@ def get_retirement_simulation(
     total_monthly_accrual = 0
     exec_alerts = 0
     for e in emps:
-        remain = max(0.0, calc_legal_annual_leave(e.hire_date, ref.year) - used.get(e.emp_id, 0.0))
+        remain = max(0.0, calc_legal_annual_leave(e.hire_date, ref.year, as_of=ref) - used.get(e.emp_id, 0.0))
         sev = calc_severance(e, ref, remain, bonuses.get(e.emp_id, 0), ot_3m.get(e.emp_id, 0))
         row: dict[str, Any] = {
             "empId": e.emp_id,

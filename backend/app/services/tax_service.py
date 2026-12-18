@@ -78,12 +78,18 @@ def calculate_income_or_corp_tax(
             break
 
     calculated_national = floor10(max(0.0, base * rate - deduction))
-    min_tax_floor = floor10(base * 0.07) if (not is_indiv and is_sme) else 0
+    # 최저한세 (조세특례제한법 제132조): 중소기업 7%, 일반법인 100억 이하 10%·1,000억 이하 12%·초과 17%
+    if is_indiv:
+        min_tax_floor = 0
+    elif is_sme:
+        min_tax_floor = floor10(base * 0.07)
+    else:
+        min_tax_floor = floor10(min(base, 10_000_000_000) * 0.10 + min(max(0, base - 10_000_000_000), 90_000_000_000) * 0.12 + max(0, base - 100_000_000_000) * 0.17)
 
     after_general = calculated_national
     gen_cred = max(0, int(round(general_credits or 0)))
     if gen_cred > 0:
-        if not is_indiv and is_sme:
+        if not is_indiv:
             allowed = max(0, calculated_national - min_tax_floor)
             after_general = calculated_national - min(gen_cred, allowed)
         else:
@@ -226,13 +232,20 @@ def calculate_vat_estimate(stats: dict[str, Any], vat_type: str = "GENERAL", ent
             return {"vatOut": stats["vatOut"], "vatIn": 0, "cardCredit": 0, "estVat": 0, "vatMode": "SIMPLIFIED", "exempted": True}
         s_out = max(0, int(round((stats["revenue"] + stats["vatOut"]) * 0.30 * 0.1)))
         s_cred = int(round(max(0, stats.get("deductiblePurchaseGross", 0)) * 0.005))
-        return {"vatOut": s_out, "vatIn": s_cred, "cardCredit": 0, "estVat": floor10(max(0, s_out - s_cred)), "vatMode": "SIMPLIFIED", "exempted": False}
+        # 신용카드 등 발행세액공제는 간이과세자도 받는다 (화면 계산과 같은 기준)
+        s_card = 0
+        if stats.get("cardSalesGross", 0) > 0:
+            s_card = min(int(round(10_000_000 * (months_count / 12.0))), int(round(stats["cardSalesGross"] * 0.013)))
+        return {"vatOut": s_out, "vatIn": s_cred, "cardCredit": s_card, "estVat": floor10(max(0, s_out - s_cred - s_card)), "vatMode": "SIMPLIFIED", "exempted": False}
 
     card_credit = 0
-    annual_gross = (stats["revenue"] + stats["vatOut"]) * (12.0 / months_count)
+    # 10억원 기준은 부가세를 뺀 공급가액이다
+    annual_gross = stats["revenue"] * (12.0 / months_count)
     card_sales = max(0, stats.get("cardSalesGross", 0))
     if is_indiv and annual_gross <= 1_000_000_000 and card_sales > 0:
         card_credit = min(int(round(10_000_000 * (months_count / 12.0))), int(round(card_sales * 0.013)))
 
-    est_vat = max(0, stats["vatOut"] - stats["vatIn"] - card_credit)
+    # 매입세액이 더 크면 환급(음수). 카드 발행세액공제는 납부세액까지만 공제한다
+    card_credit = min(card_credit, max(0, stats["vatOut"] - stats["vatIn"]))
+    est_vat = stats["vatOut"] - stats["vatIn"] - card_credit
     return {"vatOut": stats["vatOut"], "vatIn": stats["vatIn"], "cardCredit": card_credit, "estVat": est_vat, "vatMode": "GENERAL"}

@@ -3653,6 +3653,14 @@
                   </select>
                 </label>
                 <label class="space-y-1.5 block">
+                  <span class="text-[var(--muted-foreground)]">연장·야간·휴일 가산수당 (근로기준법 제56조)</span>
+                  <select id="cfg-ot-premium" class="w-full px-3 py-2 rounded-lg bg-[var(--content)] border border-[var(--border)]">
+                    <option value="AUTO">자동 (대표·임원 제외 상시 5인 이상이면 가산)</option>
+                    <option value="ALWAYS">항상 가산 지급 (5인 미만이어도 회사 규정으로 지급)</option>
+                    <option value="EXEMPT">가산 없음 (5인 미만 사업장, 일한 시간만 1배 지급)</option>
+                  </select>
+                </label>
+                <label class="space-y-1.5 block">
                   <span class="text-[var(--muted-foreground)]">산재보험료율 (%) · 사업종류별 고시 요율 + 출퇴근재해</span>
                   <input id="cfg-iaci-rate" type="number" step="0.01" min="0.1" max="19" value="1.47" class="w-full px-3 py-2 rounded-lg bg-[var(--content)] border border-[var(--border)] tabular-nums" />
                 </label>

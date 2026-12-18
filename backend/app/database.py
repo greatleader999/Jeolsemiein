@@ -84,6 +84,7 @@ def init_db() -> None:
         "master_employees": {
             "non_tax_car": "BIGINT NOT NULL DEFAULT 0",
             "non_tax_childcare": "BIGINT NOT NULL DEFAULT 0",
+            "childcare_kids": "INTEGER NOT NULL DEFAULT 1",
             "non_tax_research": "BIGINT NOT NULL DEFAULT 0",
             "custom_bonus": "BIGINT NOT NULL DEFAULT 0",
             "resign_date": "VARCHAR(10) NOT NULL DEFAULT ''",
@@ -103,6 +104,7 @@ def init_db() -> None:
             "permissions_json": "TEXT NOT NULL DEFAULT ''",
         },
         "tx_ledger": {
+            "vehicle_no": "VARCHAR(20) NOT NULL DEFAULT ''",
             "source_doc_type": "VARCHAR(24) NOT NULL DEFAULT ''",
             "source_doc_id": "VARCHAR(64) NOT NULL DEFAULT ''",
             "entity_code": "VARCHAR(24) NOT NULL DEFAULT 'HQ'",

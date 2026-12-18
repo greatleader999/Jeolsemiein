@@ -69,6 +69,8 @@ class TxLedger(Base):
     external_source: Mapped[str] = mapped_column(String(32), nullable=False, default="")
     external_tx_id: Mapped[str] = mapped_column(String(80), nullable=False, default="")
     project_code: Mapped[str] = mapped_column(String(40), nullable=False, default="")
+    # 업무용 승용차 비용 한도를 차량별로 따지기 위한 차량번호 (차량 계정 전표에만 입력)
+    vehicle_no: Mapped[str] = mapped_column(String(20), nullable=False, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
@@ -100,6 +102,8 @@ class MasterEmployee(Base):
     non_tax_meal: Mapped[int] = mapped_column(BigInteger, nullable=False, default=200000)
     non_tax_car: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
     non_tax_childcare: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    # 보육수당 비과세 대상 자녀 수 (6세 이하, 자녀 1명당 월 20만원까지 비과세)
+    childcare_kids: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     non_tax_research: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
     custom_bonus: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="ACTIVE")

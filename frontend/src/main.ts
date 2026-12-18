@@ -442,6 +442,7 @@ let companyProfile = {
   vehicleCount: 2,
   vehicleLogWritten: false,
   insSizeTier: 'AUTO',
+  otPremiumPolicy: 'AUTO',
   iaciRatePct: 1.47,
   businessCode: '722000 (소프트웨어 개발)',
   mainProducts: '',
@@ -975,6 +976,12 @@ function calcIncomeTaxBreakdown(taxable: number) {
 }
 
 // year를 주면 그 사업연도 세율로 계산한다 (전기 비교 열은 전기 세율)
+function corpMinimumTax(taxable: number, isSme: boolean): number {
+  const b = Math.max(0, taxable);
+  if (isSme) return b * 0.07;
+  return Math.min(b, 1e10) * 0.1 + Math.min(Math.max(0, b - 1e10), 9e10) * 0.12 + Math.max(0, b - 1e11) * 0.17;
+}
+
 function calcEntityTaxBreakdown(taxable: number, year?: number) {
   return companyProfile.bizType === 'INDIVIDUAL' ? calcIncomeTaxBreakdown(taxable) : calcCorpTaxBreakdown(taxable, year);
 }
@@ -1110,6 +1117,8 @@ function getSelectedPeriodStats(override?: {
   type?: 'MONTH' | 'QUARTER' | 'HALF' | 'YEAR';
   year?: string;
   ytdInner?: boolean;
+  // 재무보고서의 별도·연결 범위. 없으면 원장 전체 (대시보드)
+  scope?: 'CONSOLIDATED' | 'SEPARATE';
 }) {
   const selEl = document.getElementById('dash-period-key') as HTMLSelectElement | null;
   const opts = getPeriodOptions(dashYear)[dashPeriodType];
@@ -1119,7 +1128,19 @@ function getSelectedPeriodStats(override?: {
   const cat = (document.getElementById('dash-category-filter') as HTMLSelectElement | null)?.value || 'ALL';
   const keyword = ((document.getElementById('dash-search-input') as HTMLInputElement | null)?.value || '').trim().toLowerCase();
 
-  const periodRows = ledgerRows.filter((r) => isPostedRow(r) && rowInYear(r, statYear) && chosen.months.includes(Number(String(r.date).slice(5, 7)) - 1));
+  const scope = override?.scope;
+  const entOf = (r: any) => String(r.entityCode || 'HQ').toUpperCase();
+  // 연결 범위: 모기업과 완전연결(FULL) 종속기업만 합산한다. 별도 범위: 모기업(HQ) 전표만
+  const consMembers = new Set<string>(
+    (consolidationStmtCache?.entities || [])
+      .filter((x: any) => x.entityRole === 'PARENT' || x.consolidationMethod === 'FULL')
+      .map((x: any) => String(x.entityCode || '').toUpperCase())
+  );
+  const inScope = (r: any) =>
+    !scope ? true : scope === 'SEPARATE' ? entOf(r) === 'HQ' : consMembers.size === 0 || consMembers.has(entOf(r));
+  const periodRows = ledgerRows.filter(
+    (r) => isPostedRow(r) && inScope(r) && rowInYear(r, statYear) && chosen.months.includes(Number(String(r.date).slice(5, 7)) - 1)
+  );
   let revenue = 0, totalCost = 0, cogs = 0, labor = 0, sales = 0, rent = 0, admin = 0;
   let vatOut = 0, vatIn = 0, deductiblePurchaseGross = 0, cardSalesGross = 0;
   let nonOpLedger = 0;
@@ -1155,6 +1176,16 @@ function getSelectedPeriodStats(override?: {
     }
   });
 
+  if (scope === 'CONSOLIDATED') {
+    // 내부거래 제거: 연결 실체 안에서 사고판 매출과 그만큼의 매출원가를 뺀다 (서버 연결재무제표와 같은 방식)
+    const icRev = periodRows
+      .filter((r: any) => r.type === '매출' && !isNonOpRow(r) && (r.isIntercompany || (r.counterpartyEntityCode && String(r.counterpartyEntityCode).toUpperCase() !== entOf(r))))
+      .reduce((s2: number, r: any) => s2 + (Number(r.supply) || 0), 0);
+    revenue -= icRev;
+    const cogsCut = Math.min(cogs, icRev);
+    cogs -= cogsCut;
+    totalCost -= cogsCut;
+  }
   const sga = totalCost - cogs;
   const opProfit = revenue - totalCost;
   let estVat = 0;
@@ -1185,7 +1216,9 @@ function getSelectedPeriodStats(override?: {
     if (companyProfile.bizType === 'INDIVIDUAL' && annualGrossEst <= 1000000000 && positiveCardSales > 0) {
       cardIssuanceCredit = Math.min(Math.round(10000000 * (chosen.months.length / 12)), Math.round(positiveCardSales * 0.013));
     }
-    estVat = Math.max(0, vatOut - vatIn - cardIssuanceCredit);
+    // 매입세액이 더 크면 환급(음수)으로 둔다. 카드 발행세액공제는 납부세액까지만 공제되고 환급을 만들지 않는다
+    cardIssuanceCredit = Math.min(cardIssuanceCredit, Math.max(0, vatOut - vatIn));
+    estVat = vatOut - vatIn - cardIssuanceCredit;
   }
 
   const catMap: Record<string, string> = {
@@ -1211,6 +1244,7 @@ function getSelectedPeriodStats(override?: {
     shortLabel: shortMap[statType],
     year: statYear,
     ytdInner: !!override?.ytdInner,
+    scope,
     months: chosen.months,
     monthsCount: chosen.months.length,
     revenue, totalCost, cogs, sga, labor, admin, sales, rent, opProfit,
@@ -1249,10 +1283,34 @@ function computeTaxCheckData(stats: any, grantIncomeAdd = 0) {
   const carRentCost = carRentRows.reduce((s: number, r: any) => s + rowCost(r), 0);
   const carMaintCost = carMaintRows.reduce((s: number, r: any) => s + rowCost(r), 0);
   const carUsed = carRentCost + carMaintCost;
-  const car = calcVehicleLimit(companyProfile.vehicleCount, companyProfile.vehicleLogWritten, stats.monthsCount);
-  const carDepUsed = companyProfile.vehicleLogWritten ? Math.round(carRentCost * 0.7) : carUsed;
-  const carEvalUsed = carDepUsed;
-  const carDisallowed = car.count === 0 ? carUsed : Math.max(0, carEvalUsed - car.periodLimit);
+  // 한도는 차량마다 따진다 (법인세법 제27조의2). 차량번호가 있는 전표는 그 차량 한도로,
+  // 차량번호가 없는 전표는 번호가 붙지 않은 나머지 차량 대수의 한도로 묶어 본다
+  const carEvalOf = (rows: any[]) => {
+    const rent = rows.filter((r: any) => r.acct === '차량 렌트(임차료)').reduce((s: number, r: any) => s + rowCost(r), 0);
+    const all = rows.reduce((s: number, r: any) => s + rowCost(r), 0);
+    return companyProfile.vehicleLogWritten ? Math.round(rent * 0.7) : all;
+  };
+  const carByNo = new Map<string, any[]>();
+  const carNoPlate: any[] = [];
+  carRows.forEach((r: any) => {
+    const no = String(r.vehicleNo || '').replace(/\s/g, '');
+    if (no) carByNo.set(no, [...(carByNo.get(no) || []), r]);
+    else carNoPlate.push(r);
+  });
+  const carCount = Math.max(Number(companyProfile.vehicleCount) || 0, carByNo.size);
+  const car = calcVehicleLimit(carCount, companyProfile.vehicleLogWritten, stats.monthsCount);
+  const perCarPeriod = Math.round(car.perCar * (stats.monthsCount / 12));
+  const carEvalUsed = carEvalOf(carRows);
+  let carDisallowed = 0;
+  if (car.count === 0) carDisallowed = carUsed;
+  else {
+    carByNo.forEach((rows) => {
+      carDisallowed += Math.max(0, carEvalOf(rows) - perCarPeriod);
+    });
+    const restCars = Math.max(0, car.count - carByNo.size);
+    const poolEval = carEvalOf(carNoPlate);
+    carDisallowed += restCars === 0 ? poolEval : Math.max(0, poolEval - perCarPeriod * restCars);
+  }
 
   // 3. 적격증빙 미수취 (3만원 초과): 법적 제외 계정(인건비·4대보험·기부금·세금과공과) 제외, 인식금액 기준
   const EXEMPT_EVIDENCE_ACCTS = ['인건비', '직원복지(4대보험)', '기부금', '보험료·세금과공과'];
@@ -1382,13 +1440,14 @@ function computeDashboardTaxSummary(stats: any) {
   const nonOpLedger = Number(stats.nonOpLedger) || 0;
   const taxable = Math.max(0, stats.opProfit + nonOpLedger + totalDisallowed + grantIncomeAdd);
   const taxInfo = calcEntityTaxBreakdown(taxable, Number(stats.year) || undefined);
-  const isCorpSme = companyProfile.bizType !== 'INDIVIDUAL' && companyProfile.isSme;
-  const minTaxFloor = isCorpSme ? floor10(taxable * 0.07) : 0;
+  const isCorp = companyProfile.bizType !== 'INDIVIDUAL';
+  // 최저한세 (조세특례제한법 제132조): 중소기업 7%, 일반법인 과세표준 100억 이하 10%·1,000억 이하 12%·초과 17%
+  const minTaxFloor = isCorp ? floor10(corpMinimumTax(taxable, !!companyProfile.isSme)) : 0;
 
   let afterGeneral = taxInfo.national;
   let generalCreditsApplied = 0;
   if (generalCredits > 0) {
-    if (isCorpSme) {
+    if (isCorp) {
       const allowed = Math.max(0, taxInfo.national - minTaxFloor);
       generalCreditsApplied = Math.min(generalCredits, allowed);
       afterGeneral = taxInfo.national - generalCreditsApplied;
@@ -1401,18 +1460,20 @@ function computeDashboardTaxSummary(stats: any) {
   let finalNational = Math.max(0, afterGeneral - exemptCreditsApplied);
   // 법인지방소득세는 과세표준에 지방세율을 따로 적용하므로 국세 세액공제로 줄지 않는다 (개인은 결정세액의 10%)
   let finalLocal = companyProfile.bizType === 'INDIVIDUAL' ? floor10(finalNational * 0.1) : floor10(taxInfo.national * 0.1);
+  let cumBasis: { after: any; before: any } | null = null;
   // 1월에 시작하지 않는 기간(2분기, 하반기, 5월 등)은 누적법으로 기간 세액을 잡는다:
   // (1월~기간 말 누적 세액) − (1월~기간 시작 전 누적 세액). 누진세율이 기간마다 따로 적용돼 세액이 작게 잡히는 것을 막는다.
   const statMonths: number[] = Array.isArray(stats?.months) ? stats.months : [];
   if (statMonths.length && statMonths[0] > 0 && !stats.ytdInner) {
     const ytd = (m: number) =>
       computeDashboardTaxSummary(
-        getSelectedPeriodStats({ chosen: { val: 'YTD', label: '', months: monthRange(0, m) }, type: 'MONTH', year: stats.year || dashYear, ytdInner: true }),
+        getSelectedPeriodStats({ chosen: { val: 'YTD', label: '', months: monthRange(0, m) }, type: 'MONTH', year: stats.year || dashYear, ytdInner: true, scope: stats.scope }),
       );
     const after = ytd(statMonths[statMonths.length - 1] + 1);
     const before = ytd(statMonths[0]);
     finalNational = Math.max(0, after.finalNational - before.finalNational);
     finalLocal = Math.max(0, after.finalLocal - before.finalLocal);
+    cumBasis = { after, before };
   }
   const finalTaxTotal = finalNational + finalLocal;
   const net = stats.opProfit + nonOpLedger + grantIncomeAdd + voucherSaving + nonTax - finalTaxTotal;
@@ -1447,7 +1508,32 @@ function computeDashboardTaxSummary(stats: any) {
     finalNational,
     finalLocal,
     finalTaxTotal,
-    net
+    net,
+    // 누적법 기간이면 상세의 과세표준·산출세액·공제·세무조정도 (기간 말 누적 − 기간 시작 전 누적)으로 보여 최종 세액과 맞춘다
+    cumulativeBasis: !!cumBasis,
+    ...(cumBasis ? cumulativeDisplayFields(cumBasis.after, cumBasis.before) : {}),
+  };
+}
+
+function cumulativeDisplayFields(a: any, b: any) {
+  const d = (k: string) => (Number(a[k]) || 0) - (Number(b[k]) || 0);
+  const gen = d('generalCreditsApplied');
+  const exm = d('exemptCreditsApplied');
+  const national = (Number(a.taxInfo?.national) || 0) - (Number(b.taxInfo?.national) || 0);
+  const local = (Number(a.taxInfo?.local) || 0) - (Number(b.taxInfo?.local) || 0);
+  return {
+    taxable: d('taxable'),
+    taxInfo: { ...a.taxInfo, national, local, total: national + local },
+    generalCreditsApplied: gen,
+    exemptCreditsApplied: exm,
+    totalCreditsApplied: gen + exm,
+    minTaxFloor: d('minTaxFloor'),
+    entDisallowed: d('entDisallowed'),
+    nonQualEntDisallowed: d('nonQualEntDisallowed'),
+    carDisallowed: d('carDisallowed'),
+    donationDisallowed: d('donationDisallowed'),
+    provisionalInterest: d('provisionalInterest'),
+    sevProvisionDisallowed: d('sevProvisionDisallowed'),
   };
 }
 
@@ -1623,6 +1709,11 @@ function prefersReducedMotion(): boolean {
   }
 }
 
+// 부가세가 음수면 환급으로 표시한다
+function fmtVat(v: number): string {
+  return v < 0 ? `환급 ${fmt(-v)}` : fmt(v);
+}
+
 function animateCountValue(
   el: Element | null,
   target: number,
@@ -1745,7 +1836,7 @@ function syncDartPeriodControls(): void {
 function getReportPeriodStats() {
   const opts = getPeriodOptions(dashYear)[dartPeriodType];
   const chosen = opts.find((o) => o.val === dartPeriodKey) || opts[opts.length - 1];
-  return getSelectedPeriodStats({ chosen, type: dartPeriodType });
+  return getSelectedPeriodStats({ chosen, type: dartPeriodType, scope: dartScope });
 }
 
 function setDartPeriodType(type: 'MONTH' | 'QUARTER' | 'HALF' | 'YEAR'): void {
@@ -2328,7 +2419,7 @@ function renderDartStatements(_dashStats?: any, _dashTaxSum?: any): void {
   const endM = startM + stats.monthsCount;
   const ytdBefore =
     startM > 0
-      ? getSelectedPeriodStats({ chosen: { val: 'YTD_BEFORE', label: '', months: monthRange(0, startM) }, type: dartPeriodType, year: stats.year })
+      ? getSelectedPeriodStats({ chosen: { val: 'YTD_BEFORE', label: '', months: monthRange(0, startM) }, type: dartPeriodType, year: stats.year, scope: stats.scope })
       : null;
   // 기간 시작 전까지(1월~직전 달) 누적 당기순이익: 기초 이익잉여금·기초 현금에 반영
   const niBefore = ytdBefore ? computeDashboardTaxSummary(ytdBefore).net : 0;
@@ -2374,7 +2465,7 @@ function renderDartStatements(_dashStats?: any, _dashTaxSum?: any): void {
   let prevRev: number, prevCogs: number, prevLabor: number, prevAdmin: number, prevSales: number, prevRent: number, prevNonOpNet: number;
   let prevTaxOverride: number | null = null;
   if (hasPrevActual) {
-    const ps = getSelectedPeriodStats({ chosen: { val: 'PREV', label: '', months: stats.months }, type: dartPeriodType, year: prevYear });
+    const ps = getSelectedPeriodStats({ chosen: { val: 'PREV', label: '', months: stats.months }, type: dartPeriodType, year: prevYear, scope: stats.scope });
     prevRev = ps.revenue;
     prevCogs = ps.cogs;
     prevLabor = ps.labor;
@@ -2383,7 +2474,7 @@ function renderDartStatements(_dashStats?: any, _dashTaxSum?: any): void {
     prevRent = ps.rent;
     prevNonOpNet = Number(ps.nonOpLedger) || 0;
     const cumOp = (m: number) =>
-      m <= 0 ? 0 : getSelectedPeriodStats({ chosen: { val: 'PREV_YTD', label: '', months: monthRange(0, m) }, type: dartPeriodType, year: prevYear });
+      m <= 0 ? 0 : getSelectedPeriodStats({ chosen: { val: 'PREV_YTD', label: '', months: monthRange(0, m) }, type: dartPeriodType, year: prevYear, scope: stats.scope });
     const cumBase = (m: number) => {
       if (m <= 0) return 0;
       const st: any = cumOp(m);
@@ -2661,13 +2752,13 @@ function renderDashboard(animate = true): void {
     animateCountValue(document.getElementById('kpi-revenue'), stats.revenue, (v) => fmt(v), 880, 0);
     animateCountValue(document.getElementById('kpi-op-profit'), stats.opProfit, (v) => fmt(v), 880, 60);
     animateCountValue(document.getElementById('kpi-margin-badge'), marginPct, (v) => `이익률 ${v.toFixed(1)}%`, 880, 60);
-    animateCountValue(document.getElementById('kpi-vat'), stats.estVat, (v) => fmt(v), 880, 120);
+    animateCountValue(document.getElementById('kpi-vat'), stats.estVat, (v) => fmtVat(v), 880, 120);
     animateCountValue(document.getElementById('kpi-net-profit'), net, (v) => fmt(v), 880, 180);
   } else {
     document.getElementById('kpi-revenue')!.textContent = fmt(stats.revenue);
     document.getElementById('kpi-op-profit')!.textContent = fmt(stats.opProfit);
     document.getElementById('kpi-margin-badge')!.textContent = `이익률 ${marginPct.toFixed(1)}%`;
-    document.getElementById('kpi-vat')!.textContent = fmt(stats.estVat);
+    document.getElementById('kpi-vat')!.textContent = fmtVat(stats.estVat);
     document.getElementById('kpi-net-profit')!.textContent = fmt(net);
   }
 
@@ -3633,6 +3724,8 @@ async function openPayslipMailSettings(): Promise<void> {
 async function loadSettingsPayrollCards(): Promise<void> {
   const tierSel = document.getElementById('cfg-ins-size-tier') as HTMLSelectElement | null;
   if (tierSel) tierSel.value = String(companyProfile.insSizeTier || 'AUTO');
+  const otSel = document.getElementById('cfg-ot-premium') as HTMLSelectElement | null;
+  if (otSel) otSel.value = String((companyProfile as any).otPremiumPolicy || 'AUTO');
   const iaciEl = document.getElementById('cfg-iaci-rate') as HTMLInputElement | null;
   if (iaciEl) iaciEl.value = String(companyProfile.iaciRatePct ?? 1.47);
   renderInsuranceBasisSummary();
@@ -3660,12 +3753,14 @@ async function saveInsuranceBasisSettings(): Promise<void> {
     return;
   }
   try {
-    await apiPut('/api/company', { insSizeTier: tier, iaciRatePct: iaci });
+    const otPolicy = (document.getElementById('cfg-ot-premium') as HTMLSelectElement | null)?.value || 'AUTO';
+    await apiPut('/api/company', { insSizeTier: tier, iaciRatePct: iaci, otPremiumPolicy: otPolicy });
     companyProfile.insSizeTier = tier;
+    (companyProfile as any).otPremiumPolicy = otPolicy;
     companyProfile.iaciRatePct = iaci;
     renderInsuranceBasisSummary();
     renderPayrollSim();
-    showToast('4대보험 적용 기준을 저장했습니다. 급여 계산에 바로 반영됩니다.');
+    showToast('4대보험·가산수당 기준을 저장했습니다. 가산수당은 근태를 다시 저장하거나 출퇴근 집계를 다시 돌린 달부터 반영됩니다.');
   } catch (err: any) {
     showToast(err?.message || '4대보험 적용 기준 저장 실패');
   }
@@ -3759,13 +3854,19 @@ function renderPayrollSim(): void {
     const rawNonTax =
       Math.min(200000, Number(e.meal) || 0) +
       Math.min(200000, Number(e.carAllowance) || 0) +
-      (Number(e.childcareAllowance) || 0) +
+      // 보육수당은 6세 이하 자녀 1명당 월 20만원까지 비과세
+      Math.min(200000 * Math.max(0, e.childcareKids ?? 1), Number(e.childcareAllowance) || 0) +
       Math.min(200000, Number(e.researchAllowance) || 0);
     const { workedDays, daysInMonth } = calcMonthProration(e, yearNum, payrollMonth);
     const isProrated = workedDays < daysInMonth;
     const base = isProrated ? floor10(Math.floor((rawBase * workedDays) / daysInMonth)) : rawBase;
     const nonTaxTotal = isProrated ? Math.min(base, floor10(Math.floor((rawNonTax * workedDays) / daysInMonth))) : rawNonTax;
-    return { e, isOwner, rawBase, base, nonTaxTotal, workedDays, daysInMonth, isProrated };
+    // 국민연금·건강보험: 1일이 아닌 날 입사한 달은 부과하지 않고(다음 달부터), 퇴사한 달은 일할하지 않고 월 보수 전액에 부과한다
+    const ymKey = `${String(yearNum).padStart(4, '0')}-${String(payrollMonth).padStart(2, '0')}`;
+    const hireRaw = String(e.hireDate || '').trim();
+    const hireMidMonth = hireRaw.slice(0, 7) === ymKey && Number(hireRaw.slice(8, 10)) > 1;
+    const phTaxable = hireMidMonth ? 0 : isProrated ? Math.max(0, rawBase - rawNonTax) : Math.max(0, base - nonTaxTotal);
+    return { e, isOwner, rawBase, base, nonTaxTotal, workedDays, daysInMonth, isProrated, hireMidMonth, phTaxable };
   });
   const totalBase = monthCalc.reduce((s, item) => s + item.base, 0);
   const staffCount = monthCalc.filter((item) => !item.isOwner).length;
@@ -3789,8 +3890,10 @@ function renderPayrollSim(): void {
   payslipRecords = {};
 
   document.getElementById('payroll-tbody')!.innerHTML = monthCalc
-    .map(({ e, isOwner, rawBase, base, nonTaxTotal, workedDays, daysInMonth, isProrated }, rowIdx) => {
+    .map(({ e, isOwner, rawBase, base, nonTaxTotal, workedDays, daysInMonth, isProrated, hireMidMonth, phTaxable }, rowIdx) => {
       const skipSoleOwner = isIndiv && isOwner;
+      // 국민연금·건강보험·장기요양을 매기지 않는 경우 (개인사업자 본인, 1일이 아닌 날 입사한 달)
+      const skipPH = skipSoleOwner || hireMidMonth;
       const monthlyTaxable = Math.max(0, base - nonTaxTotal);
 
       const monthBonus = bonusMode === 'INDIVIDUAL' ? Number(e.customBonus) || 0 : bonusAlloc[rowIdx] || 0;
@@ -3800,11 +3903,12 @@ function renderPayrollSim(): void {
       if (isOwner) ownerBonusTotal += monthBonus;
 
       // Employer 4대보험 (당월 급여 + 상여 합산, backend calculate_monthly_payroll_settlement와 동일 수식)
-      const npsBase = Math.min(ins.npsCap, Math.max(ins.npsMin, monthlyTaxable));
-      const npsAfter = Math.min(ins.npsCap, Math.max(ins.npsMin, monthlyTaxable + monthBonus / 12));
-      const npsEr = skipSoleOwner ? 0 : floor10(npsBase * ins.npsRate) + floor10(12 * Math.max(0, npsAfter - npsBase) * ins.npsRate);
-      const nhisBaseEr = skipSoleOwner ? 0 : floor10(insPay * ins.nhisRate);
-      const ltcEr = skipSoleOwner ? 0 : floor10(nhisBaseEr * ins.ltcRateOfNhis);
+      const phPay = phTaxable + monthBonus + ot;
+      const npsBase = Math.min(ins.npsCap, Math.max(ins.npsMin, phTaxable));
+      const npsAfter = Math.min(ins.npsCap, Math.max(ins.npsMin, phTaxable + monthBonus / 12));
+      const npsEr = skipPH ? 0 : floor10(npsBase * ins.npsRate) + floor10(12 * Math.max(0, npsAfter - npsBase) * ins.npsRate);
+      const nhisBaseEr = skipPH ? 0 : floor10(phPay * ins.nhisRate);
+      const ltcEr = skipPH ? 0 : floor10(nhisBaseEr * ins.ltcRateOfNhis);
       // 대표·등기임원은 고용보험·산재보험 적용 대상이 아니다 (근로자성이 없는 임원)
       const noEiIaci = isOwner || String(e.rawType || '').toUpperCase() === 'EXECUTIVE';
       const eiUnempEr = noEiIaci ? 0 : floor10(insPay * ins.eiWorkerRate);
@@ -3814,14 +3918,14 @@ function renderPayrollSim(): void {
       const erInsTotal = npsEr + nhisBaseEr + ltcEr + eiEr + iaciEr;
 
       // Worker deductions (국민연금·건강보험·장기요양·고용보험·간이소득세)
-      const empNps = skipSoleOwner ? 0 : floor10(npsBase * ins.npsRate);
-      const empNhis = skipSoleOwner ? 0 : floor10(insPay * ins.nhisRate);
-      const empLtc = skipSoleOwner ? 0 : floor10(empNhis * ins.ltcRateOfNhis);
+      const empNps = skipPH ? 0 : floor10(npsBase * ins.npsRate);
+      const empNhis = skipPH ? 0 : floor10(phPay * ins.nhisRate);
+      const empLtc = skipPH ? 0 : floor10(empNhis * ins.ltcRateOfNhis);
       const empEi = noEiIaci ? 0 : floor10(insPay * ins.eiWorkerRate);
       const empInsOnly = empNps + empNhis + empLtc + empEi;
       // 원천징수 연환산에는 정기 급여분 보험료만 12배하고, 상여·연장수당으로 늘어난 보험료는 한 번만 공제한다
-      const regNhis = skipSoleOwner ? 0 : floor10(monthlyTaxable * ins.nhisRate);
-      const empInsRegular = empNps + regNhis + (skipSoleOwner ? 0 : floor10(regNhis * ins.ltcRateOfNhis)) + (noEiIaci ? 0 : floor10(monthlyTaxable * ins.eiWorkerRate));
+      const regNhis = skipPH ? 0 : floor10(phTaxable * ins.nhisRate);
+      const empInsRegular = empNps + regNhis + (skipPH ? 0 : floor10(regNhis * ins.ltcRateOfNhis)) + (noEiIaci ? 0 : floor10(monthlyTaxable * ins.eiWorkerRate));
       const taxParts = skipSoleOwner
         ? { incomeTax: 0, localTax: 0 }
         : withholdingParts(monthlyTaxable, monthBonus + ot, Number(e.dep) || 1, empInsRegular, Math.max(0, empInsOnly - empInsRegular));
@@ -3857,9 +3961,9 @@ function renderPayrollSim(): void {
         { label: '지방소득세', amount: taxParts.localTax },
       ].filter((d) => d.amount > 0);
       const employerItems = [
-        { label: `국민연금 ${pctLabel(ins.npsRate)}`, amount: skipSoleOwner ? 0 : floor10(npsBase * ins.npsRate) },
+        { label: `국민연금 ${pctLabel(ins.npsRate)}`, amount: skipPH ? 0 : floor10(npsBase * ins.npsRate) },
         // 상여로 다음 해 기준소득월액이 오르면 12개월간 늘어나는 회사 부담분을 미리 잡는다
-        { label: '국민연금 상여 반영 증가분 (12개월 추정)', amount: skipSoleOwner ? 0 : npsEr - floor10(npsBase * ins.npsRate) },
+        { label: '국민연금 상여 반영 증가분 (12개월 추정)', amount: skipPH ? 0 : npsEr - floor10(npsBase * ins.npsRate) },
         { label: `건강보험 ${pctLabel(ins.nhisRate)}`, amount: nhisBaseEr },
         { label: `장기요양 건보료의 ${pctLabel(ins.ltcRateOfNhis)}`, amount: ltcEr },
         { label: `고용보험 실업급여 ${pctLabel(ins.eiWorkerRate)}`, amount: eiUnempEr },
@@ -3899,8 +4003,8 @@ function renderPayrollSim(): void {
 
       // 상여가 없을 때의 사업주 부담과 비교한 증가분 (위 표와 같은 수식)
       const erNoBonus =
-        (skipSoleOwner ? 0 : floor10(npsBase * ins.npsRate)) +
-        (skipSoleOwner ? 0 : floor10((monthlyTaxable + ot) * ins.nhisRate) + floor10(floor10((monthlyTaxable + ot) * ins.nhisRate) * ins.ltcRateOfNhis)) +
+        (skipPH ? 0 : floor10(npsBase * ins.npsRate)) +
+        (skipPH ? 0 : floor10((phTaxable + ot) * ins.nhisRate) + floor10(floor10((phTaxable + ot) * ins.nhisRate) * ins.ltcRateOfNhis)) +
         (noEiIaci ? 0 : floor10((monthlyTaxable + ot) * ins.eiWorkerRate) + floor10((monthlyTaxable + ot) * ins.eiStabRate) + floor10((monthlyTaxable + ot) * ins.iaciRate));
       simBonusInsWeighted += Math.max(0, erInsTotal - erNoBonus);
 
@@ -4449,6 +4553,9 @@ function openEntryModal(mode: string): void {
       <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">연결 프로젝트 코드 (선택)</span>
         <input name="projectCode" type="text" placeholder="예: PRJ-2026-001 (프로젝트 손익 자동 집계용)" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] uppercase" />
       </label>
+      <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">차량번호 (차량유지비·차량 렌트일 때, 업무용 승용차 한도를 차량별로 계산)</span>
+        <input name="vehicleNo" type="text" maxlength="20" placeholder="예: 12가3456" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" />
+      </label>
       <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
         <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">공급가액</span>
           <input name="supply" type="number" value="300000" required oninput="this.form.vat.value = (this.form.evidence.value==='간이영수증·현금' || this.form.evidence.value==='계좌이체·은행') ? 0 : Math.round(Number(this.value)*0.1)" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] tabular-nums" />
@@ -4570,6 +4677,7 @@ function buildEmployeeModalFieldsHtml(emp?: any): string {
     <div class="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
       <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">차량 지원 (자가운전)</span><input name="carAllowance" type="number" min="0" value="${Number(emp?.carAllowance) || 0}" required class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] tabular-nums" /></label>
       <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">출산·보육수당</span><input name="childcareAllowance" type="number" min="0" value="${Number(emp?.childcareAllowance) || 0}" required class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] tabular-nums" /></label>
+      <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">보육수당 대상 자녀 수 (6세 이하 · 1명당 월 20만원 비과세)</span><input name="childcareKids" type="number" min="0" max="10" value="${emp ? Number(emp.childcareKids ?? 1) : 1}" required class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] tabular-nums" /></label>
       <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">연구보조비</span><input name="researchAllowance" type="number" min="0" value="${Number(emp?.researchAllowance) || 0}" required class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] tabular-nums" /></label>
     </div>
     <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">개인별 보너스 ('개인별 배분' 선택 시 당월 지급액 · 없으면 0)</span>
@@ -4609,6 +4717,7 @@ async function resignEditingEmployeeFromMonth(): Promise<void> {
       meal: Number(emp.meal) || 0,
       carAllowance: Number(emp.carAllowance) || 0,
       childcareAllowance: Number(emp.childcareAllowance) || 0,
+      childcareKids: Number(emp.childcareKids ?? 1),
       researchAllowance: Number(emp.researchAllowance) || 0,
       customBonus: Number(emp.customBonus) || 0,
       hireDate: emp.hireDate || `${yearNum}-01-01`,
@@ -4701,6 +4810,7 @@ async function submitEntryModal(e: Event): Promise<void> {
         acct: fd.get('acct'),
         deduct: fd.get('deduct'),
         projectCode: String(fd.get('projectCode') || '').trim().toUpperCase(),
+        vehicleNo: String(fd.get('vehicleNo') || '').replace(/\s/g, ''),
       });
       ledgerRows.unshift(res.row);
       syncYearOptions(String(res.row?.date || '').slice(0, 4));
@@ -4753,6 +4863,7 @@ async function submitEntryModal(e: Event): Promise<void> {
         meal: Number(fd.get('meal')),
         carAllowance: Number(fd.get('carAllowance') || 0),
         childcareAllowance: Number(fd.get('childcareAllowance') || 0),
+        childcareKids: Number(fd.get('childcareKids') ?? 1),
         researchAllowance: Number(fd.get('researchAllowance') || 0),
         customBonus: Number(fd.get('customBonus') || 0),
         hireDate: String(fd.get('hireDate') || ''),
@@ -4771,6 +4882,7 @@ async function submitEntryModal(e: Event): Promise<void> {
         meal: Number(fd.get('meal')),
         carAllowance: Number(fd.get('carAllowance') || 0),
         childcareAllowance: Number(fd.get('childcareAllowance') || 0),
+        childcareKids: Number(fd.get('childcareKids') ?? 1),
         researchAllowance: Number(fd.get('researchAllowance') || 0),
         customBonus: Number(fd.get('customBonus') || 0),
         hireDate: String(fd.get('hireDate') || ''),
@@ -5601,7 +5713,7 @@ function renderTaxCheckDrawerContent(checkId: string, stats: any): string {
       { label: '면세·인건비 등 세액 0원 불공제 전표 (참고)', value: `${chk.zeroVatNonDeductCnt}건` },
       { label: '불공제 매입세액 합계 (원가·경비 자동 산입)', value: fmt(chk.nonDeductVat), tone: 'text-[var(--primary)] font-semibold' },
       { label: '부가세 공제 가능 매입세액', value: fmt(deductVat), tone: 'text-[var(--success)]' },
-      { label: '예상 부가가치세 납부세액', value: fmt(stats.estVat) }
+      { label: stats.estVat < 0 ? '예상 부가가치세 환급세액' : '예상 부가가치세 납부세액', value: fmtVat(stats.estVat) }
     ];
     tableHeading = '부가세 매입세액 불공제 전표 목록 (세액 > 0)';
     tableRows = chk.nonDeductRows;
@@ -5854,7 +5966,7 @@ function renderKpiDrawerContent(type: string): void {
             : vatAllRows;
     html = `
       <div class="p-4 rounded-xl bg-[var(--content)] border border-[var(--card-border)] space-y-2">
-        <div class="flex justify-between items-center"><span class="text-[var(--muted-foreground)]">예상 납부 부가세</span><span class="text-xl font-semibold tabular-nums">${fmt(stats.estVat)}</span></div>
+        <div class="flex justify-between items-center"><span class="text-[var(--muted-foreground)]">${stats.estVat < 0 ? '예상 환급 부가세' : '예상 납부 부가세'}</span><span class="text-xl font-semibold tabular-nums">${fmtVat(stats.estVat)}</span></div>
         <div class="flex items-center justify-between text-[11px] text-[var(--muted-foreground)] pt-1">
           <span>항목 클릭 시 하단 전표 필터링</span>
           ${activeDrawerSubFilter !== 'ALL' ? `<button type="button" onclick="setDrawerSubFilter('ALL')" class="text-[var(--primary)] font-medium hover:underline">전체 보기</button>` : ''}
@@ -5918,7 +6030,7 @@ function renderKpiDrawerContent(type: string): void {
             <tr class="font-medium bg-[var(--content)]/50"><td class="py-2 px-3">${taxInfo.taxLabel} 과세표준</td><td class="py-2 px-3 text-right tabular-nums">${fmt(taxable)}</td></tr>
             <tr><td class="py-2 px-3">산출 ${taxInfo.taxLabel}</td><td class="py-2 px-3 text-right tabular-nums">${fmt(taxInfo.national)}</td></tr>
             <tr><td class="py-2 px-3 pl-6 text-[var(--success)]">↳ R&amp;D 등 세액공제 차감</td><td class="py-2 px-3 text-right tabular-nums text-[var(--success)]">-${fmt(totalCreditsApplied)}</td></tr>
-            ${minTaxFloor > 0 ? `<tr><td class="py-2 px-3 pl-6 text-[var(--muted-foreground)]">↳ 참고: 중소기업 최저한세 (7%)</td><td class="py-2 px-3 text-right tabular-nums text-[var(--muted-foreground)]">${fmt(minTaxFloor)}</td></tr>` : ''}
+            ${minTaxFloor > 0 ? `<tr><td class="py-2 px-3 pl-6 text-[var(--muted-foreground)]">↳ 참고: ${companyProfile.isSme ? '중소기업 최저한세 (7%)' : '일반법인 최저한세 (10~17%)'}</td><td class="py-2 px-3 text-right tabular-nums text-[var(--muted-foreground)]">${fmt(minTaxFloor)}</td></tr>` : ''}
             ${voucherSaving + nonTax > 0 ? `<tr><td class="py-2 px-3 pl-6 text-[var(--success)]">↳ 비용절감·비과세 지원금 가산</td><td class="py-2 px-3 text-right tabular-nums text-[var(--success)]">+${fmt(voucherSaving + nonTax)}</td></tr>` : ''}
             <tr><td class="py-2 px-3">최종 납부 ${taxInfo.taxLabel} (국세)</td><td class="py-2 px-3 text-right tabular-nums text-[var(--error)]">-${fmt(finalNational)}</td></tr>
             <tr><td class="py-2 px-3">지방소득세 (국세의 10%)</td><td class="py-2 px-3 text-right tabular-nums text-[var(--error)]">-${fmt(finalLocal)}</td></tr>

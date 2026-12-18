@@ -27,10 +27,16 @@ def clamp_val(val: float, cap_min: float | None, cap_max: float | None) -> float
 NON_TAX_MONTHLY_CAP = 200_000  # 소득세법 시행령 제12조·제17조의2: 식대·자가운전보조금·연구보조비 월 20만원
 
 
-def capped_non_tax(meal: int, car: int, childcare: int, research: int) -> int:
-    """비과세 한도를 넘는 금액은 과세 급여로 본다. 보육수당은 자녀 수에 따라 달라 한도를 두지 않는다."""
+def capped_non_tax(meal: int, car: int, childcare: int, research: int, childcare_kids: int = 1) -> int:
+    """비과세 한도를 넘는 금액은 과세 급여로 본다. 보육수당은 6세 이하 자녀 1명당 월 20만원까지 (소득세법 시행령 제17조의2)."""
     cap = NON_TAX_MONTHLY_CAP
-    return min(max(0, meal), cap) + min(max(0, car), cap) + max(0, childcare) + min(max(0, research), cap)
+    kids = max(0, int(childcare_kids or 0))
+    return min(max(0, meal), cap) + min(max(0, car), cap) + min(max(0, childcare), cap * kids) + min(max(0, research), cap)
+
+
+def _childcare_kids(e: dict[str, Any]) -> int:
+    v = e.get("childcareKids") if e.get("childcareKids") is not None else e.get("childcare_kids")
+    return 1 if v is None else max(0, int(v))
 
 
 def statutory_insurance_defaults(ref_ym: str | None = None) -> dict[str, float]:
@@ -204,7 +210,7 @@ def simulate_year_end_bonus(
         child_alw = int(e.get("childcareAllowance") if e.get("childcareAllowance") is not None else (e.get("non_tax_childcare") or 0))
         res_alw = int(e.get("researchAllowance") if e.get("researchAllowance") is not None else (e.get("non_tax_research") or 0))
         custom_b = int(e.get("customBonus") if e.get("customBonus") is not None else (e.get("custom_bonus") or 0))
-        total_non_tax = capped_non_tax(meal, car_alw, child_alw, res_alw)
+        total_non_tax = capped_non_tax(meal, car_alw, child_alw, res_alw, _childcare_kids(e))
 
         if mode == "INDIVIDUAL":
             share = custom_b
@@ -383,9 +389,14 @@ def calculate_monthly_payroll_settlement(
         child_alw = int(e.get("childcareAllowance") if e.get("childcareAllowance") is not None else (e.get("non_tax_childcare") or 0))
         res_alw = int(e.get("researchAllowance") if e.get("researchAllowance") is not None else (e.get("non_tax_research") or 0))
         custom_b = int(e.get("customBonus") if e.get("customBonus") is not None else (e.get("custom_bonus") or 0))
-        raw_non_tax = capped_non_tax(meal, car_alw, child_alw, res_alw)
+        raw_non_tax = capped_non_tax(meal, car_alw, child_alw, res_alw, _childcare_kids(e))
 
+        # 국민연금·건강보험: 1일이 아닌 날 입사한 달은 부과하지 않고, 퇴사한 달은 일할하지 않은 월 보수에 부과한다
+        ph_taxable = max(0, raw_base - raw_non_tax)
+        hire_mid_month = False
         if year is not None and month is not None:
+            hire_raw = str(e.get("hireDate") or e.get("hire_date") or "").strip()
+            hire_mid_month = hire_raw[:7] == f"{year:04d}-{month:02d}" and hire_raw[8:10].isdigit() and int(hire_raw[8:10]) > 1
             worked_days, days_in_month, _ratio = calc_month_proration(e, year, month)
             if worked_days < days_in_month:
                 eff_base = floor10((raw_base * worked_days) // days_in_month)
@@ -404,6 +415,8 @@ def calculate_monthly_payroll_settlement(
                 "eff_base": eff_base,
                 "eff_non_tax": eff_non_tax,
                 "custom_b": custom_b,
+                "ph_taxable": 0 if hire_mid_month else (ph_taxable if eff_base != raw_base else max(0, eff_base - eff_non_tax)),
+                "skip_ph": hire_mid_month,
                 # 근태에서 산정한 연장·야간·휴일수당 (직원별)
                 "ot": max(0, int((overtime_by_emp or {}).get(str(e.get("id") or e.get("emp_id") or ""), 0) or 0)),
             }
@@ -442,15 +455,17 @@ def calculate_monthly_payroll_settlement(
             deductible_gross += base_sal + bonus
 
         skip_sole = is_sole and owner
-        nps_base = clamp_val(monthly_taxable, ins["nps_min"], ins["nps_max"])
-        nps_after = clamp_val(monthly_taxable + (bonus / 12.0), ins["nps_min"], ins["nps_max"])
+        skip_ph = skip_sole or bool(item.get("skip_ph"))
+        ph_taxable = int(item.get("ph_taxable", monthly_taxable))
+        nps_base = clamp_val(ph_taxable, ins["nps_min"], ins["nps_max"])
+        nps_after = clamp_val(ph_taxable + (bonus / 12.0), ins["nps_min"], ins["nps_max"])
         nps_er = (
             0
-            if skip_sole
+            if skip_ph
             else floor10(nps_base * ins["nps_er"]) + floor10(12 * max(0.0, nps_after - nps_base) * ins["nps_er"])
         )
-        nhis_base_er = 0 if skip_sole else floor10((monthly_taxable + bonus) * ins["nhis_er"])
-        ltc_er = 0 if skip_sole else floor10(nhis_base_er * ins["ltc_rate"])
+        nhis_base_er = 0 if skip_ph else floor10((ph_taxable + bonus) * ins["nhis_er"])
+        ltc_er = 0 if skip_ph else floor10(nhis_base_er * ins["ltc_rate"])
         ei_er = 0 if (owner or item.get("exec")) else _ei_employer(monthly_taxable + bonus, ins)
         iaci_er = 0 if (owner or item.get("exec")) else floor10((monthly_taxable + bonus) * ins["iaci_er"])
         employer_ins_total += nps_er + nhis_base_er + ltc_er + ei_er + iaci_er
@@ -463,7 +478,7 @@ def calculate_monthly_payroll_settlement(
             if not skip_sole:
                 deductible_gross += ot
                 with_ot = monthly_taxable + bonus + ot
-                nhis_ot = floor10(with_ot * ins["nhis_er"])
+                nhis_ot = 0 if skip_ph else floor10((ph_taxable + bonus + ot) * ins["nhis_er"])
                 ltc_ot = floor10(nhis_ot * ins["ltc_rate"])
                 ei_ot = 0 if (owner or item.get("exec")) else _ei_employer(with_ot, ins)
                 iaci_ot = 0 if (owner or item.get("exec")) else floor10(with_ot * ins["iaci_er"])

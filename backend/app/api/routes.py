@@ -498,6 +498,7 @@ class CompanyPatchRequest(BaseModel):
     adminEmail: str | None = None
     insSizeTier: str | None = None
     iaciRatePct: float | None = None
+    otPremiumPolicy: str | None = None
 
 
 class LedgerCreateRequest(BaseModel):
@@ -514,6 +515,7 @@ class LedgerCreateRequest(BaseModel):
     counterpartyEntityCode: str = ""
     isIntercompany: bool = False
     projectCode: str = ""
+    vehicleNo: str = ""
 
 
 class LedgerPatchRequest(BaseModel):
@@ -521,6 +523,7 @@ class LedgerPatchRequest(BaseModel):
     deduct: Literal["Y", "N", "y", "n"] | None = None
     confirmed: Literal["Y", "N", "y", "n"] | None = None
     projectCode: str | None = None
+    vehicleNo: str | None = None
 
 
 class CsvImportRequest(BaseModel):
@@ -537,6 +540,7 @@ class EmployeeCreateRequest(BaseModel):
     meal: int = Field(ge=0, default=200000)
     carAllowance: int = Field(ge=0, default=0)
     childcareAllowance: int = Field(ge=0, default=0)
+    childcareKids: int = Field(ge=0, le=10, default=1)
     researchAllowance: int = Field(ge=0, default=0)
     customBonus: int = Field(ge=0, default=0)
     hireDate: str = ""
@@ -552,6 +556,7 @@ class EmployeeUpdateRequest(BaseModel):
     meal: int = Field(ge=0, default=200000)
     carAllowance: int = Field(ge=0, default=0)
     childcareAllowance: int = Field(ge=0, default=0)
+    childcareKids: int = Field(ge=0, le=10, default=1)
     researchAllowance: int = Field(ge=0, default=0)
     customBonus: int = Field(ge=0, default=0)
     hireDate: str = ""
@@ -1223,6 +1228,7 @@ def bootstrap(user: User = Depends(get_current_user), db: Session = Depends(get_
         "adminEmail": cfg.get("admin_email", user.email) if is_admin else "",
         "insSizeTier": cfg.get("ins_size_tier", "AUTO") or "AUTO",
         "iaciRatePct": float(cfg.get("iaci_rate_pct", "1.47") or 1.47),
+        "otPremiumPolicy": cfg.get("ot_premium_policy", "AUTO") or "AUTO",
     }
 
     can_ledger = is_admin or "dashboard" in perms or "ledger_view" in perms or "ledger_edit" in perms
@@ -1364,6 +1370,9 @@ def update_company(
         else None,
         "iaci_rate_pct": (str(round(float(req.iaciRatePct), 3)) if 0 < float(req.iaciRatePct) < 20 else None)
         if req.iaciRatePct is not None
+        else None,
+        "ot_premium_policy": (req.otPremiumPolicy.strip().upper() if req.otPremiumPolicy.strip().upper() in {"AUTO", "ALWAYS", "EXEMPT"} else "AUTO")
+        if req.otPremiumPolicy is not None
         else None,
     }
     for k, v in mapping.items():
@@ -1515,6 +1524,7 @@ def _serialize_employee(emp: MasterEmployee) -> dict[str, Any]:
         "meal": int(emp.non_tax_meal),
         "carAllowance": int(emp.non_tax_car),
         "childcareAllowance": int(emp.non_tax_childcare),
+        "childcareKids": int(getattr(emp, "childcare_kids", 1) if getattr(emp, "childcare_kids", None) is not None else 1),
         "researchAllowance": int(emp.non_tax_research),
         "customBonus": int(emp.custom_bonus),
         "hireDate": emp.hire_date or "2026-01-01",
@@ -1623,6 +1633,7 @@ def create_employee(
         non_tax_meal=req.meal,
         non_tax_car=req.carAllowance,
         non_tax_childcare=req.childcareAllowance,
+        childcare_kids=req.childcareKids,
         non_tax_research=req.researchAllowance,
         custom_bonus=req.customBonus,
         status="ACTIVE",
@@ -1670,6 +1681,7 @@ def update_employee(
     emp.non_tax_meal = req.meal
     emp.non_tax_car = req.carAllowance
     emp.non_tax_childcare = req.childcareAllowance
+    emp.childcare_kids = req.childcareKids
     emp.non_tax_research = req.researchAllowance
     emp.custom_bonus = req.customBonus
     db.commit()
@@ -1993,6 +2005,7 @@ def simulate_bonus(
             "meal": int(e.non_tax_meal),
             "carAllowance": int(e.non_tax_car or 0),
             "childcareAllowance": int(e.non_tax_childcare or 0),
+            "childcareKids": int(e.childcare_kids if e.childcare_kids is not None else 1),
             "researchAllowance": int(e.non_tax_research or 0),
             "customBonus": int(e.custom_bonus or 0),
             "status": e.status,

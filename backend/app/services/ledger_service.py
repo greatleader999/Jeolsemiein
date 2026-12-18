@@ -34,6 +34,7 @@ def serialize_ledger_row(r: TxLedger) -> dict[str, Any]:
         "counterpartyEntityCode": getattr(r, "counterparty_entity_code", "") or "",
         "isIntercompany": bool(getattr(r, "is_intercompany", False)),
         "projectCode": getattr(r, "project_code", "") or "",
+        "vehicleNo": getattr(r, "vehicle_no", "") or "",
         "sourceDocType": getattr(r, "source_doc_type", "") or "",
     }
 
@@ -130,6 +131,7 @@ def add_ledger_entry(db: Session, data: dict[str, Any]) -> dict[str, Any]:
         counterparty_entity_code=str(data.get("counterpartyEntityCode") or "").strip().upper(),
         is_intercompany=bool(data.get("isIntercompany", False)),
         project_code=str(data.get("projectCode") or "").strip().upper(),
+        vehicle_no=str(data.get("vehicleNo") or "").replace(" ", "").strip()[:20],
     )
     db.add(row)
     db.commit()
@@ -157,6 +159,8 @@ def update_ledger_entry(db: Session, tx_id: str, patch: dict[str, Any]) -> dict[
         row.ai_confidence = float(patch["conf"])
     if "projectCode" in patch and patch["projectCode"] is not None:
         row.project_code = str(patch["projectCode"]).strip().upper()
+    if "vehicleNo" in patch and patch["vehicleNo"] is not None:
+        row.vehicle_no = str(patch["vehicleNo"]).replace(" ", "").strip()[:20]
     db.commit()
     db.refresh(row)
     return serialize_ledger_row(row)

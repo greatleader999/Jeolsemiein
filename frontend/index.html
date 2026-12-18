@@ -3673,7 +3673,7 @@
                 <h2 class="text-sm font-semibold">기업 기본 정보</h2>
                 <div class="flex items-center gap-2">
                   <span id="settings-company-readonly-badge" class="hidden px-2 py-0.5 rounded bg-[var(--content)] border border-[var(--border)] text-[var(--muted-foreground)]">조회 전용 (관리자·허용 계정만 수정)</span>
-                  <button id="btn-save-company" onclick="saveCompanyProfile()" data-tip-title="프로필 저장" data-tip="입력한 회사명, 로고, 업종 및 세무 기준을 PostgreSQL에 저장합니다." class="btn-primary px-3 py-1.5 rounded-lg inline-flex items-center gap-1.5 font-medium focus-ring">
+                  <button id="btn-save-company" onclick="saveCompanyProfile()" data-tip-title="프로필 저장" data-tip="입력한 회사명, 로고, 업종 및 세무 기준을 데이터베이스에 저장합니다." class="btn-primary px-3 py-1.5 rounded-lg inline-flex items-center gap-1.5 font-medium focus-ring">
                     <span data-icon="check"></span><span>저장</span>
                   </button>
                 </div>
@@ -3799,7 +3799,7 @@
                   <button id="btn-test-ai-conn" type="button" onclick="testAiConnection('settings')" data-tip-title="공급자 연결 테스트" data-tip="등록된 기본 AI 공급자 및 상세 모델명이 실제 응답하는지 즉시 검증합니다." class="btn-secondary px-2.5 py-1.5 rounded-lg inline-flex items-center gap-1.5 font-medium focus-ring">
                     <span data-icon="refresh"></span><span>연결 테스트</span>
                   </button>
-                  <button type="button" onclick="saveAiApiConfig('settings')" data-tip-title="비밀키 안전 저장" data-tip="입력한 API 키와 공급자·모델 설정을 PostgreSQL에 영구 저장합니다." class="btn-primary px-3 py-1.5 rounded-lg inline-flex items-center gap-1.5 font-medium focus-ring">
+                  <button type="button" onclick="saveAiApiConfig('settings')" data-tip-title="비밀키 안전 저장" data-tip="입력한 API 키와 공급자·모델 설정을 데이터베이스에 영구 저장합니다." class="btn-primary px-3 py-1.5 rounded-lg inline-flex items-center gap-1.5 font-medium focus-ring">
                     <span data-icon="lock"></span><span>저장</span>
                   </button>
                 </div>
@@ -4082,7 +4082,7 @@
 
             <div class="pl-2.5 border-l-2 border-[var(--card-border)] text-[var(--muted-foreground)] space-y-0.5">
               <div>▸ 같은 사내 네트워크(Wi-Fi / LAN)의 직원 PC·태블릿·모바일에서 서버 IP(<code class="text-[var(--foreground)]">:8000</code>)로 동시 접속할 수 있습니다</div>
-              <div>↳ 백엔드 세무·급여·AI 엔진은 오픈소스 Python(FastAPI + SQLAlchemy + PostgreSQL) 서버에서 실행됩니다</div>
+              <div>↳ 백엔드 세무·급여·AI 엔진은 오픈소스 Python(FastAPI + SQLAlchemy + 데이터베이스) 서버에서 실행됩니다</div>
             </div>
           </div>
 

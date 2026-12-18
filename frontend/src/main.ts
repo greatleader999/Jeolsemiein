@@ -2818,7 +2818,7 @@ async function patchLedgerItem(idx: number, patch: any): Promise<void> {
     if (res?.row) ledgerRows[idx] = res.row;
     renderLedger();
     renderDashboard();
-    if (patch.confirmed === 'Y') showToast(`${target.id} 전표가 PostgreSQL에 확정 저장되었습니다`);
+    if (patch.confirmed === 'Y') showToast(`${target.id} 전표가 데이터베이스에 확정 저장되었습니다`);
   } catch (err: any) {
     showToast(err?.message || '전표 수정 실패');
   }
@@ -2832,7 +2832,7 @@ async function runAiClassify(): Promise<void> {
       ledgerRows = ledgerRows.map((r) => updatedMap.get(r.id) || r);
       renderLedger();
       renderDashboard();
-      showToast(`${res.classified}건이 자동 분류되어 PostgreSQL에 저장되었습니다`);
+      showToast(`${res.classified}건이 자동 분류되어 데이터베이스에 저장되었습니다`);
     } else {
       showToast('분류 대기 중인 내역이 없습니다');
     }
@@ -4297,7 +4297,7 @@ async function approveDraft(idx: number): Promise<void> {
     activeRates.unshift(res.approved);
     renderTaxRates();
     renderPayrollSim();
-    showToast(`${item.id} 승인 완료: 기존 종료일(${res.closedDate}) 마감 후 PostgreSQL 반영`);
+    showToast(`${item.id} 승인 완료: 기존 종료일(${res.closedDate}) 마감 후 데이터베이스 반영`);
   } catch (err: any) {
     showToast(err?.message || '세율 승인 실패');
   }
@@ -4615,7 +4615,7 @@ async function submitEntryModal(e: Event): Promise<void> {
       } else if (res.budgetCheck?.isWarn) {
         showToast(`원장 등록 완료 (주의: ${res.budgetCheck.accountCode} 예산 소진 ${res.budgetCheck.utilizationPct}%)`);
       } else {
-        showToast('입력한 비용·전표가 PostgreSQL 원장에 등록되었습니다');
+        showToast('입력한 비용·전표가 데이터베이스 원장에 등록되었습니다');
       }
     } else if (modalMode === 'import') {
       const src = String(fd.get('sourceType') || 'HOMETAX_PURCHASE');
@@ -4646,7 +4646,7 @@ async function submitEntryModal(e: Event): Promise<void> {
       syncYearOptions(firstYear);
       setDashPeriodType(dashPeriodType);
       renderLedger();
-      showToast(`${res.imported}건이 PostgreSQL 원장으로 가져와졌습니다.`);
+      showToast(`${res.imported}건이 데이터베이스 원장으로 가져와졌습니다.`);
     } else if (modalMode === 'employee') {
       const res = await apiPost<{ employee: any }>('/api/employees', {
         name: fd.get('name'),
@@ -6619,7 +6619,7 @@ async function saveAiApiConfig(source = 'settings'): Promise<void> {
       if (inp) inp.value = '';
     });
     applyServerAiSettings(res.aiSettings);
-    showToast(`절세AI 설정 PostgreSQL 저장 완료 (${aiConfig.provider.toUpperCase()}${aiConfig.model ? ' / ' + aiConfig.model : ''})`);
+    showToast(`절세AI 설정 데이터베이스 저장 완료 (${aiConfig.provider.toUpperCase()}${aiConfig.model ? ' / ' + aiConfig.model : ''})`);
   } catch (err: any) {
     showToast(err?.message || 'AI 설정 저장에 실패했습니다.');
   }

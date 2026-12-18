@@ -1484,7 +1484,17 @@ def classify_ledger(
 
 
 def _serialize_employee(emp: MasterEmployee) -> dict[str, Any]:
+    from sqlalchemy.orm import object_session
+
+    dept_name = ""
+    sess = object_session(emp)
+    if sess is not None and getattr(emp, "dept_id", ""):
+        from app.models import ErpDepartment
+
+        dept = sess.query(ErpDepartment).filter(ErpDepartment.id == emp.dept_id).first()
+        dept_name = dept.name if dept else ""
     return {
+        "deptName": dept_name,
         "id": emp.emp_id,
         "name": emp.name,
         "type": emp.employment_type,
@@ -1783,6 +1793,78 @@ def _upsert_payroll_ledger_month(
         summary["employerIns"],
     )
     return summary, pay_row, ins_row
+
+
+class PayslipMailConfigRequest(BaseModel):
+    mode: str = "SIMULATE"
+    smtpHost: str = ""
+    smtpPort: int = 587
+    security: str = "STARTTLS"
+    username: str = ""
+    password: str | None = None
+    clearPassword: bool = False
+    senderName: str = ""
+    senderEmail: str = ""
+    replyTo: str = ""
+    subjectTemplate: str = ""
+    bodyIntro: str = ""
+
+
+class PayslipMailItem(BaseModel):
+    empId: str
+    toEmail: str = ""
+    html: str = ""
+
+
+class PayslipMailSendRequest(BaseModel):
+    periodYm: str
+    items: list[PayslipMailItem] = []
+
+
+@router.get("/payroll/payslip-mail/config")
+def get_payslip_mail_config(_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    _require_permission(db, _user, "payroll", "급여·보너스 관리")
+    from app.services.payslip_mail_service import get_mail_config
+
+    return {"config": get_mail_config(db)}
+
+
+@router.put("/payroll/payslip-mail/config")
+def put_payslip_mail_config(
+    req: PayslipMailConfigRequest, _user: User = Depends(get_current_user), db: Session = Depends(get_db)
+):
+    _require_permission(db, _user, "payroll", "급여·보너스 관리")
+    if not _is_admin_user(db, _user):
+        raise HTTPException(status_code=403, detail="메일 발송 설정은 관리자만 바꿀 수 있습니다.")
+    from app.services.payslip_mail_service import save_mail_config
+
+    try:
+        return {"config": save_mail_config(db, req.model_dump())}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/payroll/payslips/email")
+def post_payslip_emails(
+    req: PayslipMailSendRequest, _user: User = Depends(get_current_user), db: Session = Depends(get_db)
+):
+    _require_permission(db, _user, "payroll", "급여·보너스 관리")
+    from app.services.payslip_mail_service import send_payslip_emails
+
+    try:
+        return send_payslip_emails(db, req.periodYm, [i.model_dump() for i in req.items], _user)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/payroll/payslips/email-logs")
+def get_payslip_email_logs(
+    periodYm: str = "", empId: str = "", _user: User = Depends(get_current_user), db: Session = Depends(get_db)
+):
+    _require_permission(db, _user, "payroll", "급여·보너스 관리")
+    from app.services.payslip_mail_service import list_mail_logs
+
+    return list_mail_logs(db, periodYm, empId)
 
 
 @router.post("/payroll/post-ledger")

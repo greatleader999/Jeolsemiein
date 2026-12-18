@@ -849,18 +849,40 @@
             <table class="w-full text-left border-collapse text-xs">
               <thead>
                 <tr class="border-b border-[var(--border)] bg-[var(--content)] text-[var(--muted-foreground)]">
-                  <th class="py-2.5 px-4 font-medium whitespace-nowrap">사번 · 성명</th>
+                  <th class="py-2.5 pl-4 pr-1 w-8">
+                    <input id="payslip-select-all" type="checkbox" onclick="togglePayslipSelectAll(this.checked)" aria-label="급여명세서 전체 선택"
+                      class="w-4 h-4 align-middle accent-[var(--primary)] cursor-pointer" />
+                  </th>
+                  <th class="py-2.5 px-3 font-medium whitespace-nowrap">사번 · 성명</th>
                   <th class="py-2.5 px-3 font-medium whitespace-nowrap">직종 구분</th>
                   <th class="py-2.5 px-3 text-right font-medium whitespace-nowrap">월 기본급</th>
                   <th class="py-2.5 px-3 text-right font-medium whitespace-nowrap">비과세 합계</th>
                   <th class="py-2.5 px-3 text-right font-medium whitespace-nowrap">당월 상여</th>
                   <th class="py-2.5 px-3 text-right font-medium whitespace-nowrap">근로자 공제</th>
                   <th class="py-2.5 px-3 text-right font-medium whitespace-nowrap">실수령액</th>
-                  <th class="py-2.5 px-4 text-right font-medium whitespace-nowrap">사업주 4대보험</th>
+                  <th class="py-2.5 px-3 text-right font-medium whitespace-nowrap">사업주 4대보험</th>
+                  <th class="py-2.5 px-4 text-center font-medium whitespace-nowrap">명세서</th>
                 </tr>
               </thead>
               <tbody id="payroll-tbody" class="divide-y divide-[var(--card-border)]"></tbody>
             </table>
+            <div id="payroll-batch-bar" class="px-4 py-3 border-t border-[var(--card-border)] bg-[var(--content)]/60 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span id="payslip-selected-label" class="text-[var(--muted-foreground)]">명세서를 출력하거나 보낼 직원을 왼쪽에서 선택하세요.</span>
+              <div class="flex flex-wrap items-center gap-2">
+                <button type="button" onclick="openPayslipMailSettings()" data-tip-title="메일 발송 설정" data-tip="급여명세서를 보낼 SMTP 서버와 보내는 사람을 등록합니다. 등록 전에는 실제 발송 없이 이력만 남는 모의 발송으로 동작합니다."
+                  class="btn-secondary h-8 px-2.5 rounded-lg inline-flex items-center gap-1.5 font-medium focus-ring">
+                  <span data-icon="settings"></span><span>메일 발송 설정</span>
+                </button>
+                <button id="payslip-batch-print" type="button" onclick="printSelectedPayslips()" disabled data-tip-title="선택 명세서 일괄 출력" data-tip="선택한 직원의 상세 급여명세서를 한 사람당 한 쪽씩 인쇄하거나 PDF로 저장합니다."
+                  class="btn-secondary h-8 px-2.5 rounded-lg inline-flex items-center gap-1.5 font-medium focus-ring disabled:opacity-40 disabled:cursor-not-allowed">
+                  <span data-icon="printer"></span><span>선택 명세서 일괄 출력</span>
+                </button>
+                <button id="payslip-batch-email" type="button" onclick="emailSelectedPayslips()" disabled data-tip-title="선택 명세서 이메일 전송" data-tip="선택한 직원에게 각자의 상세 급여명세서를 이메일로 보냅니다. 이메일이 등록되지 않은 직원은 제외됩니다."
+                  class="btn-primary h-8 px-2.5 rounded-lg inline-flex items-center gap-1.5 font-medium focus-ring disabled:opacity-40 disabled:cursor-not-allowed">
+                  <span data-icon="mail"></span><span>선택 이메일 전송</span>
+                </button>
+              </div>
+            </div>
           </div>
           </div>
 

@@ -77,7 +77,10 @@ const ICONS: Record<string, string> = {
   briefcase: '<rect width="20" height="14" x="2" y="7" rx="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/>',
   shield: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>',
   star: '<polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>',
-  smile: '<circle cx="12" cy="12" r="10"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><line x1="9" y1="9" x2="9.01" y2="9"/><line x1="15" y1="9" x2="15.01" y2="9"/>'
+  smile: '<circle cx="12" cy="12" r="10"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><line x1="9" y1="9" x2="9.01" y2="9"/><line x1="15" y1="9" x2="15.01" y2="9"/>',
+  printer: '<polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/>',
+  mail: '<rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 7-10 6L2 7"/>',
+  'file-text': '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/>'
 };
 
 function svgIcon(name: string, size = 18): string {
@@ -2772,6 +2775,11 @@ function getActiveInsuranceRates(ym?: string) {
 }
 
 function estimateMonthlyWithholdingTax(monthlyTaxable: number, monthBonus: number, depCount: number, empInsMonthly: number): number {
+  const parts = withholdingParts(monthlyTaxable, monthBonus, depCount, empInsMonthly);
+  return parts.incomeTax + parts.localTax;
+}
+
+function withholdingParts(monthlyTaxable: number, monthBonus: number, depCount: number, empInsMonthly: number): { incomeTax: number; localTax: number } {
   // 상여를 매달 받는 것으로 연환산하지 않는다. 정기 급여분 세액 + 상여로 늘어나는 연간 세액을 지급월에 원천징수한다.
   const regularAnnual = annualEarnedIncomeTax(Math.max(0, monthlyTaxable) * 12, depCount, empInsMonthly);
   const regularMonthly = floor10(regularAnnual / 12);
@@ -2781,7 +2789,7 @@ function estimateMonthlyWithholdingTax(monthlyTaxable: number, monthBonus: numbe
       : 0;
   const monthlyIncomeTax = Math.max(0, monthlyTaxable) <= 1060000 && monthBonus <= 0 ? 0 : regularMonthly + bonusExtra;
   const localTax = floor10(monthlyIncomeTax * 0.1);
-  return monthlyIncomeTax + localTax;
+  return { incomeTax: monthlyIncomeTax, localTax };
 }
 
 function annualEarnedIncomeTax(ann: number, depCount: number, empInsMonthly: number): number {
@@ -2823,6 +2831,430 @@ function getEffectiveMonthBonusTotal(): number {
   return Number(slider?.value || 0);
 }
 
+function typeDisplay(e: any, skipSoleOwner: boolean): string {
+  return skipSoleOwner ? '개인대표 (경비불산입)' : String(e.type || '');
+}
+
+// ==================== 상세 급여명세서 (보기 · 출력 · 이메일) ====================
+type PayslipRecord = {
+  empId: string;
+  name: string;
+  deptName: string;
+  jobGrade: string;
+  hireDate: string;
+  email: string;
+  typeLabel: string;
+  year: number;
+  month: number;
+  earnings: Array<{ label: string; amount: number }>;
+  deductions: Array<{ label: string; amount: number }>;
+  grossPay: number;
+  deductTotal: number;
+  netPay: number;
+  taxableMonthly: number;
+  nonTaxTotal: number;
+  dependents: number;
+  employer: { nps: number; nhis: number; ltc: number; ei: number; iaci: number; total: number };
+};
+let payslipRecords: Record<string, PayslipRecord> = {};
+const payslipSelected = new Set<string>();
+let payslipMailConfig: any = null;
+
+const slipNum = (n: number) => Math.round(Number(n) || 0).toLocaleString('ko-KR');
+
+function buildPayslipHtml(r: PayslipRecord): string {
+  const company = escHtml(companyProfile.name || '');
+  const line = 'rgb(85,85,85)';
+  const head = 'rgb(217,217,217)';
+  const cell = `border-left:1px solid ${line};border-right:1px solid ${line};padding:2px 10px;height:17px;`;
+  const rowsN = Math.max(12, r.earnings.length, r.deductions.length);
+  let body = '';
+  for (let i = 0; i < rowsN; i += 1) {
+    const ea = r.earnings[i];
+    const de = r.deductions[i];
+    body += `<tr>
+      <td style="${cell}text-align:center;">${ea ? escHtml(ea.label) : ''}</td>
+      <td style="${cell}text-align:right;">${ea ? slipNum(ea.amount) : ''}</td>
+      <td style="${cell}text-align:center;">${de ? escHtml(de.label) : ''}</td>
+      <td style="${cell}text-align:right;">${de ? slipNum(de.amount) : ''}</td>
+    </tr>`;
+  }
+  const hcell = `border:1px solid ${line};background:${head};padding:7px 10px;font-size:14px;`;
+  const infoLabel = 'padding:5px 8px;white-space:nowrap;letter-spacing:1px;';
+  const infoVal = 'padding:5px 8px;';
+  return `<div style="width:760px;max-width:100%;margin:0 auto;background:rgb(255,255,255);color:rgb(17,17,17);font-family:'Malgun Gothic','Apple SD Gothic Neo','Noto Sans KR',sans-serif;font-size:12px;line-height:1.35;">
+    <div style="text-align:center;font-size:21px;font-weight:700;margin:2px 0 12px;letter-spacing:1px;">${r.year}년 ${String(r.month).padStart(2, '0')}월분&nbsp;&nbsp;&nbsp;&nbsp;급여명세서</div>
+    <table style="width:100%;border-collapse:collapse;background:${head};border:1px solid ${line};margin-bottom:6px;">
+      <tr>
+        <td style="${infoLabel}width:11%;">사원코드:</td><td style="${infoVal}width:22%;">${escHtml(r.empId)}</td>
+        <td style="${infoLabel}width:11%;">사 원 명:</td><td style="${infoVal}width:22%;">${escHtml(r.name)}</td>
+        <td style="${infoLabel}width:11%;">입 사 일:</td><td style="${infoVal}">${escHtml(r.hireDate)}</td>
+      </tr>
+      <tr>
+        <td style="${infoLabel}">부&nbsp;&nbsp;&nbsp;&nbsp;서:</td><td style="${infoVal}">${escHtml(r.deptName)}</td>
+        <td style="${infoLabel}">직&nbsp;&nbsp;&nbsp;&nbsp;급:</td><td style="${infoVal}">${escHtml(r.jobGrade || r.typeLabel)}</td>
+        <td style="${infoLabel}">호&nbsp;&nbsp;&nbsp;&nbsp;봉:</td><td style="${infoVal}"></td>
+      </tr>
+    </table>
+    <table style="width:100%;border-collapse:collapse;table-layout:fixed;border:1px solid ${line};">
+      <thead><tr>
+        <th style="${hcell}font-weight:500;letter-spacing:4px;">지급내역</th>
+        <th style="${hcell}font-weight:500;letter-spacing:4px;">지급액</th>
+        <th style="${hcell}font-weight:500;letter-spacing:4px;">공제내역</th>
+        <th style="${hcell}font-weight:500;letter-spacing:4px;">공제액</th>
+      </tr></thead>
+      <tbody>${body}
+        <tr>
+          <td style="${cell}border-bottom:1px solid ${line};"></td>
+          <td style="${cell}border-bottom:1px solid ${line};"></td>
+          <td style="${hcell}text-align:center;letter-spacing:4px;">공제액계</td>
+          <td style="${hcell}text-align:right;">${slipNum(r.deductTotal)}</td>
+        </tr>
+        <tr>
+          <td style="${hcell}text-align:center;letter-spacing:4px;">지급액계</td>
+          <td style="${hcell}text-align:right;">${slipNum(r.grossPay)}</td>
+          <td style="${hcell}text-align:center;letter-spacing:2px;">차인지급액</td>
+          <td style="${hcell}text-align:right;font-weight:700;">${slipNum(r.netPay)}</td>
+        </tr>
+      </tbody>
+    </table>
+    <table style="width:100%;border-collapse:collapse;margin-top:8px;font-size:12px;"><tr>
+      <td style="text-align:left;">귀하의 노고에 감사드립니다.</td>
+      <td style="text-align:right;">${company}</td>
+    </tr></table>
+  </div>`;
+}
+
+function updatePayslipBatchBar(): void {
+  const n = payslipSelected.size;
+  const total = Object.keys(payslipRecords).length;
+  const label = document.getElementById('payslip-selected-label');
+  if (label) {
+    label.innerHTML =
+      n > 0
+        ? `<span class="font-semibold text-[var(--primary)]">${n}명 선택</span> <span class="text-[var(--muted-foreground)]">/ ${payrollMonth}월 재직 ${total}명</span>`
+        : '명세서를 출력하거나 보낼 직원을 왼쪽에서 선택하세요.';
+  }
+  for (const id of ['payslip-batch-print', 'payslip-batch-email']) {
+    const btn = document.getElementById(id) as HTMLButtonElement | null;
+    if (btn) btn.disabled = n === 0;
+  }
+  const all = document.getElementById('payslip-select-all') as HTMLInputElement | null;
+  if (all) {
+    all.checked = total > 0 && n === total;
+    all.indeterminate = n > 0 && n < total;
+  }
+}
+
+function togglePayslipSelect(empId: string, on: boolean): void {
+  if (on) payslipSelected.add(empId);
+  else payslipSelected.delete(empId);
+  updatePayslipBatchBar();
+}
+
+function togglePayslipSelectAll(on: boolean): void {
+  payslipSelected.clear();
+  if (on) Object.keys(payslipRecords).forEach((id) => payslipSelected.add(id));
+  document.querySelectorAll<HTMLInputElement>('#payroll-tbody input[type="checkbox"]').forEach((cb) => (cb.checked = on));
+  updatePayslipBatchBar();
+}
+
+function printPayslipRecords(recs: PayslipRecord[]): void {
+  if (!recs.length) {
+    showToast('출력할 급여명세서가 없습니다.');
+    return;
+  }
+  const doc = `<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8"><title>${escHtml(`${recs[0].year}년 ${recs[0].month}월분 급여명세서`)}</title>
+    <style>@page{size:A4;margin:14mm}html,body{margin:0;background:rgb(255,255,255)}.slip{padding:6mm 0;page-break-after:always;break-after:page}.slip:last-child{page-break-after:auto;break-after:auto}*{-webkit-print-color-adjust:exact;print-color-adjust:exact}</style>
+    </head><body>${recs.map((r) => `<div class="slip">${buildPayslipHtml(r)}</div>`).join('')}</body></html>`;
+  const frame = document.createElement('iframe');
+  frame.setAttribute('aria-hidden', 'true');
+  frame.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;visibility:hidden;';
+  document.body.appendChild(frame);
+  frame.onload = () => {
+    const w = frame.contentWindow;
+    if (!w) return;
+    w.focus();
+    w.print();
+    setTimeout(() => frame.remove(), 60_000);
+  };
+  frame.srcdoc = doc;
+}
+
+function printSelectedPayslips(): void {
+  printPayslipRecords(Array.from(payslipSelected).map((id) => payslipRecords[id]).filter(Boolean));
+}
+
+function printPayslip(empId: string): void {
+  const r = payslipRecords[empId];
+  if (r) printPayslipRecords([r]);
+}
+
+async function sendPayslipEmails(items: Array<{ rec: PayslipRecord; toEmail: string }>): Promise<void> {
+  const rec0 = items[0]?.rec;
+  if (!rec0) return;
+  const periodYm = `${rec0.year}-${String(rec0.month).padStart(2, '0')}`;
+  try {
+    const res = await apiPost<any>('/api/payroll/payslips/email', {
+      periodYm,
+      items: items.map((it) => ({ empId: it.rec.empId, toEmail: it.toEmail, html: buildPayslipHtml(it.rec) })),
+    });
+    const failed = (res.results || []).filter((x: any) => x.state === 'FAILED');
+    const head =
+      res.mode === 'SMTP'
+        ? `급여명세서 ${res.sentCount}건 발송 완료`
+        : `모의 발송 ${res.simulatedCount}건 기록 (메일 발송 설정에서 SMTP를 등록하면 실제로 발송됩니다)`;
+    showToast(failed.length ? `${head}, 실패 ${failed.length}건: ${failed.map((x: any) => `${x.empName} ${x.error}`).join(' / ')}` : head);
+    if (activeKpiDrawer?.startsWith('PAYSLIP:')) void loadPayslipMailLogs(activeKpiDrawer.slice(8));
+  } catch (err: any) {
+    showToast(`급여명세서 이메일 전송 실패: ${err?.message || err}`);
+  }
+}
+
+async function emailSelectedPayslips(): Promise<void> {
+  const recs = Array.from(payslipSelected).map((id) => payslipRecords[id]).filter(Boolean);
+  if (!recs.length) return;
+  const ok = recs.filter((r) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(r.email));
+  const missing = recs.filter((r) => !ok.includes(r));
+  if (!ok.length) {
+    showToast(`선택한 직원 모두 이메일이 등록되지 않았습니다 (${missing.map((r) => r.name).join(', ')}). 직원 정보에 이메일을 등록하거나 보기 창에서 받는 주소를 입력해 보내세요.`);
+    return;
+  }
+  const msg =
+    `${recs[0].year}년 ${recs[0].month}월분 급여명세서를 ${ok.length}명에게 이메일로 보냅니다.` +
+    (missing.length ? `\n이메일이 없는 ${missing.length}명(${missing.map((r) => r.name).join(', ')})은 제외됩니다.` : '') +
+    '\n계속할까요?';
+  if (!window.confirm(msg)) return;
+  await sendPayslipEmails(ok.map((rec) => ({ rec, toEmail: rec.email })));
+}
+
+async function emailPayslip(empId: string): Promise<void> {
+  const rec = payslipRecords[empId];
+  if (!rec) return;
+  const input = document.getElementById('payslip-mail-to') as HTMLInputElement | null;
+  const to = (input?.value || rec.email || '').trim();
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(to)) {
+    showToast('받는 사람 이메일을 올바르게 입력하세요.');
+    input?.focus();
+    return;
+  }
+  if (!window.confirm(`${rec.name}님(${to})에게 ${rec.year}년 ${rec.month}월분 급여명세서를 보냅니다. 계속할까요?`)) return;
+  await sendPayslipEmails([{ rec, toEmail: to }]);
+}
+
+async function loadPayslipMailConfig(force = false): Promise<any> {
+  if (payslipMailConfig && !force) return payslipMailConfig;
+  try {
+    const res = await apiGet<any>('/api/payroll/payslip-mail/config');
+    payslipMailConfig = res.config || null;
+  } catch {
+    payslipMailConfig = null;
+  }
+  return payslipMailConfig;
+}
+
+function payslipMailModeBadge(cfg: any): string {
+  if (!cfg) return '<span class="text-[var(--muted-foreground)]">메일 설정을 불러오지 못했습니다.</span>';
+  return cfg.mode === 'SMTP' && cfg.smtpReady
+    ? `<span class="px-2 py-0.5 rounded bg-[var(--success)]/15 text-[var(--success)] font-medium">SMTP 발송 · ${escHtml(cfg.senderEmail)}</span>`
+    : '<span class="px-2 py-0.5 rounded bg-[var(--warning)]/15 text-[var(--warning)] font-medium">모의 발송 (실제 메일은 나가지 않고 이력만 남습니다)</span>';
+}
+
+async function loadPayslipMailLogs(empId: string): Promise<void> {
+  const box = document.getElementById('payslip-mail-logs');
+  const rec = payslipRecords[empId];
+  if (!box || !rec) return;
+  try {
+    const res = await apiGet<any>(
+      `/api/payroll/payslips/email-logs?periodYm=${rec.year}-${String(rec.month).padStart(2, '0')}&empId=${encodeURIComponent(empId)}`,
+    );
+    const logs = res.logs || [];
+    const stateLabel: Record<string, string> = { SENT: '발송', SIMULATED: '모의 발송', FAILED: '실패' };
+    box.innerHTML = logs.length
+      ? logs
+          .slice(0, 8)
+          .map(
+            (l: any) => `<div class="flex items-center justify-between gap-2 py-1.5 border-b border-[var(--card-border)] last:border-0">
+              <span class="truncate">${escHtml(String(l.createdAt || '').replace('T', ' ').slice(0, 16))} · ${escHtml(l.toEmail)}</span>
+              <span class="shrink-0 font-medium ${l.state === 'FAILED' ? 'text-[var(--danger)]' : l.state === 'SENT' ? 'text-[var(--success)]' : 'text-[var(--warning)]'}" title="${escHtml(l.error || '')}">${stateLabel[l.state] || escHtml(l.state)}</span>
+            </div>`,
+          )
+          .join('')
+      : '<div class="text-[var(--muted-foreground)]">이번 달 발송 이력이 없습니다.</div>';
+  } catch {
+    box.innerHTML = '<div class="text-[var(--muted-foreground)]">발송 이력을 불러오지 못했습니다.</div>';
+  }
+}
+
+function widenDrawerForPayslip(): void {
+  const drawer = document.getElementById('kpi-drawer');
+  if (!drawer) return;
+  if (!drawer.dataset.prevWidth) drawer.dataset.prevWidth = drawer.style.width || '520px';
+  const want = Math.min(860, window.innerWidth - 24);
+  if ((parseInt(drawer.style.width, 10) || 520) < want) drawer.style.width = `${want}px`;
+}
+
+function renderPayslipDrawer(empId: string, keepInput = false): void {
+  const rec = payslipRecords[empId];
+  const body = document.getElementById('drawer-body');
+  if (!body) return;
+  if (!rec) {
+    body.innerHTML = '<div class="text-[var(--muted-foreground)]">이번 달 재직 인원이 아니어서 급여명세서가 없습니다.</div>';
+    return;
+  }
+  const prevTo = keepInput ? (document.getElementById('payslip-mail-to') as HTMLInputElement | null)?.value : undefined;
+  const hdr = document.getElementById('drawer-header-actions');
+  if (hdr) {
+    hdr.innerHTML = `
+      <button type="button" onclick="printPayslip('${escHtml(rec.empId)}')" class="btn-secondary h-8 px-3 rounded-lg text-xs font-medium inline-flex items-center gap-1 focus-ring">${svgIcon('printer', 14)}<span>출력</span></button>
+      <button type="button" onclick="emailPayslip('${escHtml(rec.empId)}')" class="btn-primary h-8 px-3 rounded-lg text-xs font-medium inline-flex items-center gap-1 focus-ring">${svgIcon('mail', 14)}<span>이메일 전송</span></button>`;
+  }
+  document.getElementById('drawer-period-badge')!.textContent = `${rec.year}년 ${rec.month}월분`;
+  document.getElementById('drawer-title')!.textContent = `${rec.name} 급여명세서`;
+  document.getElementById('drawer-subtitle')!.textContent = `${rec.empId} · ${rec.typeLabel}${rec.deptName ? ' · ' + rec.deptName : ''}`;
+  const toVal = prevTo !== undefined ? prevTo : rec.email;
+  const er = rec.employer;
+  body.innerHTML = `
+    <div class="p-3 rounded-xl bg-[var(--content)] border border-[var(--card-border)] space-y-2">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <label for="payslip-mail-to" class="font-medium">받는 사람 이메일</label>
+        <div class="flex items-center gap-2"><span id="payslip-mail-mode">${payslipMailModeBadge(payslipMailConfig)}</span>
+          <button type="button" onclick="openPayslipMailSettings()" class="text-[var(--primary)] underline-offset-2 hover:underline">메일 발송 설정</button></div>
+      </div>
+      <input id="payslip-mail-to" type="email" value="${escHtml(toVal)}" placeholder="example@company.com"
+        class="w-full h-9 px-3 rounded-lg bg-[var(--card)] border border-[var(--border)] focus-ring" />
+      ${rec.email ? '' : '<p class="text-[var(--warning)]">직원 정보에 이메일이 없습니다. 여기에 입력한 주소로 이번 명세서만 보냅니다.</p>'}
+    </div>
+    <div class="rounded-xl p-4 overflow-x-auto" style="background:rgb(255,255,255);">${buildPayslipHtml(rec)}</div>
+    <div class="grid grid-cols-2 gap-3">
+      <div class="p-3 rounded-xl bg-[var(--content)] border border-[var(--card-border)] space-y-1.5 tabular-nums">
+        <div class="font-semibold mb-1">과세 기준</div>
+        <div class="flex justify-between"><span class="text-[var(--muted-foreground)]">과세 대상 급여</span><span>${fmt(rec.taxableMonthly)}</span></div>
+        <div class="flex justify-between"><span class="text-[var(--muted-foreground)]">비과세 합계</span><span class="text-[var(--primary)]">${fmt(rec.nonTaxTotal)}</span></div>
+        <div class="flex justify-between"><span class="text-[var(--muted-foreground)]">공제 대상 가족 수</span><span>${rec.dependents}명</span></div>
+        <p class="text-[var(--muted-foreground)] pt-1">소득세는 간이세액 방식의 연 환산 추정치이며, 연말정산에서 확정됩니다.</p>
+      </div>
+      <div class="p-3 rounded-xl bg-[var(--content)] border border-[var(--card-border)] space-y-1.5 tabular-nums">
+        <div class="font-semibold mb-1">회사 부담 4대보험</div>
+        <div class="flex justify-between"><span class="text-[var(--muted-foreground)]">국민연금</span><span>${fmt(er.nps)}</span></div>
+        <div class="flex justify-between"><span class="text-[var(--muted-foreground)]">건강보험·장기요양</span><span>${fmt(er.nhis + er.ltc)}</span></div>
+        <div class="flex justify-between"><span class="text-[var(--muted-foreground)]">고용보험·산재보험</span><span>${fmt(er.ei + er.iaci)}</span></div>
+        <div class="flex justify-between font-semibold border-t border-[var(--card-border)] pt-1.5"><span>합계</span><span>${fmt(er.total)}</span></div>
+      </div>
+    </div>
+    <div class="p-3 rounded-xl bg-[var(--content)] border border-[var(--card-border)]">
+      <div class="font-semibold mb-1.5">이번 달 이메일 발송 이력</div>
+      <div id="payslip-mail-logs" class="text-[11px]">불러오는 중...</div>
+    </div>`;
+  void loadPayslipMailLogs(empId);
+  if (!payslipMailConfig) {
+    void loadPayslipMailConfig().then((cfg) => {
+      const el = document.getElementById('payslip-mail-mode');
+      if (el) el.innerHTML = payslipMailModeBadge(cfg);
+    });
+  }
+}
+
+function openPayslipDrawer(empId: string): void {
+  if (!payslipRecords[empId]) {
+    showToast('이번 달 급여명세서를 찾을 수 없습니다.');
+    return;
+  }
+  activeKpiDrawer = `PAYSLIP:${empId}`;
+  widenDrawerForPayslip();
+  renderPayslipDrawer(empId);
+  const overlay = document.getElementById('kpi-drawer-overlay')!;
+  const drawer = document.getElementById('kpi-drawer')!;
+  overlay.classList.remove('hidden');
+  drawer.setAttribute('aria-hidden', 'false');
+  requestAnimationFrame(() => drawer.classList.remove('translate-x-full'));
+}
+
+function renderPayslipMailSettings(): void {
+  const body = document.getElementById('drawer-body');
+  if (!body) return;
+  const cfg = payslipMailConfig || {};
+  const hdr = document.getElementById('drawer-header-actions');
+  if (hdr) hdr.innerHTML = '';
+  document.getElementById('drawer-period-badge')!.textContent = cfg.mode === 'SMTP' ? 'SMTP 발송' : '모의 발송';
+  document.getElementById('drawer-title')!.textContent = '급여명세서 메일 발송 설정';
+  document.getElementById('drawer-subtitle')!.textContent = '보내는 메일 서버와 보내는 사람을 등록합니다';
+  const canEdit = isCurrentUserAdmin;
+  const dis = canEdit ? '' : 'disabled';
+  const inp = 'w-full h-9 px-3 rounded-lg bg-[var(--card)] border border-[var(--border)] focus-ring disabled:opacity-60';
+  const field = (label: string, html: string, hint = '') =>
+    `<label class="block space-y-1"><span class="font-medium">${label}</span>${html}${hint ? `<span class="block text-[var(--muted-foreground)]">${hint}</span>` : ''}</label>`;
+  body.innerHTML = `
+    <div class="p-3 rounded-xl bg-[var(--content)] border border-[var(--card-border)] space-y-1">
+      <div>${payslipMailModeBadge(cfg)}</div>
+      <p class="text-[var(--muted-foreground)]">${
+        cfg.isDefault
+          ? '아직 등록된 설정이 없어 임시 기본값(모의 발송)으로 동작합니다. 회사 메일 계정을 등록하고 발송 방식을 SMTP로 바꾸면 실제로 발송됩니다.'
+          : '저장된 설정으로 발송합니다. 비밀번호는 저장 후 다시 표시되지 않습니다.'
+      }</p>
+      ${canEdit ? '' : '<p class="text-[var(--warning)]">설정은 관리자만 바꿀 수 있습니다.</p>'}
+    </div>
+    <div class="grid grid-cols-2 gap-3">
+      ${field('발송 방식', `<select id="pm-mode" ${dis} class="${inp}"><option value="SIMULATE" ${cfg.mode !== 'SMTP' ? 'selected' : ''}>모의 발송 (이력만 기록)</option><option value="SMTP" ${cfg.mode === 'SMTP' ? 'selected' : ''}>SMTP 실제 발송</option></select>`)}
+      ${field('보안 연결', `<select id="pm-security" ${dis} class="${inp}">${['STARTTLS', 'SSL', 'NONE'].map((v) => `<option value="${v}" ${cfg.security === v ? 'selected' : ''}>${v === 'NONE' ? '사용 안 함' : v}</option>`).join('')}</select>`)}
+      ${field('SMTP 서버', `<input id="pm-host" ${dis} class="${inp}" value="${escHtml(cfg.smtpHost || '')}" placeholder="smtp.gmail.com" />`)}
+      ${field('포트', `<input id="pm-port" ${dis} type="number" class="${inp}" value="${escHtml(cfg.smtpPort || 587)}" />`, 'STARTTLS 587, SSL 465')}
+      ${field('로그인 계정', `<input id="pm-user" ${dis} class="${inp}" value="${escHtml(cfg.username || '')}" autocomplete="off" />`)}
+      ${field('비밀번호(앱 비밀번호)', `<input id="pm-pass" ${dis} type="password" class="${inp}" autocomplete="new-password" placeholder="${cfg.hasPassword ? '저장됨 (바꿀 때만 입력)' : ''}" />`)}
+      ${field('보내는 사람 이름', `<input id="pm-sender-name" ${dis} class="${inp}" value="${escHtml(cfg.senderName || '')}" />`)}
+      ${field('보내는 사람 이메일', `<input id="pm-sender-email" ${dis} type="email" class="${inp}" value="${escHtml(cfg.senderEmail || '')}" />`)}
+      ${field('회신 주소', `<input id="pm-reply" ${dis} type="email" class="${inp}" value="${escHtml(cfg.replyTo || '')}" placeholder="비우면 보내는 사람 주소" />`)}
+      ${field('메일 제목', `<input id="pm-subject" ${dis} class="${inp}" value="${escHtml(cfg.subjectTemplate || '')}" />`, '{company} {year} {month} {name} 를 넣을 수 있습니다')}
+    </div>
+    ${field('본문 안내 문구', `<textarea id="pm-intro" ${dis} rows="3" class="w-full px-3 py-2 rounded-lg bg-[var(--card)] border border-[var(--border)] focus-ring disabled:opacity-60">${escHtml(cfg.bodyIntro || '')}</textarea>`)}
+    ${
+      canEdit
+        ? `<div class="flex justify-end gap-2">
+            ${cfg.hasPassword ? '<button type="button" onclick="savePayslipMailSettings(true)" class="btn-secondary h-9 px-3 rounded-lg font-medium focus-ring">저장된 비밀번호 삭제</button>' : ''}
+            <button type="button" onclick="savePayslipMailSettings(false)" class="btn-primary h-9 px-4 rounded-lg font-medium focus-ring">설정 저장</button>
+          </div>`
+        : ''
+    }`;
+}
+
+async function openPayslipMailSettings(): Promise<void> {
+  activeKpiDrawer = 'PAYSLIP_MAIL_CFG';
+  await loadPayslipMailConfig(true);
+  renderPayslipMailSettings();
+  const overlay = document.getElementById('kpi-drawer-overlay')!;
+  const drawer = document.getElementById('kpi-drawer')!;
+  overlay.classList.remove('hidden');
+  drawer.setAttribute('aria-hidden', 'false');
+  requestAnimationFrame(() => drawer.classList.remove('translate-x-full'));
+}
+
+async function savePayslipMailSettings(clearPassword: boolean): Promise<void> {
+  const v = (id: string) => ((document.getElementById(id) as HTMLInputElement | null)?.value || '').trim();
+  const body: any = {
+    mode: v('pm-mode') || 'SIMULATE',
+    security: v('pm-security') || 'STARTTLS',
+    smtpHost: v('pm-host'),
+    smtpPort: Number(v('pm-port')) || 587,
+    username: v('pm-user'),
+    senderName: v('pm-sender-name'),
+    senderEmail: v('pm-sender-email'),
+    replyTo: v('pm-reply'),
+    subjectTemplate: v('pm-subject'),
+    bodyIntro: v('pm-intro'),
+    clearPassword,
+  };
+  const pw = (document.getElementById('pm-pass') as HTMLInputElement | null)?.value || '';
+  if (pw) body.password = pw;
+  try {
+    const res = await apiPut<any>('/api/payroll/payslip-mail/config', body);
+    payslipMailConfig = res.config || null;
+    renderPayslipMailSettings();
+    showToast(payslipMailConfig?.mode === 'SMTP' ? '메일 발송 설정을 저장했습니다. 이제 실제로 발송됩니다.' : '메일 발송 설정을 저장했습니다 (모의 발송).');
+  } catch (err: any) {
+    showToast(`메일 발송 설정 저장 실패: ${err?.message || err}`);
+  }
+}
+
 function renderPayrollSim(): void {
   const slider = document.getElementById('bonus-slider') as HTMLInputElement | null;
   if (!slider) return;
@@ -2836,7 +3268,10 @@ function renderPayrollSim(): void {
 
   if (monthEmps.length === 0) {
     document.getElementById('payroll-tbody')!.innerHTML =
-      `<tr><td colspan="8" class="py-6 px-4 text-center text-[var(--muted-foreground)]">${yearNum}년 ${payrollMonth}월 재직 중인 임직원이 없습니다. 상단 '+ 직원 등록'으로 추가하세요.</td></tr>`;
+      `<tr><td colspan="10" class="py-6 px-4 text-center text-[var(--muted-foreground)]">${yearNum}년 ${payrollMonth}월 재직 중인 임직원이 없습니다. 상단 '+ 직원 등록'으로 추가하세요.</td></tr>`;
+    payslipRecords = {};
+    payslipSelected.clear();
+    updatePayslipBatchBar();
     if (summaryBar) summaryBar.innerHTML = `<span class="text-[var(--muted-foreground)]">${payrollMonth}월 재직 인원이 0명입니다.</span>`;
     document.getElementById('sim-ins-delta')!.textContent = fmt(0);
     document.getElementById('sim-tax-saving')!.textContent = fmt(0);
@@ -2878,6 +3313,7 @@ function renderPayrollSim(): void {
   const scaleAll = headCount / monthCalc.length;
   const scaleStaff = staffCount > 0 ? staffHeadCount / staffCount : 1;
   let simBonusInsWeighted = 0;
+  payslipRecords = {};
 
   document.getElementById('payroll-tbody')!.innerHTML = monthCalc
     .map(({ e, isOwner, rawBase, base, nonTaxTotal, workedDays, daysInMonth, isProrated }) => {
@@ -2907,9 +3343,57 @@ function renderPayrollSim(): void {
       const empLtc = skipSoleOwner ? 0 : floor10(empNhis * ins.ltcRateOfNhis);
       const empEi = isOwner ? 0 : floor10((monthlyTaxable + monthBonus) * ins.eiWorkerRate);
       const empInsOnly = empNps + empNhis + empLtc + empEi;
-      const empTax = skipSoleOwner ? 0 : estimateMonthlyWithholdingTax(monthlyTaxable, monthBonus, Number(e.dep) || 1, empInsOnly);
+      const taxParts = skipSoleOwner ? { incomeTax: 0, localTax: 0 } : withholdingParts(monthlyTaxable, monthBonus, Number(e.dep) || 1, empInsOnly);
+      const empTax = taxParts.incomeTax + taxParts.localTax;
       const empDeductTotal = empInsOnly + empTax;
       const netPay = Math.max(0, base + monthBonus - empDeductTotal);
+
+      // 상세 급여명세서 (지급 내역은 기본급과 수당으로 나누고, 공제 내역은 4대보험·소득세·지방소득세로 나눈다)
+      const prorate = (v: number) => (isProrated ? floor10(Math.floor(((Number(v) || 0) * workedDays) / daysInMonth)) : Number(v) || 0);
+      let remainForAllow = base;
+      const allowItems: Array<{ label: string; amount: number }> = [];
+      for (const [label, raw] of [
+        ['식대', e.meal],
+        ['자가운전보조금', e.carAllowance],
+        ['보육수당', e.childcareAllowance],
+        ['연구보조비', e.researchAllowance],
+      ] as Array<[string, number]>) {
+        const amt = Math.min(remainForAllow, prorate(raw));
+        if (amt > 0) {
+          allowItems.push({ label, amount: amt });
+          remainForAllow -= amt;
+        }
+      }
+      const earnings = [{ label: isProrated ? `기본급(일할 ${workedDays}/${daysInMonth}일)` : '기본급', amount: remainForAllow }, ...allowItems];
+      if (monthBonus > 0) earnings.push({ label: '상여', amount: monthBonus });
+      const deductions = [
+        { label: '국민연금', amount: empNps },
+        { label: '건강보험', amount: empNhis },
+        { label: '장기요양보험료', amount: empLtc },
+        { label: '고용보험', amount: empEi },
+        { label: '소득세', amount: taxParts.incomeTax },
+        { label: '지방소득세', amount: taxParts.localTax },
+      ].filter((d) => d.amount > 0);
+      payslipRecords[e.id] = {
+        empId: String(e.id),
+        name: String(e.name || ''),
+        deptName: String(e.deptName || ''),
+        jobGrade: String(e.jobGrade || ''),
+        hireDate: String(e.hireDate || ''),
+        email: String(e.email || ''),
+        typeLabel: String(typeDisplay(e, skipSoleOwner)),
+        year: yearNum,
+        month: payrollMonth,
+        earnings,
+        deductions,
+        grossPay: base + monthBonus,
+        deductTotal: empDeductTotal,
+        netPay,
+        taxableMonthly: monthlyTaxable,
+        nonTaxTotal,
+        dependents: Number(e.dep) || 1,
+        employer: { nps: npsEr, nhis: nhisBaseEr, ltc: ltcEr, ei: eiEr, iaci: iaciEr, total: erInsTotal },
+      };
 
       companyBase += base;
       companyNonTax += nonTaxTotal;
@@ -2938,7 +3422,7 @@ function renderPayrollSim(): void {
       const simDelta = simNpsDelta + simNhisDelta + simEiIaci;
       simBonusInsWeighted += bonusMode === 'INDIVIDUAL' ? simDelta : bonusMode === 'STAFF_ONLY' ? (isOwner ? 0 : simDelta * scaleStaff) : simDelta * scaleAll;
 
-      const typeDisplay = skipSoleOwner ? '개인대표 (경비불산입)' : e.type;
+      const typeDisplayLabel = typeDisplay(e, skipSoleOwner);
       const nonTaxTitle = `식대 ${fmt(e.meal || 0)} · 차량 ${fmt(e.carAllowance || 0)} · 보육 ${fmt(e.childcareAllowance || 0)} · 연구 ${fmt(e.researchAllowance || 0)}`;
       const isNewThisMonth = String(e.hireDate || '').slice(0, 7) === `${String(yearNum).padStart(4, '0')}-${String(payrollMonth).padStart(2, '0')}`;
       const newBadge = isNewThisMonth
@@ -2948,18 +3432,27 @@ function renderPayrollSim(): void {
         ? `<span class="ml-1 px-1.5 py-0.5 rounded bg-[var(--warning)]/15 text-[var(--warning)] text-[10px] font-medium" title="일할계산: 월 ${fmt(rawBase)} × ${workedDays}/${daysInMonth}일">일할 ${workedDays}/${daysInMonth}</span>`
         : '';
 
+      const checked = payslipSelected.has(String(e.id)) ? 'checked' : '';
       return `<tr onclick="openEditEmployeeModal('${escHtml(e.id)}')" title="클릭하여 임직원 급여·비과세·보너스·입사/퇴사일 수정" class="cursor-pointer hover:bg-[var(--content)]/80 transition-colors">
-        <td class="py-2.5 px-4 whitespace-nowrap"><span class="tabular-nums text-[var(--muted-foreground)]">${escHtml(e.id)}</span> <span class="font-medium">${escHtml(e.name)}</span>${newBadge}${prorationBadge}</td>
-        <td class="py-2.5 px-3 whitespace-nowrap">${escHtml(typeDisplay)}</td>
+        <td class="py-2.5 pl-4 pr-1 w-8" onclick="event.stopPropagation()"><input type="checkbox" ${checked} onclick="event.stopPropagation(); togglePayslipSelect('${escHtml(e.id)}', this.checked)" aria-label="${escHtml(e.name)} 급여명세서 선택" class="w-4 h-4 align-middle accent-[var(--primary)] cursor-pointer" /></td>
+        <td class="py-2.5 px-3 whitespace-nowrap"><span class="tabular-nums text-[var(--muted-foreground)]">${escHtml(e.id)}</span> <span class="font-medium">${escHtml(e.name)}</span>${newBadge}${prorationBadge}</td>
+        <td class="py-2.5 px-3 whitespace-nowrap">${escHtml(typeDisplayLabel)}</td>
         <td class="py-2.5 px-3 text-right tabular-nums whitespace-nowrap" title="${isProrated ? escHtml(`일할계산: ${fmt(rawBase)} × ${workedDays}/${daysInMonth}일`) : ''}">${fmt(base)}</td>
         <td class="py-2.5 px-3 text-right tabular-nums whitespace-nowrap text-[var(--primary)]" title="${escHtml(nonTaxTitle)}">${fmt(nonTaxTotal)}</td>
         <td class="py-2.5 px-3 text-right tabular-nums font-medium whitespace-nowrap">${fmt(monthBonus)}</td>
         <td class="py-2.5 px-3 text-right tabular-nums whitespace-nowrap text-[var(--muted-foreground)]">${fmt(empDeductTotal)}</td>
         <td class="py-2.5 px-3 text-right tabular-nums font-semibold whitespace-nowrap text-[var(--success)]">${fmt(netPay)}</td>
-        <td class="py-2.5 px-4 text-right tabular-nums whitespace-nowrap">${fmt(erInsTotal)}</td>
+        <td class="py-2.5 px-3 text-right tabular-nums whitespace-nowrap">${fmt(erInsTotal)}</td>
+        <td class="py-2 px-4 text-center whitespace-nowrap" onclick="event.stopPropagation()">
+          <button type="button" onclick="event.stopPropagation(); openPayslipDrawer('${escHtml(e.id)}')" aria-label="${escHtml(e.name)} 급여명세서 보기"
+            class="btn-secondary h-7 px-2.5 rounded-md inline-flex items-center gap-1 font-medium focus-ring hover:border-[var(--primary)]">${svgIcon('file-text', 13)}<span>보기</span></button>
+        </td>
       </tr>`;
     })
     .join('');
+  for (const id of Array.from(payslipSelected)) if (!payslipRecords[id]) payslipSelected.delete(id);
+  updatePayslipBatchBar();
+  if (activeKpiDrawer?.startsWith('PAYSLIP:')) renderPayslipDrawer(activeKpiDrawer.slice(8), true);
 
   if (summaryBar) {
     const companyGross = companyBase + companyBonus;
@@ -3879,6 +4372,10 @@ function closeKpiDrawer(): void {
   const overlay = document.getElementById('kpi-drawer-overlay')!;
   const drawer = document.getElementById('kpi-drawer');
   if (!drawer) return;
+  if (drawer.dataset.prevWidth) {
+    drawer.style.width = drawer.dataset.prevWidth;
+    delete drawer.dataset.prevWidth;
+  }
   drawer.classList.add('translate-x-full');
   drawer.setAttribute('aria-hidden', 'true');
   setTimeout(() => {
@@ -4628,6 +5125,14 @@ function renderTaxCheckDrawerContent(checkId: string, stats: any): string {
 }
 
 function renderKpiDrawerContent(type: string): void {
+  if (type.startsWith('PAYSLIP:')) {
+    renderPayslipDrawer(type.slice(8), true);
+    return;
+  }
+  if (type === 'PAYSLIP_MAIL_CFG') {
+    renderPayslipMailSettings();
+    return;
+  }
   const hdrActions = document.getElementById('drawer-header-actions');
   if (hdrActions) hdrActions.innerHTML = '';
   const stats = getSelectedPeriodStats();
@@ -14216,6 +14721,15 @@ async function confirmDeleteJobRole(explicitTargetId?: string): Promise<void> {
 }
 
 Object.assign(window, {
+  togglePayslipSelect,
+  togglePayslipSelectAll,
+  openPayslipDrawer,
+  printPayslip,
+  printSelectedPayslips,
+  emailPayslip,
+  emailSelectedPayslips,
+  openPayslipMailSettings,
+  savePayslipMailSettings,
   setPayrollSubTab,
   setHrSubTab,
   loadHrOverview,

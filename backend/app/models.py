@@ -1723,3 +1723,20 @@ class ErpHrTraining(Base):
     evidence_note: Mapped[str] = mapped_column(String(300), nullable=False, default="")
     created_by: Mapped[str] = mapped_column(String(100), nullable=False, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class ErpPayslipMailLog(Base):
+    """급여명세서 이메일 발송 이력 (SMTP 실제 발송·미설정 시 모의 발송·실패)."""
+
+    __tablename__ = "erp_payslip_mail_logs"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    period_ym: Mapped[str] = mapped_column(String(7), nullable=False, default="", index=True)
+    emp_id: Mapped[str] = mapped_column(String(32), nullable=False, default="", index=True)
+    emp_name: Mapped[str] = mapped_column(String(80), nullable=False, default="")
+    to_email: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    subject: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    state: Mapped[str] = mapped_column(String(16), nullable=False, default="SIMULATED")
+    error: Mapped[str] = mapped_column(String(500), nullable=False, default="")
+    sent_by: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

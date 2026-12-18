@@ -1201,6 +1201,22 @@ def test_payroll_nontax_allowances_individual_bonus_and_ledger_posting(monkeypat
             assert len(pay_matches) == 1
             assert len(ins_matches) == 1
             assert boot["payrollBonusSchedule"]["6"]["mode"] == "INDIVIDUAL"
+
+            # 5. 급여 결산 전표는 미확정으로 들어가고, 확정 후 같은 금액 재반영은 확정 유지, 금액이 바뀌면 다시 미확정
+            assert all(r["confirmed"] == "N" for r in d1["rows"])
+            assert client.patch("/api/ledger/PAY-2026-06", json={"confirmed": "Y"}).status_code == 200
+            client.post(
+                "/api/payroll/post-ledger",
+                json={"year": 2026, "month": 6, "bonusMode": "INDIVIDUAL", "bonusTotal": 0},
+            )
+            boot = client.get("/api/bootstrap").json()
+            assert [r["confirmed"] for r in boot["ledgerRows"] if r["id"] == "PAY-2026-06"] == ["Y"]
+            client.post(
+                "/api/payroll/post-ledger",
+                json={"year": 2026, "month": 6, "bonusMode": "PROPORTIONAL", "bonusTotal": 9_000_000},
+            )
+            boot = client.get("/api/bootstrap").json()
+            assert [r["confirmed"] for r in boot["ledgerRows"] if r["id"] == "PAY-2026-06"] == ["N"]
     finally:
         get_engine().dispose()
         get_settings.cache_clear()

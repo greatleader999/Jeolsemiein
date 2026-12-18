@@ -187,7 +187,7 @@ def build_company_grant_profile(db: Session) -> dict[str, Any]:
 
     annual_revenue = sum(
         int(tx.supply_amt or 0)
-        for tx in db.query(TxLedger).filter(TxLedger.tx_type == "매출").all()
+        for tx in db.query(TxLedger).filter(TxLedger.tx_type == "매출", TxLedger.confirmed != "N").all()
     )
 
     api_key = str(cfg.get("bizinfo_api_key") or os.environ.get("BIZINFO_API_KEY", "") or "").strip()

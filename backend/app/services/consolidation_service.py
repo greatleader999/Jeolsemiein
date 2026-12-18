@@ -234,7 +234,7 @@ def auto_detect_intercompany_eliminations(db: Session, year: str, user: User) ->
     name_to_code = {e.name.strip().lower(): e.entity_code for e in entities if e.name.strip()}
     yr = str(year or datetime.now(timezone.utc).year)[:4]
 
-    txs = db.query(TxLedger).filter(TxLedger.tx_date.like(f"{yr}%")).all()
+    txs = db.query(TxLedger).filter(TxLedger.tx_date.like(f"{yr}%"), TxLedger.confirmed != "N").all()
     pair_totals: dict[tuple[str, str], int] = {}
     for t in txs:
         from_c = (getattr(t, "entity_code", "") or "HQ").strip().upper()
@@ -298,7 +298,7 @@ def get_consolidated_statements(
 
     all_txs = [
         t
-        for t in db.query(TxLedger).filter(TxLedger.tx_date.like(f"{yr_str}-%")).all()
+        for t in db.query(TxLedger).filter(TxLedger.tx_date.like(f"{yr_str}-%"), TxLedger.confirmed != "N").all()
         if (t.tx_date or "")[5:7] in m_set
     ]
 

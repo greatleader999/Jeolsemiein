@@ -72,7 +72,7 @@ def run_what_if_simulation(db: Session, params: dict[str, Any] | None = None) ->
     is_sme = (cfg.get("is_sme") or "true").strip().lower() == "true"
 
     yr_prefix = f"{year_i}-"
-    rows = db.query(TxLedger).filter(TxLedger.tx_date.like(f"{yr_prefix}%")).all()
+    rows = db.query(TxLedger).filter(TxLedger.tx_date.like(f"{yr_prefix}%"), TxLedger.confirmed != "N").all()
     base_sales = sum(int(r.supply_amt or 0) for r in rows if r.tx_type == "매출")
     base_cost = sum(int(r.supply_amt or 0) for r in rows if r.tx_type != "매출")
     base_op = base_sales - base_cost

@@ -40,7 +40,7 @@ def list_budgets_bva(db: Session, year: int = 2026) -> dict[str, Any]:
     )
     ledger_rows = (
         db.query(TxLedger)
-        .filter(TxLedger.tx_date.like(f"{yr_s}-%"), TxLedger.tx_type != "매출")
+        .filter(TxLedger.tx_date.like(f"{yr_s}-%"), TxLedger.tx_type != "매출", TxLedger.confirmed != "N")
         .all()
     )
     actual_by_acct: dict[str, int] = {}
@@ -183,7 +183,7 @@ def list_projects_pnl(db: Session) -> dict[str, Any]:
     projects = db.query(ErpProject).order_by(ErpProject.project_code.asc()).all()
     sos_by_no = {s.so_no: s for s in db.query(ErpSalesOrder).all()}
     wos = db.query(ErpWorkOrder).filter(ErpWorkOrder.state != "CANCELLED").all()
-    txns = db.query(TxLedger).filter(TxLedger.project_code != "").all()
+    txns = db.query(TxLedger).filter(TxLedger.project_code != "", TxLedger.confirmed != "N").all()
     claims = db.query(ErpExpenseClaim).filter(ErpExpenseClaim.project_code != "", ErpExpenseClaim.state == "APPROVED").all()
 
     rows_out: list[dict[str, Any]] = []

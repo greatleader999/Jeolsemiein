@@ -1014,6 +1014,11 @@ function getPeriodOptions(yearStr = dashYear): Record<string, Array<{ val: strin
   };
 }
 
+// 손익·세금·재무제표·차트는 확정된 전표만 집계한다. 미확정('검토 필요') 전표는 원장 목록에만 보인다.
+function isPostedRow(r: any): boolean {
+  return String(r?.confirmed || 'Y') !== 'N';
+}
+
 function isActiveYearRow(r: any): boolean {
   const y = String(r?.date || '').slice(0, 4);
   return !y || y === dashYear;
@@ -1060,7 +1065,7 @@ function setDashPeriodType(type: 'MONTH' | 'QUARTER' | 'HALF' | 'YEAR'): void {
 
 function getMonthlyTotals() {
   const buckets = Array.from({ length: 12 }, (_, i) => ({ m: `${i + 1}월`, revWon: 0, costWon: 0, rev: 0, cost: 0 }));
-  ledgerRows.filter(isActiveYearRow).forEach((r) => {
+  ledgerRows.filter((r) => isActiveYearRow(r) && isPostedRow(r)).forEach((r) => {
     const mIdx = Number(String(r.date).slice(5, 7)) - 1;
     if (mIdx < 0 || mIdx > 11) return;
     const sup = Number(r.supply) || 0;
@@ -1108,7 +1113,7 @@ function getSelectedPeriodStats(override?: {
   const cat = (document.getElementById('dash-category-filter') as HTMLSelectElement | null)?.value || 'ALL';
   const keyword = ((document.getElementById('dash-search-input') as HTMLInputElement | null)?.value || '').trim().toLowerCase();
 
-  const periodRows = ledgerRows.filter((r) => rowInYear(r, statYear) && chosen.months.includes(Number(String(r.date).slice(5, 7)) - 1));
+  const periodRows = ledgerRows.filter((r) => isPostedRow(r) && rowInYear(r, statYear) && chosen.months.includes(Number(String(r.date).slice(5, 7)) - 1));
   let revenue = 0, totalCost = 0, cogs = 0, labor = 0, sales = 0, rent = 0, admin = 0;
   let vatOut = 0, vatIn = 0, deductiblePurchaseGross = 0, cardSalesGross = 0;
 
@@ -1205,7 +1210,7 @@ function computeTaxCheckData(stats: any, grantIncomeAdd = 0) {
   const isIndivMode = companyProfile.bizType === 'INDIVIDUAL';
   const annualRev = Math.max(
     0,
-    ledgerRows.filter((r) => isActiveYearRow(r) && r.type === '매출').reduce((s, r) => s + (Number(r.supply) || 0), 0)
+    ledgerRows.filter((r) => isActiveYearRow(r) && isPostedRow(r) && r.type === '매출').reduce((s, r) => s + (Number(r.supply) || 0), 0)
   );
 
   // 1. 접대비: 3만원 초과 비적격(간이영수증·현금) 전액 손금불산입 선차감 후 적격분에 매출연동 한도 적용
@@ -1683,7 +1688,7 @@ function setDartScope(scope: 'CONSOLIDATED' | 'SEPARATE'): void {
 function dartLastDataMonth(): number {
   let last = -1;
   ledgerRows.forEach((r) => {
-    if (!rowInYear(r, dashYear)) return;
+    if (!isPostedRow(r) || !rowInYear(r, dashYear)) return;
     const m = Number(String(r.date).slice(5, 7)) - 1;
     if (m >= 0 && m <= 11 && m > last) last = m;
   });
@@ -2300,7 +2305,7 @@ function renderDartStatements(_dashStats?: any, _dashTaxSum?: any): void {
   // 기간 시작 전까지(1월~직전 달) 누적 당기순이익: 기초 이익잉여금·기초 현금에 반영
   const niBefore = ytdBefore ? computeDashboardTaxSummary(ytdBefore).net : 0;
   const prevYear = String(Number(stats.year) - 1);
-  const hasPrevActual = ledgerRows.some((r) => String(r?.date || '').startsWith(prevYear + '-'));
+  const hasPrevActual = ledgerRows.some((r) => isPostedRow(r) && String(r?.date || '').startsWith(prevYear + '-'));
   const prevCompLabel = hasPrevActual ? `전기 동기 (${prevYear}년 실적)` : '전기 동기 (추정)';
   const begLabel = startM === 0 ? `전기말 (${prevYear}년)` : `${startM + 1}월 1일 기초`;
   const scopeName = dartScope === 'CONSOLIDATED' ? '연결' : '별도';
@@ -2309,6 +2314,12 @@ function renderDartStatements(_dashStats?: any, _dashTaxSum?: any): void {
     dartScope === 'CONSOLIDATED'
       ? (subCount > 0 ? `${stats.label} · 연결 기준 (종속기업 ${subCount}개사 합산·제거 반영)` : `${stats.label} · 연결 기준 (종속기업 미등록 시 별도 원장 동일)`)
       : `${stats.label} · 별도 기준`;
+  {
+    const unconf = ledgerRows.filter(
+      (r) => !isPostedRow(r) && rowInYear(r, stats.year) && stats.months.includes(Number(String(r.date).slice(5, 7)) - 1)
+    ).length;
+    if (unconf > 0) document.getElementById('dart-period-label')!.textContent += ` · 미확정 전표 ${unconf}건 제외`;
+  }
 
   const rev = stats.revenue;
   const cogs = stats.cogs;
@@ -2774,7 +2785,11 @@ function renderLedger(): void {
   });
   document.getElementById('ledger-summary-stat')!.textContent = `표시 ${filtered.length}건 · 전체 ${ledgerRows.length}건`;
 
+  // 자동 전표(급여 결산·감가상각 등)의 계정이 목록에 없으면 첫 항목(매출)이 선택된 것처럼 보이므로 현재 계정을 맨 위에 넣는다
   const acctOptionsHtml = (selected: string) =>
+    (selected && !ACCOUNT_GROUPS.some((g) => g.items.includes(selected))
+      ? `<optgroup label="현재 계정"><option selected>${escHtml(selected)}</option></optgroup>`
+      : '') +
     ACCOUNT_GROUPS.map((g) => `<optgroup label="${g.group}">${g.items.map((a) => `<option ${a === selected ? 'selected' : ''}>${a}</option>`).join('')}</optgroup>`).join('');
 
   const canEditLedger = hasPerm('ledger_edit');
@@ -3882,6 +3897,7 @@ function renderPayrollSim(): void {
   updatePayslipBatchBar();
   if (activeKpiDrawer?.startsWith('PAYSLIP:')) renderPayslipDrawer(activeKpiDrawer.slice(8), true);
 
+  lastPayrollPreview = { count: monthCalc.length, gross: companyBase + companyBonus, bonus: companyBonus, ot: companyOt, erIns: companyErIns };
   if (summaryBar) {
     const companyGross = companyBase + companyBonus;
     const companyTotalCost = companyGross + companyOt + companyErIns;
@@ -3907,11 +3923,11 @@ function renderPayrollSim(): void {
   }
 
   const insDelta = floor10(simBonusInsWeighted);
-  const annualRevAll = ledgerRows.filter((r) => isActiveYearRow(r) && r.type === '매출').reduce((s, r) => s + r.supply, 0);
-  const annualCostAll = ledgerRows.filter((r) => isActiveYearRow(r) && r.type !== '매출').reduce((s, r) => s + (r.deduct === 'N' ? r.supply + r.vat : r.supply), 0);
+  const annualRevAll = ledgerRows.filter((r) => isActiveYearRow(r) && isPostedRow(r) && r.type === '매출').reduce((s, r) => s + r.supply, 0);
+  const annualCostAll = ledgerRows.filter((r) => isActiveYearRow(r) && isPostedRow(r) && r.type !== '매출').reduce((s, r) => s + (r.deduct === 'N' ? r.supply + r.vat : r.supply), 0);
   const deductibleBonus = isIndiv ? Math.max(0, B - Math.round(ownerBonusTotal)) : B;
   const simYear = Number(dashYear) || new Date().getFullYear();
-  const postedPayRow = ledgerRows.find((r) => r.id === `PAY-${simYear}-${String(payrollMonth).padStart(2, '0')}`);
+  const postedPayRow = ledgerRows.find((r) => isPostedRow(r) && r.id === `PAY-${simYear}-${String(payrollMonth).padStart(2, '0')}`);
   const postedBonusMatch = postedPayRow ? String(postedPayRow.desc || '').match(/상여\(([\d,]+)원\)/) : null;
   const postedBonus = postedBonusMatch ? Number(postedBonusMatch[1].replace(/,/g, '')) : 0;
   const postedBonusIns = B > 0 && postedBonus > 0 ? Math.round(insDelta * Math.min(1, postedBonus / B)) : 0;
@@ -3942,9 +3958,35 @@ function renderPayrollSim(): void {
   generateBonusAdvisory(true);
 }
 
+let lastPayrollPreview = { count: 0, gross: 0, bonus: 0, ot: 0, erIns: 0 };
+
+// 같은 달에 급여 결산 외에 직접 입력한 인건비 전표가 있으면 이중 계상 경고에 쓴다
+function otherLaborRowsInMonth(year: number, month: number): any[] {
+  const ym = `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}`;
+  return ledgerRows.filter(
+    (r) =>
+      String(r.date || '').startsWith(ym) &&
+      r.type !== '매출' &&
+      !/^(PAY|INS)-/.test(String(r.id || '')) &&
+      isPostedRow(r) &&
+      (String(r.acct || '').includes('인건비') || String(r.acct || '').includes('급여') || /급여/.test(String(r.vendor || '')))
+  );
+}
+
 async function postMonthlyPayrollToLedger(): Promise<void> {
   const yearNum = Number(dashYear) || 2026;
   const B = getEffectiveMonthBonusTotal();
+  const p = lastPayrollPreview;
+  const dup = otherLaborRowsInMonth(yearNum, payrollMonth);
+  const dupNote = dup.length
+    ? `\n\n주의: 이 달에 직접 입력한 인건비 전표 ${dup.length}건(${fmt(dup.reduce((s, r) => s + (Number(r.supply) || 0), 0))})이 이미 확정돼 있습니다. 같은 급여라면 이중 계상되니 한쪽을 지우거나 확정을 풀어 주세요.`
+    : '';
+  if (
+    !window.confirm(
+      `${yearNum}년 ${payrollMonth}월 급여를 원장에 등록합니다.\n\n재직 ${p.count}명 · 급여+상여 ${fmt(p.gross)} (상여 ${fmt(p.bonus)})${p.ot ? ` · 연장수당 ${fmt(p.ot)}` : ''} · 사업주 4대보험 ${fmt(p.erIns)}\n\n원장에 '미확정'으로 들어가며, 매입·매출·비용 화면에서 확정해야 손익·세금·재무제표에 반영됩니다.${dupNote}`
+    )
+  )
+    return;
   try {
     const res = await apiPost<{
       ok: boolean;
@@ -3974,7 +4016,7 @@ async function postMonthlyPayrollToLedger(): Promise<void> {
     renderDashboard();
     const otAmt = Number(res.overtimePayKrw || 0);
     const otNote = otAmt > 0 ? ` + 연장수당(${fmt(otAmt)})` : '';
-    showToast(`${yearNum}년 ${payrollMonth}월(${res.employeeCount}명) 급여·상여(${fmt(res.grossPay)})${otNote} + 4대보험(${fmt(res.employerIns)}) 결산 반영 완료`);
+    showToast(`${yearNum}년 ${payrollMonth}월(${res.employeeCount}명) 급여·상여(${fmt(res.grossPay)})${otNote} + 4대보험(${fmt(res.employerIns)}) 원장 등록 · 확정하면 손익에 반영됩니다`);
   } catch (err: any) {
     showToast(err?.message || '급여 결산 반영 중 오류가 발생했습니다');
   }
@@ -3982,6 +4024,12 @@ async function postMonthlyPayrollToLedger(): Promise<void> {
 
 async function postAnnualPayrollToLedger(): Promise<void> {
   const yearNum = Number(dashYear) || 2026;
+  if (
+    !window.confirm(
+      `${yearNum}년 1~12월 급여를 월별 인원변동과 월별 보너스 설정대로 원장에 등록합니다. 현재 ${payrollMonth}월 보너스 설정(${fmt(getEffectiveMonthBonusTotal())})도 함께 저장됩니다.\n\n금액이 바뀐 달은 '미확정'으로 들어가며, 확정해야 손익·세금·재무제표에 반영됩니다.`
+    )
+  )
+    return;
   try {
     await apiPut('/api/payroll/bonus-schedule', {
       month: payrollMonth,
@@ -4004,7 +4052,7 @@ async function postAnnualPayrollToLedger(): Promise<void> {
     syncYearOptions(String(yearNum));
     renderLedger();
     renderDashboard();
-    showToast(`${yearNum}년 1~12월 월별 인원변동 반영 완료 (연간 급여 ${fmt(res.annualGrossPay)} · 사업주 4대보험 ${fmt(res.annualEmployerIns)})`);
+    showToast(`${yearNum}년 1~12월 급여 원장 등록 완료, 금액이 바뀐 달은 확정 후 반영 (연간 급여 ${fmt(res.annualGrossPay)} · 사업주 4대보험 ${fmt(res.annualEmployerIns)})`);
   } catch (err: any) {
     showToast(err?.message || '연간 급여 일괄 결산 반영 실패');
   }

@@ -171,7 +171,7 @@ def get_13week_cashflow(db: Session) -> dict[str, Any]:
     today = date.today()
     # Starting cash proxy from confirmed cash-basis ledger net + base reserve
     ledger_net = 0
-    for r in db.query(TxLedger).all():
+    for r in db.query(TxLedger).filter(TxLedger.confirmed != "N").all():
         amt = int(r.supply_amt or 0) + int(r.vat_amt or 0)
         if r.tx_type == "매출":
             ledger_net += amt

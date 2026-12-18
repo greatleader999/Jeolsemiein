@@ -436,6 +436,8 @@ let companyProfile = {
   targetOpMarginPct: 15.0,
   vehicleCount: 2,
   vehicleLogWritten: false,
+  insSizeTier: 'AUTO',
+  iaciRatePct: 1.47,
   businessCode: '722000 (소프트웨어 개발)',
   mainProducts: '',
   businessField: '',
@@ -602,8 +604,11 @@ function toggleMobileDrawer(force?: boolean): void {
   const drawer = document.getElementById('mobile-drawer-panel');
   if (!backdrop || !drawer) return;
   const open = typeof force === 'boolean' ? force : drawer.classList.contains('hidden');
+  const wasOpen = !drawer.classList.contains('hidden');
   backdrop.classList.toggle('hidden', !open);
   drawer.classList.toggle('hidden', !open);
+  if (open && !wasOpen) pushOverlayHistory('menu');
+  else if (!open && wasOpen) popOverlayHistory('menu');
 }
 
 function toggleSidebarCollapse(mode: 'desktop' | 'mobile'): void {
@@ -844,7 +849,76 @@ function switchTab(tabId: string): void {
     loadPlmBridgeStatus();
     loadFinanceConnectorHub();
   }
+  if (tabId === 'settings') void loadSettingsPayrollCards();
+  recordTabHistory(tabId);
 }
+
+// ==================== 브라우저·모바일 뒤로가기 (탭·상세 창 이력) ====================
+let navFromHistory = false;
+let historyBackPending = false;
+let tabAfterPendingBack = '';
+
+function recordTabHistory(tabId: string): void {
+  if (navFromHistory) return;
+  if (historyBackPending) {
+    // 상세 창을 닫으며 되돌린 이력이 끝난 뒤에 새 화면을 쌓는다
+    tabAfterPendingBack = tabId;
+    return;
+  }
+  const st: any = window.history.state || {};
+  const url = `${window.location.pathname}${window.location.search}#${tabId}`;
+  if (!st.jsm) {
+    window.history.replaceState({ jsm: 1, tab: tabId }, '', url);
+  } else if (st.layer) {
+    // 메뉴·상세 창이 열린 채로 다른 화면으로 가면 그 이력 칸을 새 화면으로 바꾼다
+    window.history.replaceState({ jsm: 1, tab: tabId }, '', url);
+  } else if (st.tab !== tabId) {
+    window.history.pushState({ jsm: 1, tab: tabId }, '', url);
+  }
+}
+
+function pushOverlayHistory(layer: string): void {
+  if (navFromHistory) return;
+  const st: any = window.history.state || {};
+  if (st.layer === layer) return;
+  window.history.pushState({ jsm: 1, tab: currentTab, layer }, '', window.location.href);
+}
+
+function popOverlayHistory(layer: string): void {
+  // 화면의 닫기 버튼으로 닫을 때도 이력 한 칸을 되돌려, 다음 뒤로가기가 이전 화면으로 가게 한다
+  if (navFromHistory) return;
+  const st: any = window.history.state || {};
+  if (st.layer === layer && !historyBackPending) {
+    historyBackPending = true;
+    window.history.back();
+  }
+}
+
+function pushTabAfterBack(): boolean {
+  if (!tabAfterPendingBack) return false;
+  const t = tabAfterPendingBack;
+  tabAfterPendingBack = '';
+  const st: any = window.history.state || {};
+  if (st.tab !== t) window.history.pushState({ jsm: 1, tab: t }, '', `${window.location.pathname}${window.location.search}#${t}`);
+  return true;
+}
+
+window.addEventListener('popstate', (ev) => {
+  const st: any = ev.state || {};
+  historyBackPending = false;
+  if (pushTabAfterBack()) return;
+  navFromHistory = true;
+  try {
+    const drawer = document.getElementById('kpi-drawer');
+    if (drawer && !drawer.classList.contains('translate-x-full') && st.layer !== 'drawer') closeKpiDrawer();
+    const mDrawer = document.getElementById('mobile-drawer-panel');
+    if (mDrawer && !mDrawer.classList.contains('hidden') && st.layer !== 'menu') toggleMobileDrawer(false);
+    const tab = st.tab || (window.location.hash || '').replace('#', '');
+    if (tab && tab !== currentTab && TABS.some((t) => t.id === tab)) switchTab(tab);
+  } finally {
+    navFromHistory = false;
+  }
+});
 
 function toggleDashGrants(): void {
   includeGrantsInDash = !includeGrantsInDash;
@@ -2761,17 +2835,45 @@ function getActiveInsuranceRates(ym?: string) {
   let npsMin = refYm >= '2026-07' ? 410000 : refYm >= '2025-07' ? 400000 : 390000;
   npsCap = parseMan(npsRow, '상한') ?? npsCap;
   npsMin = parseMan(npsRow, '하한') ?? npsMin;
+  const eiWorker = parsePct(eiRow, 0.009, /근로자\s*([\d.]+)%/);
+  const tierInfo = resolveEiTier();
+  const iaciPct = Number(companyProfile.iaciRatePct);
   return {
+    eiStabRate: tierInfo.rate,
+    eiTierLabel: tierInfo.label,
+    refYm,
     npsRate: npsRow ? Number(npsRow.rateValue) || parsePct(npsRow, 0.0475) : y2026 ? 0.0475 : 0.045,
     npsMin,
     npsCap,
     nhisRate: nhisRow ? Number(nhisRow.rateValue) || parsePct(nhisRow, 0.03595) : y2026 ? 0.03595 : 0.03545,
     nhisAnnualMax: 119150700 * 12,
     ltcRateOfNhis: ltcRow ? Number(ltcRow.rateValue) || 0.1314 : y2026 ? 0.1314 : 0.1295,
-    eiEmpRate: parsePct(eiRow, 0.0115, /사업주\s*([\d.]+)%/),
-    eiWorkerRate: parsePct(eiRow, 0.009, /근로자\s*([\d.]+)%/),
-    iaciRate: 0.007
+    // 사업주 고용보험 = 실업급여(근로자와 같은 0.9%) + 사업장 규모별 고용안정·직업능력개발 요율
+    eiEmpRate: eiWorker + tierInfo.rate,
+    eiWorkerRate: eiWorker,
+    iaciRate: iaciPct > 0 && iaciPct < 20 ? iaciPct / 100 : 0.0147
   };
+}
+
+const EI_TIERS: Record<string, { rate: number; label: string }> = {
+  UNDER150: { rate: 0.0025, label: '상시근로자 150인 미만' },
+  PRIORITY150: { rate: 0.0045, label: '150인 이상 우선지원대상기업' },
+  TO999: { rate: 0.0065, label: '150인 이상 1,000인 미만' },
+  OVER1000: { rate: 0.0085, label: '1,000인 이상·국가·지자체' }
+};
+
+function resolveEiTier(): { key: string; rate: number; label: string } {
+  const t = String(companyProfile.insSizeTier || 'AUTO').toUpperCase();
+  if (EI_TIERS[t]) return { key: t, ...EI_TIERS[t] };
+  const head = employeesSample.filter((e: any) => String(e.status || 'ACTIVE') === 'ACTIVE').length;
+  const key = head < 150 ? 'UNDER150' : 'PRIORITY150';
+  return { key, rate: EI_TIERS[key].rate, label: `${EI_TIERS[key].label} (자동, 재직 ${head}명)` };
+}
+
+const pctLabel = (r: number) => `${Number((r * 100).toFixed(4)).toString()}%`;
+
+function insuranceBasisText(ins: any): string {
+  return `${String(ins.refYm || '').replace('-', '년 ')}월 요율 · 국민연금 ${pctLabel(ins.npsRate)} · 건강보험 ${pctLabel(ins.nhisRate)} · 장기요양 건보료의 ${pctLabel(ins.ltcRateOfNhis)} · 고용보험 근로자 ${pctLabel(ins.eiWorkerRate)} / 사업주 ${pctLabel(ins.eiEmpRate)} (${ins.eiTierLabel}) · 산재보험 ${pctLabel(ins.iaciRate)}`;
 }
 
 function estimateMonthlyWithholdingTax(monthlyTaxable: number, monthBonus: number, depCount: number, empInsMonthly: number): number {
@@ -2855,8 +2957,16 @@ type PayslipRecord = {
   nonTaxTotal: number;
   dependents: number;
   employer: { nps: number; nhis: number; ltc: number; ei: number; iaci: number; total: number };
+  employerItems: Array<{ label: string; amount: number }>;
+  basis: string;
 };
 let payslipRecords: Record<string, PayslipRecord> = {};
+let payrollDeductDetail = false;
+
+function togglePayrollDeductDetail(): void {
+  payrollDeductDetail = !payrollDeductDetail;
+  renderPayrollSim();
+}
 const payslipSelected = new Set<string>();
 let payslipMailConfig: any = null;
 
@@ -2918,6 +3028,18 @@ function buildPayslipHtml(r: PayslipRecord): string {
         </tr>
       </tbody>
     </table>
+    <table style="width:100%;border-collapse:collapse;table-layout:fixed;margin-top:8px;border:1px solid ${line};font-size:11px;">
+      <tr><td colspan="${r.employerItems.filter((x) => x.amount > 0).length + 1}" style="background:${head};border:1px solid ${line};padding:4px 8px;">회사 부담 4대보험 (참고, 급여에서 공제하지 않음)</td></tr>
+      <tr>${r.employerItems
+        .filter((x) => x.amount > 0)
+        .map((x) => `<td style="border:1px solid ${line};padding:4px 6px;text-align:center;">${escHtml(x.label)}</td>`)
+        .join('')}<td style="border:1px solid ${line};padding:4px 6px;text-align:center;">합계</td></tr>
+      <tr>${r.employerItems
+        .filter((x) => x.amount > 0)
+        .map((x) => `<td style="border:1px solid ${line};padding:4px 6px;text-align:right;">${slipNum(x.amount)}</td>`)
+        .join('')}<td style="border:1px solid ${line};padding:4px 6px;text-align:right;font-weight:700;">${slipNum(r.employer.total)}</td></tr>
+    </table>
+    <div style="margin-top:6px;font-size:10px;color:rgb(85,85,85);">적용 기준: ${escHtml(r.basis)}. 국민연금은 기준소득월액 상·하한, 소득세는 간이세액 방식 추정치이며 연말정산에서 확정됩니다.</div>
     <table style="width:100%;border-collapse:collapse;margin-top:8px;font-size:12px;"><tr>
       <td style="text-align:left;">귀하의 노고에 감사드립니다.</td>
       <td style="text-align:right;">${company}</td>
@@ -3119,7 +3241,7 @@ function renderPayslipDrawer(empId: string, keepInput = false): void {
       <div class="flex flex-wrap items-center justify-between gap-2">
         <label for="payslip-mail-to" class="font-medium">받는 사람 이메일</label>
         <div class="flex items-center gap-2"><span id="payslip-mail-mode">${payslipMailModeBadge(payslipMailConfig)}</span>
-          <button type="button" onclick="openPayslipMailSettings()" class="text-[var(--primary)] underline-offset-2 hover:underline">메일 발송 설정</button></div>
+          <button type="button" onclick="openPayslipMailSettings()" class="text-[var(--primary)] underline-offset-2 hover:underline">메일 발송 설정 (설정 메뉴)</button></div>
       </div>
       <input id="payslip-mail-to" type="email" value="${escHtml(toVal)}" placeholder="example@company.com"
         class="w-full h-9 px-3 rounded-lg bg-[var(--card)] border border-[var(--border)] focus-ring" />
@@ -3167,18 +3289,16 @@ function openPayslipDrawer(empId: string): void {
   const drawer = document.getElementById('kpi-drawer')!;
   overlay.classList.remove('hidden');
   drawer.setAttribute('aria-hidden', 'false');
-  requestAnimationFrame(() => drawer.classList.remove('translate-x-full'));
+  requestAnimationFrame(() => {
+    if (activeKpiDrawer) drawer.classList.remove('translate-x-full');
+  });
+  pushOverlayHistory('drawer');
 }
 
 function renderPayslipMailSettings(): void {
-  const body = document.getElementById('drawer-body');
+  const body = document.getElementById('settings-payslip-mail');
   if (!body) return;
   const cfg = payslipMailConfig || {};
-  const hdr = document.getElementById('drawer-header-actions');
-  if (hdr) hdr.innerHTML = '';
-  document.getElementById('drawer-period-badge')!.textContent = cfg.mode === 'SMTP' ? 'SMTP 발송' : '모의 발송';
-  document.getElementById('drawer-title')!.textContent = '급여명세서 메일 발송 설정';
-  document.getElementById('drawer-subtitle')!.textContent = '보내는 메일 서버와 보내는 사람을 등록합니다';
   const canEdit = isCurrentUserAdmin;
   const dis = canEdit ? '' : 'disabled';
   const inp = 'w-full h-9 px-3 rounded-lg bg-[var(--card)] border border-[var(--border)] focus-ring disabled:opacity-60';
@@ -3218,14 +3338,52 @@ function renderPayslipMailSettings(): void {
 }
 
 async function openPayslipMailSettings(): Promise<void> {
-  activeKpiDrawer = 'PAYSLIP_MAIL_CFG';
+  // 메일 발송 설정은 네비게이션의 설정 메뉴에 있다
+  if (activeKpiDrawer) closeKpiDrawer();
+  switchTab('settings');
+  await loadSettingsPayrollCards();
+  document.getElementById('settings-payslip-mail')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+}
+
+async function loadSettingsPayrollCards(): Promise<void> {
+  const tierSel = document.getElementById('cfg-ins-size-tier') as HTMLSelectElement | null;
+  if (tierSel) tierSel.value = String(companyProfile.insSizeTier || 'AUTO');
+  const iaciEl = document.getElementById('cfg-iaci-rate') as HTMLInputElement | null;
+  if (iaciEl) iaciEl.value = String(companyProfile.iaciRatePct ?? 1.47);
+  renderInsuranceBasisSummary();
+  if (!hasPerm('payroll')) {
+    const box = document.getElementById('settings-payslip-mail');
+    if (box) box.innerHTML = '<div class="text-[var(--muted-foreground)]">급여·보너스 권한이 있는 계정만 볼 수 있습니다.</div>';
+    return;
+  }
   await loadPayslipMailConfig(true);
   renderPayslipMailSettings();
-  const overlay = document.getElementById('kpi-drawer-overlay')!;
-  const drawer = document.getElementById('kpi-drawer')!;
-  overlay.classList.remove('hidden');
-  drawer.setAttribute('aria-hidden', 'false');
-  requestAnimationFrame(() => drawer.classList.remove('translate-x-full'));
+}
+
+function renderInsuranceBasisSummary(): void {
+  const box = document.getElementById('settings-ins-basis-summary');
+  if (!box) return;
+  const ins = getActiveInsuranceRates();
+  box.innerHTML = `<div class="text-[var(--foreground)] font-medium mb-1">현재 적용 요율</div>${escHtml(insuranceBasisText(ins))}<div class="mt-1.5">고용보험 사업주 부담은 실업급여 ${pctLabel(ins.eiWorkerRate)}에 사업장 규모별 고용안정·직업능력개발 요율을 더합니다(보험료징수법 시행령 제12조). 산재보험은 전액 사업주 부담이며 근로복지공단이 통지한 사업종류별 요율을 입력하세요. 대표·등기임원은 고용·산재보험에서 제외합니다.</div>`;
+}
+
+async function saveInsuranceBasisSettings(): Promise<void> {
+  const tier = (document.getElementById('cfg-ins-size-tier') as HTMLSelectElement | null)?.value || 'AUTO';
+  const iaci = Number((document.getElementById('cfg-iaci-rate') as HTMLInputElement | null)?.value || 0);
+  if (!(iaci > 0 && iaci < 20)) {
+    showToast('산재보험료율은 0보다 크고 20% 미만으로 입력하세요.');
+    return;
+  }
+  try {
+    await apiPut('/api/company', { insSizeTier: tier, iaciRatePct: iaci });
+    companyProfile.insSizeTier = tier;
+    companyProfile.iaciRatePct = iaci;
+    renderInsuranceBasisSummary();
+    renderPayrollSim();
+    showToast('4대보험 적용 기준을 저장했습니다. 급여 계산에 바로 반영됩니다.');
+  } catch (err: any) {
+    showToast(err?.message || '4대보험 적용 기준 저장 실패');
+  }
 }
 
 async function savePayslipMailSettings(clearPassword: boolean): Promise<void> {
@@ -3333,15 +3491,19 @@ function renderPayrollSim(): void {
       const npsEr = skipSoleOwner ? 0 : floor10(npsBase * ins.npsRate) + floor10(12 * Math.max(0, npsAfter - npsBase) * ins.npsRate);
       const nhisBaseEr = skipSoleOwner ? 0 : floor10((monthlyTaxable + monthBonus) * ins.nhisRate);
       const ltcEr = skipSoleOwner ? 0 : floor10(nhisBaseEr * ins.ltcRateOfNhis);
-      const eiEr = isOwner ? 0 : floor10((monthlyTaxable + monthBonus) * ins.eiEmpRate);
-      const iaciEr = isOwner ? 0 : floor10((monthlyTaxable + monthBonus) * ins.iaciRate);
+      // 대표·등기임원은 고용보험·산재보험 적용 대상이 아니다 (근로자성이 없는 임원)
+      const noEiIaci = isOwner || String(e.rawType || '').toUpperCase() === 'EXECUTIVE';
+      const eiUnempEr = noEiIaci ? 0 : floor10((monthlyTaxable + monthBonus) * ins.eiWorkerRate);
+      const eiStabEr = noEiIaci ? 0 : floor10((monthlyTaxable + monthBonus) * ins.eiStabRate);
+      const eiEr = eiUnempEr + eiStabEr;
+      const iaciEr = noEiIaci ? 0 : floor10((monthlyTaxable + monthBonus) * ins.iaciRate);
       const erInsTotal = npsEr + nhisBaseEr + ltcEr + eiEr + iaciEr;
 
       // Worker deductions (국민연금·건강보험·장기요양·고용보험·간이소득세)
       const empNps = skipSoleOwner ? 0 : floor10(npsBase * ins.npsRate);
       const empNhis = skipSoleOwner ? 0 : floor10((monthlyTaxable + monthBonus) * ins.nhisRate);
       const empLtc = skipSoleOwner ? 0 : floor10(empNhis * ins.ltcRateOfNhis);
-      const empEi = isOwner ? 0 : floor10((monthlyTaxable + monthBonus) * ins.eiWorkerRate);
+      const empEi = noEiIaci ? 0 : floor10((monthlyTaxable + monthBonus) * ins.eiWorkerRate);
       const empInsOnly = empNps + empNhis + empLtc + empEi;
       const taxParts = skipSoleOwner ? { incomeTax: 0, localTax: 0 } : withholdingParts(monthlyTaxable, monthBonus, Number(e.dep) || 1, empInsOnly);
       const empTax = taxParts.incomeTax + taxParts.localTax;
@@ -3367,13 +3529,23 @@ function renderPayrollSim(): void {
       const earnings = [{ label: isProrated ? `기본급(일할 ${workedDays}/${daysInMonth}일)` : '기본급', amount: remainForAllow }, ...allowItems];
       if (monthBonus > 0) earnings.push({ label: '상여', amount: monthBonus });
       const deductions = [
-        { label: '국민연금', amount: empNps },
-        { label: '건강보험', amount: empNhis },
-        { label: '장기요양보험료', amount: empLtc },
-        { label: '고용보험', amount: empEi },
+        { label: `국민연금 ${pctLabel(ins.npsRate)}`, amount: empNps },
+        { label: `건강보험 ${pctLabel(ins.nhisRate)}`, amount: empNhis },
+        { label: `장기요양 ${pctLabel(ins.ltcRateOfNhis)}`, amount: empLtc },
+        { label: `고용보험 ${pctLabel(ins.eiWorkerRate)}`, amount: empEi },
         { label: '소득세', amount: taxParts.incomeTax },
         { label: '지방소득세', amount: taxParts.localTax },
       ].filter((d) => d.amount > 0);
+      const employerItems = [
+        { label: `국민연금 ${pctLabel(ins.npsRate)}`, amount: skipSoleOwner ? 0 : floor10(npsBase * ins.npsRate) },
+        // 상여로 다음 해 기준소득월액이 오르면 12개월간 늘어나는 회사 부담분을 미리 잡는다
+        { label: '국민연금 상여 반영 증가분 (12개월 추정)', amount: skipSoleOwner ? 0 : npsEr - floor10(npsBase * ins.npsRate) },
+        { label: `건강보험 ${pctLabel(ins.nhisRate)}`, amount: nhisBaseEr },
+        { label: `장기요양 건보료의 ${pctLabel(ins.ltcRateOfNhis)}`, amount: ltcEr },
+        { label: `고용보험 실업급여 ${pctLabel(ins.eiWorkerRate)}`, amount: eiUnempEr },
+        { label: `고용안정·직업능력개발 ${pctLabel(ins.eiStabRate)}`, amount: eiStabEr },
+        { label: `산재보험 ${pctLabel(ins.iaciRate)}`, amount: iaciEr },
+      ];
       payslipRecords[e.id] = {
         empId: String(e.id),
         name: String(e.name || ''),
@@ -3393,6 +3565,8 @@ function renderPayrollSim(): void {
         nonTaxTotal,
         dependents: Number(e.dep) || 1,
         employer: { nps: npsEr, nhis: nhisBaseEr, ltc: ltcEr, ei: eiEr, iaci: iaciEr, total: erInsTotal },
+        employerItems,
+        basis: `${insuranceBasisText(ins)}${noEiIaci ? ' · 대표·임원은 고용·산재보험 제외' : ''}`,
       };
 
       companyBase += base;
@@ -3440,9 +3614,17 @@ function renderPayrollSim(): void {
         <td class="py-2.5 px-3 text-right tabular-nums whitespace-nowrap" title="${isProrated ? escHtml(`일할계산: ${fmt(rawBase)} × ${workedDays}/${daysInMonth}일`) : ''}">${fmt(base)}</td>
         <td class="py-2.5 px-3 text-right tabular-nums whitespace-nowrap text-[var(--primary)]" title="${escHtml(nonTaxTitle)}">${fmt(nonTaxTotal)}</td>
         <td class="py-2.5 px-3 text-right tabular-nums font-medium whitespace-nowrap">${fmt(monthBonus)}</td>
-        <td class="py-2.5 px-3 text-right tabular-nums whitespace-nowrap text-[var(--muted-foreground)]">${fmt(empDeductTotal)}</td>
+        <td class="py-2.5 px-3 text-right tabular-nums whitespace-nowrap text-[var(--muted-foreground)] align-top">${fmt(empDeductTotal)}${
+          payrollDeductDetail
+            ? `<div class="mt-1 space-y-0.5 text-[10px] font-normal">${deductions.map((d) => `<div class="flex justify-between gap-3"><span>${escHtml(d.label)}</span><span>${fmt(d.amount)}</span></div>`).join('')}</div>`
+            : ''
+        }</td>
         <td class="py-2.5 px-3 text-right tabular-nums font-semibold whitespace-nowrap text-[var(--success)]">${fmt(netPay)}</td>
-        <td class="py-2.5 px-3 text-right tabular-nums whitespace-nowrap">${fmt(erInsTotal)}</td>
+        <td class="py-2.5 px-3 text-right tabular-nums whitespace-nowrap align-top">${fmt(erInsTotal)}${
+          payrollDeductDetail
+            ? `<div class="mt-1 space-y-0.5 text-[10px] font-normal text-[var(--muted-foreground)]">${employerItems.filter((d) => d.amount > 0).map((d) => `<div class="flex justify-between gap-3"><span>${escHtml(d.label)}</span><span>${fmt(d.amount)}</span></div>`).join('')}</div>`
+            : ''
+        }</td>
         <td class="py-2 px-4 text-center whitespace-nowrap" onclick="event.stopPropagation()">
           <button type="button" onclick="event.stopPropagation(); openPayslipDrawer('${escHtml(e.id)}')" aria-label="${escHtml(e.name)} 급여명세서 보기"
             class="btn-secondary h-7 px-2.5 rounded-md inline-flex items-center gap-1 font-medium focus-ring hover:border-[var(--primary)]">${svgIcon('file-text', 13)}<span>보기</span></button>
@@ -3472,7 +3654,9 @@ function renderPayrollSim(): void {
         <span>실수령액 <strong class="text-[var(--success)]">${fmt(companyNetPay)}</strong></span>
         <span>사업주 4대보험 <strong class="text-[var(--foreground)]">${fmt(companyErIns)}</strong></span>
         <span>총 인건비 <strong class="text-[var(--primary)]">${fmt(companyTotalCost)}</strong></span>
-      </div>`;
+        <button type="button" onclick="togglePayrollDeductDetail()" class="btn-secondary h-7 px-2 rounded-md font-medium">${payrollDeductDetail ? '공제 상세 접기' : '공제 상세 보기'}</button>
+      </div>
+      <div class="w-full text-[10px] text-[var(--muted-foreground)]">적용 기준: ${escHtml(insuranceBasisText(ins))}. 규모·산재요율은 설정에서 바꿀 수 있습니다.</div>`;
   }
 
   const insDelta = floor10(simBonusInsWeighted);
@@ -4361,7 +4545,10 @@ function openKpiDrawer(type: string): void {
   const drawer = document.getElementById('kpi-drawer')!;
   overlay.classList.remove('hidden');
   drawer.setAttribute('aria-hidden', 'false');
-  requestAnimationFrame(() => drawer.classList.remove('translate-x-full'));
+  requestAnimationFrame(() => {
+    if (activeKpiDrawer) drawer.classList.remove('translate-x-full');
+  });
+  pushOverlayHistory('drawer');
 }
 
 function closeKpiDrawer(): void {
@@ -4378,6 +4565,7 @@ function closeKpiDrawer(): void {
   }
   drawer.classList.add('translate-x-full');
   drawer.setAttribute('aria-hidden', 'true');
+  popOverlayHistory('drawer');
   setTimeout(() => {
     if (!activeKpiDrawer) overlay.classList.add('hidden');
   }, 200);
@@ -4484,7 +4672,10 @@ function openGrantDrawer(grantId: string): void {
   const drawer = document.getElementById('kpi-drawer')!;
   overlay.classList.remove('hidden');
   drawer.setAttribute('aria-hidden', 'false');
-  requestAnimationFrame(() => drawer.classList.remove('translate-x-full'));
+  requestAnimationFrame(() => {
+    if (activeKpiDrawer) drawer.classList.remove('translate-x-full');
+  });
+  pushOverlayHistory('drawer');
 }
 
 function renderDrawerLedgerTable(heading: string, rows: any[], showVatCol = false): string {
@@ -5127,10 +5318,6 @@ function renderTaxCheckDrawerContent(checkId: string, stats: any): string {
 function renderKpiDrawerContent(type: string): void {
   if (type.startsWith('PAYSLIP:')) {
     renderPayslipDrawer(type.slice(8), true);
-    return;
-  }
-  if (type === 'PAYSLIP_MAIL_CFG') {
-    renderPayslipMailSettings();
     return;
   }
   const hdrActions = document.getElementById('drawer-header-actions');
@@ -10116,7 +10303,23 @@ async function loadAuthenticatedApp(): Promise<void> {
   setDartScope('SEPARATE');
   setDartTab('SUMMARY');
   applyAccessControlUi();
-  switchTab(canAccessTab('dashboard') ? 'dashboard' : TABS.find((t) => canAccessTab(t.id))?.id || 'settings');
+  // 새로고침·뒤로가기로 다시 들어오면 주소의 #탭을 그대로 연다
+  const hashTab = (window.location.hash || '').replace('#', '');
+  const startTab =
+    hashTab && TABS.some((t) => t.id === hashTab) && canAccessTab(hashTab)
+      ? hashTab
+      : canAccessTab('dashboard')
+        ? 'dashboard'
+        : TABS.find((t) => canAccessTab(t.id))?.id || 'settings';
+  const bootState: any = window.history.state || {};
+  if (bootState.jsm && bootState.layer) window.history.replaceState({ jsm: 1, tab: startTab }, '', window.location.href);
+  navFromHistory = !!bootState.jsm;
+  try {
+    switchTab(startTab);
+  } finally {
+    navFromHistory = false;
+  }
+  if (!bootState.jsm) recordTabHistory(startTab);
   setLedgerFilter('ALL');
   setPayrollSubTab('PAYROLL');
   setPayrollMonth(12);
@@ -12994,6 +13197,354 @@ function setHrSubTab(sub: 'ORG' | 'PROFILE' | 'ATTEND' | 'RETIRE' | 'TALENT'): v
   }
 }
 
+// ==================== 그래픽 조직도 (드래그 배치 · 리더 · 보고라인) ====================
+let cachedHrRoles: any[] = [];
+let orgChartZoom = 1;
+let orgDragPayload = '';
+let orgCanEdit = false;
+const ORG_LEADER_ROLES = new Set(['ROLE_DIV_HEAD', 'ROLE_TEAM_LEAD', 'ROLE_PART_LEAD']);
+const ORG_TOP_ROLES = new Set(['ROLE_CEO', 'ROLE_EXEC', 'ROLE_CFO']);
+
+function orgRoleOf(emp: any): any {
+  return cachedHrRoles.find((r) => r.id === emp?.roleId) || null;
+}
+
+function orgIsCeo(emp: any): boolean {
+  const r = orgRoleOf(emp);
+  return r?.roleCode === 'ROLE_CEO' || /대표/.test(String(emp?.employmentType || ''));
+}
+
+function orgDeptDepth(deptId: string): number {
+  let depth = 0;
+  let cur = cachedHrDepartments.find((d) => d.id === deptId);
+  const seen = new Set<string>();
+  while (cur && cur.parentId && !seen.has(cur.id)) {
+    seen.add(cur.id);
+    depth += 1;
+    cur = cachedHrDepartments.find((d) => d.id === cur.parentId);
+  }
+  return depth;
+}
+
+function orgChipHtml(emp: any, isLeader: boolean): string {
+  const role = orgRoleOf(emp);
+  const drag = orgCanEdit ? `draggable="true" ondragstart="orgDragStart(event, 'emp', '${escHtml(emp.empId)}')"` : 'draggable="false"';
+  return `<button type="button" class="org-chip" ${drag} onclick="openOrgEmpMenu(event, '${escHtml(emp.empId)}')" title="${escHtml(`${emp.name} · ${role?.name || emp.roleName || ''}${emp.jobGrade ? ' · ' + emp.jobGrade : ''}`)}">
+    <span class="truncate font-medium">${isLeader ? '★ ' : ''}${escHtml(emp.name)}</span>
+    <span class="shrink-0 text-[10px] text-[var(--muted-foreground)] truncate max-w-[78px]">${escHtml(role?.name || emp.roleName || '')}</span>
+  </button>`;
+}
+
+function orgDeptNodeHtml(node: any, depth: number, membersByDept: Record<string, any[]>): string {
+  const members = membersByDept[node.id] || [];
+  const leader = members.find((m) => m.empId === node.managerEmpId) || cachedHrEmployees.find((m) => m.empId === node.managerEmpId);
+  const others = members.filter((m) => m.empId !== node.managerEmpId);
+  const dragAttrs = orgCanEdit
+    ? `draggable="true" ondragstart="orgDragStart(event, 'dept', '${escHtml(node.id)}')" ondragend="orgDragEnd(event)"`
+    : '';
+  const dropAttrs = orgCanEdit ? `ondragover="orgDragOver(event)" ondragleave="orgDragLeave(event)" ondrop="orgDrop(event, 'dept', '${escHtml(node.id)}')"` : '';
+  const leaderDrop = orgCanEdit ? `ondragover="orgDragOver(event)" ondragleave="orgDragLeave(event)" ondrop="orgDrop(event, 'leader', '${escHtml(node.id)}')"` : '';
+  const actions = orgCanEdit
+    ? `<div class="org-node-actions">
+        <button type="button" onclick="orgAddDepartment('${escHtml(node.id)}')">+ 하위</button>
+        <button type="button" onclick="openOrgAddMember(event, '${escHtml(node.id)}')">+ 인원</button>
+        <button type="button" onclick="openOrgDeptMenu(event, '${escHtml(node.id)}')">이동·이름</button>
+        <button type="button" onclick="deleteHrDepartmentRow('${escHtml(node.id)}')">삭제</button>
+      </div>`
+    : '';
+  const kids = Array.isArray(node.children) && node.children.length ? `<ul>${node.children.map((c: any) => `<li>${orgDeptNodeHtml(c, depth + 1, membersByDept)}</li>`).join('')}</ul>` : '';
+  return `<div class="org-node" data-org-dept="${escHtml(node.id)}" ${dragAttrs} ${dropAttrs}>
+      <div class="org-node-head org-depth-${Math.min(depth, 1)}" onclick="${orgCanEdit ? `editHrDepartment('${escHtml(node.id)}')` : ''}" title="${orgCanEdit ? '눌러서 아래 부서 수정 양식에 불러오기' : ''}">
+        <div class="flex items-center justify-between gap-1"><span class="font-semibold truncate">${escHtml(node.name)}</span><span class="text-[10px] tabular-nums text-[var(--muted-foreground)]">${members.length}명</span></div>
+        <div class="font-mono text-[9px] text-[var(--muted-foreground)] truncate">${escHtml(node.deptCode)}${node.costCenterCode ? ' · ' + escHtml(node.costCenterCode) : ''}</div>
+      </div>
+      <div class="org-leader" ${leaderDrop}>${
+        leader
+          ? orgChipHtml(leader, true)
+          : `<span class="text-[10px] text-[var(--muted-foreground)]">${orgCanEdit ? '리더: 인원을 여기에 놓으세요' : '리더 미지정'}</span>`
+      }</div>
+      <div class="org-members">${others.length ? others.map((m) => orgChipHtml(m, false)).join('') : `<span class="text-[10px] text-[var(--muted-foreground)] px-1">구성원 없음</span>`}</div>
+      ${actions}
+    </div>${kids}`;
+}
+
+function renderHrOrgChart(canAdmin: boolean): void {
+  const host = document.getElementById('hr-orgchart');
+  if (!host) return;
+  orgCanEdit = canAdmin;
+  ['btn-org-add-root', 'btn-org-add-emp'].forEach((id) => document.getElementById(id)?.classList.toggle('hidden', !canAdmin));
+  const hint = document.getElementById('hr-orgchart-hint');
+  if (hint && !canAdmin) hint.textContent = '조직 구성은 HR 관리자만 바꿀 수 있습니다. 인원을 누르면 인사카드를 봅니다.';
+  const active = cachedHrEmployees.filter((e) => String(e.status || 'ACTIVE') !== 'RESIGNED');
+  const deptIds = new Set(cachedHrDepartments.map((d) => d.id));
+  const membersByDept: Record<string, any[]> = {};
+  active.forEach((e) => {
+    if (e.deptId && deptIds.has(e.deptId)) (membersByDept[e.deptId] = membersByDept[e.deptId] || []).push(e);
+  });
+  const ceos = active.filter((e) => orgIsCeo(e));
+  const rootDrop = canAdmin ? `ondragover="orgDragOver(event)" ondragleave="orgDragLeave(event)" ondrop="orgDrop(event, 'root', '')"` : '';
+  const roots = cachedHrTree || [];
+  host.innerHTML = `<div class="org-tree" id="org-tree-inner" style="transform:scale(${orgChartZoom});">
+    <ul><li>
+      <div class="org-node org-root" ${rootDrop}>
+        <div class="org-node-head"><div class="font-semibold">대표이사</div><div class="text-[10px] opacity-90">${ceos.length ? ceos.map((c) => escHtml(c.name)).join(', ') : '미지정'}</div></div>
+        <div class="px-2 py-1.5 text-[10px] text-[var(--muted-foreground)] text-center">${canAdmin ? '부서를 여기에 놓으면 최상위로 이동' : `${active.length}명 재직`}</div>
+      </div>
+      ${roots.length ? `<ul>${roots.map((n: any) => `<li>${orgDeptNodeHtml(n, 0, membersByDept)}</li>`).join('')}</ul>` : ''}
+    </li></ul>
+  </div>`;
+  const tray = document.getElementById('hr-org-tray');
+  if (tray) {
+    const unassigned = active.filter((e) => !(e.deptId && deptIds.has(e.deptId)) && !orgIsCeo(e));
+    tray.classList.toggle('hidden', !canAdmin && unassigned.length === 0);
+    tray.innerHTML = `<div class="flex flex-wrap items-center justify-between gap-2 mb-2"><span class="font-semibold">미배정 인원 ${unassigned.length}명</span><span class="text-[10px] text-[var(--muted-foreground)]">${canAdmin ? '부서에서 빼려면 인원을 여기로 끌어다 놓으세요' : ''}</span></div>
+      <div class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-1.5">${unassigned.map((e) => orgChipHtml(e, false)).join('') || '<span class="text-[10px] text-[var(--muted-foreground)]">모든 인원이 부서에 배치되어 있습니다.</span>'}</div>`;
+  }
+  const z = document.getElementById('org-zoom-label');
+  if (z) z.textContent = `${Math.round(orgChartZoom * 100)}%`;
+}
+
+function orgZoom(delta: number): void {
+  orgChartZoom = delta === 0 ? 1 : Math.min(1.6, Math.max(0.5, Math.round((orgChartZoom + delta) * 10) / 10));
+  const inner = document.getElementById('org-tree-inner');
+  if (inner) inner.style.transform = `scale(${orgChartZoom})`;
+  const z = document.getElementById('org-zoom-label');
+  if (z) z.textContent = `${Math.round(orgChartZoom * 100)}%`;
+}
+
+function orgDragStart(ev: DragEvent, kind: string, id: string): void {
+  ev.stopPropagation();
+  orgDragPayload = `${kind}:${id}`;
+  ev.dataTransfer?.setData('text/plain', orgDragPayload);
+  if (ev.dataTransfer) ev.dataTransfer.effectAllowed = 'move';
+  if (kind === 'dept') (ev.currentTarget as HTMLElement)?.classList.add('org-dragging');
+}
+
+function orgDragEnd(ev: DragEvent): void {
+  (ev.currentTarget as HTMLElement)?.classList.remove('org-dragging');
+}
+
+function orgDragOver(ev: DragEvent): void {
+  ev.preventDefault();
+  ev.stopPropagation();
+  if (ev.dataTransfer) ev.dataTransfer.dropEffect = 'move';
+  (ev.currentTarget as HTMLElement)?.classList.add('org-drop-hover');
+}
+
+function orgDragLeave(ev: DragEvent): void {
+  (ev.currentTarget as HTMLElement)?.classList.remove('org-drop-hover');
+}
+
+async function orgDrop(ev: DragEvent, target: string, id: string): Promise<void> {
+  ev.preventDefault();
+  ev.stopPropagation();
+  (ev.currentTarget as HTMLElement)?.classList.remove('org-drop-hover');
+  document.querySelectorAll('.org-dragging').forEach((el) => el.classList.remove('org-dragging'));
+  const payload = ev.dataTransfer?.getData('text/plain') || orgDragPayload;
+  orgDragPayload = '';
+  const [kind, srcId] = payload.split(':');
+  if (!kind || !srcId) return;
+  if (kind === 'emp') {
+    if (target === 'dept') await orgAssign({ empId: srcId, deptId: id });
+    else if (target === 'leader') await orgMakeLeader(srcId, id);
+    else if (target === 'tray') await orgAssign({ empId: srcId, deptId: '' });
+  } else if (kind === 'dept') {
+    if (target === 'dept' && id !== srcId) await orgMoveDept(srcId, id);
+    else if (target === 'root') await orgMoveDept(srcId, '');
+  }
+}
+
+async function orgAfterChange(msg: string): Promise<void> {
+  showToast(msg);
+  closeOrgMenu();
+  await loadHrOverview();
+}
+
+async function orgAssign(payload: any, msg = ''): Promise<void> {
+  const emp = cachedHrEmployees.find((e) => e.empId === payload.empId);
+  const dept = cachedHrDepartments.find((d) => d.id === payload.deptId);
+  try {
+    const res = await apiPost<any>('/api/hr/org/assign', payload);
+    await orgAfterChange(
+      msg ||
+        `${emp?.name || payload.empId}: ${payload.deptId === '' ? '미배정으로 이동' : dept ? `'${dept.name}'(으)로 배치` : '변경 완료'}${res.reportingLinesChanged ? ` · 보고라인 ${res.reportingLinesChanged}건 갱신` : ''}`,
+    );
+  } catch (err: any) {
+    showToast(err?.message || '조직 배치 변경 실패');
+  }
+}
+
+async function orgMakeLeader(empId: string, deptId: string): Promise<void> {
+  const emp = cachedHrEmployees.find((e) => e.empId === empId);
+  const dept = cachedHrDepartments.find((d) => d.id === deptId);
+  if (!emp || !dept) return;
+  if (!window.confirm(`${emp.name}님을 '${dept.name}' 리더로 지정합니다. 소속도 이 부서로 바뀌고 구성원의 보고라인이 ${emp.name}님으로 바뀝니다.`)) return;
+  const payload: any = { empId, deptId, makeLeader: true };
+  const cur = orgRoleOf(emp);
+  const wantCode = orgDeptDepth(deptId) === 0 ? 'ROLE_DIV_HEAD' : 'ROLE_TEAM_LEAD';
+  const want = cachedHrRoles.find((r) => r.roleCode === wantCode);
+  if (want && cur?.id !== want.id && !ORG_TOP_ROLES.has(cur?.roleCode) && !ORG_LEADER_ROLES.has(cur?.roleCode)) {
+    if (window.confirm(`직무 역할도 '${cur?.name || '미지정'}'에서 '${want.name}'(으)로 바꿀까요? 연결된 로그인 계정의 권한도 함께 바뀝니다.`)) payload.roleId = want.id;
+  }
+  await orgAssign(payload, `${emp.name}님을 '${dept.name}' 리더로 지정했습니다${payload.roleId ? ` (역할 ${want?.name})` : ''}.`);
+}
+
+async function orgMoveDept(deptId: string, parentId: string): Promise<void> {
+  const d = cachedHrDepartments.find((x) => x.id === deptId);
+  const p = cachedHrDepartments.find((x) => x.id === parentId);
+  if (!d || d.parentId === parentId) return;
+  try {
+    await apiPut(`/api/hr/departments/${encodeURIComponent(deptId)}`, { parentId });
+    await orgAfterChange(`'${d.name}'을(를) ${p ? `'${p.name}' 아래로` : '최상위로'} 옮겼습니다. 보고라인도 갱신했습니다.`);
+  } catch (err: any) {
+    showToast(err?.message || '부서 이동 실패');
+  }
+}
+
+async function orgAddDepartment(parentId: string): Promise<void> {
+  const parent = cachedHrDepartments.find((d) => d.id === parentId);
+  const name = window.prompt(parent ? `'${parent.name}' 아래에 만들 부서·팀 이름` : '새 최상위 부서(본부) 이름', '');
+  if (!name || !name.trim()) return;
+  try {
+    await apiPost('/api/hr/departments', { name: name.trim(), parentId });
+    await orgAfterChange(`부서 '${name.trim()}'을(를) 만들었습니다.`);
+  } catch (err: any) {
+    showToast(err?.message || '부서 등록 실패');
+  }
+}
+
+function orgOpenNewEmployee(): void {
+  openEntryModal('employee');
+  showToast('등록한 직원은 미배정 인원에 나타납니다. 부서로 끌어다 놓아 배치하세요.');
+}
+
+function closeOrgMenu(): void {
+  document.getElementById('org-emp-menu')?.remove();
+}
+
+function orgShowMenu(ev: Event, html: string): void {
+  closeOrgMenu();
+  const box = document.createElement('div');
+  box.id = 'org-emp-menu';
+  box.className = 'p-3 rounded-xl bg-[var(--card)] border border-[var(--border)] shadow-2xl text-xs space-y-2';
+  box.innerHTML = html;
+  document.body.appendChild(box);
+  const anchor = (ev.currentTarget as HTMLElement | null)?.getBoundingClientRect();
+  const x = Math.min(window.innerWidth - 272, Math.max(8, (anchor?.left ?? 20)));
+  const y = Math.min(window.innerHeight - box.offsetHeight - 8, (anchor?.bottom ?? 40) + 6);
+  box.style.left = `${x}px`;
+  box.style.top = `${Math.max(8, y)}px`;
+  ev.stopPropagation();
+}
+
+document.addEventListener('click', (ev) => {
+  const m = document.getElementById('org-emp-menu');
+  if (m && !m.contains(ev.target as Node)) m.remove();
+});
+
+function openOrgEmpMenu(ev: Event, empId: string): void {
+  const emp = cachedHrEmployees.find((e) => e.empId === empId);
+  if (!emp) return;
+  if (!orgCanEdit) {
+    openHrProfileModal(empId);
+    return;
+  }
+  const sel = 'w-full h-8 px-2 rounded-lg bg-[var(--content)] border border-[var(--border)]';
+  const isLeader = cachedHrDepartments.some((d) => d.managerEmpId === empId);
+  const deptOpts = `<option value="">미배정</option>${cachedHrDepartments.map((d) => `<option value="${escHtml(d.id)}" ${d.id === emp.deptId ? 'selected' : ''}>${escHtml(d.name)}</option>`).join('')}`;
+  const roleOpts = cachedHrRoles.filter((r) => r.isActive !== false).map((r) => `<option value="${escHtml(r.id)}" ${r.id === emp.roleId ? 'selected' : ''}>${escHtml(r.name)}</option>`).join('');
+  orgShowMenu(
+    ev,
+    `<div class="flex items-center justify-between"><span class="font-semibold">${escHtml(emp.name)} <span class="text-[var(--muted-foreground)] font-normal">${escHtml(emp.empId)}</span></span><button type="button" onclick="closeOrgMenu()" aria-label="닫기">✕</button></div>
+    <label class="block space-y-1"><span class="text-[var(--muted-foreground)]">소속 부서</span><div class="flex gap-1"><select id="org-menu-dept" class="${sel}">${deptOpts}</select><button type="button" onclick="orgMenuApply('${escHtml(empId)}', 'dept')" class="btn-primary h-8 px-2 rounded-lg shrink-0">이동</button></div></label>
+    <label class="block space-y-1"><span class="text-[var(--muted-foreground)]">직무 역할</span><div class="flex gap-1"><select id="org-menu-role" class="${sel}">${roleOpts}</select><button type="button" onclick="orgMenuApply('${escHtml(empId)}', 'role')" class="btn-primary h-8 px-2 rounded-lg shrink-0">변경</button></div></label>
+    <div class="grid grid-cols-2 gap-1.5 pt-1">
+      ${emp.deptId ? (isLeader ? `<button type="button" onclick="orgMenuApply('${escHtml(empId)}', 'unlead')" class="btn-secondary h-8 rounded-lg">리더 해제</button>` : `<button type="button" onclick="orgMakeLeader('${escHtml(empId)}', '${escHtml(emp.deptId)}')" class="btn-secondary h-8 rounded-lg">이 부서 리더로</button>`) : ''}
+      ${emp.deptId ? `<button type="button" onclick="orgMenuApply('${escHtml(empId)}', 'out')" class="btn-secondary h-8 rounded-lg">부서에서 제외</button>` : ''}
+      <button type="button" onclick="closeOrgMenu(); openHrProfileModal('${escHtml(empId)}')" class="btn-secondary h-8 rounded-lg col-span-2">인사카드 열기</button>
+    </div>`,
+  );
+}
+
+async function orgMenuApply(empId: string, what: string): Promise<void> {
+  const emp = cachedHrEmployees.find((e) => e.empId === empId);
+  if (what === 'dept') {
+    const deptId = (document.getElementById('org-menu-dept') as HTMLSelectElement | null)?.value ?? '';
+    await orgAssign({ empId, deptId });
+  } else if (what === 'role') {
+    const roleId = (document.getElementById('org-menu-role') as HTMLSelectElement | null)?.value || '';
+    const role = cachedHrRoles.find((r) => r.id === roleId);
+    if (!role || role.id === emp?.roleId) return;
+    if (!window.confirm(`${emp?.name}님의 직무 역할을 '${role.name}'(으)로 바꿉니다. 연결된 로그인 계정 권한도 함께 바뀝니다.`)) return;
+    await orgAssign({ empId, roleId }, `${emp?.name}님의 직무 역할을 '${role.name}'(으)로 바꿨습니다.`);
+  } else if (what === 'unlead') {
+    await orgAssign({ empId, clearLeader: true }, `${emp?.name}님의 리더 지정을 해제했습니다.`);
+  } else if (what === 'out') {
+    await orgAssign({ empId, deptId: '' });
+  }
+}
+
+function openOrgAddMember(ev: Event, deptId: string): void {
+  const dept = cachedHrDepartments.find((d) => d.id === deptId);
+  const pool = cachedHrEmployees.filter((e) => String(e.status || 'ACTIVE') !== 'RESIGNED' && e.deptId !== deptId);
+  const sel = 'w-full h-8 px-2 rounded-lg bg-[var(--content)] border border-[var(--border)]';
+  orgShowMenu(
+    ev,
+    `<div class="flex items-center justify-between"><span class="font-semibold">'${escHtml(dept?.name || '')}'에 인원 추가</span><button type="button" onclick="closeOrgMenu()" aria-label="닫기">✕</button></div>
+    <select id="org-add-emp" class="${sel}">${pool.map((e) => `<option value="${escHtml(e.empId)}">${escHtml(e.name)} · ${escHtml(e.deptName || '미배정')}</option>`).join('') || '<option value="">추가할 인원이 없습니다</option>'}</select>
+    <div class="grid grid-cols-2 gap-1.5">
+      <button type="button" onclick="orgAddMemberApply('${escHtml(deptId)}')" class="btn-primary h-8 rounded-lg" ${pool.length ? '' : 'disabled'}>배치</button>
+      <button type="button" onclick="closeOrgMenu(); orgOpenNewEmployee()" class="btn-secondary h-8 rounded-lg">신규 등록</button>
+    </div>`,
+  );
+}
+
+async function orgAddMemberApply(deptId: string): Promise<void> {
+  const empId = (document.getElementById('org-add-emp') as HTMLSelectElement | null)?.value || '';
+  if (empId) await orgAssign({ empId, deptId });
+}
+
+function openOrgDeptMenu(ev: Event, deptId: string): void {
+  const d = cachedHrDepartments.find((x) => x.id === deptId);
+  if (!d) return;
+  const blocked = new Set<string>([deptId]);
+  let grew = true;
+  while (grew) {
+    grew = false;
+    cachedHrDepartments.forEach((x) => {
+      if (blocked.has(x.parentId) && !blocked.has(x.id)) {
+        blocked.add(x.id);
+        grew = true;
+      }
+    });
+  }
+  const sel = 'w-full h-8 px-2 rounded-lg bg-[var(--content)] border border-[var(--border)]';
+  orgShowMenu(
+    ev,
+    `<div class="flex items-center justify-between"><span class="font-semibold">${escHtml(d.name)}</span><button type="button" onclick="closeOrgMenu()" aria-label="닫기">✕</button></div>
+    <label class="block space-y-1"><span class="text-[var(--muted-foreground)]">이름</span><div class="flex gap-1"><input id="org-dept-name" class="${sel}" value="${escHtml(d.name)}" /><button type="button" onclick="orgDeptMenuApply('${escHtml(deptId)}', 'name')" class="btn-primary h-8 px-2 rounded-lg shrink-0">저장</button></div></label>
+    <label class="block space-y-1"><span class="text-[var(--muted-foreground)]">상위 부서 (보고라인)</span><div class="flex gap-1"><select id="org-dept-parent" class="${sel}"><option value="">최상위 (대표이사 직속)</option>${cachedHrDepartments
+      .filter((x) => !blocked.has(x.id))
+      .map((x) => `<option value="${escHtml(x.id)}" ${x.id === d.parentId ? 'selected' : ''}>${escHtml(x.name)}</option>`)
+      .join('')}</select><button type="button" onclick="orgDeptMenuApply('${escHtml(deptId)}', 'parent')" class="btn-primary h-8 px-2 rounded-lg shrink-0">이동</button></div></label>`,
+  );
+}
+
+async function orgDeptMenuApply(deptId: string, what: string): Promise<void> {
+  if (what === 'parent') {
+    await orgMoveDept(deptId, (document.getElementById('org-dept-parent') as HTMLSelectElement | null)?.value || '');
+    return;
+  }
+  const name = ((document.getElementById('org-dept-name') as HTMLInputElement | null)?.value || '').trim();
+  if (!name) return;
+  try {
+    await apiPut(`/api/hr/departments/${encodeURIComponent(deptId)}`, { name });
+    await orgAfterChange(`부서 이름을 '${name}'(으)로 바꿨습니다.`);
+  } catch (err: any) {
+    showToast(err?.message || '부서 이름 변경 실패');
+  }
+}
+
 function renderHrDeptTreeHtml(nodes: any[], depth = 0, canAdmin = false): string {
   return nodes
     .map((n) => {
@@ -13098,13 +13649,15 @@ async function loadHrOverview(): Promise<void> {
                 <td class="p-2.5 whitespace-nowrap">${escHtml(r.category)}</td>
                 <td class="p-2.5 whitespace-nowrap">${lvlBadge}</td>
                 <td class="p-2.5 text-[11px] text-[var(--muted-foreground)]">${escHtml(permPreview)}</td>
-                <td class="p-2.5 text-right tabular-nums whitespace-nowrap">${r.userCount || 0}명</td>
+                <td class="p-2.5 text-right tabular-nums whitespace-nowrap" title="조직도에 배치된 직원 수 / 이 역할로 로그인하는 계정 수">${r.userCount || 0}명<div class="text-[10px] text-[var(--muted-foreground)]">직원 ${r.employeeCount || 0}명</div></td>
                 <td class="p-2.5 text-right whitespace-nowrap"><div class="table-action-group">${acts}</div></td>
               </tr>`;
             })
             .join('')
         : `<tr><td colspan="6" class="py-5 text-center text-[var(--muted-foreground)]">등록된 직무 역할이 없습니다.</td></tr>`;
     }
+    cachedHrRoles = res.roles || [];
+    renderHrOrgChart(canAdmin);
 
     const empBody = document.getElementById('hr-emp-summary-tbody');
     if (empBody) {
@@ -14721,6 +15274,24 @@ async function confirmDeleteJobRole(explicitTargetId?: string): Promise<void> {
 }
 
 Object.assign(window, {
+  togglePayrollDeductDetail,
+  saveInsuranceBasisSettings,
+  orgZoom,
+  orgDragStart,
+  orgDragEnd,
+  orgDragOver,
+  orgDragLeave,
+  orgDrop,
+  orgAddDepartment,
+  orgOpenNewEmployee,
+  openOrgEmpMenu,
+  orgMenuApply,
+  orgMakeLeader,
+  openOrgAddMember,
+  orgAddMemberApply,
+  openOrgDeptMenu,
+  orgDeptMenuApply,
+  closeOrgMenu,
   togglePayslipSelect,
   togglePayslipSelectAll,
   openPayslipDrawer,

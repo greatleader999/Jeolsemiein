@@ -496,6 +496,8 @@ class CompanyPatchRequest(BaseModel):
     factoryRegion: str | None = None
     bizinfoApiKey: str | None = None
     adminEmail: str | None = None
+    insSizeTier: str | None = None
+    iaciRatePct: float | None = None
 
 
 class LedgerCreateRequest(BaseModel):
@@ -1219,6 +1221,8 @@ def bootstrap(user: User = Depends(get_current_user), db: Session = Depends(get_
         "labRegion": lab_region,
         "factoryRegion": factory_region,
         "adminEmail": cfg.get("admin_email", user.email) if is_admin else "",
+        "insSizeTier": cfg.get("ins_size_tier", "AUTO") or "AUTO",
+        "iaciRatePct": float(cfg.get("iaci_rate_pct", "1.47") or 1.47),
     }
 
     can_ledger = is_admin or "dashboard" in perms or "ledger_view" in perms or "ledger_edit" in perms
@@ -1355,6 +1359,12 @@ def update_company(
         "company_region_factory": normalize_optional_region(req.factoryRegion) if req.factoryRegion is not None else None,
         "bizinfo_api_key": req.bizinfoApiKey.strip() if (req.bizinfoApiKey is not None and req.bizinfoApiKey.strip()) else None,
         "admin_email": req.adminEmail,
+        "ins_size_tier": (req.insSizeTier.strip().upper() if req.insSizeTier.strip().upper() in {"AUTO", "UNDER150", "PRIORITY150", "TO999", "OVER1000"} else "AUTO")
+        if req.insSizeTier is not None
+        else None,
+        "iaci_rate_pct": (str(round(float(req.iaciRatePct), 3)) if 0 < float(req.iaciRatePct) < 20 else None)
+        if req.iaciRatePct is not None
+        else None,
     }
     for k, v in mapping.items():
         if v is None:
@@ -1709,6 +1719,12 @@ def _payroll_rate_rows(db: Session) -> list[dict[str, Any]]:
     ]
 
 
+def _payroll_company_cfg(db: Session) -> dict[str, str]:
+    """급여 4대보험 계산에 쓰는 사업장 설정 (고용보험 규모 구분, 업종별 산재보험료율)."""
+    rows = db.query(CompanyConfig).filter(CompanyConfig.key.in_(["ins_size_tier", "iaci_rate_pct"])).all()
+    return {r.key: r.value for r in rows}
+
+
 def _upsert_payroll_ledger_month(
     db: Session,
     year: int,
@@ -1727,6 +1743,7 @@ def _upsert_payroll_ledger_month(
         active_rates=rates,
         year=year,
         month=month,
+        company=_payroll_company_cfg(db),
     )
     tx_date = f"{year:04d}-{month:02d}-25"
 
@@ -1989,6 +2006,7 @@ def simulate_bonus(
     ]
     rates = _payroll_rate_rows(db)
     return simulate_year_end_bonus(
+        company=_payroll_company_cfg(db),
         bonus_total=req.bonusTotal,
         distribution_mode=req.distributionMode,
         target_headcount=req.targetHeadCount,
@@ -7929,6 +7947,32 @@ def post_hr_department_route(
             entity_type="DEPARTMENT",
             entity_id=res["department"]["deptCode"],
             summary=f"부서 등록 ({res['department']['name']})",
+        )
+        return res
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/hr/org/assign")
+def post_hr_org_assign_route(
+    payload: dict[str, Any],
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_any_permission(db, current_user, ["hr_admin"], "조직도 인원 배치")
+    from app.services.hr_org_role_service import assign_employee_in_org
+
+    try:
+        res = assign_employee_in_org(db, payload)
+        record_audit_log(
+            db,
+            actor_email=current_user.email,
+            actor_name=current_user.name,
+            module="HR_ORG",
+            action="UPDATE",
+            entity_type="EMPLOYEE_ORG",
+            entity_id=res["empId"],
+            summary=f"조직도 배치 변경 ({res['empId']} · 부서 {res['deptId'] or '미배정'})",
         )
         return res
     except ValueError as exc:

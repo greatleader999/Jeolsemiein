@@ -685,3 +685,35 @@ table th button {
     max-width: 100%;
   }
 }
+
+
+/* ===== 그래픽 조직도 (인사 · HR) ===== */
+.org-tree { display: inline-block; min-width: 100%; transform-origin: top left; }
+.org-tree ul { position: relative; display: flex; justify-content: center; margin: 0; padding: 18px 0 0; }
+.org-tree > ul { padding-top: 0; }
+.org-tree li { position: relative; list-style: none; display: flex; flex-direction: column; align-items: center; padding: 18px 6px 0; }
+.org-tree li::before, .org-tree li::after { content: ''; position: absolute; top: 0; right: 50%; width: 50%; height: 18px; border-top: 1px solid var(--border); }
+.org-tree li::after { right: auto; left: 50%; border-left: 1px solid var(--border); }
+.org-tree li:only-child::before, .org-tree li:only-child::after { display: none; }
+.org-tree li:only-child { padding-top: 0; }
+.org-tree li:first-child::before, .org-tree li:last-child::after { border: 0 none; }
+.org-tree li:last-child::before { border-right: 1px solid var(--border); border-radius: 0 6px 0 0; }
+.org-tree li:first-child::after { border-radius: 6px 0 0 0; }
+.org-tree ul ul::before { content: ''; position: absolute; top: 0; left: 50%; height: 18px; border-left: 1px solid var(--border); }
+.org-node { width: 176px; background: var(--card); border: 1px solid var(--border); border-radius: 10px; overflow: hidden; text-align: left; }
+.org-node.org-drop-hover, .org-leader.org-drop-hover, .org-tray.org-drop-hover { outline: 2px solid var(--primary); outline-offset: 1px; }
+.org-node.org-dragging { opacity: 0.45; }
+.org-node-head { padding: 7px 9px; cursor: pointer; border-bottom: 1px solid var(--card-border); }
+.org-node-head.org-depth-0 { background: var(--content); }
+.org-node-head.org-depth-1 { background: var(--content); opacity: 0.92; }
+.org-root .org-node-head { background: var(--primary); color: var(--primary-foreground); cursor: default; text-align: center; }
+.org-leader { margin: 6px 7px 0; padding: 4px 6px; border: 1px dashed var(--border); border-radius: 7px; min-height: 26px; }
+.org-members { display: flex; flex-direction: column; gap: 3px; padding: 6px 7px; }
+.org-chip { display: flex; align-items: center; justify-content: space-between; gap: 6px; width: 100%; padding: 3px 7px; border-radius: 6px; background: var(--content); border: 1px solid var(--card-border); font-size: 11px; cursor: grab; text-align: left; }
+.org-chip:hover { border-color: var(--primary); }
+.org-chip[draggable='false'] { cursor: pointer; }
+.org-node-actions { display: flex; flex-wrap: wrap; gap: 3px; padding: 0 7px 7px; }
+.org-node-actions button { height: 22px; padding: 0 6px; border-radius: 5px; font-size: 10px; border: 1px solid var(--card-border); background: var(--content); color: var(--muted-foreground); }
+.org-node-actions button:hover { color: var(--foreground); border-color: var(--primary); }
+.org-tray { min-height: 44px; }
+#org-emp-menu { position: fixed; z-index: 60; width: 260px; }

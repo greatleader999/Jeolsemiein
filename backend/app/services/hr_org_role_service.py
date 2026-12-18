@@ -496,6 +496,10 @@ def update_department(db: Session, dept_id: str, payload: dict[str, Any]) -> dic
     if "sortOrder" in payload and payload["sortOrder"] is not None:
         row.sort_order = int(payload["sortOrder"])
     row.updated_at = datetime.now(timezone.utc)
+    if any(k in payload and payload[k] is not None for k in ("parentId", "managerEmpId")):
+        # 상위 부서나 부서장이 바뀌면 그 부서와 하위 부서의 보고라인도 같이 바꾼다
+        db.flush()
+        recompute_reporting_lines(db, {dept_id})
     db.commit()
     db.refresh(row)
     return {"department": _serialize_department(row)}
@@ -548,6 +552,13 @@ def get_hr_overview(
     dept_map = {d["id"]: d["name"] for d in depts}
 
     all_emps = db.query(MasterEmployee).order_by(MasterEmployee.emp_id.asc()).all()
+    # 역할 마스터에 직원 배치 수도 같이 보여 준다 (조직도에서 역할을 바꾸면 바로 반영)
+    emp_role_counts: dict[str, int] = {}
+    for e in all_emps:
+        if str(e.status or "ACTIVE") != "RESIGNED" and e.role_id:
+            emp_role_counts[e.role_id] = emp_role_counts.get(e.role_id, 0) + 1
+    for r in roles:
+        r["employeeCount"] = emp_role_counts.get(r["id"], 0)
     my_email = (current_user.email or "").strip().lower()
     my_emp = next(
         (e for e in all_emps if my_email and (e.email or "").strip().lower() == my_email),
@@ -617,3 +628,113 @@ def get_hr_overview(
             "hireDate": my_emp.hire_date if my_emp else "",
         },
     }
+
+
+def _dept_leader_chain(dept_rows: dict[str, ErpDepartment], dept_id: str, exclude_emp: str) -> str:
+    """부서장 → 상위 부서장 순으로 올라가며 본인이 아닌 첫 리더를 찾는다 (보고 대상)."""
+    seen: set[str] = set()
+    cur = dept_id
+    while cur and cur not in seen:
+        seen.add(cur)
+        d = dept_rows.get(cur)
+        if d is None:
+            break
+        if d.manager_emp_id and d.manager_emp_id != exclude_emp:
+            return d.manager_emp_id
+        cur = d.parent_id or ""
+    return ""
+
+
+def recompute_reporting_lines(db: Session, dept_ids: set[str] | None = None) -> int:
+    """조직도 기준으로 직원의 보고라인(manager_emp_id)을 다시 맞춘다.
+
+    직원은 소속 부서장에게, 부서장은 상위 부서장에게 보고한다. 리더가 없는 최상위 부서의 직원은 대표자에게 보고한다.
+    dept_ids 를 주면 그 부서와 하위 부서 소속 직원만 바꾼다.
+    """
+    dept_rows = {d.id: d for d in db.query(ErpDepartment).filter(ErpDepartment.is_active.is_(True)).all()}
+    scope: set[str] | None = None
+    if dept_ids:
+        scope = set(dept_ids)
+        changed = True
+        while changed:
+            changed = False
+            for d in dept_rows.values():
+                if (d.parent_id or "") in scope and d.id not in scope:
+                    scope.add(d.id)
+                    changed = True
+    ceo = (
+        db.query(MasterEmployee)
+        .filter(MasterEmployee.raw_type.in_(["CORP_CEO", "SOLE_OWNER"]), MasterEmployee.status == "ACTIVE")
+        .order_by(MasterEmployee.emp_id.asc())
+        .first()
+    )
+    ceo_id = ceo.emp_id if ceo else ""
+    n = 0
+    for e in db.query(MasterEmployee).filter(MasterEmployee.status != "RESIGNED").all():
+        did = e.dept_id or ""
+        if scope is not None and did not in scope:
+            continue
+        if not did:
+            continue
+        mgr = _dept_leader_chain(dept_rows, did, e.emp_id) or ("" if e.emp_id == ceo_id else ceo_id)
+        if (e.manager_emp_id or "") != mgr:
+            e.manager_emp_id = mgr
+            n += 1
+    return n
+
+
+def assign_employee_in_org(db: Session, payload: dict[str, Any]) -> dict[str, Any]:
+    """조직도에서 직원 소속·리더·직무 역할을 바꾼다 (드래그 이동, 리더 지정, 부서에서 제외)."""
+    from app.services.hr_profile_doc_service import _sync_linked_user_role
+
+    ensure_default_job_roles_and_departments(db)
+    emp_id = str(payload.get("empId") or "").strip().upper()
+    emp = db.query(MasterEmployee).filter(MasterEmployee.emp_id == emp_id).first()
+    if not emp:
+        raise ValueError(f"직원({emp_id})을 찾을 수 없습니다.")
+    old_dept = emp.dept_id or ""
+    touched: set[str] = {old_dept} if old_dept else set()
+
+    if "deptId" in payload and payload["deptId"] is not None:
+        new_dept = str(payload["deptId"]).strip()
+        if new_dept and not db.query(ErpDepartment).filter(ErpDepartment.id == new_dept).first():
+            raise ValueError("이동할 부서를 찾을 수 없습니다.")
+        if new_dept != old_dept:
+            # 다른 부서로 옮기면 원래 부서의 리더 자리는 비운다
+            for d in db.query(ErpDepartment).filter(ErpDepartment.manager_emp_id == emp.emp_id).all():
+                if d.id != new_dept:
+                    d.manager_emp_id = ""
+                    d.manager_name = ""
+                    touched.add(d.id)
+            emp.dept_id = new_dept
+        if new_dept:
+            touched.add(new_dept)
+
+    if bool(payload.get("makeLeader")):
+        if not emp.dept_id:
+            raise ValueError("부서에 배치한 뒤 리더로 지정할 수 있습니다.")
+        d = db.query(ErpDepartment).filter(ErpDepartment.id == emp.dept_id).first()
+        if d is not None:
+            d.manager_emp_id = emp.emp_id
+            d.manager_name = emp.name
+            touched.add(d.id)
+    if bool(payload.get("clearLeader")):
+        for d in db.query(ErpDepartment).filter(ErpDepartment.manager_emp_id == emp.emp_id).all():
+            d.manager_emp_id = ""
+            d.manager_name = ""
+            touched.add(d.id)
+
+    role_id = str(payload.get("roleId") or "").strip()
+    if role_id:
+        role = db.query(ErpJobRole).filter(ErpJobRole.id == role_id).first()
+        if role is None:
+            raise ValueError("지정할 직무 역할을 찾을 수 없습니다.")
+        emp.role_id = role.id
+        _sync_linked_user_role(db, emp, role)
+
+    db.flush()
+    changed = recompute_reporting_lines(db, touched or None)
+    if not emp.dept_id:
+        emp.manager_emp_id = ""
+    db.commit()
+    return {"ok": True, "empId": emp.emp_id, "deptId": emp.dept_id or "", "reportingLinesChanged": changed}

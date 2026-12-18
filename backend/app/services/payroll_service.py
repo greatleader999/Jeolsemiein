@@ -54,9 +54,43 @@ def statutory_insurance_defaults(ref_ym: str | None = None) -> dict[str, float]:
         "nhis_max": 119_150_700.0,
         "ltc_rate": 0.1314 if y2026 else 0.1295,  # 2026년 0.9448% (건강보험료의 13.14%)
         "ei_emp": 0.009,
-        "ei_er": 0.0115,
-        "iaci_er": 0.007,
+        "ei_er": 0.0115,  # 실업급여 0.9% + 고용안정·직업능력개발 0.25% (150인 미만)
+        "ei_stab_er": 0.0025,
+        "iaci_er": 0.0147,  # 2026년 산재보험 평균요율 (업종별 요율은 설정에서 입력)
     }
+
+
+# 고용보험 고용안정·직업능력개발사업 사업주 부담률 (고용보험 및 산업재해보상보험의 보험료징수 등에 관한 법률 시행령 제12조)
+EI_STABILITY_TIERS: dict[str, tuple[float, str]] = {
+    "UNDER150": (0.0025, "상시근로자 150인 미만"),
+    "PRIORITY150": (0.0045, "150인 이상 우선지원대상기업"),
+    "TO999": (0.0065, "150인 이상 1,000인 미만"),
+    "OVER1000": (0.0085, "1,000인 이상·국가·지방자치단체"),
+}
+EXEC_RAW_TYPES = {"CORP_CEO", "SOLE_OWNER", "EXECUTIVE"}
+
+
+def resolve_ei_tier(tier: str | None, headcount: int) -> str:
+    t = str(tier or "AUTO").strip().upper()
+    if t in EI_STABILITY_TIERS:
+        return t
+    return "UNDER150" if headcount < 150 else "PRIORITY150"
+
+
+def apply_company_insurance_settings(rates: dict[str, float], company: dict[str, Any] | None, headcount: int = 0) -> dict[str, float]:
+    """사업장 규모(고용안정 요율)와 업종별 산재보험료율을 반영한다."""
+    company = company or {}
+    tier = resolve_ei_tier(company.get("ins_size_tier"), headcount)
+    stab = EI_STABILITY_TIERS[tier][0]
+    rates["ei_stab_er"] = stab
+    rates["ei_er"] = round(float(rates.get("ei_emp", 0.009)) + stab, 6)
+    try:
+        iaci_pct = float(str(company.get("iaci_rate_pct") or "").strip() or 0)
+    except ValueError:
+        iaci_pct = 0.0
+    if 0 < iaci_pct < 20:
+        rates["iaci_er"] = round(iaci_pct / 100.0, 6)
+    return rates
 
 
 def _rows_in_force(active_rates: list[dict[str, Any]] | None, ref_ym: str | None) -> list[dict[str, Any]]:
@@ -117,10 +151,9 @@ def _extract_insurance_rates(active_rates: list[dict[str, Any]] | None, ref_ym: 
         elif rid.startswith("LTC") or key == "LTC":
             rates["ltc_rate"] = rval
         elif rid.startswith("EI") or key == "EI":
+            # 근로자 부담분(실업급여)만 요율 행에서 읽고, 사업주 부담은 실업급여 + 규모별 고용안정 요율로 계산한다
             rates["ei_emp"] = rval
-            m_er = re.search(r"사업주\s*([\d.]+)%", disp)
-            if m_er:
-                rates["ei_er"] = float(m_er.group(1)) / 100.0
+            rates["ei_er"] = round(rval + rates.get("ei_stab_er", 0.0025), 6)
         elif rid.startswith("IACI") or key == "IACI":
             rates["iaci_er"] = rval
     return rates
@@ -135,13 +168,15 @@ def simulate_year_end_bonus(
     entity_type: str = "CORP",
     is_sme: bool = True,
     active_rates: list[dict[str, Any]] | None = None,
+    company: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     B = max(0, int(bonus_total or 0))
     mode = str(distribution_mode or "PROPORTIONAL").upper()
     is_sole = is_individual_entity(entity_type)
-    ins = _extract_insurance_rates(active_rates, date.today().isoformat()[:7])
-
     active_emps = [e for e in employees if str(e.get("status", "ACTIVE")) == "ACTIVE"]
+    ins = apply_company_insurance_settings(
+        _extract_insurance_rates(active_rates, date.today().isoformat()[:7]), company, len(active_emps)
+    )
     headcount = max(len(active_emps), int(target_headcount or len(active_emps) or 1))
 
     def is_owner(e: dict[str, Any]) -> bool:
@@ -196,7 +231,9 @@ def simulate_year_end_bonus(
         ltc_delta = 0 if skip_ins else floor10(nhis_base_delta * ins["ltc_rate"])
         nhis_delta = nhis_base_delta + ltc_delta
 
-        ei_iaci = 0 if owner else (floor10(share * ins["ei_er"]) + floor10(share * ins["iaci_er"]))
+        # 대표·등기임원은 고용보험·산재보험 적용 대상이 아니다
+        is_exec = str(e.get("rawType") or e.get("raw_type") or "").upper() in EXEC_RAW_TYPES
+        ei_iaci = 0 if (owner or is_exec) else (floor10(share * ins["ei_er"]) + floor10(share * ins["iaci_er"]))
         emp_delta = nps_delta + nhis_delta + ei_iaci
         weighted_ins_delta += (0 if owner else emp_delta * scale_staff) if mode == "STAFF_ONLY" else (emp_delta * scale_all)
 
@@ -295,6 +332,7 @@ def calculate_monthly_payroll_settlement(
     active_rates: list[dict[str, Any]] | None = None,
     year: int | None = None,
     month: int | None = None,
+    company: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Calculate exact monthly company payroll, bonus, and employer 4-insurance for TxLedger settlement."""
     mode = str(bonus_mode or "PROPORTIONAL").upper()
@@ -308,6 +346,7 @@ def calculate_monthly_payroll_settlement(
         active_emps = [e for e in employees if is_employee_active_in_month(e, year, month)]
     else:
         active_emps = [e for e in employees if str(e.get("status", "ACTIVE")) == "ACTIVE"]
+    ins = apply_company_insurance_settings(ins, company, len(active_emps))
 
     def _is_owner(e: dict[str, Any]) -> bool:
         return str(e.get("rawType") or e.get("raw_type") or "").upper() in {"CORP_CEO", "SOLE_OWNER"}
@@ -337,6 +376,7 @@ def calculate_monthly_payroll_settlement(
         prepared.append(
             {
                 "owner": _is_owner(e),
+                "exec": str(e.get("rawType") or e.get("raw_type") or "").upper() in EXEC_RAW_TYPES,
                 "eff_base": eff_base,
                 "eff_non_tax": eff_non_tax,
                 "custom_b": custom_b,
@@ -384,8 +424,8 @@ def calculate_monthly_payroll_settlement(
         )
         nhis_base_er = 0 if skip_sole else floor10((monthly_taxable + bonus) * ins["nhis_er"])
         ltc_er = 0 if skip_sole else floor10(nhis_base_er * ins["ltc_rate"])
-        ei_er = 0 if owner else floor10((monthly_taxable + bonus) * ins["ei_er"])
-        iaci_er = 0 if owner else floor10((monthly_taxable + bonus) * ins["iaci_er"])
+        ei_er = 0 if (owner or item.get("exec")) else floor10((monthly_taxable + bonus) * ins["ei_er"])
+        iaci_er = 0 if (owner or item.get("exec")) else floor10((monthly_taxable + bonus) * ins["iaci_er"])
         employer_ins_total += nps_er + nhis_base_er + ltc_er + ei_er + iaci_er
 
     return {

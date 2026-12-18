@@ -741,7 +741,7 @@
               <div class="space-y-2">
                 <input id="bonus-slider" type="range" min="0" max="100000000" step="1" value="40000000" oninput="onBonusSliderInput(this.value)" class="w-full accent-[var(--primary)] cursor-pointer" aria-label="목표 보너스 총액" />
                 <div class="flex justify-between text-xs text-[var(--muted-foreground)] tabular-nums">
-                  <span>0원</span><span>5,000만원</span><span>1억원</span>
+                  <span>0원</span><span id="bonus-scale-mid">5,000만원</span><span id="bonus-scale-max">1억원</span>
                 </div>
               </div>
               <div class="space-y-2">

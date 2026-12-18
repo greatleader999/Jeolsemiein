@@ -1735,6 +1735,11 @@ def _upsert_payroll_ledger_month(
     entity_type: str,
     rates: list[dict[str, Any]],
 ) -> tuple[dict[str, Any], TxLedger, TxLedger]:
+    work_ym = f"{year:04d}-{month:02d}"
+    overtime_by_emp: dict[str, int] = {}
+    for lg in db.query(ErpAttendanceLog).filter(ErpAttendanceLog.work_ym == work_ym).all():
+        overtime_by_emp[str(lg.emp_id)] = overtime_by_emp.get(str(lg.emp_id), 0) + int(getattr(lg, "overtime_pay_krw", 0) or 0)
+    # 연장수당은 직원별로 급여·4대보험에 넣어 급여명세서 화면과 같은 수식으로 계산한다
     summary = calculate_monthly_payroll_settlement(
         employees=emps,
         bonus_mode=bonus_mode,
@@ -1744,6 +1749,7 @@ def _upsert_payroll_ledger_month(
         year=year,
         month=month,
         company=_payroll_company_cfg(db),
+        overtime_by_emp=overtime_by_emp,
     )
     tx_date = f"{year:04d}-{month:02d}-25"
 
@@ -1778,21 +1784,9 @@ def _upsert_payroll_ledger_month(
             db.add(row)
         return row
 
-    work_ym = f"{year:04d}-{month:02d}"
-    overtime_logs = db.query(ErpAttendanceLog).filter(ErpAttendanceLog.work_ym == work_ym).all()
-    total_overtime_krw = sum(int(getattr(lg, "overtime_pay_krw", 0) or 0) for lg in overtime_logs)
+    total_overtime_krw = int(summary.get("overtimePay") or 0)
     summary["overtimePayKrw"] = total_overtime_krw
-    if total_overtime_krw > 0:
-        # 연장·야간·휴일수당도 보수총액에 들어가므로 건강·장기요양·고용·산재 사업주 부담분을 함께 계상한다
-        # (국민연금은 전년도 소득으로 정한 기준소득월액을 쓰므로 당월 수당으로 바꾸지 않는다)
-        r = summary.get("insuranceRates") or {}
-        nhis_ot = int(total_overtime_krw * float(r.get("nhis_er", 0.03595)) // 10 * 10)
-        ltc_ot = int(nhis_ot * float(r.get("ltc_rate", 0.1314)) // 10 * 10)
-        ei_ot = int(total_overtime_krw * float(r.get("ei_er", 0.0115)) // 10 * 10)
-        iaci_ot = int(total_overtime_krw * float(r.get("iaci_er", 0.007)) // 10 * 10)
-        summary["overtimeEmployerIns"] = nhis_ot + ltc_ot + ei_ot + iaci_ot
-        summary["employerIns"] = int(summary["employerIns"]) + summary["overtimeEmployerIns"]
-    total_pay_amt = int(summary["deductibleGross"]) + total_overtime_krw
+    total_pay_amt = int(summary["deductibleGross"])
     ot_note = f" + 연장수당({total_overtime_krw:,}원)" if total_overtime_krw > 0 else ""
 
     pay_row = _upsert_tx(

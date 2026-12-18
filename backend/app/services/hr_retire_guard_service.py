@@ -35,6 +35,7 @@ from app.services.enterprise_ops_v5_service import calc_legal_annual_leave
 from app.services.inventory_service import assert_period_unlocked
 from app.services.ledger_service import add_ledger_entry
 from app.services.hr_profile_doc_service import _resolve_my_employee
+from app.services.payroll_service import allocate_by_weights
 
 KST = timezone(timedelta(hours=9))
 EXECUTIVE_RAW_TYPES = {"CORP_CEO", "EXECUTIVE"}
@@ -125,20 +126,22 @@ def annual_bonus_by_employee(db: Session) -> dict[str, int]:
     if not emps:
         return {}
     total_base = sum(int(e.base_salary or 0) for e in emps)
-    staff = [e for e in emps if str(e.raw_type or "").upper() not in OWNER_RAW_TYPES]
     out: dict[str, int] = {e.emp_id: 0 for e in emps}
     for cfg in _load_bonus_schedule(db).values():
         mode = str((cfg or {}).get("mode") or "PROPORTIONAL").upper()
         pool = max(0, int((cfg or {}).get("total") or 0))
-        for e in emps:
-            if mode == "INDIVIDUAL":
-                b = int(e.custom_bonus or 0)
-            elif mode == "PROPORTIONAL":
-                b = round(pool * int(e.base_salary or 0) / total_base) if total_base > 0 else 0
-            elif mode == "STAFF_ONLY":
-                b = 0 if (str(e.raw_type or "").upper() in OWNER_RAW_TYPES or not staff) else round(pool / len(staff))
-            else:
-                b = round(pool / len(emps))
+        if mode == "INDIVIDUAL":
+            for e in emps:
+                out[e.emp_id] += int(e.custom_bonus or 0)
+            continue
+        if mode == "PROPORTIONAL" and total_base > 0:
+            weights = [int(e.base_salary or 0) for e in emps]
+        elif mode == "STAFF_ONLY":
+            weights = [0 if str(e.raw_type or "").upper() in OWNER_RAW_TYPES else 1 for e in emps]
+        else:
+            weights = [1 for _ in emps]
+        # 급여 결산과 같은 최대잔여법으로 나눠 월 상여 합계가 재원과 정확히 같게 한다
+        for e, b in zip(emps, allocate_by_weights(pool, weights)):
             out[e.emp_id] += b
     return out
 

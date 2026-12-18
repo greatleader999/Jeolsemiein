@@ -324,6 +324,29 @@ def calc_month_proration(emp: dict[str, Any], year: int, month: int) -> tuple[in
     return worked_days, days_in_month, ratio
 
 
+def _ei_employer(pay: float, ins: dict[str, float]) -> int:
+    """고용보험 사업주분: 실업급여와 고용안정·직업능력개발을 각각 10원 미만 절사해 더한다 (급여명세서 표기와 같게)."""
+    stab = float(ins.get("ei_stab_er", 0.0025))
+    unemp = max(0.0, float(ins.get("ei_er", 0.0115)) - stab)
+    return floor10(pay * round(unemp, 6)) + floor10(pay * stab)
+
+
+def allocate_by_weights(total: int, weights: list[float]) -> list[int]:
+    """총액을 가중치대로 원 단위로 나누고, 남는 원은 소수점 이하가 큰 순서로 1원씩 더해 합계를 정확히 맞춘다."""
+    T = max(0, int(round(total)))
+    w = [max(0.0, float(x)) for x in weights]
+    w_sum = sum(w)
+    if not w or w_sum <= 0:
+        return [0 for _ in weights]
+    raw = [T * x / w_sum for x in w]
+    out = [int(v // 1) for v in raw]
+    rest = T - sum(out)
+    order = sorted(range(len(raw)), key=lambda i: (-(raw[i] - out[i]), i))
+    for i in order[:rest]:
+        out[i] += 1
+    return out
+
+
 def calculate_monthly_payroll_settlement(
     employees: list[dict[str, Any]],
     bonus_mode: str,
@@ -333,6 +356,7 @@ def calculate_monthly_payroll_settlement(
     year: int | None = None,
     month: int | None = None,
     company: dict[str, Any] | None = None,
+    overtime_by_emp: dict[str, int] | None = None,
 ) -> dict[str, Any]:
     """Calculate exact monthly company payroll, bonus, and employer 4-insurance for TxLedger settlement."""
     mode = str(bonus_mode or "PROPORTIONAL").upper()
@@ -380,6 +404,8 @@ def calculate_monthly_payroll_settlement(
                 "eff_base": eff_base,
                 "eff_non_tax": eff_non_tax,
                 "custom_b": custom_b,
+                # 근태에서 산정한 연장·야간·휴일수당 (직원별)
+                "ot": max(0, int((overtime_by_emp or {}).get(str(e.get("id") or e.get("emp_id") or ""), 0) or 0)),
             }
         )
 
@@ -390,24 +416,25 @@ def calculate_monthly_payroll_settlement(
     gross_bonus = 0
     deductible_gross = 0
     employer_ins_total = 0
+    overtime_total = 0
+    overtime_ins_total = 0
 
-    for item in prepared:
+    if mode == "PROPORTIONAL" and total_base > 0:
+        weights = [item["eff_base"] for item in prepared]
+    elif mode == "STAFF_ONLY":
+        weights = [0 if item["owner"] else 1 for item in prepared]
+    else:
+        weights = [1 for _ in prepared]
+    alloc = allocate_by_weights(B, weights) if mode != "INDIVIDUAL" else [0 for _ in prepared]
+
+    for idx, item in enumerate(prepared):
         owner = item["owner"]
         base_sal = item["eff_base"]
         non_tax = item["eff_non_tax"]
         custom_b = item["custom_b"]
         monthly_taxable = max(0, base_sal - non_tax)
 
-        if mode == "INDIVIDUAL":
-            bonus = custom_b
-        elif mode == "PROPORTIONAL" and total_base > 0:
-            bonus = round(B * (base_sal / total_base))
-        elif mode == "STAFF_ONLY":
-            bonus = 0 if (owner or staff_count <= 0) else round(B / staff_count)
-        elif prepared:
-            bonus = round(B / len(prepared))
-        else:
-            bonus = 0
+        bonus = custom_b if mode == "INDIVIDUAL" else alloc[idx]
 
         gross_base += base_sal
         gross_bonus += bonus
@@ -424,9 +451,25 @@ def calculate_monthly_payroll_settlement(
         )
         nhis_base_er = 0 if skip_sole else floor10((monthly_taxable + bonus) * ins["nhis_er"])
         ltc_er = 0 if skip_sole else floor10(nhis_base_er * ins["ltc_rate"])
-        ei_er = 0 if (owner or item.get("exec")) else floor10((monthly_taxable + bonus) * ins["ei_er"])
+        ei_er = 0 if (owner or item.get("exec")) else _ei_employer(monthly_taxable + bonus, ins)
         iaci_er = 0 if (owner or item.get("exec")) else floor10((monthly_taxable + bonus) * ins["iaci_er"])
         employer_ins_total += nps_er + nhis_base_er + ltc_er + ei_er + iaci_er
+
+        # 연장수당은 보수총액에 들어가 건강·장기요양·고용·산재 부담이 늘어난다.
+        # 국민연금은 전년도 소득으로 정한 기준소득월액을 쓰므로 당월 수당으로 바꾸지 않는다.
+        ot = int(item.get("ot") or 0)
+        if ot > 0:
+            overtime_total += ot
+            if not skip_sole:
+                deductible_gross += ot
+                with_ot = monthly_taxable + bonus + ot
+                nhis_ot = floor10(with_ot * ins["nhis_er"])
+                ltc_ot = floor10(nhis_ot * ins["ltc_rate"])
+                ei_ot = 0 if (owner or item.get("exec")) else _ei_employer(with_ot, ins)
+                iaci_ot = 0 if (owner or item.get("exec")) else floor10(with_ot * ins["iaci_er"])
+                extra = (nhis_ot + ltc_ot + ei_ot + iaci_ot) - (nhis_base_er + ltc_er + ei_er + iaci_er)
+                overtime_ins_total += extra
+                employer_ins_total += extra
 
     return {
         "employeeCount": len(prepared),
@@ -435,5 +478,7 @@ def calculate_monthly_payroll_settlement(
         "grossPay": gross_base + gross_bonus,
         "deductibleGross": deductible_gross,
         "employerIns": employer_ins_total,
+        "overtimePay": overtime_total,
+        "overtimeEmployerIns": overtime_ins_total,
         "insuranceRates": ins,
     }

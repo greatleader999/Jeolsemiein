@@ -820,6 +820,11 @@ function switchTab(tabId: string): void {
     tabId = fallback;
   }
   currentTab = tabId;
+  if (tabId === 'payroll') {
+    // 근태·연장근로 승인으로 바뀐 연장수당을 급여명세서에 다시 반영한다
+    invalidatePayrollOvertime();
+    renderPayrollSim();
+  }
   const meta = TABS.find((t) => t.id === tabId)!;
   document.getElementById('page-title')!.textContent = meta.label;
   document.getElementById('page-meta')!.textContent = meta.meta;
@@ -2893,11 +2898,7 @@ function setPayrollMonth(m: number): void {
   const slider = document.getElementById('bonus-slider') as HTMLInputElement | null;
   const targetMode = (saved?.mode as typeof bonusMode) || (bonusMode === 'INDIVIDUAL' ? 'INDIVIDUAL' : 'PROPORTIONAL');
   const targetTotal = saved ? Number(saved.total || 0) : 0;
-  if (slider) {
-    const t = Math.max(0, Math.round(targetTotal));
-    slider.max = String(Math.max(100000000, Math.ceil(t / 10000000) * 10000000));
-    slider.value = String(t);
-  }
+  if (slider) setBonusSliderValue(targetTotal);
   setBonusMode(targetMode, false);
 }
 
@@ -2913,9 +2914,10 @@ function onBonusSliderInput(val: string, exact = false): void {
   // 끌 때는 10만원 단위로 맞추고, 직접 입력한 금액은 원 단위 그대로 쓴다
   const n = Math.max(0, Math.round(Number(val) || 0));
   const amount = exact ? n : Math.round(n / 100000) * 100000;
+  // 직접 입력한 금액은 슬라이더 범위·눈금을 금액에 맞추고, 끌 때는 현재 범위를 유지한다
   if (slider) {
-    if (amount > Number(slider.max)) slider.max = String(Math.ceil(amount / 10000000) * 10000000);
-    slider.value = String(amount);
+    if (exact) setBonusSliderValue(amount);
+    else slider.value = String(amount);
   }
   syncBonusScheduleCurrentMonth();
   renderPayrollSim();
@@ -2955,9 +2957,17 @@ function editBonusAmount(): void {
     onBonusSliderInput(String(amount), true);
     showToast(`보너스 총액을 ${amount.toLocaleString('ko-KR')}원으로 적용했습니다.`);
   };
+  // 쉼표를 다시 넣어도 커서가 끝으로 가지 않도록, 커서 왼쪽 숫자 개수를 기준으로 위치를 되돌린다
   input.oninput = () => {
-    const digits = input.value.replace(/[^0-9]/g, '');
-    input.value = digits ? Number(digits).toLocaleString('ko-KR') : '';
+    const caret = input.selectionStart ?? input.value.length;
+    const digitsLeft = input.value.slice(0, caret).replace(/[^0-9]/g, '').length;
+    const digits = input.value.replace(/[^0-9]/g, '').replace(/^0+(?=\d)/, '');
+    const formatted = digits ? Number(digits).toLocaleString('ko-KR') : '';
+    if (formatted === input.value) return;
+    input.value = formatted;
+    let pos = 0;
+    for (let seen = 0; pos < formatted.length && seen < digitsLeft; pos++) if (/\d/.test(formatted[pos])) seen++;
+    input.setSelectionRange(pos, pos);
   };
   input.onkeydown = (e) => {
     if (e.key === 'Enter') {
@@ -2984,8 +2994,7 @@ function setBonusMode(m: 'PROPORTIONAL' | 'EQUAL' | 'STAFF_ONLY' | 'INDIVIDUAL',
     if (m === 'INDIVIDUAL') {
       const yearNum = Number(dashYear) || 2026;
       const sum = getMonthActiveEmployees(yearNum, payrollMonth).reduce((s, e) => s + (Number(e.customBonus) || 0), 0);
-      slider.max = String(Math.max(100000000, Math.ceil(sum / 10000000) * 10000000));
-      slider.value = String(sum);
+      setBonusSliderValue(sum);
     }
   }
   if (persist) {
@@ -3120,6 +3129,38 @@ function annualEarnedIncomeTax(ann: number, depCount: number, empInsMonthly: num
   const rawCredit = annTax <= 1300000 ? annTax * 0.55 : 715000 + (annTax - 1300000) * 0.3;
   const credit = Math.min(rawCredit, creditCap);
   return Math.max(0, annTax - credit);
+}
+
+// 총액을 가중치대로 원 단위로 나눈다. 내림한 뒤 남은 원은 소수점 이하가 큰 순서로 1원씩 더해 합계를 정확히 맞춘다
+function allocateByWeights(total: number, weights: number[]): number[] {
+  const T = Math.max(0, Math.round(total));
+  const wSum = weights.reduce((s, w) => s + Math.max(0, w), 0);
+  if (!weights.length || wSum <= 0) return weights.map(() => 0);
+  const raw = weights.map((w) => (T * Math.max(0, w)) / wSum);
+  const out = raw.map((v) => Math.floor(v));
+  let rest = T - out.reduce((s, v) => s + v, 0);
+  const order = raw.map((v, i) => [v - Math.floor(v), i] as [number, number]).sort((x, y) => y[0] - x[0] || x[1] - y[1]);
+  for (let k = 0; rest > 0 && k < order.length; k++, rest--) out[order[k][1]] += 1;
+  return out;
+}
+
+// 슬라이더 범위를 금액에 맞추고 눈금 글자도 같이 바꾼다 (1억원까지는 0~1억, 넘으면 1천만원 단위로 늘린다)
+function setBonusSliderValue(amount: number): void {
+  const slider = document.getElementById('bonus-slider') as HTMLInputElement | null;
+  if (!slider) return;
+  const v = Math.max(0, Math.round(amount));
+  const max = Math.max(100000000, Math.ceil(v / 10000000) * 10000000);
+  slider.max = String(max);
+  slider.value = String(v);
+  const won = (n: number) => {
+    const eok = Math.floor(n / 100000000);
+    const man = Math.round((n % 100000000) / 10000);
+    return (eok ? `${eok}억` : '') + (man ? `${man.toLocaleString('ko-KR')}만` : '') + '원';
+  };
+  const mid = document.getElementById('bonus-scale-mid');
+  const top = document.getElementById('bonus-scale-max');
+  if (mid) mid.textContent = won(max / 2);
+  if (top) top.textContent = won(max);
 }
 
 function getEffectiveMonthBonusTotal(): number {
@@ -3600,10 +3641,38 @@ async function savePayslipMailSettings(clearPassword: boolean): Promise<void> {
   }
 }
 
+// 근태에서 산정한 직원별 연장·야간·휴일수당 (급여 결산과 같은 값을 명세서에 넣는다)
+const payrollOvertimeCache: Record<string, Record<string, number>> = {};
+const payrollOvertimeLoading = new Set<string>();
+
+function ensurePayrollOvertime(ym: string): void {
+  if (payrollOvertimeCache[ym] || payrollOvertimeLoading.has(ym) || !hasPerm('payroll_view')) return;
+  payrollOvertimeLoading.add(ym);
+  apiGet<any>(`/api/payroll/attendance?workYm=${encodeURIComponent(ym)}`)
+    .then((res) => {
+      const map: Record<string, number> = {};
+      for (const r of res?.employees || []) map[String(r.empId)] = (map[String(r.empId)] || 0) + (Number(r.overtimePayKrw) || 0);
+      payrollOvertimeCache[ym] = map;
+      renderPayrollSim();
+    })
+    .catch(() => {
+      payrollOvertimeCache[ym] = {};
+    })
+    .finally(() => payrollOvertimeLoading.delete(ym));
+}
+
+function invalidatePayrollOvertime(ym?: string): void {
+  if (ym) delete payrollOvertimeCache[ym];
+  else Object.keys(payrollOvertimeCache).forEach((k) => delete payrollOvertimeCache[k]);
+}
+
 function renderPayrollSim(): void {
   const slider = document.getElementById('bonus-slider') as HTMLInputElement | null;
   if (!slider) return;
   const yearNum = Number(dashYear) || 2026;
+  const otYm = `${String(yearNum).padStart(4, '0')}-${String(payrollMonth).padStart(2, '0')}`;
+  ensurePayrollOvertime(otYm);
+  const otMap = payrollOvertimeCache[otYm] || {};
   const monthEmps = getMonthActiveEmployees(yearNum, payrollMonth);
   const prevMonthCount = payrollMonth > 1 ? getMonthActiveEmployees(yearNum, payrollMonth - 1).length : monthEmps.length;
   const deltaHead = payrollMonth > 1 ? monthEmps.length - prevMonthCount : 0;
@@ -3650,52 +3719,53 @@ function renderPayrollSim(): void {
   let companyEmpDeduct = 0;
   let companyNetPay = 0;
   let companyErIns = 0;
+  let companyOt = 0;
   let ownerBonusTotal = 0;
 
-  // Simulation scaling for top macro tax-saving KPIs
-  const headCount = Math.max(20, monthCalc.length);
-  const staffHeadCount = Math.max(1, headCount - (monthCalc.length - staffCount));
-  const scaleAll = headCount / monthCalc.length;
-  const scaleStaff = staffCount > 0 ? staffHeadCount / staffCount : 1;
+  // 상여 배분: 직원별로 반올림하면 합계가 총액과 1원씩 어긋나므로 최대잔여법으로 총액을 정확히 맞춘다
+  const bonusWeights = monthCalc.map((item) =>
+    bonusMode === 'PROPORTIONAL' && totalBase > 0 ? item.base : bonusMode === 'STAFF_ONLY' ? (item.isOwner ? 0 : 1) : 1
+  );
+  const bonusAlloc = bonusMode === 'INDIVIDUAL' ? monthCalc.map(() => 0) : allocateByWeights(B, bonusWeights);
+  // 상단 '추가 4대보험'은 실제 재직자 기준으로, 상여가 없을 때와 비교한 사업주 부담 증가분이다
   let simBonusInsWeighted = 0;
   payslipRecords = {};
 
   document.getElementById('payroll-tbody')!.innerHTML = monthCalc
-    .map(({ e, isOwner, rawBase, base, nonTaxTotal, workedDays, daysInMonth, isProrated }) => {
+    .map(({ e, isOwner, rawBase, base, nonTaxTotal, workedDays, daysInMonth, isProrated }, rowIdx) => {
       const skipSoleOwner = isIndiv && isOwner;
       const monthlyTaxable = Math.max(0, base - nonTaxTotal);
 
-      let monthBonus = 0;
-      if (bonusMode === 'INDIVIDUAL') monthBonus = Number(e.customBonus) || 0;
-      else if (bonusMode === 'PROPORTIONAL' && totalBase > 0) monthBonus = Math.round(B * (base / totalBase));
-      else if (bonusMode === 'STAFF_ONLY') monthBonus = isOwner || staffCount <= 0 ? 0 : Math.round(B / staffCount);
-      else monthBonus = Math.round(B / monthCalc.length);
+      const monthBonus = bonusMode === 'INDIVIDUAL' ? Number(e.customBonus) || 0 : bonusAlloc[rowIdx] || 0;
+      const ot = Math.max(0, Number(otMap[String(e.id)]) || 0);
+      // 건강·장기요양·고용·산재는 당월 보수(급여+상여+연장수당) 기준, 국민연금은 기준소득월액 기준
+      const insPay = monthlyTaxable + monthBonus + ot;
       if (isOwner) ownerBonusTotal += monthBonus;
 
       // Employer 4대보험 (당월 급여 + 상여 합산, backend calculate_monthly_payroll_settlement와 동일 수식)
       const npsBase = Math.min(ins.npsCap, Math.max(ins.npsMin, monthlyTaxable));
       const npsAfter = Math.min(ins.npsCap, Math.max(ins.npsMin, monthlyTaxable + monthBonus / 12));
       const npsEr = skipSoleOwner ? 0 : floor10(npsBase * ins.npsRate) + floor10(12 * Math.max(0, npsAfter - npsBase) * ins.npsRate);
-      const nhisBaseEr = skipSoleOwner ? 0 : floor10((monthlyTaxable + monthBonus) * ins.nhisRate);
+      const nhisBaseEr = skipSoleOwner ? 0 : floor10(insPay * ins.nhisRate);
       const ltcEr = skipSoleOwner ? 0 : floor10(nhisBaseEr * ins.ltcRateOfNhis);
       // 대표·등기임원은 고용보험·산재보험 적용 대상이 아니다 (근로자성이 없는 임원)
       const noEiIaci = isOwner || String(e.rawType || '').toUpperCase() === 'EXECUTIVE';
-      const eiUnempEr = noEiIaci ? 0 : floor10((monthlyTaxable + monthBonus) * ins.eiWorkerRate);
-      const eiStabEr = noEiIaci ? 0 : floor10((monthlyTaxable + monthBonus) * ins.eiStabRate);
+      const eiUnempEr = noEiIaci ? 0 : floor10(insPay * ins.eiWorkerRate);
+      const eiStabEr = noEiIaci ? 0 : floor10(insPay * ins.eiStabRate);
       const eiEr = eiUnempEr + eiStabEr;
-      const iaciEr = noEiIaci ? 0 : floor10((monthlyTaxable + monthBonus) * ins.iaciRate);
+      const iaciEr = noEiIaci ? 0 : floor10(insPay * ins.iaciRate);
       const erInsTotal = npsEr + nhisBaseEr + ltcEr + eiEr + iaciEr;
 
       // Worker deductions (국민연금·건강보험·장기요양·고용보험·간이소득세)
       const empNps = skipSoleOwner ? 0 : floor10(npsBase * ins.npsRate);
-      const empNhis = skipSoleOwner ? 0 : floor10((monthlyTaxable + monthBonus) * ins.nhisRate);
+      const empNhis = skipSoleOwner ? 0 : floor10(insPay * ins.nhisRate);
       const empLtc = skipSoleOwner ? 0 : floor10(empNhis * ins.ltcRateOfNhis);
-      const empEi = noEiIaci ? 0 : floor10((monthlyTaxable + monthBonus) * ins.eiWorkerRate);
+      const empEi = noEiIaci ? 0 : floor10(insPay * ins.eiWorkerRate);
       const empInsOnly = empNps + empNhis + empLtc + empEi;
-      const taxParts = skipSoleOwner ? { incomeTax: 0, localTax: 0 } : withholdingParts(monthlyTaxable, monthBonus, Number(e.dep) || 1, empInsOnly);
+      const taxParts = skipSoleOwner ? { incomeTax: 0, localTax: 0 } : withholdingParts(monthlyTaxable, monthBonus + ot, Number(e.dep) || 1, empInsOnly);
       const empTax = taxParts.incomeTax + taxParts.localTax;
       const empDeductTotal = empInsOnly + empTax;
-      const netPay = Math.max(0, base + monthBonus - empDeductTotal);
+      const netPay = Math.max(0, base + monthBonus + ot - empDeductTotal);
 
       // 상세 급여명세서 (지급 내역은 기본급과 수당으로 나누고, 공제 내역은 4대보험·소득세·지방소득세로 나눈다)
       const prorate = (v: number) => (isProrated ? floor10(Math.floor(((Number(v) || 0) * workedDays) / daysInMonth)) : Number(v) || 0);
@@ -3714,6 +3784,7 @@ function renderPayrollSim(): void {
         }
       }
       const earnings = [{ label: isProrated ? `기본급(일할 ${workedDays}/${daysInMonth}일)` : '기본급', amount: remainForAllow }, ...allowItems];
+      if (ot > 0) earnings.push({ label: '연장·야간·휴일수당', amount: ot });
       if (monthBonus > 0) earnings.push({ label: '상여', amount: monthBonus });
       const deductions = [
         { label: `국민연금 ${pctLabel(ins.npsRate)}`, amount: empNps },
@@ -3745,7 +3816,7 @@ function renderPayrollSim(): void {
         month: payrollMonth,
         earnings,
         deductions,
-        grossPay: base + monthBonus,
+        grossPay: base + monthBonus + ot,
         deductTotal: empDeductTotal,
         netPay,
         taxableMonthly: monthlyTaxable,
@@ -3762,26 +3833,14 @@ function renderPayrollSim(): void {
       companyEmpDeduct += empDeductTotal;
       companyNetPay += netPay;
       companyErIns += erInsTotal;
+      companyOt += ot;
 
-      // Top KPI bonus delta simulation
-      const bonusShareSim =
-        bonusMode === 'INDIVIDUAL'
-          ? monthBonus
-          : bonusMode === 'PROPORTIONAL' && totalBase > 0
-          ? Math.round((B / scaleAll) * (base / totalBase))
-          : bonusMode === 'STAFF_ONLY'
-          ? isOwner
-            ? 0
-            : Math.round(B / staffHeadCount)
-          : Math.round(B / headCount);
-      const simNpsAfter = Math.min(ins.npsCap, Math.max(ins.npsMin, monthlyTaxable + bonusShareSim / 12));
-      const simNpsDelta = skipSoleOwner ? 0 : floor10(12 * Math.max(0, simNpsAfter - npsBase) * ins.npsRate);
-      const simEligibleNhis = Math.max(0, Math.min(bonusShareSim, ins.nhisAnnualMax - monthlyTaxable * 12));
-      const simNhisBase = skipSoleOwner ? 0 : floor10(simEligibleNhis * ins.nhisRate);
-      const simNhisDelta = simNhisBase + (skipSoleOwner ? 0 : floor10(simNhisBase * ins.ltcRateOfNhis));
-      const simEiIaci = isOwner ? 0 : floor10(bonusShareSim * ins.eiEmpRate) + floor10(bonusShareSim * ins.iaciRate);
-      const simDelta = simNpsDelta + simNhisDelta + simEiIaci;
-      simBonusInsWeighted += bonusMode === 'INDIVIDUAL' ? simDelta : bonusMode === 'STAFF_ONLY' ? (isOwner ? 0 : simDelta * scaleStaff) : simDelta * scaleAll;
+      // 상여가 없을 때의 사업주 부담과 비교한 증가분 (위 표와 같은 수식)
+      const erNoBonus =
+        (skipSoleOwner ? 0 : floor10(npsBase * ins.npsRate)) +
+        (skipSoleOwner ? 0 : floor10((monthlyTaxable + ot) * ins.nhisRate) + floor10(floor10((monthlyTaxable + ot) * ins.nhisRate) * ins.ltcRateOfNhis)) +
+        (noEiIaci ? 0 : floor10((monthlyTaxable + ot) * ins.eiWorkerRate) + floor10((monthlyTaxable + ot) * ins.eiStabRate) + floor10((monthlyTaxable + ot) * ins.iaciRate));
+      simBonusInsWeighted += Math.max(0, erInsTotal - erNoBonus);
 
       const typeDisplayLabel = typeDisplay(e, skipSoleOwner);
       const nonTaxTitle = `식대 ${fmt(e.meal || 0)} · 차량 ${fmt(e.carAllowance || 0)} · 보육 ${fmt(e.childcareAllowance || 0)} · 연구 ${fmt(e.researchAllowance || 0)}`;
@@ -3798,7 +3857,7 @@ function renderPayrollSim(): void {
         <td class="py-2.5 pl-4 pr-1 w-8" onclick="event.stopPropagation()"><input type="checkbox" ${checked} onclick="event.stopPropagation(); togglePayslipSelect('${escHtml(e.id)}', this.checked)" aria-label="${escHtml(e.name)} 급여명세서 선택" class="w-4 h-4 align-middle accent-[var(--primary)] cursor-pointer" /></td>
         <td class="py-2.5 px-3 whitespace-nowrap"><span class="tabular-nums text-[var(--muted-foreground)]">${escHtml(e.id)}</span> <span class="font-medium">${escHtml(e.name)}</span>${newBadge}${prorationBadge}</td>
         <td class="py-2.5 px-3 whitespace-nowrap">${escHtml(typeDisplayLabel)}</td>
-        <td class="py-2.5 px-3 text-right tabular-nums whitespace-nowrap" title="${isProrated ? escHtml(`일할계산: ${fmt(rawBase)} × ${workedDays}/${daysInMonth}일`) : ''}">${fmt(base)}</td>
+        <td class="py-2.5 px-3 text-right tabular-nums whitespace-nowrap" title="${isProrated ? escHtml(`일할계산: ${fmt(rawBase)} × ${workedDays}/${daysInMonth}일`) : ''}">${fmt(base)}${ot > 0 ? `<div class="text-[10px] text-[var(--muted-foreground)]">+ 연장수당 ${fmt(ot)}</div>` : ''}</td>
         <td class="py-2.5 px-3 text-right tabular-nums whitespace-nowrap text-[var(--primary)]" title="${escHtml(nonTaxTitle)}">${fmt(nonTaxTotal)}</td>
         <td class="py-2.5 px-3 text-right tabular-nums font-medium whitespace-nowrap">${fmt(monthBonus)}</td>
         <td class="py-2.5 px-3 text-right tabular-nums whitespace-nowrap text-[var(--muted-foreground)] align-top">${fmt(empDeductTotal)}${
@@ -3825,7 +3884,7 @@ function renderPayrollSim(): void {
 
   if (summaryBar) {
     const companyGross = companyBase + companyBonus;
-    const companyTotalCost = companyGross + companyErIns;
+    const companyTotalCost = companyGross + companyOt + companyErIns;
     const deltaLabel =
       deltaHead > 0
         ? ` <span class="text-[var(--success)]">(전월 대비 +${deltaHead}명)</span>`
@@ -3836,6 +3895,7 @@ function renderPayrollSim(): void {
       <span class="font-semibold text-[var(--primary)]">${payrollMonth}월 재직 ${monthEmps.length}명${deltaLabel}</span>
       <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-[var(--muted-foreground)]">
         <span>급여+상여 <strong class="text-[var(--foreground)]">${fmt(companyGross)}</strong></span>
+        ${companyOt > 0 ? `<span>연장수당 <strong class="text-[var(--foreground)]">${fmt(companyOt)}</strong></span>` : ''}
         <span>비과세 <strong class="text-[var(--primary)]">${fmt(companyNonTax)}</strong></span>
         <span>근로자 공제 <strong class="text-[var(--foreground)]">${fmt(companyEmpDeduct)}</strong></span>
         <span>실수령액 <strong class="text-[var(--success)]">${fmt(companyNetPay)}</strong></span>
@@ -8942,6 +9002,8 @@ async function saveAttendanceRow(): Promise<void> {
       note
     });
     await loadHrAttendance();
+    invalidatePayrollOvertime();
+    renderPayrollSim();
     showToast(`근태 저장 완료 (산정 연장수당 ${fmt(res.overtimePayKrw || 0)})`);
   } catch (err: any) {
     showToast(err?.message || '근태 저장 실패');

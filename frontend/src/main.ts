@@ -3028,17 +3028,6 @@ function buildPayslipHtml(r: PayslipRecord): string {
         </tr>
       </tbody>
     </table>
-    <table style="width:100%;border-collapse:collapse;table-layout:fixed;margin-top:8px;border:1px solid ${line};font-size:11px;">
-      <tr><td colspan="${r.employerItems.filter((x) => x.amount > 0).length + 1}" style="background:${head};border:1px solid ${line};padding:4px 8px;">회사 부담 4대보험 (참고, 급여에서 공제하지 않음)</td></tr>
-      <tr>${r.employerItems
-        .filter((x) => x.amount > 0)
-        .map((x) => `<td style="border:1px solid ${line};padding:4px 6px;text-align:center;">${escHtml(x.label)}</td>`)
-        .join('')}<td style="border:1px solid ${line};padding:4px 6px;text-align:center;">합계</td></tr>
-      <tr>${r.employerItems
-        .filter((x) => x.amount > 0)
-        .map((x) => `<td style="border:1px solid ${line};padding:4px 6px;text-align:right;">${slipNum(x.amount)}</td>`)
-        .join('')}<td style="border:1px solid ${line};padding:4px 6px;text-align:right;font-weight:700;">${slipNum(r.employer.total)}</td></tr>
-    </table>
     <div style="margin-top:6px;font-size:10px;color:rgb(85,85,85);">적용 기준: ${escHtml(r.basis)}. 국민연금은 기준소득월액 상·하한, 소득세는 간이세액 방식 추정치이며 연말정산에서 확정됩니다.</div>
     <table style="width:100%;border-collapse:collapse;margin-top:8px;font-size:12px;"><tr>
       <td style="text-align:left;">귀하의 노고에 감사드립니다.</td>
@@ -5586,25 +5575,49 @@ function renderKpiDrawerContent(type: string): void {
   const resizer = document.getElementById('kpi-drawer-resizer');
   const drawer = document.getElementById('kpi-drawer');
   if (!resizer || !drawer) return;
+  // 손가락 드래그: 브라우저 스크롤·뒤로가기 제스처를 막고(touch-action:none) 포인터를 붙잡아 프레임마다 너비를 바꾼다
   let resizing = false;
+  let startX = 0;
+  let startW = 0;
+  let pendingW = 0;
+  let raf = 0;
+  const apply = () => {
+    raf = 0;
+    drawer.style.width = `${pendingW}px`;
+  };
   resizer.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
     resizing = true;
+    startX = e.clientX;
+    startW = drawer.getBoundingClientRect().width;
+    drawer.classList.add('drawer-touch-resizing');
     drawer.style.transition = 'none';
     document.body.style.userSelect = 'none';
-    resizer.setPointerCapture(e.pointerId);
+    try {
+      resizer.setPointerCapture(e.pointerId);
+    } catch {}
   });
-  window.addEventListener('pointermove', (e) => {
+  resizer.addEventListener('pointermove', (e) => {
     if (!resizing) return;
+    e.preventDefault();
     const maxW = Math.min(1100, window.innerWidth - 24);
-    const nextW = Math.max(320, Math.min(maxW, window.innerWidth - e.clientX));
-    drawer.style.width = nextW + 'px';
+    pendingW = Math.round(Math.max(320, Math.min(maxW, startW + (startX - e.clientX))));
+    if (!raf) raf = requestAnimationFrame(apply);
   });
-  window.addEventListener('pointerup', () => {
+  const end = () => {
     if (!resizing) return;
+    if (raf) {
+      cancelAnimationFrame(raf);
+      apply();
+    }
     resizing = false;
+    drawer.classList.remove('drawer-touch-resizing');
     drawer.style.transition = '';
     document.body.style.userSelect = '';
-  });
+  };
+  resizer.addEventListener('pointerup', end);
+  resizer.addEventListener('pointercancel', end);
+  resizer.addEventListener('lostpointercapture', end);
 })();
 
 // ==================== 11. 계정 팝오버 & 프로필 (보라·형광색 배제) ====================
@@ -6378,6 +6391,100 @@ async function testAiConnection(source = 'settings'): Promise<void> {
   }
 }
 
+// ==================== 절세AI 창: 휴대폰·태블릿 화면 배치와 손가락 크기 조절 ====================
+// stack: 휴대폰·태블릿 세로. 화면 너비를 다 쓰고, 위쪽 테두리를 끌어 높이를 바꾸며 아래는 키보드 바로 위(키보드가 없으면 화면 끝)에 붙는다.
+// float: 태블릿 가로. 오른쪽 아래에 떠 있고 왼쪽·위·왼쪽 위 모서리로 크기를 바꾼다. 키보드가 올라오면 키보드 위 보이는 영역을 꽉 채우고, 내려가면 원래 크기로 돌아간다.
+// desktop: 마우스 환경. 기존 동작 그대로.
+let aiStackTop = -1; // 보이는 화면 위쪽에서 창 위쪽까지 거리 (px)
+let aiFloatW = 0;
+let aiFloatH = 0;
+let aiLayoutRaf = 0;
+
+function isTouchDevice(): boolean {
+  return window.matchMedia('(pointer: coarse)').matches;
+}
+
+function aiPanelLayoutMode(): 'stack' | 'float' | 'desktop' {
+  const w = window.innerWidth;
+  if (w < 640) return 'stack';
+  if (!isTouchDevice()) return 'desktop';
+  return window.innerHeight > window.innerWidth ? 'stack' : 'float';
+}
+
+function visibleViewportBox(): { top: number; height: number; bottomGap: number; keyboard: boolean } {
+  const vv = window.visualViewport;
+  const top = Math.max(0, vv?.offsetTop || 0);
+  const height = Math.round(vv?.height || window.innerHeight);
+  const bottomGap = Math.max(0, Math.round(window.innerHeight - (top + height)));
+  // 화면 아래 150px 넘게 가려지면 입력 키보드가 올라온 것으로 본다
+  const keyboard = window.innerHeight - height > 150;
+  return { top, height, bottomGap, keyboard };
+}
+
+function layoutJeolseAiPanel(): void {
+  const panel = document.getElementById('jeolse-ai-panel');
+  if (!panel || panel.classList.contains('hidden')) return;
+  const mode = aiPanelLayoutMode();
+  const prev = panel.dataset.touchLayout || '';
+  const s = panel.style;
+  if (mode === 'desktop') {
+    if (prev) {
+      ['top', 'bottom', 'left', 'right', 'width', 'height', 'maxWidth', 'maxHeight'].forEach((k) => ((s as any)[k] = ''));
+      delete panel.dataset.touchLayout;
+    }
+    return;
+  }
+  panel.dataset.touchLayout = mode;
+  const vp = visibleViewportBox();
+  const margin = 8;
+  s.maxWidth = 'none';
+  s.maxHeight = 'none';
+  if (mode === 'stack') {
+    const phone = window.innerWidth < 640;
+    if (aiStackTop < 0 || prev !== 'stack') {
+      // 휴대폰은 보이는 영역 전체, 태블릿 세로는 화면 위쪽 1/4 아래부터 시작
+      aiStackTop = phone ? margin : Math.round(window.innerHeight * 0.25);
+    }
+    const minH = 240;
+    const top = Math.max(margin, Math.min(aiStackTop, vp.height - minH - margin));
+    s.left = `${margin}px`;
+    s.right = `${margin}px`;
+    s.width = 'auto';
+    s.top = `${vp.top + top}px`;
+    s.bottom = `${vp.bottomGap + margin}px`;
+    s.height = 'auto';
+    return;
+  }
+  // float (태블릿 가로)
+  if (!aiFloatW || prev !== 'float') {
+    const r = panel.getBoundingClientRect();
+    aiFloatW = Math.round(Math.min(Math.max(r.width, 420), window.innerWidth - 24));
+    aiFloatH = Math.round(Math.min(Math.max(r.height, 360), window.innerHeight - 24));
+  }
+  const w = Math.min(aiFloatW, window.innerWidth - 2 * margin);
+  s.left = 'auto';
+  s.right = '16px';
+  s.width = `${w}px`;
+  if (vp.keyboard) {
+    // 키보드가 올라오면 키보드 위로 보이는 영역을 꽉 채운다
+    s.top = `${vp.top + margin}px`;
+    s.bottom = `${vp.bottomGap + margin}px`;
+    s.height = 'auto';
+  } else {
+    s.top = 'auto';
+    s.bottom = '16px';
+    s.height = `${Math.min(aiFloatH, window.innerHeight - 32)}px`;
+  }
+}
+
+function scheduleJeolseAiLayout(): void {
+  if (aiLayoutRaf) return;
+  aiLayoutRaf = requestAnimationFrame(() => {
+    aiLayoutRaf = 0;
+    layoutJeolseAiPanel();
+  });
+}
+
 function initJeolseAiResize(): void {
   const panel = document.getElementById('jeolse-ai-panel');
   const hLeft = document.getElementById('ai-resize-left');
@@ -6386,44 +6493,119 @@ function initJeolseAiResize(): void {
   if (!panel) return;
 
   let mode: 'left' | 'top' | 'tl' | null = null;
+  let layout: 'stack' | 'float' | 'desktop' = 'desktop';
   let startX = 0;
   let startY = 0;
   let startW = 0;
   let startH = 0;
+  let startTop = 0;
+  let lastX = 0;
+  let lastY = 0;
+  let raf = 0;
+  let activeHandle: HTMLElement | null = null;
 
-  const startResize = (dir: 'left' | 'top' | 'tl', e: MouseEvent) => {
-    e.preventDefault();
-    const rect = panel.getBoundingClientRect();
-    mode = dir;
-    startX = e.clientX;
-    startY = e.clientY;
-    startW = rect.width;
-    startH = rect.height;
-    document.body.style.userSelect = 'none';
-  };
-
-  hLeft?.addEventListener('mousedown', (e) => startResize('left', e));
-  hTop?.addEventListener('mousedown', (e) => startResize('top', e));
-  hTl?.addEventListener('mousedown', (e) => startResize('tl', e));
-
-  window.addEventListener('mousemove', (e) => {
+  const apply = () => {
+    raf = 0;
     if (!mode) return;
+    const dx = startX - lastX;
+    const dy = startY - lastY;
+    if (layout === 'stack') {
+      // 위쪽 테두리를 아래로 끌면 창이 작아지고 위로 끌면 커진다
+      const vp = visibleViewportBox();
+      aiStackTop = Math.round(Math.max(8, Math.min(vp.height - 248, startTop - dy)));
+      layoutJeolseAiPanel();
+      return;
+    }
     if (mode === 'left' || mode === 'tl') {
       const maxW = Math.min(1000, window.innerWidth - 24);
-      const nextW = Math.max(320, Math.min(maxW, startW + (startX - e.clientX)));
-      panel.style.width = `${Math.round(nextW)}px`;
+      const nextW = Math.round(Math.max(320, Math.min(maxW, startW + dx)));
+      panel.style.width = `${nextW}px`;
+      if (layout === 'float') aiFloatW = nextW;
     }
     if (mode === 'top' || mode === 'tl') {
       const maxH = Math.max(360, window.innerHeight - 24);
-      const nextH = Math.max(360, Math.min(maxH, startH + (startY - e.clientY)));
-      panel.style.height = `${Math.round(nextH)}px`;
+      const nextH = Math.round(Math.max(360, Math.min(maxH, startH + dy)));
+      if (layout === 'float' && visibleViewportBox().keyboard) {
+        // 키보드가 올라온 동안에는 보이는 영역을 채우므로 높이는 키보드가 내려간 뒤 크기로만 기억한다
+        aiFloatH = nextH;
+      } else {
+        panel.style.height = `${nextH}px`;
+        if (layout === 'float') aiFloatH = nextH;
+      }
     }
+  };
+
+  const startResize = (dir: 'left' | 'top' | 'tl', e: PointerEvent) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    e.preventDefault();
+    layout = aiPanelLayoutMode();
+    if (layout === 'stack' && dir !== 'top') return;
+    const rect = panel.getBoundingClientRect();
+    mode = dir;
+    startX = lastX = e.clientX;
+    startY = lastY = e.clientY;
+    startW = rect.width;
+    startH = rect.height;
+    startTop = aiStackTop < 0 ? 8 : aiStackTop;
+    activeHandle = e.currentTarget as HTMLElement;
+    try {
+      activeHandle.setPointerCapture(e.pointerId);
+    } catch {}
+    panel.classList.add('ai-touch-resizing');
+    document.body.style.userSelect = 'none';
+  };
+
+  const onMove = (e: PointerEvent) => {
+    if (!mode) return;
+    e.preventDefault();
+    lastX = e.clientX;
+    lastY = e.clientY;
+    if (!raf) raf = requestAnimationFrame(apply);
+  };
+
+  const end = () => {
+    if (!mode) return;
+    if (raf) {
+      // 손을 떼기 직전 움직임까지 반영한다
+      cancelAnimationFrame(raf);
+      apply();
+    }
+    mode = null;
+    activeHandle = null;
+    panel.classList.remove('ai-touch-resizing');
+    document.body.style.userSelect = '';
+  };
+
+  [
+    [hLeft, 'left'],
+    [hTop, 'top'],
+    [hTl, 'tl'],
+  ].forEach(([el, dir]) => {
+    const h = el as HTMLElement | null;
+    if (!h) return;
+    h.addEventListener('pointerdown', (e) => startResize(dir as 'left' | 'top' | 'tl', e));
+    h.addEventListener('pointermove', onMove);
+    h.addEventListener('pointerup', end);
+    h.addEventListener('pointercancel', end);
+    h.addEventListener('lostpointercapture', end);
   });
 
-  window.addEventListener('mouseup', () => {
-    if (!mode) return;
-    mode = null;
-    document.body.style.userSelect = '';
+  // 키보드가 올라오거나 내려갈 때, 화면을 돌릴 때 창 위치를 다시 맞춘다
+  window.visualViewport?.addEventListener('resize', scheduleJeolseAiLayout);
+  window.visualViewport?.addEventListener('scroll', scheduleJeolseAiLayout);
+  window.addEventListener('resize', scheduleJeolseAiLayout);
+  window.addEventListener('orientationchange', () => {
+    aiStackTop = -1;
+    aiFloatW = 0;
+    setTimeout(layoutJeolseAiPanel, 250);
+  });
+  const input = document.getElementById('ai-chat-input');
+  input?.addEventListener('focus', () => {
+    // 키보드 애니메이션이 끝날 때까지 몇 번 더 맞춘다
+    [80, 250, 500].forEach((ms) => setTimeout(layoutJeolseAiPanel, ms));
+  });
+  input?.addEventListener('blur', () => {
+    [80, 250, 500].forEach((ms) => setTimeout(layoutJeolseAiPanel, ms));
   });
 }
 
@@ -6759,6 +6941,7 @@ function toggleJeolseAi(force?: boolean): void {
   const open = typeof force === 'boolean' ? force : panel.classList.contains('hidden');
   panel.classList.toggle('hidden', !open);
   if (open) {
+    layoutJeolseAiPanel();
     if (aiMessages.length === 0) {
       aiMessages = [{ ...AI_WELCOME_MESSAGE }];
       renderJeolseAiMessages();
@@ -13486,7 +13669,8 @@ async function orgMenuApply(empId: string, what: string): Promise<void> {
 
 function openOrgAddMember(ev: Event, deptId: string): void {
   const dept = cachedHrDepartments.find((d) => d.id === deptId);
-  const pool = cachedHrEmployees.filter((e) => String(e.status || 'ACTIVE') !== 'RESIGNED' && e.deptId !== deptId);
+  // 대표이사는 조직도 맨 위에 따로 표시하므로 부서 배치 대상에서 뺀다 (미배정 인원 수와 맞춘다)
+  const pool = cachedHrEmployees.filter((e) => String(e.status || 'ACTIVE') !== 'RESIGNED' && e.deptId !== deptId && !orgIsCeo(e));
   const sel = 'w-full h-8 px-2 rounded-lg bg-[var(--content)] border border-[var(--border)]';
   orgShowMenu(
     ev,
@@ -15170,7 +15354,10 @@ async function openJobRolesModal(editRoleId = ''): Promise<void> {
   renderJobRolesModalTable();
   if (editRoleId) editJobRoleInModal(editRoleId);
   else resetJobRoleForm();
-  document.getElementById('job-roles-modal')?.classList.remove('hidden');
+  const modal = document.getElementById('job-roles-modal');
+  // 모달 마크업이 설정 탭 안에 있어, 다른 탭에서 열면 숨겨진 부모 때문에 보이지 않았다
+  if (modal && modal.parentElement !== document.body) document.body.appendChild(modal);
+  modal?.classList.remove('hidden');
 }
 
 function closeJobRolesModal(): void {

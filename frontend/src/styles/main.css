@@ -717,3 +717,18 @@ table th button {
 .org-node-actions button:hover { color: var(--foreground); border-color: var(--primary); }
 .org-tray { min-height: 44px; }
 #org-emp-menu { position: fixed; z-index: 60; width: 260px; }
+
+
+/* ===== 터치 기기: 절세AI 창·상세 슬라이딩 창 손가락 크기 조절 ===== */
+#ai-resize-left, #ai-resize-top, #ai-resize-tl, #kpi-drawer-resizer { touch-action: none; }
+#jeolse-ai-panel.ai-touch-resizing, #kpi-drawer.drawer-touch-resizing { transition: none !important; }
+@media (pointer: coarse) {
+  #ai-resize-left { width: 22px; left: -6px; }
+  #ai-resize-top { height: 22px; top: -6px; left: 36px; right: 36px; display: flex; justify-content: center; align-items: center; }
+  #ai-resize-top::after { content: ''; width: 44px; height: 4px; border-radius: 9999px; background: var(--border); }
+  #ai-resize-tl { width: 34px; height: 34px; top: -6px; left: -6px; }
+  #kpi-drawer-resizer { width: 28px; left: -14px; }
+  #kpi-drawer-resizer > div { width: 5px; height: 64px; }
+}
+#jeolse-ai-panel[data-touch-layout='stack'] #ai-resize-left,
+#jeolse-ai-panel[data-touch-layout='stack'] #ai-resize-tl { display: none; }

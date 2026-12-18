@@ -4528,20 +4528,21 @@ function buildEmployeeModalFieldsHtml(emp?: any): string {
     <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">개인별 보너스 ('개인별 배분' 선택 시 당월 지급액 · 없으면 0)</span>
       <input name="customBonus" type="number" min="0" value="${Number(emp?.customBonus) || 0}" required class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] tabular-nums" />
     </label>
-    <div class="pt-2 flex flex-wrap items-center ${isEdit ? 'justify-between' : 'justify-end'} gap-2">
-      ${
-        isEdit
-          ? `<div class="flex items-center gap-1.5">
-              ${payrollMonth > 1 ? `<button type="button" onclick="resignEditingEmployeeFromMonth()" class="btn-secondary h-9 px-2.5 rounded-lg font-medium text-[var(--warning)]">${payrollMonth}월부터 퇴사</button>` : ''}
-              <button type="button" onclick="deleteEditingEmployee()" class="btn-secondary h-9 px-2.5 rounded-lg font-medium text-[var(--error)]">완전 삭제</button>
-            </div>`
-          : ''
-      }
+    <div class="pt-2 flex flex-wrap items-center justify-between gap-2">
+      <button type="button" onclick="resetEmployeeModalForm(this)" title="${isEdit ? '저장된 값으로 되돌립니다' : '입력한 내용을 처음 값으로 되돌립니다'}" class="btn-secondary h-9 px-3 rounded-lg font-medium">초기화</button>
       <div class="flex items-center gap-2">
         <button type="button" onclick="closeEntryModal()" class="btn-secondary h-9 px-3 rounded-lg font-medium">취소</button>
         <button type="submit" class="btn-primary h-9 px-4 rounded-lg font-medium">${isEdit ? '수정 저장' : '직원 추가'}</button>
       </div>
     </div>`;
+}
+
+// 임직원 편집 창의 입력값을 처음 열었을 때의 값(편집은 저장된 값, 등록은 기본값)으로 되돌린다
+function resetEmployeeModalForm(btn: HTMLElement): void {
+  const form = btn.closest('form') as HTMLFormElement | null;
+  if (!form) return;
+  form.reset();
+  showToast(editingEmployeeId ? '저장된 값으로 되돌렸습니다' : '입력한 내용을 초기화했습니다');
 }
 
 async function resignEditingEmployeeFromMonth(): Promise<void> {
@@ -16418,6 +16419,7 @@ Object.assign(window, {
   approveDraft,
   openEntryModal,
   openEditEmployeeModal,
+  resetEmployeeModalForm,
   resignEditingEmployeeFromMonth,
   deleteEditingEmployee,
   closeEntryModal,

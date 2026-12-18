@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from uuid import uuid4
 
 from sqlalchemy.orm import Session
@@ -269,8 +270,72 @@ def seed_initial_data(db: Session) -> None:
     seed_phase4_erp_data(db)
     seed_sprint34_erp_data(db)
     seed_sprint35_erp_data(db)
+    apply_statutory_rate_corrections_2026(db)
 
     db.commit()
+
+
+STATUTORY_RATES_2026 = [
+    # (rule_id, rule_key, category, from, to, display, value, basis)
+    ("NPS_2026_01", "NPS", "국민연금 (NPS)", "2026-01-01", "2026-06-30", "4.75% (상한 637만 / 하한 40만)", 0.0475,
+     "국민연금법 제88조 (2026년 보험료율 9.5%) · 기준소득월액 2025.7~2026.6"),
+    ("NPS_2026_07_STAT", "NPS", "국민연금 (NPS)", "2026-07-01", "9999-12-31", "4.75% (상한 659만 / 하한 41만)", 0.0475,
+     "국민연금법 제88조 · 2026년 제1차 국민연금심의위원회 (기준소득월액 2026.7~2027.6)"),
+    ("NHIS_2026_01", "NHIS", "건강보험 (NHIS)", "2026-01-01", "9999-12-31", "3.595% (사업주 3.595%)", 0.03595,
+     "국민건강보험법 시행령 제44조 (2026년 보험료율 7.19%)"),
+    ("LTC_2026_01", "LTC", "장기요양보험 (LTC)", "2026-01-01", "9999-12-31", "건강보험료의 13.14% (보수월액의 0.9448%)", 0.1314,
+     "노인장기요양보험법 시행령 제4조 (2026년 0.9448%)"),
+    ("CORP_2026_1", "CORP_1", "법인세", "2026-01-01", "9999-12-31", "2억 이하 10% (지방세 포함 11%)", 0.10,
+     "법인세법 제55조 (2025.12 개정, 2026.1.1 이후 개시 사업연도)"),
+    ("CORP_2026_2", "CORP_2", "법인세", "2026-01-01", "9999-12-31", "2억~200억 20% (지방세 포함 22%)", 0.20,
+     "법인세법 제55조 (2025.12 개정, 2026.1.1 이후 개시 사업연도)"),
+    ("CORP_2026_3", "CORP_3", "법인세", "2026-01-01", "9999-12-31", "200억~3,000억 22% (지방세 포함 24.2%)", 0.22,
+     "법인세법 제55조 (2025.12 개정, 2026.1.1 이후 개시 사업연도)"),
+    ("CORP_2026_4", "CORP_4", "법인세", "2026-01-01", "9999-12-31", "3,000억 초과 25% (지방세 포함 27.5%)", 0.25,
+     "법인세법 제55조 (2025.12 개정, 2026.1.1 이후 개시 사업연도)"),
+]
+
+
+def apply_statutory_rate_corrections_2026(db: Session) -> None:
+    """2026년 시행 법정 요율 보정. 이미 반영된 항목은 건너뛴다 (여러 번 실행해도 같은 결과)."""
+    if db.query(ConfigTaxRate).filter(ConfigTaxRate.rule_id == "NPS_2026_01").first():
+        return
+    # 2025년까지의 요율 행은 2025-12-31에 시행을 마감한다 (이력은 남긴다)
+    for rid, key in [("NPS_RATE_EMP", "NPS"), ("NHIS_RATE_EMP", "NHIS"), ("CORP_BRACKET_1", "CORP_1"), ("CORP_BRACKET_2", "CORP_2")]:
+        old = db.query(ConfigTaxRate).filter(ConfigTaxRate.rule_id == rid, ConfigTaxRate.status == "ACTIVE").first()
+        if old is None:
+            continue
+        if old.effective_from >= "2026-01-01":
+            old.effective_from = "2025-01-01"
+        if old.effective_to > "2025-12-31":
+            old.effective_to = "2025-12-31"
+    # 잘못된 값으로 올라가 있던 승인 대기안은 철회한다 (국민연금 4.5% 유지안, 2026년 건강보험 요율을 2027년으로 표기한 안)
+    for rid in ("NPS_2026_07", "NHIS_2027_01"):
+        d = db.query(ConfigTaxRate).filter(ConfigTaxRate.rule_id == rid, ConfigTaxRate.status == "DRAFT").first()
+        if d is not None:
+            d.status = "WITHDRAWN"
+            d.check_status = "2026년 법정 요율 보정으로 대체되어 철회"
+    now = datetime.now(timezone.utc).isoformat()
+    for rid, key, cat, f, t, disp, val, basis in STATUTORY_RATES_2026:
+        if db.query(ConfigTaxRate).filter(ConfigTaxRate.rule_id == rid).first():
+            continue
+        db.add(
+            ConfigTaxRate(
+                rule_id=rid,
+                rule_key=key,
+                category=cat,
+                effective_from=f,
+                effective_to=t,
+                rate_display=disp,
+                rate_value=val,
+                legal_basis=basis,
+                check_status="2026년 법정 요율 보정 (시스템)",
+                status="ACTIVE",
+                approved_by="system:statutory-2026",
+                approved_at=now,
+            )
+        )
+    db.flush()
 
 
 def seed_phase2_erp_data(db: Session) -> None:

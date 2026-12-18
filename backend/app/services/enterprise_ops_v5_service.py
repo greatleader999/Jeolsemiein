@@ -456,7 +456,36 @@ def create_leave_request(db: Session, payload: dict[str, Any]) -> dict[str, Any]
         raise ValueError("휴가 유형이 올바르지 않습니다.")
     start_d = str(payload.get("startDate") or date.today().isoformat())[:10]
     end_d = str(payload.get("endDate") or start_d)[:10]
-    days = 0.5 if ltype.startswith("HALF_") else max(0.5, float(payload.get("days") or 1.0))
+    try:
+        sd, ed = date.fromisoformat(start_d), date.fromisoformat(end_d)
+    except ValueError as exc:
+        raise ValueError("휴가 시작·종료일은 YYYY-MM-DD 형식이어야 합니다.") from exc
+    if ed < sd:
+        raise ValueError("휴가 종료일이 시작일보다 앞설 수 없습니다.")
+    if ltype.startswith("HALF_") and ed != sd:
+        raise ValueError("반차는 하루 안에서만 신청할 수 있습니다.")
+    # 신청 일수는 기간 안의 근무일(주말·공휴일 제외)을 넘을 수 없다
+    from datetime import timedelta as _td
+
+    from app.services.hr_time_52h_service import KR_PUBLIC_HOLIDAYS
+
+    work_days = 0
+    cur = sd
+    while cur <= ed:
+        if cur.weekday() < 5 and cur.isoformat() not in KR_PUBLIC_HOLIDAYS:
+            work_days += 1
+        cur += _td(days=1)
+    if ltype.startswith("HALF_"):
+        days = 0.5
+    else:
+        raw_days = payload.get("days")
+        days = float(raw_days) if raw_days not in (None, "") else float(work_days)
+        if days <= 0:
+            raise ValueError("휴가 기간에 근무일이 없습니다.")
+        if days > work_days + 1e-6:
+            raise ValueError(f"신청 일수({days:g}일)가 기간 내 근무일({work_days}일)보다 많습니다.")
+    if sd.year != ed.year and ltype == "ANNUAL":
+        raise ValueError("연차는 연도별로 나누어 신청하세요 (연도가 바뀌는 기간은 연차 집계가 어긋납니다).")
     req_no = next_doc_no(db, ErpLeaveRequest, ErpLeaveRequest.request_no, "LVE")
 
     row = ErpLeaveRequest(

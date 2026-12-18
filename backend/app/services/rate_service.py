@@ -34,6 +34,8 @@ def serialize_rate(r: ConfigTaxRate) -> dict[str, Any]:
         "key": r.rule_key,
         "cat": r.category,
         "period": f"{r.effective_from} ~ {r.effective_to}",
+        "effFrom": r.effective_from,
+        "effTo": r.effective_to,
         "val": r.rate_display,
         "basis": r.legal_basis,
         "rateValue": r.rate_value,

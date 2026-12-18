@@ -960,6 +960,26 @@ def _propagate_workflow_decision(db: Session, case: ErpWorkflowCase, *, approved
 
     cnt = db.query(ErpStockCount).filter(ErpStockCount.workflow_case_id == case.id).first()
     if cnt:
+        if not approved and cnt.state != "REJECTED" and abs(float(cnt.diff_qty or 0)) > 1e-9:
+            # 반려된 실사 차이는 미리 반영한 재고 조정을 되돌린다
+            from app.services.inventory_service import record_inventory_txn
+
+            record_inventory_txn(
+                db,
+                {
+                    "txnType": "ADJUST",
+                    "txnDate": cnt.count_date,
+                    "itemCode": cnt.item_code,
+                    "warehouseCode": cnt.warehouse_code,
+                    "lotNo": cnt.lot_no,
+                    "qty": -float(cnt.diff_qty),
+                    "refDocType": "COUNT",
+                    "refDocId": f"{cnt.count_no}-REJ",
+                    "note": f"실사 차이 조정 반려로 원복 ({cnt.count_no})",
+                },
+                actor,
+                auto_commit=False,
+            )
         cnt.state = "APPROVED" if approved else "REJECTED"
 
     so = db.query(ErpSalesOrder).filter(ErpSalesOrder.workflow_case_id == case.id).first()
@@ -981,6 +1001,7 @@ def act_on_task(
     comment: str = "",
     expected_version: int | None = None,
     reassign_user_id: int | None = None,
+    is_admin: bool = True,
 ) -> ErpWorkflowCase:
     case = db.query(ErpWorkflowCase).filter(ErpWorkflowCase.id == case_id).first()
     if not case:
@@ -1000,6 +1021,10 @@ def act_on_task(
     cycle_tasks = db.query(ErpWorkflowCaseTask).filter(ErpWorkflowCaseTask.cycle_id == task.cycle_id).all()
     now = datetime.now(timezone.utc)
     act = action.strip().upper()
+    # 결재·반려·보류·재개는 그 단계의 담당자(또는 관리자)만 할 수 있다
+    if act in {"APPROVE", "REJECT", "HOLD", "RESUME"} and not is_admin:
+        if task.assignee_id is None or task.assignee_id != getattr(actor, "id", None):
+            raise PermissionError(f"이 결재 단계의 담당자({task.assignee_name or '미배정'})만 처리할 수 있습니다.")
 
     if act == "APPROVE":
         if task.state not in {"PENDING", "ON_HOLD"}:
@@ -1491,6 +1516,8 @@ def remove_case_node(
     required_tasks = [t for t in remaining_tasks if t.node_type != "CC"]
     if required_tasks and all(t.state == "APPROVED" for t in required_tasks):
         case.state = "SUCCEEDED"
+        # 노드 삭제로 결재가 끝난 경우에도 연결된 문서(이동·실사·수주·ECO) 상태를 함께 바꾼다
+        _propagate_workflow_decision(db, case, approved=True, actor=getattr(actor, "name", "") or "system")
         if case.external_source == "TECHMENTOR":
             enqueue_safety_evidence_callback(db, case)
 
@@ -1807,7 +1834,14 @@ def build_workflow_radar(
     bottleneck_cases = [d for d in details if d["hasBottleneck"] and d["state"] != "SUCCEEDED"]
     all_done_or_active_tasks = [n for d in details for n in d["nodes"] if n["nodeType"] != "CC"]
     sla_eval_tasks = [n for n in all_done_or_active_tasks if n["state"] in {"APPROVED", "PENDING", "ON_HOLD", "REJECTED"}]
-    sla_ok_cnt = sum(1 for n in sla_eval_tasks if n["overdueHours"] <= 0 and "OVERDUE" not in n["bottleneckReasons"])
+    # 승인 완료 건도 처리 시간이 SLA를 넘겼으면 미준수로 센다 (완료되면 지연 기록이 사라지던 문제)
+    sla_ok_cnt = sum(
+        1
+        for n in sla_eval_tasks
+        if n["overdueHours"] <= 0
+        and "OVERDUE" not in n["bottleneckReasons"]
+        and not (n["state"] == "APPROVED" and n.get("slaHours") and float(n.get("elapsedHours") or 0) > float(n["slaHours"]))
+    )
     sla_compliance_pct = round((sla_ok_cnt / len(sla_eval_tasks)) * 100, 1) if sla_eval_tasks else 100.0
     lead_times = [n["elapsedHours"] for n in all_done_or_active_tasks if n["elapsedHours"] > 0]
     avg_lead_hours = round(sum(lead_times) / len(lead_times), 1) if lead_times else 0.0

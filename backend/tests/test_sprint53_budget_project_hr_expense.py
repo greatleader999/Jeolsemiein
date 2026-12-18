@@ -126,12 +126,23 @@ def test_sprint53_budget_bva_project_pnl_hr_leave_and_expense_claim_e2e(monkeypa
             lv_apv = client.post(f"/api/payroll/leaves/{lv_id}/decide", json={"decision": "APPROVE"})
             assert lv_apv.status_code == 200 and lv_apv.json()["state"] == "APPROVED"
 
-            # Excess leave request fails on approval
-            too_much = client.post(
+            # 기간 내 근무일보다 많은 일수, 연도를 넘는 연차는 신청 단계에서 막힌다
+            bad_days = client.post(
                 "/api/payroll/leaves",
                 json={"empId": "EMP002", "leaveType": "ANNUAL", "startDate": "2026-12-29", "endDate": "2027-01-30", "days": 40},
             )
-            assert too_much.status_code == 200
+            assert bad_days.status_code == 400
+            bad_range = client.post(
+                "/api/payroll/leaves",
+                json={"empId": "EMP002", "leaveType": "ANNUAL", "startDate": "2026-12-10", "endDate": "2026-12-11", "days": 5},
+            )
+            assert bad_range.status_code == 400
+            # 일수를 비우면 기간 내 근무일로 계산한다 (12월 근무일 22일, 성탄절 제외). 잔여 연차를 넘어 승인 단계에서 막힌다.
+            too_much = client.post(
+                "/api/payroll/leaves",
+                json={"empId": "EMP002", "leaveType": "ANNUAL", "startDate": "2026-12-01", "endDate": "2026-12-31"},
+            )
+            assert too_much.status_code == 200 and too_much.json()["leave"]["days"] == 22
             bad_apv = client.post(f"/api/payroll/leaves/{too_much.json()['leave']['id']}/decide", json={"decision": "APPROVE"})
             assert bad_apv.status_code == 400
 

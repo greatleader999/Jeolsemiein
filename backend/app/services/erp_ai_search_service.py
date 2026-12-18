@@ -215,8 +215,13 @@ def global_erp_search(
     results: list[dict[str, Any]] = []
 
     if "workflow" in allowed_domains:
+        from app.services.workflow_service import evaluate_case_detail as _wf_detail, is_workflow_case_visible
+
+        wf_admin = resolve_access_level(db, user) == "ADMIN"
         cases = db.query(ErpWorkflowCase).order_by(ErpWorkflowCase.updated_at.desc()).limit(80).all()
         for c in cases:
+            if not wf_admin and not is_workflow_case_visible(_wf_detail(db, c), user, is_admin=False):
+                continue
             sc = 15 if q_empty and c.state in {"ACTIVE", "REWORK"} else _match_score(tokens, doc_codes, c.case_no, c.title, c.blueprint_code, c.state, c.external_case_id)
             if sc > 0:
                 tone = "error" if c.state == "REWORK" else "success" if c.state == "SUCCEEDED" else "primary"
@@ -1367,9 +1372,9 @@ def _build_enterprise_pulse(db: Session, allowed_domains: set[str], user: User |
 
         locks = [p.period_ym for p in db.query(ErpPeriodLock).filter(ErpPeriodLock.locked.is_(True)).order_by(ErpPeriodLock.period_ym.desc()).all()]
         fx = {r.currency: float(r.krw_rate) for r in db.query(ErpCurrencyRate).all()}
-        bva_ov = list_budgets_bva(db, year=2026)
+        bva_ov = list_budgets_bva(db, year=date.today().year)
         prj_ov = list_projects_pnl(db)
-        cockpit_ov = get_closing_cockpit(db, "2026-12")
+        cockpit_ov = get_closing_cockpit(db, date.today().isoformat()[:7])
         disp_ov = list_doc_dispatches(db, limit=20)
         pulse["mdmFinance"] = {
             "partnerCount": db.query(ErpPartner).filter(ErpPartner.is_active.is_(True)).count(),
@@ -2367,11 +2372,11 @@ def build_erp_ai_intelligence(
         has_high_specificity_match = True
         from app.services.enterprise_ops_v5_service import list_budgets_bva
 
-        bva = list_budgets_bva(db, year=2026)
+        bva = list_budgets_bva(db, year=date.today().year)
         sm = bva["kpis"]
         domain_insights["budgetBva"] = sm
         lines = [
-            f"**2026년 부서·계정 예산 실적(BVA) (총예산 {sm['totalBudgetKrw']:,}원 · 집행 {sm['totalActualKrw']:,}원 · 초과 {sm['overCount']}건 / 경고 {sm['warnCount']}건)**"
+            f"**{date.today().year}년 부서·계정 예산 실적(BVA) (총예산 {sm['totalBudgetKrw']:,}원 · 집행 {sm['totalActualKrw']:,}원 · 초과 {sm['overCount']}건 / 경고 {sm['warnCount']}건)**"
         ]
         for b in bva["budgets"][:6]:
             lines.append(f"• **[{b['dept']}] {b['accountCode']}**: 실적 {b['actualKrw']:,} / 예산 {b['annualBudgetKrw']:,}원 (**{b['utilizationPct']}% · {b['status']}**)")
@@ -2498,19 +2503,21 @@ def build_erp_ai_intelligence(
         has_high_specificity_match = True
         from app.services.enterprise_ops_v5_service import get_hr_attendance_overview, list_expense_claims
 
-        hr = get_hr_attendance_overview(db, date.today().isoformat()[:7]) if "payroll" in allowed_domains else {"leaveRequests": [], "attendanceLogs": []}
+        hr = get_hr_attendance_overview(db, date.today().isoformat()[:7]) if "payroll" in allowed_domains else {"leaves": [], "employees": []}
         exp = list_expense_claims(db, current_user=user, is_admin=_can_view_all_expenses(db, user))
         domain_insights["hrExpenses"] = {
             "submittedClaims": exp["kpis"]["submittedCount"],
             "approvedAmountKrw": exp["kpis"]["approvedAmountKrw"],
-            "pendingLeaves": sum(1 for lv in hr["leaveRequests"] if lv["state"] == "PENDING"),
+            "pendingLeaves": sum(1 for lv in hr.get("leaves", []) if lv["state"] == "PENDING"),
         }
         lines = [
             f"**{'근태·연차 및 ' if 'payroll' in allowed_domains else ''}경비 지출결의 현황**",
             f"• **지출결의**: 승인 대기 **{exp['kpis']['submittedCount']}건** · 승인·전기 합계 {exp['kpis']['approvedAmountKrw']:,}원 (총 {exp['kpis']['totalCount']}건)",
         ]
         if "payroll" in allowed_domains:
-            lines.append(f"• **휴가·연차**: 신청 {len(hr['leaveRequests'])}건 · 근무기록 {len(hr['attendanceLogs'])}건")
+            lines.append(
+                f"• **휴가·연차**: 신청 {len(hr.get('leaves', []))}건 · 근태 집계 대상 {len(hr.get('employees', []))}명"
+            )
         for clm in [c for c in exp["claims"] if c["state"] == "SUBMITTED"][:4]:
             lines.append(f"• 대기 `{clm['claimNo']}` **{clm['vendor']}** ({clm['empName']} · {clm['dept']}): {clm['supplyAmt'] + clm['vatAmt']:,}원")
         answer_sections.append("\n".join(lines))
@@ -2701,8 +2708,8 @@ def build_erp_ai_intelligence(
         has_high_specificity_match = True
         from app.services.closing_dispatch_service import compute_fx_revaluation, get_closing_cockpit
 
-        ck = get_closing_cockpit(db, "2026-12")
-        fx_rv = compute_fx_revaluation(db, "2026-12")
+        ck = get_closing_cockpit(db, date.today().isoformat()[:7])
+        fx_rv = compute_fx_revaluation(db, date.today().isoformat()[:7])
         domain_insights["closingCockpit"] = {
             "periodYm": ck["periodYm"],
             "readinessPct": ck["readinessPct"],
@@ -2710,7 +2717,7 @@ def build_erp_ai_intelligence(
             "fxNetDiffKrw": fx_rv["netFxDiffKrw"],
         }
         lines = [
-            f"**2026-12 월말·연말 결산 마감 콕핏 (준비율 {ck['readinessPct']}% · {ck['doneCount']}/{ck['totalSteps']}단계 완료)**"
+            f"**{date.today().isoformat()[:7]} 월말·연말 결산 마감 콕핏 (준비율 {ck['readinessPct']}% · {ck['doneCount']}/{ck['totalSteps']}단계 완료)**"
         ]
         for st in ck["steps"]:
             if st["status"] != "DONE":
@@ -2745,7 +2752,7 @@ def build_erp_ai_intelligence(
     if want_anomaly or want_briefing:
         from app.services.ai_analytics_v5_service import detect_enterprise_anomalies
 
-        anom_res = detect_enterprise_anomalies(db, allowed_domains, period_ym="2026-12")
+        anom_res = detect_enterprise_anomalies(db, allowed_domains, period_ym=date.today().isoformat()[:7])
         anomalies_summary = anom_res
         if want_anomaly:
             has_high_specificity_match = True

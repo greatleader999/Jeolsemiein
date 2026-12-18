@@ -274,6 +274,14 @@ def receive_purchase_order(
         raise ValueError("발주서(PO)를 찾을 수 없습니다.")
     if po.state == "CANCELLED":
         raise ValueError("취소된 발주서는 입고 처리할 수 없습니다.")
+    if po.workflow_case_id:
+        # 고액 발주 결재(PUR-01)가 끝나지 않았거나 반려된 발주는 입고·매입 확정을 막는다
+        from app.models import ErpWorkflowCase
+
+        wf = db.query(ErpWorkflowCase).filter(ErpWorkflowCase.id == po.workflow_case_id).first()
+        if wf is not None and wf.state != "SUCCEEDED":
+            label = "반려되어 재작성 중" if wf.state == "REWORK" else "결재 진행 중"
+            raise ValueError(f"{po.po_no} 발주 결재가 {label}입니다. 결재 완료 후 입고할 수 있습니다.")
 
     r_date = str(receipt_date or datetime.now(timezone.utc).date().isoformat())[:10]
     assert_period_unlocked(db, r_date)
@@ -345,7 +353,11 @@ def match_po_invoice_3way(
     assert_period_unlocked(db, inv_date)
 
     lines = db.query(ErpPurchaseOrderLine).filter(ErpPurchaseOrderLine.po_id == po.id).all()
-    if po.linked_tx_id:
+    fx = float(po.exchange_rate or 1.0)
+    # 이미 매칭·전기한 금액. 부분 입고를 먼저 매칭한 뒤 추가 입고분이 생기면 그 차액만 새로 매칭한다.
+    already_matched = round(sum(float(ln.invoice_matched_amt or 0) for ln in lines if ln.match_state == "MATCHED"))
+    received_total = round(sum(float(ln.qty_received) * float(ln.unit_price) * fx for ln in lines))
+    if po.linked_tx_id and received_total - already_matched <= 10:
         return {
             "matched": True,
             "varianceHold": False,
@@ -354,14 +366,13 @@ def match_po_invoice_3way(
             "po": _serialize_po(po, lines),
         }
 
-    received_krw_supply = round(
-        sum(float(ln.qty_received) * float(ln.unit_price) * float(po.exchange_rate or 1.0) for ln in lines)
-    )
+    received_krw_supply = received_total - (already_matched if po.linked_tx_id else 0)
     if received_krw_supply <= 0:
         raise ValueError("입고 금액이 0원이어서 3-Way 매칭을 실행할 수 없습니다.")
 
     variance = abs(round(invoice_supply_amt) - received_krw_supply)
-    allowed_tol = max(10_000.0, received_krw_supply * (max(0.0, tolerance_pct) / 100.0))
+    # 허용오차는 입고 금액의 비율로만 본다 (원 단위 반올림 차이 10원은 허용). 고정 1만원 하한은 소액 발주에서 비율 한도를 무력화한다.
+    allowed_tol = max(10.0, received_krw_supply * (max(0.0, tolerance_pct) / 100.0))
 
     if variance > allowed_tol and not force_approve:
         for ln in lines:
@@ -390,16 +401,31 @@ def match_po_invoice_3way(
         )
         .all()
     )
-    matched_existing = next((t for t in existing_tx if abs(int(t.supply_amt) - inv_supply_int) <= 10), None)
+    # 다른 문서(수주·다른 발주·반품 등)에 이미 연결된 전표는 이 발주의 중복 전표로 보지 않는다
+    linked_elsewhere = {
+        x.linked_tx_id for x in db.query(ErpPurchaseOrder).filter(ErpPurchaseOrder.id != po.id, ErpPurchaseOrder.linked_tx_id != "").all()
+    }
+    matched_existing = next(
+        (
+            t
+            for t in existing_tx
+            if abs(int(t.supply_amt) - inv_supply_int) <= 10
+            and t.tx_id not in linked_elsewhere
+            and not (t.source_doc_type and str(t.source_doc_id or "") != po.po_no)
+        ),
+        None,
+    )
 
     deduplicated = False
+    first_link = po.linked_tx_id
     if matched_existing:
-        po.linked_tx_id = matched_existing.tx_id
+        po.linked_tx_id = first_link or matched_existing.tx_id
         deduplicated = True
     else:
         tx_id = f"TXPO-{po.po_no}"
         if db.query(TxLedger).filter(TxLedger.tx_id == tx_id).first():
             tx_id = f"TXPO-{po.po_no}-{str(uuid4())[:4].upper()}"
+        is_increment = bool(first_link)
         db.add(
             TxLedger(
                 tx_id=tx_id,
@@ -407,7 +433,7 @@ def match_po_invoice_3way(
                 evidence_type="전자세금계산서",
                 tx_type="매입",
                 vendor=po.partner_name,
-                description=f"{po.po_no} 매입확정(3-Way Matching){' · ' + invoice_no if invoice_no else ''}",
+                description=f"{po.po_no} 매입확정(3-Way Matching{' · 추가 입고분' if is_increment else ''}){' · ' + invoice_no if invoice_no else ''}",
                 supply_amt=inv_supply_int,
                 vat_amt=round(invoice_vat_amt),
                 account_code="원재료·상품매입",
@@ -418,12 +444,14 @@ def match_po_invoice_3way(
                 source_doc_id=po.po_no,
             )
         )
-        po.linked_tx_id = tx_id
+        po.linked_tx_id = first_link or tx_id
 
     for ln in lines:
         ln.match_state = "MATCHED"
-        ln.invoice_matched_amt = round(float(ln.qty_received) * float(ln.unit_price) * float(po.exchange_rate or 1.0), 2)
-    po.state = "MATCHED"
+        ln.invoice_matched_amt = round(float(ln.qty_received) * float(ln.unit_price) * fx, 2)
+    # 아직 다 입고되지 않았으면 부분 입고 상태를 유지해 남은 입고·MRP 공급 계산이 이어지게 한다
+    fully_received = all(float(ln.qty_received) >= float(ln.qty_ordered) - 1e-6 for ln in lines)
+    po.state = "MATCHED" if fully_received else "PARTIAL_RECEIVED"
     db.commit()
     db.refresh(po)
     return {

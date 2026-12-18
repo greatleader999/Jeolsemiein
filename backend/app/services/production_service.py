@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from app.models import (
     ErpBomBaseline,
     ErpBomOccurrence,
+    ErpInvTxn,
     ErpItem,
     ErpMesReport,
     ErpMrpRun,
@@ -562,9 +563,21 @@ def complete_work_order(
     c_date = str(complete_date or datetime.now(timezone.utc).date().isoformat())[:10]
     assert_period_unlocked(db, c_date)
 
+    if not wo.materials_issued and wo.bom_baseline_id:
+        # 자재 불출 없이 완료하면 완제품만 늘고 원자재는 그대로 남는다. 완료 시점에 BOM 소요량을 백플러시로 불출한다.
+        issue_work_order_materials(db, wo_id=wo.id, issue_date=c_date, actor_name=actor_name)
+        db.refresh(wo)
+
     eff_mat = float(wo.actual_material_cost) if wo.materials_issued else float(wo.std_material_cost)
     eff_labor = float(wo.actual_labor_cost) if float(wo.actual_labor_cost) > 0 else float(wo.std_labor_cost)
-    unit_mfg_cost = round((eff_mat + eff_labor) / qty_good, 2)
+    # 공정 불량으로 격리창고에 이미 입고한 금액은 완제품 원가에서 뺀다 (같은 원가를 두 번 재고자산으로 잡지 않음)
+    scrap_value = sum(
+        abs(float(t.total_cost or 0))
+        for t in db.query(ErpInvTxn)
+        .filter(ErpInvTxn.ref_doc_type == "WO", ErpInvTxn.ref_doc_id == wo.wo_no, ErpInvTxn.txn_type == "RECEIPT", ErpInvTxn.warehouse_code == "WH-QUAR")
+        .all()
+    )
+    unit_mfg_cost = round(max(0.0, eff_mat + eff_labor - scrap_value) / qty_good, 2)
 
     record_inventory_txn(
         db,

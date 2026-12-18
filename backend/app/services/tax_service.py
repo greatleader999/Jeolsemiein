@@ -3,14 +3,29 @@
 from __future__ import annotations
 
 import math
+from datetime import date
 from typing import Any
 
-CORP_BRACKETS = [
+# 2023~2025 사업연도
+CORP_BRACKETS_2023 = [
     (0, 200_000_000, 0.09, 0),
     (200_000_000, 20_000_000_000, 0.19, 20_000_000),
     (20_000_000_000, 300_000_000_000, 0.21, 420_000_000),
     (300_000_000_000, 999_999_999_999_999, 0.24, 9_420_000_000),
 ]
+# 2026.1.1 이후 개시 사업연도 (법인세법 제55조, 2025.12 개정: 구간별 1%p 인상)
+CORP_BRACKETS_2026 = [
+    (0, 200_000_000, 0.10, 0),
+    (200_000_000, 20_000_000_000, 0.20, 20_000_000),
+    (20_000_000_000, 300_000_000_000, 0.22, 420_000_000),
+    (300_000_000_000, 999_999_999_999_999, 0.25, 9_420_000_000),
+]
+CORP_BRACKETS = CORP_BRACKETS_2026
+
+
+def corp_brackets_for(tax_year: int | None = None) -> list[tuple[int, int, float, int]]:
+    y = int(tax_year or date.today().year)
+    return CORP_BRACKETS_2026 if y >= 2026 else CORP_BRACKETS_2023
 
 INC_BRACKETS = [
     (0, 14_000_000, 0.06, 0),
@@ -38,6 +53,7 @@ def calculate_income_or_corp_tax(
     is_sme: bool = True,
     general_credits: float | int = 0,
     exempt_credits: float | int = 0,
+    tax_year: int | None = None,
 ) -> dict[str, Any]:
     is_indiv = is_individual_entity(entity_type)
     tax_label = "종합소득세" if is_indiv else "법인세"
@@ -54,7 +70,7 @@ def calculate_income_or_corp_tax(
             "total": 0,
         }
 
-    brackets = INC_BRACKETS if is_indiv else CORP_BRACKETS
+    brackets = INC_BRACKETS if is_indiv else corp_brackets_for(tax_year)
     rate, deduction = brackets[-1][2], brackets[-1][3]
     for b_min, b_max, b_rate, b_ded in brackets:
         if (b_min < base <= b_max) or (b_min == 0 and base <= b_max):
@@ -75,7 +91,9 @@ def calculate_income_or_corp_tax(
 
     ex_cred = min(max(0, int(round(exempt_credits or 0))), after_general)
     final_national = max(0, after_general - ex_cred)
-    local_tax = floor10(final_national * 0.1)
+    # 법인지방소득세는 과세표준에 지방세율(국세 세율의 1/10)을 따로 적용하므로 국세 세액공제로 줄지 않는다.
+    # 개인지방소득세는 국세 결정세액의 10%로 본다.
+    local_tax = floor10(final_national * 0.1) if is_indiv else floor10(calculated_national * 0.1)
     return {
         "taxLabel": tax_label,
         "taxableBase": base,

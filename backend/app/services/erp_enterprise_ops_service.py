@@ -315,7 +315,7 @@ def get_inventory_aging_analysis(db: Session, threshold_days: int = 90) -> dict[
         buckets[b_key]["lotCount"] += 1
         buckets[b_key]["valueKrw"] += val_krw
 
-        if idle_days >= threshold_days:
+        if idle_days > threshold_days:
             dead_val += val_krw
             dead_cnt += 1
         if idle_days > 180:
@@ -336,7 +336,7 @@ def get_inventory_aging_analysis(db: Session, threshold_days: int = 90) -> dict[
                 "idleDays": idle_days,
                 "bucket": b_key,
                 "status": status_lbl,
-                "isDeadStock": idle_days >= threshold_days,
+                "isDeadStock": idle_days > threshold_days,
             }
         )
 
@@ -490,9 +490,16 @@ def get_unified_notifications(db: Session, user: User, allowed_domains: set[str]
 
     # 2) Workflow active bottlenecks / reworks
     if "workflow" in allowed_domains:
+        from app.services.auth_service import resolve_access_level
+        from app.services.workflow_service import is_workflow_case_visible
+
+        wf_admin = resolve_access_level(db, user) == "ADMIN"
         cases = db.query(ErpWorkflowCase).filter(ErpWorkflowCase.state.in_(["ACTIVE", "REWORK"])).all()
         for c in cases:
             det = evaluate_case_detail(db, c)
+            # 기안자·결재자·참여자가 아닌 결재 건(금액·제목)은 알림에 보이지 않게 한다
+            if not is_workflow_case_visible(det, user, is_admin=wf_admin):
+                continue
             if c.state == "REWORK" or det["hasBottleneck"]:
                 cat_counts["WORKFLOW"] += 1
                 items.append(

@@ -578,15 +578,27 @@ def bill_sales_order(db: Session, *, so_id: str, bill_date: str, invoice_no: str
 
     lines = db.query(ErpSalesOrderLine).filter(ErpSalesOrderLine.so_id == so.id).all()
     pays = db.query(ErpArPayment).filter(ErpArPayment.so_id == so.id).all()
-    if so.linked_tx_id:
-        return {"billed": True, "deduplicated": True, "ledgerTxId": so.linked_tx_id, "so": _serialize_order(so, lines, pays)}
-
-    shipped_supply_krw = round(
+    shipped_total_krw = round(
         sum(float(ln.qty_shipped) * float(ln.unit_price) for ln in lines) * float(so.exchange_rate or 1.0)
     )
+    # 이미 매출 확정한 금액 (부분 출하분을 먼저 청구한 경우). 추가 출하분만 새로 청구한다.
+    billed_rows = (
+        db.query(TxLedger)
+        .filter(TxLedger.tx_type == "매출", TxLedger.source_doc_type == "SO", TxLedger.source_doc_id == so.so_no)
+        .all()
+    )
+    billed_supply = sum(int(t.supply_amt or 0) for t in billed_rows)
+    if so.linked_tx_id and not any(t.tx_id == so.linked_tx_id for t in billed_rows):
+        linked = db.query(TxLedger).filter(TxLedger.tx_id == so.linked_tx_id).first()
+        billed_supply += int(linked.supply_amt or 0) if linked else 0
+    if so.linked_tx_id and shipped_total_krw - billed_supply <= 10:
+        return {"billed": True, "deduplicated": True, "ledgerTxId": so.linked_tx_id, "so": _serialize_order(so, lines, pays)}
+
+    shipped_supply_krw = shipped_total_krw - (billed_supply if so.linked_tx_id else 0)
     shipped_vat_krw = round(shipped_supply_krw * 0.1) if so.currency == "KRW" else 0
     if shipped_supply_krw <= 0:
         raise ValueError("출하된 금액이 0원이어서 매출 확정할 수 없습니다.")
+    first_link = so.linked_tx_id
 
     existing = (
         db.query(TxLedger)
@@ -597,11 +609,24 @@ def bill_sales_order(db: Session, *, so_id: str, bill_date: str, invoice_no: str
         )
         .all()
     )
-    matched = next((t for t in existing if abs(int(t.supply_amt) - shipped_supply_krw) <= 10), None)
+    # 다른 수주에 이미 연결됐거나 다른 원천 문서가 있는 전표는 이 수주의 중복 전표로 보지 않는다
+    linked_elsewhere = {
+        x.linked_tx_id for x in db.query(ErpSalesOrder).filter(ErpSalesOrder.id != so.id, ErpSalesOrder.linked_tx_id != "").all()
+    }
+    matched = next(
+        (
+            t
+            for t in existing
+            if abs(int(t.supply_amt) - shipped_supply_krw) <= 10
+            and t.tx_id not in linked_elsewhere
+            and not (t.source_doc_type and str(t.source_doc_id or "") != so.so_no)
+        ),
+        None,
+    )
     deduplicated = False
 
     if matched:
-        so.linked_tx_id = matched.tx_id
+        so.linked_tx_id = first_link or matched.tx_id
         deduplicated = True
     else:
         tx_id = f"TXSO-{so.so_no}"
@@ -614,7 +639,7 @@ def bill_sales_order(db: Session, *, so_id: str, bill_date: str, invoice_no: str
                 evidence_type="전자세금계산서" if so.currency == "KRW" else "영세율세금계산서",
                 tx_type="매출",
                 vendor=so.partner_name,
-                description=f"{so.so_no} 매출확정{' · ' + invoice_no if invoice_no else ''}",
+                description=f"{so.so_no} 매출확정{' (추가 출하분)' if first_link else ''}{' · ' + invoice_no if invoice_no else ''}",
                 supply_amt=shipped_supply_krw,
                 vat_amt=shipped_vat_krw,
                 account_code="용역·상품매출",
@@ -625,10 +650,14 @@ def bill_sales_order(db: Session, *, so_id: str, bill_date: str, invoice_no: str
                 source_doc_id=so.so_no,
             )
         )
-        so.linked_tx_id = tx_id
+        so.linked_tx_id = first_link or tx_id
 
     so.billed_date = b_date
-    if so.paid_krw >= so.total_krw - 1:
+    fully_shipped = all(float(ln.qty_shipped) >= float(ln.qty_ordered) - 1e-6 for ln in lines)
+    if not fully_shipped:
+        # 남은 수량을 계속 출하할 수 있도록 부분 출하 상태를 유지한다
+        so.state = "PARTIAL_SHIPPED"
+    elif so.paid_krw >= so.total_krw - 1:
         so.state = "CLOSED"
     else:
         so.state = "BILLED"

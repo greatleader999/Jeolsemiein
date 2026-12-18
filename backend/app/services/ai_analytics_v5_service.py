@@ -126,9 +126,9 @@ def run_what_if_simulation(db: Session, params: dict[str, Any] | None = None) ->
         f"예상 세후순이익이 기준({base_net:,}원) 대비 {net_delta:+,}원 변동하여 {sim_net:,}원으로 추산됩니다."
     )
     if base_op <= 200_000_000 < sim_pretax and biz_type == "CORP":
-        highlights.append("과세표준이 법인세 2억 원 초과 구간(19% 누진구간)에 진입합니다.")
+        highlights.append("과세표준이 법인세 2억 원 초과 구간(2026년 20% 누진구간)에 진입합니다.")
     elif sim_pretax <= 200_000_000 < base_op and biz_type == "CORP":
-        highlights.append("과세표준이 2억 원 이하 저율 구간(9%)으로 내려가 세부담이 크게 완화됩니다.")
+        highlights.append("과세표준이 2억 원 이하 저율 구간(2026년 10%)으로 내려가 세부담이 크게 완화됩니다.")
     if extra_headcount > 0:
         highlights.append(
             f"추가 채용 {extra_headcount}명(월 {avg_monthly_salary:,}원) 연간 인건비·4대보험 부담은 {annual_hiring_cost:,}원입니다."

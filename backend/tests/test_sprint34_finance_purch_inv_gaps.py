@@ -106,8 +106,9 @@ def test_sprint34_fixed_assets_ap_cashflow_returns_vendor_stock_count_and_ai(mon
 
             # 4) Sales & Purchase Returns -> stock update + negative 수정세금계산서(취소) in TxLedger
             so_list = client.get("/api/sales/overview").json()["orders"]
-            shipped_so = next((s for s in so_list if (s.get("lines") or [])), so_list[0])
-            so_item = shipped_so["lines"][0]["itemCode"]
+            # 반품은 출하된 수량 안에서만 가능하다
+            shipped_so = next(s for s in so_list if any(float(l.get("qtyShipped") or 0) >= 1 for l in (s.get("lines") or [])))
+            so_item = next(l for l in shipped_so["lines"] if float(l.get("qtyShipped") or 0) >= 1)["itemCode"]
             s_ret = client.post(
                 "/api/erp/returns",
                 json={
@@ -124,28 +125,38 @@ def test_sprint34_fixed_assets_ap_cashflow_returns_vendor_stock_count_and_ai(mon
             assert s_ret.json()["returnOrder"]["linkedTxId"].startswith("TXRET-")
 
             po_list = client.get("/api/purchasing/overview").json()["pos"]
-            recv_po = next(p for p in po_list if (p.get("lines") or []))
-            po_item = recv_po["lines"][0]["itemCode"]
-            # Ensure WH-RAW has enough lot qty via existing lot on po_item
-            lots = client.get("/api/inventory/overview").json()["lots"]
-            raw_lot = next((l for l in lots if l["warehouseCode"] == "WH-RAW" and float(l["qtyOnHand"]) >= 1), None)
-            if raw_lot:
+            # 매입 반품은 해당 발주로 입고된 수량·Lot 안에서 처리한다 (Lot 미지정 시 발주 입고 Lot 자동 선택)
+            recv_po = next(
+                (p for p in po_list if any(float(l.get("qtyReceived") or 0) >= 1 for l in (p.get("lines") or []))), None
+            )
+            if recv_po:
+                po_line = next(l for l in recv_po["lines"] if float(l.get("qtyReceived") or 0) >= 1)
                 p_ret = client.post(
                     "/api/erp/returns",
                     json={
                         "returnKind": "PURCHASE_RETURN",
                         "refDocId": recv_po["id"],
                         "refDocNo": recv_po["poNo"],
-                        "itemCode": raw_lot["itemCode"],
-                        "warehouseCode": raw_lot["warehouseCode"],
-                        "lotNo": raw_lot["lotNo"],
+                        "itemCode": po_line["itemCode"],
                         "qty": 1,
                         "returnDate": "2026-12-16",
                         "reason": "입고 자재 외관 불량 반품",
                     },
                 )
-                assert p_ret.status_code == 200
+                assert p_ret.status_code == 200, p_ret.text
                 assert p_ret.json()["returnOrder"]["linkedTxId"].startswith("TXRET-")
+                # 누적 반품은 입고 수량을 넘을 수 없다
+                over = client.post(
+                    "/api/erp/returns",
+                    json={
+                        "returnKind": "PURCHASE_RETURN",
+                        "refDocId": recv_po["id"],
+                        "itemCode": po_line["itemCode"],
+                        "qty": float(po_line["qtyReceived"]),
+                        "returnDate": "2026-12-16",
+                    },
+                )
+                assert over.status_code == 400
 
             ret_list = client.get("/api/erp/returns")
             assert ret_list.status_code == 200
@@ -163,7 +174,7 @@ def test_sprint34_fixed_assets_ap_cashflow_returns_vendor_stock_count_and_ai(mon
                 "/api/purchasing/vendors/prices",
                 json={
                     "partnerCode": vs["scorecards"][0]["partnerCode"],
-                    "itemCode": po_item,
+                    "itemCode": (po_line["itemCode"] if recv_po else so_item),
                     "unitPrice": 17500,
                     "moq": 30,
                     "leadTimeDays": 8,

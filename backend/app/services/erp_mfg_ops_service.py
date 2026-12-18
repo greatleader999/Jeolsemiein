@@ -410,7 +410,10 @@ def get_production_schedule_crp(db: Session) -> dict[str, Any]:
 
     for wo in wos:
         qty_rem = max(0.0, float(wo.qty_planned or 0) - float(wo.qty_good or 0))
-        eff_qty = qty_rem if wo.state != "COMPLETED" and qty_rem > 0 else float(wo.qty_planned or 1)
+        # 진행 중 작업지시는 남은 수량만 부하로 잡는다 (양품을 다 채운 미완료 WO에 계획 수량 전체를 다시 싣지 않음)
+        eff_qty = qty_rem if wo.state != "COMPLETED" else float(wo.qty_planned or 1)
+        if eff_qty <= 0:
+            continue
         prod_routes = routes_by_prod.get(wo.product_item_code, [])
         est_hours = 0.0
         primary_wc = wcs[0].code if wcs else "WC-ASSY"
@@ -740,12 +743,13 @@ def _calc_spec_cpk(s: ErpQcSpec) -> dict[str, Any]:
             cp = 2.5 if lsl <= mean <= usl else 0.0
             cpk = 2.5 if lsl <= mean <= usl else 0.0
     elif n == 1:
-        mean, std, cp, cpk = vals[0], 0.0, 1.5, 1.5
+        # 측정값 1개로는 산포를 알 수 없어 공정능력을 판정하지 않는다
+        mean, std, cp, cpk = vals[0], 0.0, 0.0, 0.0
     else:
         mean, std, cp, cpk = float(s.nominal_value), 0.0, 0.0, 0.0
 
     oos = sum(1 for x in vals if x < lsl or x > usl)
-    grade = "우수" if cpk >= 1.33 else "적정" if cpk >= 1.0 else "개선필요"
+    grade = "표본부족" if n < 2 else "우수" if cpk >= 1.33 else "적정" if cpk >= 1.0 else "개선필요"
     return {
         "id": s.id,
         "specCode": s.spec_code,

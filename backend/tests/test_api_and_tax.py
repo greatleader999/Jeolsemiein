@@ -44,11 +44,14 @@ def cleanup_test_db():
 
 
 def test_deterministic_tax_and_caps():
-    corp = calculate_income_or_corp_tax(250_000_000, entity_type="CORP", is_sme=True)
-    # 2억 * 9% + 5천만 * 19% = 1,800만 + 950만 = 2,750만; 지방세 275만 -> 3,025만
-    assert corp["national"] == 27_500_000
-    assert corp["local"] == 2_750_000
-    assert corp["total"] == 30_250_000
+    corp = calculate_income_or_corp_tax(250_000_000, entity_type="CORP", is_sme=True, tax_year=2026)
+    # 2026.1.1 이후 개시 사업연도: 2억 * 10% + 5천만 * 20% = 2,000만 + 1,000만 = 3,000만; 지방세 300만 -> 3,300만
+    assert corp["national"] == 30_000_000
+    assert corp["local"] == 3_000_000
+    assert corp["total"] == 33_000_000
+    # 2025 사업연도까지는 9%/19%
+    corp25 = calculate_income_or_corp_tax(250_000_000, entity_type="CORP", is_sme=True, tax_year=2025)
+    assert corp25["national"] == 27_500_000
 
     indiv = calculate_income_or_corp_tax(100_000_000, entity_type="INDIVIDUAL", is_sme=True)
     # 100M * 0.35 - 15.44M = 19.56M
@@ -63,15 +66,17 @@ def test_deterministic_tax_and_caps():
 
 
 def test_sme_minimum_tax_floor_and_vat_rules():
-    # 중소기업 최저한세 7%: 과세표준 2억 산출세액 1,800만, 최저한세 1,400만 -> 일반 공제 최대 400만 제한
-    res_gen = calculate_income_or_corp_tax(200_000_000, entity_type="CORP", is_sme=True, general_credits=10_000_000)
-    assert res_gen["calculatedNational"] == 18_000_000
+    # 중소기업 최저한세 7%: 과세표준 2억 산출세액 2,000만(2026년 10%), 최저한세 1,400만 -> 일반 공제 최대 600만 제한
+    res_gen = calculate_income_or_corp_tax(200_000_000, entity_type="CORP", is_sme=True, general_credits=10_000_000, tax_year=2026)
+    assert res_gen["calculatedNational"] == 20_000_000
     assert res_gen["minTaxFloor"] == 14_000_000
     assert res_gen["national"] == 14_000_000
+    # 법인지방소득세는 세액공제 전 산출세액(과세표준 × 지방세율) 기준
+    assert res_gen["local"] == 2_000_000
 
     # R&D 등 최저한세 적용 제외 세액공제(exempt_credits)는 1,400만 하한 아래로도 추가 공제 가능
-    res_ex = calculate_income_or_corp_tax(200_000_000, entity_type="CORP", is_sme=True, exempt_credits=10_000_000)
-    assert res_ex["national"] == 8_000_000
+    res_ex = calculate_income_or_corp_tax(200_000_000, entity_type="CORP", is_sme=True, exempt_credits=10_000_000, tax_year=2026)
+    assert res_ex["national"] == 10_000_000
 
     # 개인 일반과세자(연 10억 이하) 신용카드·현금영수증 매출발행 세액공제 1.3% (연 1,000만 한도)
     vat_indiv = calculate_vat_estimate(
@@ -133,7 +138,11 @@ def test_api_auth_bootstrap_ledger_and_rate_approval():
         data = boot.json()
         assert len(data["ledgerRows"]) > 30
         assert len(data["employees"]) == 6
-        assert len(data["draftRates"]) == 2
+        # 2026 법정 요율 보정으로 잘못된 승인 대기안 2건은 철회되고, 2026 요율이 시행 중이다
+        assert len(data["draftRates"]) == 0
+        act = {r["id"]: r for r in data["activeRates"]}
+        assert act["NPS_2026_01"]["rateValue"] == 0.0475 and act["NHIS_2026_01"]["rateValue"] == 0.03595
+        assert act["CORP_2026_1"]["rateValue"] == 0.10
 
         add_res = client.post(
             "/api/ledger",
@@ -156,9 +165,23 @@ def test_api_auth_bootstrap_ledger_and_rate_approval():
         assert cls_res.status_code == 200
         assert cls_res.json()["classified"] >= 1
 
-        app_res = client.post("/api/tax-rates/NPS_2026_07/approve")
+        assert client.post("/api/tax-rates/NPS_2026_07/approve").status_code == 404
+        from app.database import get_session_factory
+        from app.models import ConfigTaxRate
+
+        sdb = get_session_factory()()
+        sdb.add(
+            ConfigTaxRate(
+                rule_id="NPS_2027_07", rule_key="NPS", category="국민연금 (NPS)", effective_from="2027-07-01",
+                effective_to="9999-12-31", rate_display="5.0% (상한 680만 / 하한 42만)", rate_value=0.05,
+                legal_basis="테스트 개정안", status="DRAFT", approved_by="",
+            )
+        )
+        sdb.commit()
+        sdb.close()
+        app_res = client.post("/api/tax-rates/NPS_2027_07/approve")
         assert app_res.status_code == 200
-        assert app_res.json()["closedDate"] == "2026-06-30"
+        assert app_res.json()["closedDate"] == "2027-06-30"
 
 
 def test_gmail_register_and_google_oauth_flow(monkeypatch):
@@ -1250,7 +1273,8 @@ def test_monthly_headcount_hire_resign_and_annual_settlement(monkeypatch):
             assert by_id["PAY-2026-07"]["supply"] == by_id["PAY-2026-05"]["supply"]
             assert by_id["PAY-2026-08"]["supply"] == by_id["PAY-2026-04"]["supply"]
             assert by_id["INS-2026-05"]["supply"] > by_id["INS-2026-04"]["supply"]
-            assert by_id["INS-2026-08"]["supply"] == by_id["INS-2026-04"]["supply"]
+            # 7월부터 국민연금 기준소득월액 상한이 637만에서 659만으로 올라 같은 인원이어도 사업주 부담이 늘 수 있다
+            assert by_id["INS-2026-08"]["supply"] >= by_id["INS-2026-04"]["supply"]
     finally:
         get_engine().dispose()
         get_settings.cache_clear()
@@ -1457,7 +1481,7 @@ def test_ai_settings_persistence_masking_test_endpoint_and_fallback_analysis(mon
                                         "content": {
                                             "parts": [
                                                 {"text": "internal reasoning thought", "thought": True},
-                                                {"text": "2026년 중소기업 법인세율은 2억 이하 9%입니다."},
+                                                {"text": "2026년 중소기업 법인세율은 2억 이하 10%입니다."},
                                             ]
                                         }
                                     }
@@ -1484,7 +1508,7 @@ def test_ai_settings_persistence_masking_test_endpoint_and_fallback_analysis(mon
             assert chat_ok.status_code == 200
             assert chat_ok.json()["source"] == "Gemini (gemini-2.5-flash)"
             assert "internal reasoning thought" not in chat_ok.json()["answer"]
-            assert "9%" in chat_ok.json()["answer"]
+            assert "10%" in chat_ok.json()["answer"]
 
             # 5. 외부 API 404 오류 시 상세 오류 + 내장 엔진 법인세율 분석 폴백 검증
             monkeypatch.setattr(llm_router.httpx, "AsyncClient", lambda *a, **kw: _FakeClient("err_404"))
@@ -1506,8 +1530,8 @@ def test_ai_settings_persistence_masking_test_endpoint_and_fallback_analysis(mon
             fb_data = chat_fb.json()
             assert "폴백" in fb_data["source"]
             assert "HTTP 404" in fb_data["answer"]
-            assert "9%" in fb_data["answer"]
-            assert "19%" in fb_data["answer"]
+            assert "10%" in fb_data["answer"]
+            assert "20%" in fb_data["answer"]
     finally:
         get_engine().dispose()
         get_settings.cache_clear()

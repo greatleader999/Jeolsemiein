@@ -326,6 +326,11 @@ def sync_external_transactions(db: Session, provider_code: str, payload: dict[st
     imported = 0
     dup_skipped = 0
     entity_code = str(payload.get("entityCode") or "HQ").strip().upper()
+    # 지출결의 승인으로 이미 원장에 오른 카드 사용분 (같은 날짜·합계 금액이면 같은 거래로 본다)
+    claim_rows = [
+        t for t in db.query(TxLedger).filter(TxLedger.source_doc_type == "EXPENSE_CLAIM").all()
+    ]
+    used_claim_ids: set[str] = set()
     for item in passed_rows:
         ext_id = str(item.get("externalTxId") or "").strip()
         if ext_id and ext_id in existing_ext:
@@ -335,6 +340,23 @@ def sync_external_transactions(db: Session, provider_code: str, payload: dict[st
         assert_period_unlocked(db, tx_date)
         supply = int(round(float(item.get("supplyAmt") or 0)))
         vat = int(round(float(item.get("vatAmt") or 0)))
+        dup_claim = next(
+            (
+                t
+                for t in claim_rows
+                if t.tx_id not in used_claim_ids
+                and t.tx_date == tx_date
+                and abs(int(t.supply_amt or 0) + int(t.vat_amt or 0) - (supply + vat)) <= 10
+            ),
+            None,
+        )
+        if dup_claim is not None:
+            used_claim_ids.add(dup_claim.tx_id)
+            if ext_id and not dup_claim.external_tx_id:
+                dup_claim.external_tx_id = ext_id
+                dup_claim.external_source = code
+            dup_skipped += 1
+            continue
         tx_id = f"TXEXT-{uuid4().hex[:8].upper()}"
         db.add(
             TxLedger(
@@ -424,7 +446,33 @@ def issue_etax_invoice(db: Session, payload: dict[str, Any], user: User) -> dict
 
     inv_no = next_doc_no(db, ErpEtaxInvoice, ErpEtaxInvoice.invoice_no, "ETAX")
     linked_tx_id = ""
-    if bool(payload.get("postToLedger", True)):
+    tx_type_v = "매출" if direction == "SALES" else "매입"
+    src_type = str(payload.get("sourceDocType") or "").strip().upper()
+    src_id = str(payload.get("sourceDocId") or "").strip()
+    # 수주 매출확정·발주 3-Way 매칭으로 이미 원장에 오른 거래에 세금계산서를 발행하면 같은 매출·매입이 두 번 잡힌다.
+    # 원천 문서가 지정됐거나 같은 거래처·금액의 문서 전표가 있으면 새 전표 대신 그 전표에 연결한다.
+    already_linked = {r.linked_tx_id for r in db.query(ErpEtaxInvoice).filter(ErpEtaxInvoice.linked_tx_id != "").all()}
+    existing_doc_tx = None
+    if src_type and src_id:
+        existing_doc_tx = (
+            db.query(TxLedger)
+            .filter(TxLedger.tx_type == tx_type_v, TxLedger.source_doc_type == src_type, TxLedger.source_doc_id == src_id)
+            .first()
+        )
+    if existing_doc_tx is None:
+        existing_doc_tx = next(
+            (
+                t
+                for t in db.query(TxLedger)
+                .filter(TxLedger.tx_type == tx_type_v, TxLedger.vendor == p_name, TxLedger.source_doc_type.in_(["SO", "PO"]))
+                .all()
+                if abs(int(t.supply_amt or 0) - supply_amt) <= 10 and t.tx_id not in already_linked
+            ),
+            None,
+        )
+    if existing_doc_tx is not None and existing_doc_tx.tx_id not in already_linked:
+        linked_tx_id = existing_doc_tx.tx_id
+    elif bool(payload.get("postToLedger", True)):
         linked_tx_id = f"TXETAX-{inv_no}"
         db.add(
             TxLedger(

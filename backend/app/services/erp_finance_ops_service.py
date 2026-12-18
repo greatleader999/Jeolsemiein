@@ -258,9 +258,23 @@ def get_13week_cashflow(db: Session) -> dict[str, Any]:
 # ==================== 3. Fixed Assets & Tax Depreciation ====================
 
 
-def _calc_asset_depr(a: ErpFixedAsset) -> dict[str, Any]:
+def _declining_year_start_book(acq: float, salvage: float, rate: float, acquired: str, year: int) -> float:
+    """정률법 기초 장부가액: 취득 연도는 보유 월수만큼, 이후 연도는 1년치씩 상각한 뒤의 금액."""
+    try:
+        ay, am = int(acquired[:4]), int(acquired[5:7])
+    except (TypeError, ValueError):
+        return acq
+    bv = acq
+    for y in range(ay, year):
+        months = (12 - am + 1) if y == ay else 12
+        bv -= min(max(0.0, bv - salvage), bv * rate * months / 12.0)
+    return bv
+
+
+def _calc_asset_depr(a: ErpFixedAsset, ym: str | None = None) -> dict[str, Any]:
     acq = float(a.acquisition_cost_krw or 0)
-    salvage = max(0.0, float(a.salvage_value_krw or 1000))
+    # 잔존가액 0원도 그대로 둔다 (0을 1,000원으로 바꾸지 않음)
+    salvage = max(0.0, float(a.salvage_value_krw) if a.salvage_value_krw is not None else 1000.0)
     life = max(1, int(a.useful_life_years or 5))
     acc = max(0.0, float(a.accumulated_depr_krw or 0))
     book_val = max(salvage, acq - acc)
@@ -268,7 +282,10 @@ def _calc_asset_depr(a: ErpFixedAsset) -> dict[str, Any]:
 
     if a.method == "DECLINING_BALANCE":
         rate = TAX_DECLINING_RATES.get(life, min(0.6, round(2.0 / life, 3)))
-        annual = min(max(0.0, book_val - salvage), round(book_val * rate))
+        # 연 상각액은 기초 장부가액 기준으로 고정한다. 매월 줄어든 장부가에 다시 상각률을 곱하면 상각비가 과소 계상된다.
+        tgt_year = int((ym or datetime.now(timezone.utc).strftime("%Y-%m"))[:4])
+        start_bv = _declining_year_start_book(acq, salvage, rate, str(a.acquired_date or ""), tgt_year)
+        annual = min(max(0.0, book_val - salvage), round(start_bv * rate))
     else:
         annual = min(max(0.0, book_val - salvage), round(depreciable / life))
     monthly = round(annual / 12.0)
@@ -326,7 +343,7 @@ def create_fixed_asset(db: Session, payload: dict[str, Any]) -> dict[str, Any]:
         category=str(payload.get("category") or "기계장치").strip(),
         acquired_date=str(payload.get("acquiredDate") or datetime.now(timezone.utc).date().isoformat())[:10],
         acquisition_cost_krw=round(acq),
-        salvage_value_krw=max(0, round(float(payload.get("salvageValueKrw") or 1000))),
+        salvage_value_krw=max(0, round(float(payload.get("salvageValueKrw") if payload.get("salvageValueKrw") not in (None, "") else 1000))),
         useful_life_years=max(1, min(40, int(payload.get("usefulLifeYears") or 5))),
         method=str(payload.get("method") or "STRAIGHT_LINE").upper(),
         accumulated_depr_krw=0.0,
@@ -356,8 +373,8 @@ def post_monthly_depreciation(db: Session, period_ym: str, actor_email: str) -> 
     for a in assets:
         if a.last_posted_ym == ym or (a.acquired_date and a.acquired_date[:7] > ym):
             continue
-        calc = _calc_asset_depr(a)
-        m_amt = int(calc["estMonthlyDeprKrw"])
+        calc = _calc_asset_depr(a, ym)
+        m_amt = min(int(calc["estMonthlyDeprKrw"]), int(max(0.0, float(a.acquisition_cost_krw or 0) - float(a.accumulated_depr_krw or 0) - float(calc["salvageValueKrw"]))))
         if m_amt <= 0:
             continue
         a.accumulated_depr_krw = round(float(a.accumulated_depr_krw or 0) + m_amt)
@@ -443,6 +460,24 @@ def create_return_order(db: Session, payload: dict[str, Any], actor_email: str) 
     unit_price = float(payload.get("unitPrice") or item.standard_cost)
 
     doc_currency = "KRW"
+    fx_rate = 1.0
+    linked_so = None
+    issue_cost: float | None = None
+    default_lot = ""
+
+    def _prior_returned(ref_doc_id: str) -> float:
+        return sum(
+            float(r.qty or 0)
+            for r in db.query(ErpReturnOrder)
+            .filter(
+                ErpReturnOrder.return_kind == kind,
+                ErpReturnOrder.ref_doc_id == ref_doc_id,
+                ErpReturnOrder.item_code == item_code,
+                ErpReturnOrder.state != "CANCELLED",
+            )
+            .all()
+        )
+
     if kind == "SALES_RETURN" and ref_id:
         so = db.query(ErpSalesOrder).filter((ErpSalesOrder.id == ref_id) | (ErpSalesOrder.so_no == ref_id)).first()
         if so:
@@ -451,13 +486,28 @@ def create_return_order(db: Session, payload: dict[str, Any], actor_email: str) 
             partner_code = so.partner_code
             partner_name = so.partner_name
             doc_currency = so.currency or "KRW"
+            fx_rate = float(so.exchange_rate or 1.0) if doc_currency != "KRW" else 1.0
+            linked_so = so
             ln = db.query(ErpSalesOrderLine).filter(ErpSalesOrderLine.so_id == so.id, ErpSalesOrderLine.item_code == item_code).first()
             if ln:
                 shipped_qty = float(ln.qty_shipped or 0)
-                if shipped_qty > 0 and qty > shipped_qty + 1e-6:
-                    raise ValueError(f"출하 수량({shipped_qty:g})을 초과하여 매출 반품({qty:g})을 등록할 수 없습니다.")
+                prior = _prior_returned(so.id)
+                # 이미 반품한 수량을 포함해 누적으로 출하 수량을 넘지 못하게 한다 (출하 전 반품도 차단)
+                if qty + prior > shipped_qty + 1e-6:
+                    raise ValueError(
+                        f"출하 수량({shipped_qty:g}) 중 이미 반품한 {prior:g}개를 빼면 {max(0.0, shipped_qty - prior):g}개까지만 매출 반품할 수 있습니다."
+                    )
                 if payload.get("unitPrice") is None:
                     unit_price = float(ln.unit_price)
+            # 반품 입고 원가는 출하 때 실제로 나간 원가(이동평균)를 쓴다
+            issued = (
+                db.query(ErpInvTxn)
+                .filter(ErpInvTxn.txn_type == "ISSUE", ErpInvTxn.item_code == item_code, ErpInvTxn.ref_doc_id == so.so_no)
+                .all()
+            )
+            iq = sum(abs(float(t.qty or 0)) for t in issued)
+            if iq > 0:
+                issue_cost = sum(abs(float(t.total_cost or 0)) for t in issued) / iq
     elif kind == "PURCHASE_RETURN" and ref_id:
         po = db.query(ErpPurchaseOrder).filter((ErpPurchaseOrder.id == ref_id) | (ErpPurchaseOrder.po_no == ref_id)).first()
         if po:
@@ -466,20 +516,51 @@ def create_return_order(db: Session, payload: dict[str, Any], actor_email: str) 
             partner_code = po.partner_code
             partner_name = po.partner_name
             doc_currency = po.currency or "KRW"
+            fx_rate = float(po.exchange_rate or 1.0) if doc_currency != "KRW" else 1.0
             ln = db.query(ErpPurchaseOrderLine).filter(ErpPurchaseOrderLine.po_id == po.id, ErpPurchaseOrderLine.item_code == item_code).first()
             if ln:
                 recv_qty = float(ln.qty_received or 0)
-                if recv_qty > 0 and qty > recv_qty + 1e-6:
-                    raise ValueError(f"입고 수량({recv_qty:g})을 초과하여 매입 반품({qty:g})을 등록할 수 없습니다.")
+                prior = _prior_returned(po.id)
+                if qty + prior > recv_qty + 1e-6:
+                    raise ValueError(
+                        f"입고 수량({recv_qty:g}) 중 이미 반품한 {prior:g}개를 빼면 {max(0.0, recv_qty - prior):g}개까지만 매입 반품할 수 있습니다."
+                    )
                 if payload.get("unitPrice") is None:
                     unit_price = float(ln.unit_price)
+            # 매입 반품은 해당 발주로 입고된 Lot 중 재고가 남은 Lot에서 출고한다
+            for t in (
+                db.query(ErpInvTxn)
+                .filter(ErpInvTxn.txn_type == "RECEIPT", ErpInvTxn.item_code == item_code, ErpInvTxn.ref_doc_id == po.po_no)
+                .order_by(ErpInvTxn.txn_date.desc())
+                .all()
+            ):
+                lot = (
+                    db.query(ErpStockLot)
+                    .filter(ErpStockLot.item_code == item_code, ErpStockLot.lot_no == t.lot_no, ErpStockLot.warehouse_code == t.warehouse_code)
+                    .first()
+                )
+                if lot and float(lot.qty_on_hand or 0) >= qty - 1e-6:
+                    default_lot = t.lot_no
+                    payload.setdefault("warehouseCode", t.warehouse_code)
+                    break
 
     if not partner_name and partner_code:
         p = db.query(ErpPartner).filter(ErpPartner.partner_code == partner_code).first()
         partner_name = p.name if p else partner_code
 
     wh_code = str(payload.get("warehouseCode") or ("WH-FG" if kind == "SALES_RETURN" else "WH-RAW")).upper()
-    lot_no = str(payload.get("lotNo") or f"LOT-RET-{ret_date.replace('-', '')}").strip()
+    if kind == "PURCHASE_RETURN" and not payload.get("lotNo") and not default_lot:
+        # 발주 입고 Lot이 남아 있지 않으면 같은 창고에서 재고가 가장 많은 Lot을 쓴다
+        wh_pick = str(payload.get("warehouseCode") or "WH-RAW").upper()
+        alt = (
+            db.query(ErpStockLot)
+            .filter(ErpStockLot.item_code == item_code, ErpStockLot.warehouse_code == wh_pick, ErpStockLot.qty_on_hand >= qty - 1e-6)
+            .order_by(ErpStockLot.qty_on_hand.desc())
+            .first()
+        )
+        if alt:
+            default_lot = alt.lot_no
+    lot_no = str(payload.get("lotNo") or default_lot or f"LOT-RET-{ret_date.replace('-', '')}").strip()
     if kind == "SALES_RETURN":
         record_inventory_txn(
             db,
@@ -490,7 +571,7 @@ def create_return_order(db: Session, payload: dict[str, Any], actor_email: str) 
                 "warehouseCode": wh_code,
                 "lotNo": lot_no,
                 "qty": qty,
-                "unitCost": float(item.standard_cost),
+                "unitCost": float(issue_cost if issue_cost is not None else item.standard_cost),
                 "refDocType": "RET",
                 "refDocId": ref_no or "SALES_RETURN",
                 "note": f"매출 반품 입고 ({partner_name})",
@@ -518,8 +599,12 @@ def create_return_order(db: Session, payload: dict[str, Any], actor_email: str) 
 
     from app.services.erp_crud_service import next_doc_no
 
-    supply = round(qty * unit_price)
+    # 외화 거래는 원화로 환산해 원장에 반영한다 (주문·발주 환율)
+    supply = round(qty * unit_price * fx_rate)
     vat = round(supply * 0.1) if doc_currency == "KRW" else 0
+    if linked_so is not None:
+        # 반품 금액만큼 매출채권 잔액을 줄인다
+        linked_so.total_krw = max(float(linked_so.paid_krw or 0), float(linked_so.total_krw or 0) - (supply + vat))
     ret_no = next_doc_no(db, ErpReturnOrder, ErpReturnOrder.return_no, "RET")
     tx_id = f"TXRET-{str(uuid4())[:6].upper()}"
     db.add(
@@ -736,6 +821,13 @@ def record_stock_count(db: Session, payload: dict[str, Any], actor: User) -> dic
     lot_q = db.query(ErpStockLot).filter(ErpStockLot.item_code == item_code, ErpStockLot.warehouse_code == wh_code)
     if lot_no:
         lot_q = lot_q.filter(ErpStockLot.lot_no == lot_no)
+    if not lot_no:
+        live = [l for l in lot_q.all() if float(l.qty_on_hand or 0) > 0]
+        if len(live) > 1:
+            # 창고 전체 실사 수량을 한 Lot 장부와 비교하면 차이가 잘못 잡힌다
+            raise ValueError(
+                f"{item_code} 는 {wh_code}에 Lot이 {len(live)}개 있습니다. Lot 번호를 지정해 Lot별로 실사 수량을 입력하세요."
+            )
     lot = lot_q.first()
     if not lot_no:
         lot_no = lot.lot_no if lot else f"LOT-CNT-{count_date.replace('-', '')}"
@@ -817,10 +909,21 @@ def get_monthly_stock_ledger(db: Session, period_ym: str) -> dict[str, Any]:
     txns = db.query(ErpInvTxn).all()
     lots = db.query(ErpStockLot).all()
 
-    lot_avg_cost: dict[str, list[float]] = defaultdict(list)
+    # 단가는 수량 가중평균으로 구한다 (Lot 단가를 단순 평균하면 소량 고가 Lot 하나가 전체 단가를 왜곡함)
+    lot_qty: dict[str, float] = defaultdict(float)
+    lot_val: dict[str, float] = defaultdict(float)
     for l in lots:
-        if float(l.qty_on_hand or 0) > 0:
-            lot_avg_cost[l.item_code].append(float(l.unit_cost or 0))
+        q = float(l.qty_on_hand or 0)
+        if q > 0:
+            lot_qty[l.item_code] += q
+            lot_val[l.item_code] += q * float(l.unit_cost or 0)
+    # 해당 월 말까지의 입고 원가 가중평균 (과거 월 조회 시 현재 Lot 단가 대신 사용)
+    rcv_qty: dict[str, float] = defaultdict(float)
+    rcv_val: dict[str, float] = defaultdict(float)
+    for t in txns:
+        if t.txn_type == "RECEIPT" and (t.txn_date or "")[:7] and (t.txn_date or "")[:7] <= ym and float(t.total_cost or 0) > 0:
+            rcv_qty[t.item_code] += abs(float(t.qty or 0))
+            rcv_val[t.item_code] += abs(float(t.total_cost or 0))
 
     rows: list[dict[str, Any]] = []
     for it in items:
@@ -851,8 +954,12 @@ def get_monthly_stock_ledger(db: Session, period_ym: str) -> dict[str, Any]:
                 else:
                     out_qty += abs(signed)
         close_qty = round(open_qty + in_qty - out_qty, 4)
-        costs = lot_avg_cost.get(it.item_code) or []
-        avg_cost = round(sum(costs) / len(costs), 2) if costs else float(it.standard_cost or 0)
+        if rcv_qty.get(it.item_code, 0) > 0:
+            avg_cost = round(rcv_val[it.item_code] / rcv_qty[it.item_code], 2)
+        elif lot_qty.get(it.item_code, 0) > 0:
+            avg_cost = round(lot_val[it.item_code] / lot_qty[it.item_code], 2)
+        else:
+            avg_cost = float(it.standard_cost or 0)
         rows.append(
             {
                 "itemCode": it.item_code,

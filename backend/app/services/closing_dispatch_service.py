@@ -194,9 +194,19 @@ def compute_fx_revaluation(
         .first()
     )
 
+    # 앞선 달에 이미 원장에 반영한 환산손익 (취득 환율 기준 누적 차액이므로 이번 달에는 그 증감분만 전기한다)
+    prior_posted_net = 0
+    for t in db.query(TxLedger).filter(TxLedger.source_doc_type == "FX_REVAL").all():
+        if str(t.source_doc_id or "") >= f"FXREVAL-{ym}":
+            continue
+        amt = int(t.supply_amt or 0)
+        prior_posted_net += amt if str(t.account_code or "") == "외화환산이익" else -amt
+
     return {
         "periodYm": ym,
         "ratesUsed": rates_used,
+        "priorPostedNetKrw": prior_posted_net,
+        "incrementalNetKrw": net_fx_diff_krw - prior_posted_net,
         "items": items,
         "openDocCount": len(items),
         "totalGainKrw": total_gain_krw,
@@ -221,9 +231,9 @@ def post_fx_revaluation_to_ledger(
     if res["alreadyPostedTxId"]:
         raise ValueError(f"{ym} 기말 외화환산평가 전표가 이미 원장에 반영되었습니다 ({res['alreadyPostedTxId']}).")
 
-    net_diff = int(res["netFxDiffKrw"])
+    net_diff = int(res.get("incrementalNetKrw", res["netFxDiffKrw"]))
     if net_diff == 0:
-        raise ValueError("기말 외화환산평가 순차액이 0원이므로 원장 전표를 생성할 필요가 없습니다.")
+        raise ValueError("직전 평가 대비 외화환산 증감액이 0원이므로 원장 전표를 생성할 필요가 없습니다.")
 
     is_gain = net_diff > 0
     tx_id = f"TXFX-{ym.replace('-', '')}"
@@ -239,7 +249,7 @@ def post_fx_revaluation_to_ledger(
             "type": "매출" if is_gain else "비용",
             "evidence": "대체전표",
             "vendor": "기말 외화환산평가",
-            "desc": f"[{ym}] 기말 외화 채권/채무 환산평가 ({acct} · 대상 {res['openDocCount']}건 · 작성:{actor.name})",
+            "desc": f"[{ym}] 기말 외화 채권/채무 환산평가 ({acct} · 대상 {res['openDocCount']}건 · 누계 {res['netFxDiffKrw']:+,}원 중 직전 반영 {res.get('priorPostedNetKrw', 0):+,}원 제외 · 영업외손익 · 작성:{actor.name})",
             "supply": abs(net_diff),
             "vat": 0,
             "acct": acct,

@@ -40,18 +40,13 @@ def _resolve_my_employee(db: Session, user: User) -> MasterEmployee | None:
         hit = next((e for e in all_emps if (e.email or "").strip().lower() == em), None)
         if hit:
             return hit
-    nm = (user.name or "").strip()
-    if nm:
-        return next((e for e in all_emps if e.name.strip() == nm), None)
+    # 이름은 사용자가 프로필에서 바꿀 수 있어 본인 확인에 쓰지 않는다 (이메일로만 연결)
     return None
 
 
 def _is_own_employee(emp: MasterEmployee, user: User) -> bool:
     em = (user.email or "").strip().lower()
     if em and (emp.email or "").strip().lower() == em:
-        return True
-    nm = (user.name or "").strip()
-    if nm and not (emp.email or "").strip() and emp.name.strip() == nm:
         return True
     return False
 
@@ -409,8 +404,9 @@ def create_hr_appointment(db: Session, payload: dict[str, Any], actor: User) -> 
         emp.resign_date = ""
         emp.status = "ACTIVE"
     elif app_type == "RESIGN":
+        # 퇴직일 전까지는 재직자로 남긴다. 퇴직일이 지나면 refresh_employee_status 가 RESIGNED 로 바꾼다.
         emp.resign_date = eff_date
-        emp.status = "RESIGNED"
+        emp.status = "RESIGNED" if eff_date < date.today().isoformat() else "ACTIVE"
     elif app_type == "LEAVE_ABS":
         emp.status = "ON_LEAVE"
     elif app_type == "RETURN":
@@ -428,14 +424,58 @@ def create_hr_appointment(db: Session, payload: dict[str, Any], actor: User) -> 
     }
 
 
+def refresh_employee_status(db: Session, today: str | None = None) -> int:
+    """퇴직일이 지난 재직자를 RESIGNED 로 바꾼다 (미래 날짜로 등록한 퇴직 발령의 시행)."""
+    t = today or date.today().isoformat()
+    changed = 0
+    for e in db.query(MasterEmployee).filter(MasterEmployee.status == "ACTIVE").all():
+        rd = str(e.resign_date or "").strip()[:10]
+        if rd and rd < t:
+            e.status = "RESIGNED"
+            changed += 1
+    if changed:
+        db.commit()
+    return changed
+
+
 def delete_hr_appointment(db: Session, app_id: str) -> dict[str, Any]:
     row = db.query(ErpHrAppointment).filter(ErpHrAppointment.id == app_id).first()
     if not row:
         raise ValueError("삭제할 인사발령 이력을 찾을 수 없습니다.")
+    history = (
+        db.query(ErpHrAppointment)
+        .filter(ErpHrAppointment.emp_id == row.emp_id)
+        .order_by(ErpHrAppointment.created_at.asc())
+        .all()
+    )
+    if history and history[-1].id != row.id:
+        raise ValueError("가장 최근 발령부터 삭제할 수 있습니다. 이후 발령을 먼저 삭제하세요.")
     no = row.app_no
+    emp = db.query(MasterEmployee).filter(MasterEmployee.emp_id == row.emp_id).first()
+    reverted = False
+    if emp is not None:
+        # 발령으로 바뀐 직원 정보(부서·직무·직급·급여·재직 상태)를 발령 전으로 되돌린다
+        emp.dept_id = row.from_dept_id or emp.dept_id
+        emp.role_id = row.from_role_id or emp.role_id
+        emp.job_grade = row.from_job_grade if row.from_job_grade is not None else emp.job_grade
+        if int(row.prev_salary_krw or 0) > 0:
+            emp.base_salary = int(row.prev_salary_krw)
+        prev = history[-2] if len(history) >= 2 else None
+        if row.app_type == "RESIGN":
+            emp.resign_date = ""
+            emp.status = "ACTIVE"
+        elif row.app_type == "LEAVE_ABS":
+            emp.status = "ACTIVE"
+        elif row.app_type == "RETURN" and prev is not None:
+            if prev.app_type == "LEAVE_ABS":
+                emp.status = "ON_LEAVE"
+            elif prev.app_type == "RESIGN":
+                emp.resign_date = prev.effective_date
+                emp.status = "RESIGNED" if prev.effective_date < date.today().isoformat() else "ACTIVE"
+        reverted = True
     db.delete(row)
     db.commit()
-    return {"deleted": True, "id": app_id, "appNo": no}
+    return {"deleted": True, "id": app_id, "appNo": no, "employeeReverted": reverted}
 
 
 def list_hr_documents(

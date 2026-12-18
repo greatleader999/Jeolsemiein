@@ -104,7 +104,29 @@ def test_sprint72_hr_profile_appointments_and_electronic_documents(monkeypatch):
             )
             assert appt_res.status_code == 200
             assert appt_res.json()["profile"]["resignDate"] == "2026-12-20"
-            assert appt_res.json()["profile"]["status"] == "RESIGNED"
+            # 퇴직일(12/20) 전까지는 재직자로 남아 12월 급여·52시간·연차 집계에 포함된다
+            from datetime import date as _d
+
+            expect = "RESIGNED" if "2026-12-20" < _d.today().isoformat() else "ACTIVE"
+            assert appt_res.json()["profile"]["status"] == expect
+            # 최근 발령이 아니면 삭제할 수 없고, 최근 발령을 지우면 퇴직 정보가 되돌려진다
+            resign_id = appt_res.json()["appointment"]["id"]
+            del_res = client.delete(f"/api/hr/appointments/{resign_id}")
+            assert del_res.status_code == 200 and del_res.json()["employeeReverted"] is True
+            boot_after = client.get("/api/bootstrap").json()
+            e6 = next(e for e in boot_after["employees"] if e["id"] == "EMP006")
+            assert e6["status"] == "ACTIVE" and not e6.get("resignDate")
+            # 과거 날짜 퇴직은 바로 RESIGNED, 퇴직월 급여는 여전히 계산 대상
+            past = client.post(
+                "/api/hr/appointments",
+                json={"empId": "EMP006", "appType": "RESIGN", "effectiveDate": "2026-12-01", "reason": "계약 기간 만료"},
+            )
+            assert past.status_code == 200 and past.json()["profile"]["status"] == "RESIGNED"
+            from app.services.payroll_service import is_employee_active_in_month
+
+            p6 = past.json()["profile"]
+            assert is_employee_active_in_month({"status": "RESIGNED", "hireDate": p6.get("hireDate") or "2026-01-01", "resignDate": "2026-12-01"}, 2026, 12)
+            assert not is_employee_active_in_month({"status": "RESIGNED", "hireDate": "2026-01-01", "resignDate": "2026-12-01"}, 2027, 1)
 
             # Admin issues LABOR_CONTRACT (PENDING_SIGN) for EMP002
             ctr = client.post(

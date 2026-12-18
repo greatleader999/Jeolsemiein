@@ -5,6 +5,7 @@ from __future__ import annotations
 import calendar
 import math
 import re
+from datetime import date
 from typing import Any
 
 from app.services.tax_service import calculate_income_or_corp_tax, is_individual_entity
@@ -23,33 +24,93 @@ def clamp_val(val: float, cap_min: float | None, cap_max: float | None) -> float
     return v
 
 
-def _extract_insurance_rates(active_rates: list[dict[str, Any]] | None) -> dict[str, float]:
-    rates: dict[str, float] = {
-        "nps_emp": 0.045,
-        "nps_er": 0.045,
-        "nps_min": 390_000.0,
-        "nps_max": 6_170_000.0,
-        "nhis_emp": 0.03545,
-        "nhis_er": 0.03545,
+NON_TAX_MONTHLY_CAP = 200_000  # 소득세법 시행령 제12조·제17조의2: 식대·자가운전보조금·연구보조비 월 20만원
+
+
+def capped_non_tax(meal: int, car: int, childcare: int, research: int) -> int:
+    """비과세 한도를 넘는 금액은 과세 급여로 본다. 보육수당은 자녀 수에 따라 달라 한도를 두지 않는다."""
+    cap = NON_TAX_MONTHLY_CAP
+    return min(max(0, meal), cap) + min(max(0, car), cap) + max(0, childcare) + min(max(0, research), cap)
+
+
+def statutory_insurance_defaults(ref_ym: str | None = None) -> dict[str, float]:
+    """기준월에 시행 중인 법정 4대보험 요율과 국민연금 기준소득월액 상·하한."""
+    ym = (ref_ym or date.today().isoformat())[:7]
+    if ym >= "2026-07":
+        nps_min, nps_max = 410_000.0, 6_590_000.0  # 2026.7~2027.6 (국민연금심의위원회 2026.1.9)
+    elif ym >= "2025-07":
+        nps_min, nps_max = 400_000.0, 6_370_000.0
+    else:
+        nps_min, nps_max = 390_000.0, 6_170_000.0
+    y2026 = ym >= "2026-01"
+    return {
+        "nps_emp": 0.0475 if y2026 else 0.045,  # 2026년 9.5% (국민연금법 개정, 매년 0.5%p 인상)
+        "nps_er": 0.0475 if y2026 else 0.045,
+        "nps_min": nps_min,
+        "nps_max": nps_max,
+        "nhis_emp": 0.03595 if y2026 else 0.03545,  # 2026년 7.19%
+        "nhis_er": 0.03595 if y2026 else 0.03545,
         "nhis_min": 279_266.0,
         "nhis_max": 119_150_700.0,
-        "ltc_rate": 0.1295,
+        "ltc_rate": 0.1314 if y2026 else 0.1295,  # 2026년 0.9448% (건강보험료의 13.14%)
         "ei_emp": 0.009,
         "ei_er": 0.0115,
         "iaci_er": 0.007,
     }
+
+
+def _rows_in_force(active_rates: list[dict[str, Any]] | None, ref_ym: str | None) -> list[dict[str, Any]]:
+    """같은 항목의 요율이 여러 건이면 기준월에 시행 중인 행만 남긴다 (없으면 가장 최근에 시행된 행)."""
+    if not ref_ym:
+        return list(active_rates or [])
+    ref_day = f"{ref_ym[:7]}-01"
+    by_key: dict[str, list[dict[str, Any]]] = {}
     for row in active_rates or []:
+        key = str(row.get("rule_key") or row.get("key") or row.get("rule_id") or row.get("id") or "")
+        by_key.setdefault(key, []).append(row)
+    picked: list[dict[str, Any]] = []
+    for rows in by_key.values():
+        def _from(r: dict[str, Any]) -> str:
+            return str(r.get("effective_from") or r.get("effFrom") or "0000-00-00")
+
+        def _to(r: dict[str, Any]) -> str:
+            return str(r.get("effective_to") or r.get("effTo") or "9999-12-31")
+
+        cover = [r for r in rows if _from(r) <= ref_day <= _to(r)]
+        if cover:
+            picked.append(max(cover, key=_from))
+            continue
+        started = [r for r in rows if _from(r) <= ref_day]
+        if started:
+            picked.append(max(started, key=_from))
+    return picked
+
+
+def _parse_man_won(disp: str, label: str) -> float | None:
+    m = re.search(label + r"\s*([\d,.]+)\s*만", disp)
+    if not m:
+        return None
+    return float(m.group(1).replace(",", "")) * 10_000.0
+
+
+def _extract_insurance_rates(active_rates: list[dict[str, Any]] | None, ref_ym: str | None = None) -> dict[str, float]:
+    rates: dict[str, float] = statutory_insurance_defaults(ref_ym)
+    for row in _rows_in_force(active_rates, ref_ym):
         rid = str(row.get("rule_id") or row.get("id") or "")
         key = str(row.get("rule_key") or row.get("key") or "")
         disp = str(row.get("rate_display") or row.get("val") or "")
-        rval = float(row.get("rate_value") or 0)
+        rval = float(row.get("rate_value") or row.get("rateValue") or 0)
         if rval <= 0:
             continue
         if rid.startswith("NPS") or key == "NPS":
             rates["nps_emp"] = rval
             rates["nps_er"] = rval
-            if "637" in disp:
-                rates["nps_min"], rates["nps_max"] = 400_000.0, 6_370_000.0
+            hi = _parse_man_won(disp, "상한")
+            lo = _parse_man_won(disp, "하한")
+            if hi:
+                rates["nps_max"] = hi
+            if lo:
+                rates["nps_min"] = lo
         elif rid.startswith("NHIS") or key == "NHIS":
             rates["nhis_emp"] = rval
             rates["nhis_er"] = rval
@@ -78,7 +139,7 @@ def simulate_year_end_bonus(
     B = max(0, int(bonus_total or 0))
     mode = str(distribution_mode or "PROPORTIONAL").upper()
     is_sole = is_individual_entity(entity_type)
-    ins = _extract_insurance_rates(active_rates)
+    ins = _extract_insurance_rates(active_rates, date.today().isoformat()[:7])
 
     active_emps = [e for e in employees if str(e.get("status", "ACTIVE")) == "ACTIVE"]
     headcount = max(len(active_emps), int(target_headcount or len(active_emps) or 1))
@@ -108,7 +169,7 @@ def simulate_year_end_bonus(
         child_alw = int(e.get("childcareAllowance") if e.get("childcareAllowance") is not None else (e.get("non_tax_childcare") or 0))
         res_alw = int(e.get("researchAllowance") if e.get("researchAllowance") is not None else (e.get("non_tax_research") or 0))
         custom_b = int(e.get("customBonus") if e.get("customBonus") is not None else (e.get("custom_bonus") or 0))
-        total_non_tax = meal + car_alw + child_alw + res_alw
+        total_non_tax = capped_non_tax(meal, car_alw, child_alw, res_alw)
 
         if mode == "INDIVIDUAL":
             share = custom_b
@@ -181,7 +242,12 @@ def simulate_year_end_bonus(
 
 def is_employee_active_in_month(emp: dict[str, Any], year: int, month: int) -> bool:
     """Return True if employee is active during the given YYYY-MM (hire_ym <= target_ym <= resign_ym)."""
-    if str(emp.get("status", "ACTIVE")) != "ACTIVE":
+    status = str(emp.get("status", "ACTIVE"))
+    resign_raw = str(emp.get("resignDate") or emp.get("resign_date") or "").strip()
+    # 퇴직자도 퇴직월까지는 급여 대상이다 (지난 달 급여를 다시 계산할 때 빠지지 않게). 휴직자는 무급으로 본다.
+    if status == "RESIGNED" and not resign_raw:
+        return False
+    if status not in {"ACTIVE", "RESIGNED"}:
         return False
     target_ym = f"{year:04d}-{month:02d}"
     hire_ym = str(emp.get("hireDate") or emp.get("hire_date") or "2000-01-01").strip()[:7] or "2000-01"
@@ -234,7 +300,9 @@ def calculate_monthly_payroll_settlement(
     mode = str(bonus_mode or "PROPORTIONAL").upper()
     B = max(0, int(bonus_total or 0))
     is_sole = is_individual_entity(entity_type)
-    ins = _extract_insurance_rates(active_rates)
+    ins = _extract_insurance_rates(
+        active_rates, f"{year:04d}-{month:02d}" if (year is not None and month is not None) else None
+    )
 
     if year is not None and month is not None:
         active_emps = [e for e in employees if is_employee_active_in_month(e, year, month)]
@@ -252,7 +320,7 @@ def calculate_monthly_payroll_settlement(
         child_alw = int(e.get("childcareAllowance") if e.get("childcareAllowance") is not None else (e.get("non_tax_childcare") or 0))
         res_alw = int(e.get("researchAllowance") if e.get("researchAllowance") is not None else (e.get("non_tax_research") or 0))
         custom_b = int(e.get("customBonus") if e.get("customBonus") is not None else (e.get("custom_bonus") or 0))
-        raw_non_tax = meal + car_alw + child_alw + res_alw
+        raw_non_tax = capped_non_tax(meal, car_alw, child_alw, res_alw)
 
         if year is not None and month is not None:
             worked_days, days_in_month, _ratio = calc_month_proration(e, year, month)
@@ -327,4 +395,5 @@ def calculate_monthly_payroll_settlement(
         "grossPay": gross_base + gross_bonus,
         "deductibleGross": deductible_gross,
         "employerIns": employer_ins_total,
+        "insuranceRates": ins,
     }

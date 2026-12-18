@@ -850,13 +850,22 @@ function toggleDashGrants(): void {
 }
 
 // ==================== 5. 세무·재무 계산 엔진 ====================
+function corpTaxRates(year = Number(dashYear) || new Date().getFullYear()): [number, number, number, number] {
+  // 법인세법 제55조: 2026.1.1 이후 개시 사업연도부터 구간별 1%p 인상
+  return year >= 2026 ? [0.1, 0.2, 0.22, 0.25] : [0.09, 0.19, 0.21, 0.24];
+}
+
 function calcCorpTaxBreakdown(taxable: number) {
   if (taxable <= 0) return { national: 0, local: 0, total: 0, taxLabel: '법인세' };
+  const [r1, r2, r3, r4] = corpTaxRates();
+  const t1 = 200000000 * r1;
+  const t2 = t1 + (20000000000 - 200000000) * r2;
+  const t3 = t2 + (300000000000 - 20000000000) * r3;
   let national = 0;
-  if (taxable <= 200000000) national = taxable * 0.09;
-  else if (taxable <= 20000000000) national = 18000000 + (taxable - 200000000) * 0.19;
-  else if (taxable <= 300000000000) national = 3780000000 + (taxable - 20000000000) * 0.21;
-  else national = 62580000000 + (taxable - 300000000000) * 0.24;
+  if (taxable <= 200000000) national = taxable * r1;
+  else if (taxable <= 20000000000) national = t1 + (taxable - 200000000) * r2;
+  else if (taxable <= 300000000000) national = t2 + (taxable - 20000000000) * r3;
+  else national = t3 + (taxable - 300000000000) * r4;
   national = floor10(national);
   const local = floor10(national * 0.1);
   return { national, local, total: national + local, taxLabel: '법인세' };
@@ -1144,7 +1153,19 @@ function computeTaxCheckData(stats: any, grantIncomeAdd = 0) {
         String(r.desc || '').includes('대표자 인출'))
   );
   const provisionalSum = provisionalRows.reduce((s: number, r: any) => s + rowCost(r), 0);
-  const provisionalInterest = Math.round(provisionalSum * 0.046 * (stats.monthsCount / 12));
+  // 인정이자 = 가지급금 적수(지급일부터 조회기간 말일까지 일수) × 4.6% / 365 (법인세법 시행령 제89조 당좌대출이자율)
+  const provYear = Number(dashYear) || new Date().getFullYear();
+  const provLastMonth = Math.max(...(stats.months && stats.months.length ? stats.months : [11]));
+  const provPeriodEnd = new Date(provYear, provLastMonth + 1, 0);
+  const provToday = new Date();
+  const provEnd = provPeriodEnd > provToday ? provToday : provPeriodEnd;
+  const provisionalInterest = Math.round(
+    provisionalRows.reduce((s: number, r: any) => {
+      const d = new Date(String(r.date).slice(0, 10) + 'T00:00:00');
+      const days = Math.max(0, Math.round((provEnd.getTime() - d.getTime()) / 86400000) + 1);
+      return s + rowCost(r) * days;
+    }, 0) * 0.046 / 365
+  );
   // 퇴직급여충당금 설정액: 2016년부터 손금산입 한도 0% (법인세법 시행령 제60조·소득세법 시행령 제57조) · 실제 지급 시 손금 추인(유보)
   const sevProvisionRows = periodRows.filter(
     (r: any) => r.type !== '매출' && (r.sourceDocType === 'SEVERANCE_ACCRUAL' || String(r.acct || '').includes('퇴직급여충당'))
@@ -1243,7 +1264,8 @@ function computeDashboardTaxSummary(stats: any) {
   }
   const exemptCreditsApplied = Math.min(exemptCredits, afterGeneral);
   const finalNational = Math.max(0, afterGeneral - exemptCreditsApplied);
-  const finalLocal = floor10(finalNational * 0.1);
+  // 법인지방소득세는 과세표준에 지방세율을 따로 적용하므로 국세 세액공제로 줄지 않는다 (개인은 결정세액의 10%)
+  const finalLocal = companyProfile.bizType === 'INDIVIDUAL' ? floor10(finalNational * 0.1) : floor10(taxInfo.national * 0.1);
   const finalTaxTotal = finalNational + finalLocal;
   const net = stats.opProfit + grantIncomeAdd + voucherSaving + nonTax - finalTaxTotal;
 
@@ -1367,7 +1389,7 @@ function computeTaxAdjustments(stats: any, taxableBase: number, grantIncomeAdd =
       colorVar: taxableBase > threshold ? 'var(--warning)' : 'var(--success)',
       status: taxableBase > threshold ? '상위 세율 구간' : '저율 구간 유지',
       law: isIndivMode ? '소득세법 제55조' : '법인세법 제55조',
-      desc: isIndivMode ? '과세표준 8,800만원 초과 시 세율이 24% → 35%로 상승합니다.' : '과세표준 2억원 이하 9%(지방세 포함 9.9%), 초과분 19%가 적용됩니다.',
+      desc: isIndivMode ? '과세표준 8,800만원 초과 시 세율이 24% → 35%로 상승합니다.' : `과세표준 2억원 이하 ${Math.round(corpTaxRates()[0] * 100)}%(지방세 포함 ${(corpTaxRates()[0] * 110).toFixed(1)}%), 초과분 ${Math.round(corpTaxRates()[1] * 100)}%가 적용됩니다.`,
       formula: '과세표준 = 영업이익 + 손금불산입(접대비·차량·기부금·인정이자·퇴직급여충당금) + 익금산입 지원금',
       actionHint: '성과급 지급·R&D 공제로 저율 구간 유지 여부를 시뮬레이션하세요.'
     },
@@ -1645,7 +1667,7 @@ const DEFAULT_DASHBOARD_GAUGES = ['op_margin', 'corp_tax_200m', 'ent_limit'];
 
 const DASHBOARD_GAUGES: Array<{ id: string; label: string; desc: string }> = [
   { id: 'op_margin', label: '영업이익률 계기판', desc: '목표 영업이익률 대비 실적' },
-  { id: 'corp_tax_200m', label: '과세표준 세율 구간', desc: '법인 2억(9%·19%) / 개인 8,800만' },
+  { id: 'corp_tax_200m', label: '과세표준 세율 구간', desc: '법인 2억(2026년 10%·20%) / 개인 8,800만' },
   { id: 'ent_limit', label: '접대비 한도 소진율', desc: '중소·일반 매출 한도 대비 사용률' },
   { id: 'car_limit', label: '업무용 승용차 한도', desc: '보유 대수·운행일지 기준 한도율' },
   { id: 'gross_margin', label: '매출총이익률', desc: '(매출 − 매출원가) ÷ 매출액' },
@@ -1827,7 +1849,7 @@ function renderDashboardDials(
     corp_tax_200m: (idx) =>
       buildDialCard({
         title: isIndiv ? '종소세 8,800만 구간' : '법인세 2억원 구간',
-        meta: `${isIndiv ? '개인 24%' : '9%'} vs ${isIndiv ? '35%' : '19%'}`,
+        meta: `${isIndiv ? '개인 24%' : `${Math.round(corpTaxRates()[0] * 100)}%`} vs ${isIndiv ? '35%' : `${Math.round(corpTaxRates()[1] * 100)}%`}`,
         valueText: `${taxBaseMan}만`,
         subText: isLowTax ? '저율 구간 안정' : '상위 세율 구간',
         ratio: taxable / (bracketLimit * 1.4),
@@ -2702,28 +2724,47 @@ function setBonusMode(m: 'PROPORTIONAL' | 'EQUAL' | 'STAFF_ONLY' | 'INDIVIDUAL',
   renderPayrollSim();
 }
 
-function getActiveInsuranceRates() {
-  const npsRow = activeRates.find((r) => r.key === 'NPS');
-  const nhisRow = activeRates.find((r) => r.key === 'NHIS');
-  const eiRow = activeRates.find((r) => r.key === 'EI');
+function pickRateInForce(key: string, ym: string): any {
+  // 같은 항목이 여러 건이면 귀속월 1일에 시행 중인 행, 없으면 가장 최근에 시행된 행을 쓴다
+  const day = `${ym}-01`;
+  const rows = activeRates.filter((r) => r.key === key);
+  const from = (r: any) => String(r.effFrom || String(r.period || '').split('~')[0] || '0000-00-00').trim();
+  const to = (r: any) => String(r.effTo || String(r.period || '').split('~')[1] || '9999-12-31').trim();
+  const cover = rows.filter((r) => from(r) <= day && day <= to(r)).sort((a, b) => from(b).localeCompare(from(a)));
+  if (cover.length) return cover[0];
+  const started = rows.filter((r) => from(r) <= day).sort((a, b) => from(b).localeCompare(from(a)));
+  return started[0] || null;
+}
+
+function getActiveInsuranceRates(ym?: string) {
+  const refYm = ym || `${Number(dashYear) || new Date().getFullYear()}-${String(payrollMonth || 1).padStart(2, '0')}`;
+  const npsRow = pickRateInForce('NPS', refYm);
+  const nhisRow = pickRateInForce('NHIS', refYm);
+  const eiRow = pickRateInForce('EI', refYm);
+  const ltcRow = pickRateInForce('LTC', refYm);
   const parsePct = (row: any, fallback: number, regex = /([\d.]+)%/) => {
     if (!row) return fallback;
     const m = String(row.val).match(regex);
     return m ? Number(m[1]) / 100 : fallback;
   };
-  let npsCap = 6170000;
-  let npsMin = 390000;
-  if (npsRow && String(npsRow.val).includes('637')) {
-    npsCap = 6370000;
-    npsMin = 400000;
-  }
+  const parseMan = (row: any, label: string): number | null => {
+    if (!row) return null;
+    const m = String(row.val).match(new RegExp(label + '\\s*([\\d,.]+)\\s*만'));
+    return m ? Number(m[1].replace(/,/g, '')) * 10000 : null;
+  };
+  // 법정 기본값 (요율 행이 없을 때): 2026년 국민연금 9.5%, 건강보험 7.19%, 장기요양 0.9448%(건보료의 13.14%)
+  const y2026 = refYm >= '2026-01';
+  let npsCap = refYm >= '2026-07' ? 6590000 : refYm >= '2025-07' ? 6370000 : 6170000;
+  let npsMin = refYm >= '2026-07' ? 410000 : refYm >= '2025-07' ? 400000 : 390000;
+  npsCap = parseMan(npsRow, '상한') ?? npsCap;
+  npsMin = parseMan(npsRow, '하한') ?? npsMin;
   return {
-    npsRate: parsePct(npsRow, 0.045),
+    npsRate: npsRow ? Number(npsRow.rateValue) || parsePct(npsRow, 0.0475) : y2026 ? 0.0475 : 0.045,
     npsMin,
     npsCap,
-    nhisRate: parsePct(nhisRow, 0.03545),
+    nhisRate: nhisRow ? Number(nhisRow.rateValue) || parsePct(nhisRow, 0.03595) : y2026 ? 0.03595 : 0.03545,
     nhisAnnualMax: 119150700 * 12,
-    ltcRateOfNhis: 0.1295,
+    ltcRateOfNhis: ltcRow ? Number(ltcRow.rateValue) || 0.1314 : y2026 ? 0.1314 : 0.1295,
     eiEmpRate: parsePct(eiRow, 0.0115, /사업주\s*([\d.]+)%/),
     eiWorkerRate: parsePct(eiRow, 0.009, /근로자\s*([\d.]+)%/),
     iaciRate: 0.007
@@ -2731,9 +2772,20 @@ function getActiveInsuranceRates() {
 }
 
 function estimateMonthlyWithholdingTax(monthlyTaxable: number, monthBonus: number, depCount: number, empInsMonthly: number): number {
-  const grossMonthly = Math.max(0, monthlyTaxable + monthBonus);
-  if (grossMonthly <= 1060000) return 0;
-  const ann = grossMonthly * 12;
+  // 상여를 매달 받는 것으로 연환산하지 않는다. 정기 급여분 세액 + 상여로 늘어나는 연간 세액을 지급월에 원천징수한다.
+  const regularAnnual = annualEarnedIncomeTax(Math.max(0, monthlyTaxable) * 12, depCount, empInsMonthly);
+  const regularMonthly = floor10(regularAnnual / 12);
+  const bonusExtra =
+    monthBonus > 0
+      ? floor10(Math.max(0, annualEarnedIncomeTax(Math.max(0, monthlyTaxable) * 12 + monthBonus, depCount, empInsMonthly) - regularAnnual))
+      : 0;
+  const monthlyIncomeTax = Math.max(0, monthlyTaxable) <= 1060000 && monthBonus <= 0 ? 0 : regularMonthly + bonusExtra;
+  const localTax = floor10(monthlyIncomeTax * 0.1);
+  return monthlyIncomeTax + localTax;
+}
+
+function annualEarnedIncomeTax(ann: number, depCount: number, empInsMonthly: number): number {
+  if (ann <= 0) return 0;
   let earnedDed = 0;
   if (ann <= 5000000) earnedDed = ann * 0.7;
   else if (ann <= 15000000) earnedDed = 3500000 + (ann - 5000000) * 0.4;
@@ -2747,12 +2799,19 @@ function estimateMonthlyWithholdingTax(monthlyTaxable: number, monthBonus: numbe
   else if (taxBase <= 50000000) annTax = taxBase * 0.15 - 1260000;
   else if (taxBase <= 88000000) annTax = taxBase * 0.24 - 5760000;
   else if (taxBase <= 150000000) annTax = taxBase * 0.35 - 15440000;
-  else annTax = taxBase * 0.38 - 19940000;
+  else if (taxBase <= 300000000) annTax = taxBase * 0.38 - 19940000;
+  else if (taxBase <= 500000000) annTax = taxBase * 0.4 - 25940000;
+  else if (taxBase <= 1000000000) annTax = taxBase * 0.42 - 35940000;
+  else annTax = taxBase * 0.45 - 65940000;
 
-  const credit = annTax <= 1300000 ? annTax * 0.55 : Math.min(660000, 715000 + (annTax - 1300000) * 0.3);
-  const monthlyIncomeTax = floor10(Math.max(0, annTax - credit) / 12);
-  const localTax = floor10(monthlyIncomeTax * 0.1);
-  return monthlyIncomeTax + localTax;
+  // 근로소득세액공제 (소득세법 제59조): 공제액 한도는 총급여 구간별로 74만·66만·50만·20만원까지 줄어든다
+  let creditCap = 740000;
+  if (ann > 120000000) creditCap = Math.max(200000, 500000 - (ann - 120000000) * 0.5);
+  else if (ann > 70000000) creditCap = Math.max(500000, 660000 - (ann - 70000000) * 0.5);
+  else if (ann > 33000000) creditCap = Math.max(660000, 740000 - (ann - 33000000) * 0.008);
+  const rawCredit = annTax <= 1300000 ? annTax * 0.55 : 715000 + (annTax - 1300000) * 0.3;
+  const credit = Math.min(rawCredit, creditCap);
+  return Math.max(0, annTax - credit);
 }
 
 function getEffectiveMonthBonusTotal(): number {
@@ -2790,11 +2849,12 @@ function renderPayrollSim(): void {
   const monthCalc = monthEmps.map((e) => {
     const isOwner = e.rawType === 'CORP_CEO' || e.rawType === 'SOLE_OWNER';
     const rawBase = Number(e.base) || 0;
+    // 소득세법 시행령 제12조·제17조의2: 식대·자가운전보조금·연구보조비는 월 20만원까지만 비과세
     const rawNonTax =
-      (Number(e.meal) || 0) +
-      (Number(e.carAllowance) || 0) +
+      Math.min(200000, Number(e.meal) || 0) +
+      Math.min(200000, Number(e.carAllowance) || 0) +
       (Number(e.childcareAllowance) || 0) +
-      (Number(e.researchAllowance) || 0);
+      Math.min(200000, Number(e.researchAllowance) || 0);
     const { workedDays, daysInMonth } = calcMonthProration(e, yearNum, payrollMonth);
     const isProrated = workedDays < daysInMonth;
     const base = isProrated ? floor10(Math.floor((rawBase * workedDays) / daysInMonth)) : rawBase;
@@ -2926,7 +2986,13 @@ function renderPayrollSim(): void {
   const annualRevAll = ledgerRows.filter((r) => isActiveYearRow(r) && r.type === '매출').reduce((s, r) => s + r.supply, 0);
   const annualCostAll = ledgerRows.filter((r) => isActiveYearRow(r) && r.type !== '매출').reduce((s, r) => s + (r.deduct === 'N' ? r.supply + r.vat : r.supply), 0);
   const deductibleBonus = isIndiv ? Math.max(0, B - Math.round(ownerBonusTotal)) : B;
-  const profitBefore = Math.max(0, annualRevAll - annualCostAll);
+  const simYear = Number(dashYear) || new Date().getFullYear();
+  const postedPayRow = ledgerRows.find((r) => r.id === `PAY-${simYear}-${String(payrollMonth).padStart(2, '0')}`);
+  const postedBonusMatch = postedPayRow ? String(postedPayRow.desc || '').match(/상여\(([\d,]+)원\)/) : null;
+  const postedBonus = postedBonusMatch ? Number(postedBonusMatch[1].replace(/,/g, '')) : 0;
+  const postedBonusIns = B > 0 && postedBonus > 0 ? Math.round(insDelta * Math.min(1, postedBonus / B)) : 0;
+  // 이미 전기된 이번 달 상여(와 그 4대보험)는 원장 비용에 들어가 있으므로 되돌린 뒤 시뮬레이션 상여를 다시 뺀다
+  const profitBefore = Math.max(0, annualRevAll - annualCostAll + postedBonus + postedBonusIns);
   const profitAfter = Math.max(0, profitBefore - deductibleBonus - insDelta);
   const taxSaving = calcEntityTaxBreakdown(profitBefore).total - calcEntityTaxBreakdown(profitAfter).total;
   const netCash = B + insDelta - taxSaving;
@@ -2942,7 +3008,13 @@ function renderPayrollSim(): void {
   const isLowBracket = profitAfter <= threshold;
   bar.style.background = isLowBracket ? 'var(--success)' : 'var(--warning)';
   document.getElementById('tax-bracket-label')!.textContent =
-    companyProfile.bizType === 'INDIVIDUAL' ? (isLowBracket ? '8,800만 이하 (6~24%)' : '8,800만 초과 (35%+)') : isLowBracket ? '2억 이하 (9% 구간)' : '2억 초과 (19% 구간)';
+    companyProfile.bizType === 'INDIVIDUAL'
+      ? isLowBracket
+        ? '8,800만 이하 (6~24%)'
+        : '8,800만 초과 (35%+)'
+      : isLowBracket
+        ? `2억 이하 (${Math.round(corpTaxRates()[0] * 100)}% 구간)`
+        : `2억 초과 (${Math.round(corpTaxRates()[1] * 100)}% 구간)`;
 }
 
 async function postMonthlyPayrollToLedger(): Promise<void> {
@@ -3021,8 +3093,8 @@ function generateBonusAdvisory(): void {
   badge.style.color = risk === '낮음' ? 'var(--success)' : risk === '보통' ? 'var(--warning)' : 'var(--error)';
   document.getElementById('sim-advisory-text')!.innerHTML =
     B <= 45000000
-      ? `<div>▸ ${payrollMonth}월 보너스 ${fmt(B)} 지급은 과세표준 2억원 경계(19% 구간) 절감 효과가 뛰어납니다</div><div>↳ 익년 1분기 고정비 유보 여력이 안정적입니다</div><div>↳ 당해 연도 손금 귀속을 위해 지급 월 결산 반영을 권장합니다</div>`
-      : `<div>▸ ${payrollMonth}월 보너스 ${fmt(B)} 지급 시 2억원 이하 구간 이후 절세 한계효율이 9%로 낮아집니다</div><div>↳ 현금 유보 유지를 위해 3,500만~4,000만원 선 분할 지급을 검토하세요</div>`;
+      ? `<div>▸ ${payrollMonth}월 보너스 ${fmt(B)} 지급은 과세표준 2억원 경계(${Math.round(corpTaxRates()[1] * 100)}% 구간) 절감 효과가 뛰어납니다</div><div>↳ 익년 1분기 고정비 유보 여력이 안정적입니다</div><div>↳ 당해 연도 손금 귀속을 위해 지급 월 결산 반영을 권장합니다</div>`
+      : `<div>▸ ${payrollMonth}월 보너스 ${fmt(B)} 지급 시 2억원 이하 구간 이후 절세 한계효율이 ${Math.round(corpTaxRates()[0] * 100)}%로 낮아집니다</div><div>↳ 현금 유보 유지를 위해 3,500만~4,000만원 선 분할 지급을 검토하세요</div>`;
   showToast('보너스·절세 의사결정 의견이 갱신되었습니다');
 }
 
@@ -4469,7 +4541,7 @@ function renderTaxCheckDrawerContent(checkId: string, stats: any): string {
       { label: '+ 손금불산입 (접대비·업무용승용차·기부금·가지급금·퇴직급여충당금)', value: `+${fmt(chk.entDisallowed + chk.carDisallowed + chk.donationDisallowed + chk.provisionalInterest + chk.sevProvisionDisallowed)}` },
       { label: '+ 익금산입 지원사업 수혜금', value: `+${fmt(taxSum.grantIncomeAdd)}` },
       { label: '= 추정 과세표준', value: fmt(taxSum.taxable), tone: 'text-[var(--primary)] font-semibold' },
-      { label: `저율 구간 기준선 (${chk.isIndivMode ? '24% 이하 8,800만' : '9% 구간 2억'})`, value: fmt(threshold) },
+      { label: `저율 구간 기준선 (${chk.isIndivMode ? '24% 이하 8,800만' : `${Math.round(corpTaxRates()[0] * 100)}% 구간 2억`})`, value: fmt(threshold) },
       { label: `산출 ${taxSum.taxInfo.taxLabel} → 공제 후 총 세금 (지방세 포함)`, value: `${fmt(taxSum.taxInfo.national)} → ${fmt(taxSum.finalTaxTotal)}`, tone: 'text-[var(--foreground)] font-semibold' }
     ];
     tableHeading = '세무조정(손금불산입) 영향 전표 목록';

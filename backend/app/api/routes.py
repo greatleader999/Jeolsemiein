@@ -929,7 +929,7 @@ def register(req: RegisterRequest, response: Response, db: Session = Depends(get
             )
         existing.password_hash = hash_password(req.password)
         existing.name = req.name.strip() or existing.name
-        existing.role = req.role.strip() or existing.role
+        # 관리자가 미리 등록한 계정의 직책·권한은 가입자가 바꿀 수 없다
         existing.is_active = True
         clear_login_failures(db, email)
         db.commit()
@@ -1189,6 +1189,9 @@ def update_profile(
 
 @router.get("/bootstrap")
 def bootstrap(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    from app.services.hr_profile_doc_service import refresh_employee_status
+
+    refresh_employee_status(db)
     is_admin = _is_admin_user(db, user)
     perms = set(resolve_user_permissions(db, user))
     cfg_rows = db.query(CompanyConfig).all()
@@ -1681,6 +1684,21 @@ def save_payroll_bonus_schedule(
     return {"schedule": sched}
 
 
+def _payroll_rate_rows(db: Session) -> list[dict[str, Any]]:
+    """승인된 요율 전체를 시행기간과 함께 넘긴다. 급여 엔진이 귀속월에 시행 중인 요율을 고른다."""
+    return [
+        {
+            "rule_id": r.rule_id,
+            "rule_key": r.rule_key,
+            "rate_value": r.rate_value,
+            "rate_display": r.rate_display,
+            "effective_from": r.effective_from,
+            "effective_to": r.effective_to,
+        }
+        for r in db.query(ConfigTaxRate).filter(ConfigTaxRate.status == "ACTIVE").all()
+    ]
+
+
 def _upsert_payroll_ledger_month(
     db: Session,
     year: int,
@@ -1737,6 +1755,16 @@ def _upsert_payroll_ledger_month(
     overtime_logs = db.query(ErpAttendanceLog).filter(ErpAttendanceLog.work_ym == work_ym).all()
     total_overtime_krw = sum(int(getattr(lg, "overtime_pay_krw", 0) or 0) for lg in overtime_logs)
     summary["overtimePayKrw"] = total_overtime_krw
+    if total_overtime_krw > 0:
+        # 연장·야간·휴일수당도 보수총액에 들어가므로 건강·장기요양·고용·산재 사업주 부담분을 함께 계상한다
+        # (국민연금은 전년도 소득으로 정한 기준소득월액을 쓰므로 당월 수당으로 바꾸지 않는다)
+        r = summary.get("insuranceRates") or {}
+        nhis_ot = int(total_overtime_krw * float(r.get("nhis_er", 0.03595)) // 10 * 10)
+        ltc_ot = int(nhis_ot * float(r.get("ltc_rate", 0.1314)) // 10 * 10)
+        ei_ot = int(total_overtime_krw * float(r.get("ei_er", 0.0115)) // 10 * 10)
+        iaci_ot = int(total_overtime_krw * float(r.get("iaci_er", 0.007)) // 10 * 10)
+        summary["overtimeEmployerIns"] = nhis_ot + ltc_ot + ei_ot + iaci_ot
+        summary["employerIns"] = int(summary["employerIns"]) + summary["overtimeEmployerIns"]
     total_pay_amt = int(summary["deductibleGross"]) + total_overtime_krw
     ot_note = f" + 연장수당({total_overtime_krw:,}원)" if total_overtime_krw > 0 else ""
 
@@ -1767,10 +1795,7 @@ def post_monthly_payroll_to_ledger(
     _assert_period_unlocked(db, f"{req.year:04d}-{req.month:02d}-25")
     cfg = {c.key: c.value for c in db.query(CompanyConfig).all()}
     emps = [_serialize_employee(e) for e in db.query(MasterEmployee).all()]
-    rates = [
-        {"rule_id": r.rule_id, "rule_key": r.rule_key, "rate_value": r.rate_value, "rate_display": r.rate_display}
-        for r in db.query(ConfigTaxRate).filter(ConfigTaxRate.status == "ACTIVE").all()
-    ]
+    rates = _payroll_rate_rows(db)
     summary, pay_row, ins_row = _upsert_payroll_ledger_month(
         db=db,
         year=req.year,
@@ -1810,17 +1835,21 @@ def post_annual_payroll_to_ledger(
     _require_permission(db, _user, "payroll", "급여·보너스 관리")
     cfg = {c.key: c.value for c in db.query(CompanyConfig).all()}
     emps = [_serialize_employee(e) for e in db.query(MasterEmployee).all()]
-    rates = [
-        {"rule_id": r.rule_id, "rule_key": r.rule_key, "rate_value": r.rate_value, "rate_display": r.rate_display}
-        for r in db.query(ConfigTaxRate).filter(ConfigTaxRate.status == "ACTIVE").all()
-    ]
+    rates = _payroll_rate_rows(db)
     sched = _load_bonus_schedule(cfg)
     entity_type = cfg.get("biz_type", "CORP")
 
     posted_rows = []
     annual_gross = 0
     annual_ins = 0
+    skipped_locked: list[str] = []
     for m in range(1, 13):
+        # 마감 잠금된 달은 다시 쓰지 않는다 (확정된 재무제표 보호)
+        try:
+            _assert_period_unlocked(db, f"{req.year:04d}-{m:02d}-25")
+        except HTTPException:
+            skipped_locked.append(f"{req.year:04d}-{m:02d}")
+            continue
         m_cfg = sched.get(str(m), {"mode": "PROPORTIONAL", "total": 0})
         mode = str(m_cfg.get("mode") or "PROPORTIONAL")
         total = int(m_cfg.get("total") or 0)
@@ -1844,7 +1873,8 @@ def post_annual_payroll_to_ledger(
     return {
         "ok": True,
         "year": req.year,
-        "monthsPosted": 12,
+        "monthsPosted": 12 - len(skipped_locked),
+        "skippedLockedMonths": skipped_locked,
         "annualGrossPay": annual_gross,
         "annualEmployerIns": annual_ins,
         "rows": [serialize_ledger_row(r) for r in posted_rows],
@@ -1867,14 +1897,15 @@ def simulate_bonus(
             "rawType": e.raw_type,
             "base": int(e.base_salary),
             "meal": int(e.non_tax_meal),
+            "carAllowance": int(e.non_tax_car or 0),
+            "childcareAllowance": int(e.non_tax_childcare or 0),
+            "researchAllowance": int(e.non_tax_research or 0),
+            "customBonus": int(e.custom_bonus or 0),
             "status": e.status,
         }
         for e in db.query(MasterEmployee).all()
     ]
-    rates = [
-        {"rule_id": r.rule_id, "rule_key": r.rule_key, "rate_value": r.rate_value, "rate_display": r.rate_display}
-        for r in db.query(ConfigTaxRate).filter(ConfigTaxRate.status == "ACTIVE").all()
-    ]
+    rates = _payroll_rate_rows(db)
     return simulate_year_end_bonus(
         bonus_total=req.bonusTotal,
         distribution_mode=req.distributionMode,
@@ -2744,8 +2775,11 @@ def workflow_task_action(
             comment=req.comment,
             expected_version=req.expectedVersion,
             reassign_user_id=req.reassignUserId,
+            is_admin=_is_admin_user(db, current_user),
         )
         return {"case": evaluate_case_detail(db, case)}
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
     except WorkflowConflictError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ValueError as exc:

@@ -550,7 +550,7 @@ def get_hr_overview(
     all_emps = db.query(MasterEmployee).order_by(MasterEmployee.emp_id.asc()).all()
     my_email = (current_user.email or "").strip().lower()
     my_emp = next(
-        (e for e in all_emps if (e.email or "").strip().lower() == my_email or e.name == current_user.name),
+        (e for e in all_emps if my_email and (e.email or "").strip().lower() == my_email),
         None,
     )
 

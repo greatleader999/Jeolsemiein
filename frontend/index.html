@@ -611,6 +611,13 @@
                 <p class="text-xs text-[var(--muted-foreground)] pl-2.5 border-l-2 border-[var(--card-border)]">↳ 입력된 원장·급여·세무 데이터를 K-GAAP/IFRS 표준 5종 재무보고서 형식으로 자동 집계합니다 (항목에 마우스를 올리면 설명·계산식 확인)</p>
               </div>
               <div class="flex flex-wrap items-center gap-2 text-xs">
+                <div class="inline-flex rounded-lg bg-[var(--content)] p-0.5 border border-[var(--card-border)]" role="group" aria-label="재무보고서 조회 기간 단위">
+                  <button type="button" onclick="setDartPeriodType('MONTH')" id="dptype-MONTH" data-tip-title="월별 조회" data-tip="선택한 달의 손익·현금흐름과 그 달 말일 기준 재무상태표를 보여 줍니다." class="dart-ptype px-2.5 py-1 rounded-md font-medium transition-colors">월별</button>
+                  <button type="button" onclick="setDartPeriodType('QUARTER')" id="dptype-QUARTER" data-tip-title="분기별 조회" data-tip="선택한 분기 3개월의 손익·현금흐름과 분기말 기준 재무상태표를 보여 줍니다." class="dart-ptype px-2.5 py-1 rounded-md font-medium transition-colors">분기별</button>
+                  <button type="button" onclick="setDartPeriodType('HALF')" id="dptype-HALF" data-tip-title="반기별 조회" data-tip="상반기·하반기 6개월의 손익·현금흐름과 반기말 기준 재무상태표를 보여 줍니다." class="dart-ptype px-2.5 py-1 rounded-md font-medium transition-colors">반기별</button>
+                  <button type="button" onclick="setDartPeriodType('YEAR')" id="dptype-YEAR" data-tip-title="기말(연간) 조회" data-tip="1~12월 누적 손익과 기말 기준 재무상태표를 보여 줍니다." class="dart-ptype px-2.5 py-1 rounded-md font-medium transition-colors">기말</button>
+                </div>
+                <select id="dart-period-key" onchange="setDartPeriodKey(this.value)" aria-label="재무보고서 세부 기간" class="h-8 px-2 rounded-lg bg-[var(--content)] border border-[var(--border)] font-medium focus-ring"></select>
                 <div class="inline-flex rounded-lg bg-[var(--content)] p-0.5 border border-[var(--card-border)]" role="group" aria-label="연결 별도 구분">
                   <button type="button" onclick="setDartScope('CONSOLIDATED')" id="dscope-CONSOLIDATED" data-tip-title="연결 기준" data-tip="종속기업(관계사 포함) 실적을 합산한 연결재무제표 기준으로 조회합니다." class="dart-scope px-2.5 py-1 rounded-md font-medium transition-colors">연결</button>
                   <button type="button" onclick="setDartScope('SEPARATE')" id="dscope-SEPARATE" data-tip-title="별도(개별) 기준" data-tip="당사 단일 법인(또는 개인사업자)만의 재무제표 기준으로 조회합니다." class="dart-scope px-2.5 py-1 rounded-md font-medium transition-colors">별도(개별)</button>
@@ -728,10 +735,11 @@
                     <option value="9">9월</option><option value="10">10월</option><option value="11">11월</option><option value="12" selected>12월</option>
                   </select>
                 </div>
-                <span id="bonus-display" class="text-base font-semibold tabular-nums text-[var(--primary)]">40,000,000원</span>
+                <button type="button" id="bonus-display" onclick="editBonusAmount()" title="눌러서 보너스 총액을 원 단위로 직접 입력합니다" data-tip-title="보너스 금액 직접 입력" data-tip="슬라이더로 대략 맞춘 뒤 금액을 눌러 정확한 금액을 입력하면 급여·4대보험·법인세 계산에 그대로 반영됩니다." class="text-base font-semibold tabular-nums text-[var(--primary)] px-1.5 -mr-1.5 rounded-md border border-transparent hover:border-[var(--border)] hover:bg-[var(--content)] focus-ring cursor-text">40,000,000원</button>
+                <span id="bonus-edit-wrap" class="hidden items-center gap-1"><input id="bonus-edit-input" type="text" inputmode="numeric" autocomplete="off" aria-label="보너스 총액 직접 입력" class="w-36 h-8 px-2 rounded-md bg-[var(--content)] border border-[var(--primary)] text-right text-sm font-semibold tabular-nums focus-ring" /><span class="text-sm font-semibold">원</span></span>
               </div>
               <div class="space-y-2">
-                <input id="bonus-slider" type="range" min="0" max="100000000" step="5000000" value="40000000" oninput="onBonusSliderInput(this.value)" class="w-full accent-[var(--primary)] cursor-pointer" aria-label="목표 보너스 총액" />
+                <input id="bonus-slider" type="range" min="0" max="100000000" step="1" value="40000000" oninput="onBonusSliderInput(this.value)" class="w-full accent-[var(--primary)] cursor-pointer" aria-label="목표 보너스 총액" />
                 <div class="flex justify-between text-xs text-[var(--muted-foreground)] tabular-nums">
                   <span>0원</span><span>5,000만원</span><span>1억원</span>
                 </div>
@@ -807,9 +815,7 @@
                   <span id="sim-risk-badge" class="text-xs font-medium px-2.5 py-0.5 rounded-md bg-[var(--content)] border border-[var(--card-border)]">유동성 위험: 낮음</span>
                 </div>
                 <div id="sim-advisory-text" class="pl-3 border-l-2 border-[var(--card-border)] space-y-1.5 text-xs text-[var(--muted-foreground)] leading-relaxed">
-                  <div>▸ 보너스 4,000만원 지급 시 과세표준이 2억원 이하(저율 구간)로 내려갑니다</div>
-                  <div>↳ 2억 초과 한계세율 구간의 법인세 부담을 우선 절감합니다</div>
-                  <div>↳ 당해 연도 손금 귀속을 위해 12월 말 이전 확정·지급을 권장합니다</div>
+                  <div>▸ 보너스 금액을 정하면 지급 시점·세율 구간 의견이 여기에 표시됩니다</div>
                 </div>
               </div>
             </div>

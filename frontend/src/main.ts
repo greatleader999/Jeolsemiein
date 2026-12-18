@@ -210,6 +210,11 @@ let erpNavExpanded = true;
 let dashYear = '2026';
 let dashPeriodType: 'MONTH' | 'QUARTER' | 'HALF' | 'YEAR' = 'YEAR';
 let dartScope: 'CONSOLIDATED' | 'SEPARATE' = 'SEPARATE';
+// 재무보고서 조회 기간 (대시보드 상단 기간과 별도로 고른다)
+let dartPeriodType: 'MONTH' | 'QUARTER' | 'HALF' | 'YEAR' = 'YEAR';
+let dartPeriodKey = 'Y_ALL';
+let pendingDrawerFromReport = false;
+let kpiDrawerFromReport = false;
 let dartTab = 'SUMMARY';
 let ledgerFilter = 'ALL';
 let payrollMonth = 12;
@@ -1075,14 +1080,30 @@ function classifyCostBucket(r: any): 'REVENUE' | 'PURCHASE' | 'LABOR' | 'SALES' 
   return 'ADMIN';
 }
 
-function getSelectedPeriodStats() {
+const monthRange = (from: number, to: number): number[] => Array.from({ length: Math.max(0, to - from) }, (_, i) => from + i);
+
+function rowInYear(r: any, year: string): boolean {
+  const y = String(r?.date || '').slice(0, 4);
+  if (!y) return year === dashYear;
+  return y === year;
+}
+
+// override 가 없으면 대시보드 상단에서 고른 기간, 있으면 지정한 연도·월 범위로 집계한다
+function getSelectedPeriodStats(override?: {
+  chosen: { val: string; label: string; months: number[] };
+  type?: 'MONTH' | 'QUARTER' | 'HALF' | 'YEAR';
+  year?: string;
+  ytdInner?: boolean;
+}) {
   const selEl = document.getElementById('dash-period-key') as HTMLSelectElement | null;
   const opts = getPeriodOptions(dashYear)[dashPeriodType];
-  const chosen = opts.find((o) => o.val === (selEl ? selEl.value : '')) || opts[opts.length - 1];
+  const chosen = override?.chosen || opts.find((o) => o.val === (selEl ? selEl.value : '')) || opts[opts.length - 1];
+  const statYear = override?.year || dashYear;
+  const statType = override?.type || dashPeriodType;
   const cat = (document.getElementById('dash-category-filter') as HTMLSelectElement | null)?.value || 'ALL';
   const keyword = ((document.getElementById('dash-search-input') as HTMLInputElement | null)?.value || '').trim().toLowerCase();
 
-  const periodRows = ledgerRows.filter((r) => isActiveYearRow(r) && chosen.months.includes(Number(String(r.date).slice(5, 7)) - 1));
+  const periodRows = ledgerRows.filter((r) => rowInYear(r, statYear) && chosen.months.includes(Number(String(r.date).slice(5, 7)) - 1));
   let revenue = 0, totalCost = 0, cogs = 0, labor = 0, sales = 0, rent = 0, admin = 0;
   let vatOut = 0, vatIn = 0, deductiblePurchaseGross = 0, cardSalesGross = 0;
 
@@ -1160,7 +1181,9 @@ function getSelectedPeriodStats() {
   const shortMap: Record<string, string> = { MONTH: '월간', QUARTER: '분기', HALF: '반기', YEAR: '연간 누적' };
   return {
     label: chosen.label,
-    shortLabel: shortMap[dashPeriodType],
+    shortLabel: shortMap[statType],
+    year: statYear,
+    ytdInner: !!override?.ytdInner,
     months: chosen.months,
     monthsCount: chosen.months.length,
     revenue, totalCost, cogs, sga, labor, admin, sales, rent, opProfit,
@@ -1340,9 +1363,22 @@ function computeDashboardTaxSummary(stats: any) {
     }
   }
   const exemptCreditsApplied = Math.min(exemptCredits, afterGeneral);
-  const finalNational = Math.max(0, afterGeneral - exemptCreditsApplied);
+  let finalNational = Math.max(0, afterGeneral - exemptCreditsApplied);
   // 법인지방소득세는 과세표준에 지방세율을 따로 적용하므로 국세 세액공제로 줄지 않는다 (개인은 결정세액의 10%)
-  const finalLocal = companyProfile.bizType === 'INDIVIDUAL' ? floor10(finalNational * 0.1) : floor10(taxInfo.national * 0.1);
+  let finalLocal = companyProfile.bizType === 'INDIVIDUAL' ? floor10(finalNational * 0.1) : floor10(taxInfo.national * 0.1);
+  // 1월에 시작하지 않는 기간(2분기, 하반기, 5월 등)은 누적법으로 기간 세액을 잡는다:
+  // (1월~기간 말 누적 세액) − (1월~기간 시작 전 누적 세액). 누진세율이 기간마다 따로 적용돼 세액이 작게 잡히는 것을 막는다.
+  const statMonths: number[] = Array.isArray(stats?.months) ? stats.months : [];
+  if (statMonths.length && statMonths[0] > 0 && !stats.ytdInner) {
+    const ytd = (m: number) =>
+      computeDashboardTaxSummary(
+        getSelectedPeriodStats({ chosen: { val: 'YTD', label: '', months: monthRange(0, m) }, type: 'MONTH', year: stats.year || dashYear, ytdInner: true }),
+      );
+    const after = ytd(statMonths[statMonths.length - 1] + 1);
+    const before = ytd(statMonths[0]);
+    finalNational = Math.max(0, after.finalNational - before.finalNational);
+    finalLocal = Math.max(0, after.finalLocal - before.finalLocal);
+  }
   const finalTaxTotal = finalNational + finalLocal;
   const net = stats.opProfit + grantIncomeAdd + voucherSaving + nonTax - finalTaxTotal;
 
@@ -1637,6 +1673,55 @@ function setDartScope(scope: 'CONSOLIDATED' | 'SEPARATE'): void {
   });
   renderDashboard(false);
   void refreshConsolidationBanner();
+}
+
+function dartLastDataMonth(): number {
+  let last = -1;
+  ledgerRows.forEach((r) => {
+    if (!rowInYear(r, dashYear)) return;
+    const m = Number(String(r.date).slice(5, 7)) - 1;
+    if (m >= 0 && m <= 11 && m > last) last = m;
+  });
+  return last < 0 ? 11 : last;
+}
+
+function syncDartPeriodControls(): void {
+  const opts = getPeriodOptions(dashYear)[dartPeriodType];
+  if (!opts.some((o) => o.val === dartPeriodKey)) {
+    // 단위를 바꾸면 원장 마지막 달이 들어 있는 기간을 기본으로 고른다
+    const lastM = dartLastDataMonth();
+    dartPeriodKey = (opts.find((o) => o.months.includes(lastM)) || opts[opts.length - 1]).val;
+  }
+  document.querySelectorAll<HTMLElement>('.dart-ptype').forEach((b) => {
+    const on = b.id === 'dptype-' + dartPeriodType;
+    b.style.background = on ? 'var(--primary)' : 'transparent';
+    b.style.color = on ? 'var(--primary-foreground)' : 'var(--muted-foreground)';
+  });
+  const sel = document.getElementById('dart-period-key') as HTMLSelectElement | null;
+  if (sel) {
+    sel.innerHTML = opts.map((o) => `<option value="${o.val}" ${o.val === dartPeriodKey ? 'selected' : ''}>${o.label}</option>`).join('');
+    sel.classList.toggle('hidden', opts.length <= 1);
+  }
+}
+
+function getReportPeriodStats() {
+  const opts = getPeriodOptions(dashYear)[dartPeriodType];
+  const chosen = opts.find((o) => o.val === dartPeriodKey) || opts[opts.length - 1];
+  return getSelectedPeriodStats({ chosen, type: dartPeriodType });
+}
+
+function setDartPeriodType(type: 'MONTH' | 'QUARTER' | 'HALF' | 'YEAR'): void {
+  if (dartPeriodType !== type) dartPeriodKey = '';
+  dartPeriodType = type;
+  syncDartPeriodControls();
+  renderDartStatements();
+  if (kpiDrawerFromReport && activeKpiDrawer) renderKpiDrawerContent(activeKpiDrawer);
+}
+
+function setDartPeriodKey(val: string): void {
+  dartPeriodKey = val;
+  renderDartStatements();
+  if (kpiDrawerFromReport && activeKpiDrawer) renderKpiDrawerContent(activeKpiDrawer);
 }
 
 function setDartTab(tab: string): void {
@@ -2193,9 +2278,26 @@ function hideChartTip(): void {
   chartTip.classList.add('hidden');
 }
 
-function renderDartStatements(stats: any, taxSum: any): void {
+function renderDartStatements(_dashStats?: any, _dashTaxSum?: any): void {
   const wrap = document.getElementById('dart-table-wrap');
   if (!wrap) return;
+  // 재무보고서는 대시보드와 별도로 고른 기간(월·분기·반기·기말)으로 집계한다.
+  // 손익·현금흐름은 그 기간의 흐름, 재무상태표는 기간 말일 기준 잔액이다.
+  syncDartPeriodControls();
+  const stats = getReportPeriodStats();
+  const taxSum = computeDashboardTaxSummary(stats);
+  const startM = stats.months[0] || 0;
+  const endM = startM + stats.monthsCount;
+  const ytdBefore =
+    startM > 0
+      ? getSelectedPeriodStats({ chosen: { val: 'YTD_BEFORE', label: '', months: monthRange(0, startM) }, type: dartPeriodType, year: stats.year })
+      : null;
+  // 기간 시작 전까지(1월~직전 달) 누적 당기순이익: 기초 이익잉여금·기초 현금에 반영
+  const niBefore = ytdBefore ? computeDashboardTaxSummary(ytdBefore).net : 0;
+  const prevYear = String(Number(stats.year) - 1);
+  const hasPrevActual = ledgerRows.some((r) => String(r?.date || '').startsWith(prevYear + '-'));
+  const prevCompLabel = hasPrevActual ? `전기 동기 (${prevYear}년 실적)` : '전기 동기 (추정)';
+  const begLabel = startM === 0 ? `전기말 (${prevYear}년)` : `${startM + 1}월 1일 기초`;
   const scopeName = dartScope === 'CONSOLIDATED' ? '연결' : '별도';
   const subCount = Number(consolidationStmtCache?.subsidiaryCount || 0);
   document.getElementById('dart-period-label')!.textContent =
@@ -2223,28 +2325,55 @@ function renderDartStatements(stats: any, taxSum: any): void {
   const oci = 0;
   const totalComp = ni + oci;
 
-  const prevRev = Math.round(rev * 0.87);
-  const prevCogs = Math.round(cogs * 0.89);
+  // 전기 동기: 전년도 원장이 있으면 같은 달 범위의 실적, 없으면 추정치
+  let prevRev: number, prevCogs: number, prevLabor: number, prevAdmin: number, prevSales: number, prevRent: number, prevNonOpNet: number;
+  let prevTaxOverride: number | null = null;
+  if (hasPrevActual) {
+    const ps = getSelectedPeriodStats({ chosen: { val: 'PREV', label: '', months: stats.months }, type: dartPeriodType, year: prevYear });
+    prevRev = ps.revenue;
+    prevCogs = ps.cogs;
+    prevLabor = ps.labor;
+    prevAdmin = ps.admin;
+    prevSales = ps.sales;
+    prevRent = ps.rent;
+    prevNonOpNet = 0;
+    const cumOp = (m: number) =>
+      m <= 0 ? 0 : getSelectedPeriodStats({ chosen: { val: 'PREV_YTD', label: '', months: monthRange(0, m) }, type: dartPeriodType, year: prevYear }).opProfit;
+    const taxOn = (v: number) => calcEntityTaxBreakdown(Math.max(0, v)).total;
+    prevTaxOverride = taxOn(cumOp(endM)) - taxOn(cumOp(startM));
+  } else {
+    prevRev = Math.round(rev * 0.87);
+    prevCogs = Math.round(cogs * 0.89);
+    prevLabor = Math.round(labor * 0.9);
+    prevAdmin = Math.round(admin * 0.88);
+    prevSales = Math.round(sales * 0.86);
+    prevRent = Math.round(rent * 0.85);
+    prevNonOpNet = Math.round(nonOpNet * 0.8);
+  }
   const prevGross = prevRev - prevCogs;
-  const prevLabor = Math.round(labor * 0.9);
-  const prevAdmin = Math.round(admin * 0.88);
-  const prevSales = Math.round(sales * 0.86);
-  const prevRent = Math.round(rent * 0.85);
   const prevSga = prevLabor + prevAdmin + prevSales + prevRent;
   const prevOp = prevGross - prevSga;
-  const prevNonOpNet = Math.round(nonOpNet * 0.8);
   const prevEbt = prevOp + prevNonOpNet;
-  const prevTax = calcEntityTaxBreakdown(Math.max(0, prevEbt)).total;
+  const prevTax = prevTaxOverride ?? calcEntityTaxBreakdown(Math.max(0, prevEbt)).total;
   const prevNi = prevEbt - prevTax;
   const prevOci = 0;
   const prevTotalComp = prevNi + prevOci;
 
-  const beginCash = 185000000;
-  const nonCashAdd = Math.round(24000000 * (stats.monthsCount / 12));
-  const wcDelta = Math.round(-12000000 * (stats.monthsCount / 12));
+  // 연초 현금에 기간 시작 전까지의 순이익·현금흐름을 더해 기간 기초 현금을 잡는다 (기말 = 기초 + 기간 순증감)
+  const yearBeginCash = 185000000;
+  const ANNUAL_NONCASH = 24000000;
+  const ANNUAL_WC = -12000000;
+  const ANNUAL_INV = -38000000;
+  const ANNUAL_FIN = -15000000;
+  const upTo = (annual: number, m: number) => Math.round(annual * (m / 12));
+  const inPeriod = (annual: number) => upTo(annual, endM) - upTo(annual, startM);
+  const beginCash =
+    yearBeginCash + niBefore + upTo(ANNUAL_NONCASH, startM) + upTo(ANNUAL_WC, startM) + upTo(ANNUAL_INV, startM) + upTo(ANNUAL_FIN, startM);
+  const nonCashAdd = inPeriod(ANNUAL_NONCASH);
+  const wcDelta = inPeriod(ANNUAL_WC);
   const cfOp = ni + nonCashAdd + wcDelta;
-  const cfInv = Math.round(-38000000 * (stats.monthsCount / 12));
-  const cfFin = Math.round(-15000000 * (stats.monthsCount / 12));
+  const cfInv = inPeriod(ANNUAL_INV);
+  const cfFin = inPeriod(ANNUAL_FIN);
   const netCashFlow = cfOp + cfInv + cfFin;
   const endCash = beginCash + netCashFlow;
 
@@ -2253,8 +2382,10 @@ function renderDartStatements(stats: any, taxSum: any): void {
   const nonCurrAsset = 290000000;
   const capStock = 100000000;
   const capSurplus = 45000000;
-  const prevRetained = 248000000;
-  const endRetained = prevRetained + ni;
+  const prevRetained = 248000000; // 전기말 이익잉여금
+  const beginRetained = prevRetained + niBefore; // 기간 기초 이익잉여금
+  const endRetained = beginRetained + ni;
+  const beginEq = capStock + capSurplus + beginRetained;
   const totalEquity = capStock + capSurplus + endRetained + oci;
   const assetGuard = Math.max(0, totalEquity - (rawCurrAsset + nonCurrAsset));
   const dispReceivables = receivables + assetGuard;
@@ -2265,7 +2396,7 @@ function renderDartStatements(stats: any, taxSum: any): void {
   const nonCurrLiab = totalLiab - currLiab;
 
   const prevReceivables = Math.round(receivables * 0.86);
-  const rawPrevCurrAsset = beginCash + prevReceivables;
+  const rawPrevCurrAsset = yearBeginCash + prevReceivables;
   const prevNonCurrAsset = Math.round(nonCurrAsset * 0.94);
   const prevEq = capStock + capSurplus + prevRetained;
   const prevAssetGuard = Math.max(0, prevEq - (rawPrevCurrAsset + prevNonCurrAsset));
@@ -2283,8 +2414,13 @@ function renderDartStatements(stats: any, taxSum: any): void {
   const prevCfFin = Math.round(cfFin * 0.8);
   const prevNetCash = prevCfOp + prevCfInv + prevCfFin;
   const prevBeginCash = beginCash - prevNetCash;
+  const prevEndCash = prevBeginCash + prevNetCash;
 
-  const isBalanced = totalAsset === totalLiab + totalEquity && prevAsset === prevLiab + prevEq && endCash === beginCash + netCashFlow;
+  const isBalanced =
+    totalAsset === totalLiab + totalEquity &&
+    prevAsset === prevLiab + prevEq &&
+    endCash === beginCash + netCashFlow &&
+    totalEquity === beginEq + ni + oci;
   document.getElementById('dart-balance-badge')!.textContent = isBalanced ? '대차·현금·자본 일치 OK' : '차액 점검';
 
   const debtRatio = totalEquity > 0 ? ((totalLiab / totalEquity) * 100).toFixed(1) + '%' : '-';
@@ -2305,7 +2441,8 @@ function renderDartStatements(stats: any, taxSum: any): void {
     totalAsset, prevAsset, currAsset, prevCurrAsset, endCash, beginCash,
     dispReceivables, dispPrevReceivables, nonCurrAsset, prevNonCurrAsset,
     totalLiab, prevLiab, currLiab, prevCurrLiab, nonCurrLiab, prevNonCurrLiab,
-    totalEquity, prevEq, capStock, capSurplus, prevRetained, endRetained,
+    totalEquity, prevEq, capStock, capSurplus, prevRetained, endRetained, beginRetained, beginEq, niBefore, yearBeginCash,
+    periodType: dartPeriodType, periodKey: dartPeriodKey, prevCompLabel,
     cfOp, prevCfOp, cfNonCash: nonCashAdd, prevCfNonCash, cfWc: wcDelta, prevCfWc,
     cfInv, prevCfInv, cfFin, prevCfFin, netCashFlow, prevNetCash, prevBeginCash,
     debtRatio, prevDebtRatio, opPct, prevOpPct
@@ -2330,7 +2467,7 @@ function renderDartStatements(stats: any, taxSum: any): void {
   if (dartTab === 'SUMMARY') {
     wrap.innerHTML = `<table class="w-full text-left border-collapse text-xs">
       <thead><tr class="border-b border-[var(--border)] bg-[var(--content)] text-[var(--muted-foreground)]">
-        <th class="py-2.5 px-4 font-medium">요약 ${scopeName}재무정보 항목</th><th class="py-2.5 px-4 text-right font-medium">${stats.label}</th><th class="py-2.5 px-4 text-right font-medium">전기말(2025년)</th>
+        <th class="py-2.5 px-4 font-medium">요약 ${scopeName}재무정보 항목</th><th class="py-2.5 px-4 text-right font-medium">${stats.label}${stats.monthsCount < 12 ? ' (손익은 기간, 잔액은 기간 말일)' : ''}</th><th class="py-2.5 px-4 text-right font-medium">전기말(${prevYear}년) · 손익은 ${prevCompLabel}</th>
       </tr></thead>
       <tbody class="divide-y divide-[var(--card-border)]">
         ${row('자산총계', totalAsset, prevAsset, true, false, '기업이 보유한 경제적 자원의 총합계입니다.', '유동자산 + 비유동자산 = 부채총계 + 자본총계', 'ASSETS')}
@@ -2345,11 +2482,11 @@ function renderDartStatements(stats: any, taxSum: any): void {
   } else if (dartTab === 'BS') {
     wrap.innerHTML = `<table class="w-full text-left border-collapse text-xs">
       <thead><tr class="border-b border-[var(--border)] bg-[var(--content)] text-[var(--muted-foreground)]">
-        <th class="py-2.5 px-4 font-medium">${scopeName} 재무상태표 계정</th><th class="py-2.5 px-4 text-right font-medium">당기 (${stats.shortLabel})</th><th class="py-2.5 px-4 text-right font-medium">전기말</th>
+        <th class="py-2.5 px-4 font-medium">${scopeName} 재무상태표 계정</th><th class="py-2.5 px-4 text-right font-medium">당기 (${stats.label} 말일 기준)</th><th class="py-2.5 px-4 text-right font-medium">전기말 (${prevYear}년)</th>
       </tr></thead>
       <tbody class="divide-y divide-[var(--card-border)]">
         ${row('I. 유동자산', currAsset, prevCurrAsset, true, false, '1년 이내 현금화 가능한 자산입니다.', '현금및현금성자산 + 매출채권', 'CURR_ASSET')}
-        ${row('현금및현금성자산 (현금흐름표 일치)', endCash, beginCash, false, true, '현금흐름표 기말현금과 일치합니다.', '기초현금 + 영업CF + 투자CF + 재무CF', 'CASH')}
+        ${row('현금및현금성자산 (현금흐름표 일치)', endCash, yearBeginCash, false, true, '현금흐름표 기말현금과 일치합니다.', '기초현금 + 영업CF + 투자CF + 재무CF', 'CASH')}
         ${row('매출채권 및 기타유동자산', dispReceivables, dispPrevReceivables, false, true, '단기 회수 예정 채권입니다.', '미회수 외상매출금 + 선급금', 'RECEIVABLES')}
         ${row('II. 비유동자산 (유형·무형·보증금)', nonCurrAsset, prevNonCurrAsset, true, false, '장기 영업용 설비·보증금입니다.', '유형자산 + 무형자산 + 임차보증금', 'NON_CURR_ASSET')}
         ${row('자산총계 (유동 + 비유동)', totalAsset, prevAsset, true, false, '보유 자산 합계입니다.', '유동자산 + 비유동자산', 'ASSETS')}
@@ -2358,14 +2495,14 @@ function renderDartStatements(stats: any, taxSum: any): void {
         ${row('부채총계', totalLiab, prevLiab, true, false, '타인자본 총액입니다.', '유동부채 + 비유동부채', 'LIAB')}
         ${row('자본금', capStock, capStock, false, true, '납입 자본금입니다.', '발행주식수 × 액면가', 'CAP_STOCK')}
         ${row('자본잉여금 및 기타포괄손익누계', capSurplus + oci, capSurplus, false, true, '자본거래 잉여금과 평가손익입니다.', '자본잉여금 + 기타포괄손익', 'CAP_SURPLUS')}
-        ${row('이익잉여금', endRetained, prevRetained, false, true, '사내 유보 누적 이익입니다.', '전기말 이익잉여금 + 당기순이익', 'RETAINED')}
+        ${row('이익잉여금', endRetained, prevRetained, false, true, '사내 유보 누적 이익입니다.', '전기말 이익잉여금 + 1월부터 기간 말까지 누적 순이익', 'RETAINED')}
         ${row('자본총계', totalEquity, prevEq, true, false, '순자산 총액입니다.', '자본금 + 잉여금 + 이익잉여금', 'EQUITY')}
         ${row('부채와 자본 총계', totalLiab + totalEquity, prevAsset, true, false, '대차평균에 의해 자산총계와 일치합니다.', '부채총계 + 자본총계', 'LIAB_EQUITY')}
       </tbody></table>`;
   } else if (dartTab === 'IS') {
     wrap.innerHTML = `<table class="w-full text-left border-collapse text-xs">
       <thead><tr class="border-b border-[var(--border)] bg-[var(--content)] text-[var(--muted-foreground)]">
-        <th class="py-2.5 px-4 font-medium">${scopeName} 포괄손익계산서 계정</th><th class="py-2.5 px-4 text-right font-medium">당기 (${stats.label})</th><th class="py-2.5 px-4 text-right font-medium">전기 동기</th>
+        <th class="py-2.5 px-4 font-medium">${scopeName} 포괄손익계산서 계정</th><th class="py-2.5 px-4 text-right font-medium">당기 (${stats.label})</th><th class="py-2.5 px-4 text-right font-medium">${prevCompLabel}</th>
       </tr></thead>
       <tbody class="divide-y divide-[var(--card-border)]">
         ${row('I. 매출액', rev, prevRev, true, false, '영업수익 합계입니다.', '매출 공급가액 합계', 'REV')}
@@ -2392,15 +2529,15 @@ function renderDartStatements(stats: any, taxSum: any): void {
         <th class="py-2.5 px-3 text-right font-medium">기타포괄</th><th class="py-2.5 px-3 text-right font-medium">이익잉여금</th><th class="py-2.5 px-4 text-right font-medium">자본총계</th>
       </tr></thead>
       <tbody class="divide-y divide-[var(--card-border)]">
-        <tr onclick="openStatementItemDrawer('CE_BEGIN')" class="hover:bg-[var(--primary)]/10 cursor-pointer transition-colors"><td class="py-2.5 px-4 font-medium">기초자본 (전기말)</td><td class="py-2.5 px-3 text-right tabular-nums">${fmt(capStock)}</td><td class="py-2.5 px-3 text-right tabular-nums">${fmt(capSurplus)}</td><td class="py-2.5 px-3 text-right tabular-nums">0원</td><td class="py-2.5 px-3 text-right tabular-nums">${fmt(prevRetained)}</td><td class="py-2.5 px-4 text-right tabular-nums font-semibold">${fmt(prevEq)}</td></tr>
-        <tr onclick="openStatementItemDrawer('NI')" class="hover:bg-[var(--primary)]/10 cursor-pointer transition-colors"><td class="py-2.5 px-4 pl-8 text-[var(--muted-foreground)]">↳ 당기순이익 반영</td><td class="py-2.5 px-3 text-right tabular-nums">0원</td><td class="py-2.5 px-3 text-right tabular-nums">0원</td><td class="py-2.5 px-3 text-right tabular-nums">0원</td><td class="py-2.5 px-3 text-right tabular-nums text-[var(--success)]">+${fmt(ni)}</td><td class="py-2.5 px-4 text-right tabular-nums text-[var(--success)]">+${fmt(ni)}</td></tr>
+        <tr onclick="openStatementItemDrawer('CE_BEGIN')" class="hover:bg-[var(--primary)]/10 cursor-pointer transition-colors"><td class="py-2.5 px-4 font-medium">기초자본 (${begLabel})</td><td class="py-2.5 px-3 text-right tabular-nums">${fmt(capStock)}</td><td class="py-2.5 px-3 text-right tabular-nums">${fmt(capSurplus)}</td><td class="py-2.5 px-3 text-right tabular-nums">0원</td><td class="py-2.5 px-3 text-right tabular-nums">${fmt(beginRetained)}</td><td class="py-2.5 px-4 text-right tabular-nums font-semibold">${fmt(beginEq)}</td></tr>
+        <tr onclick="openStatementItemDrawer('NI')" class="hover:bg-[var(--primary)]/10 cursor-pointer transition-colors"><td class="py-2.5 px-4 pl-8 text-[var(--muted-foreground)]">↳ ${stats.monthsCount < 12 ? '기간 ' : ''}당기순이익 반영</td><td class="py-2.5 px-3 text-right tabular-nums">0원</td><td class="py-2.5 px-3 text-right tabular-nums">0원</td><td class="py-2.5 px-3 text-right tabular-nums">0원</td><td class="py-2.5 px-3 text-right tabular-nums text-[var(--success)]">+${fmt(ni)}</td><td class="py-2.5 px-4 text-right tabular-nums text-[var(--success)]">+${fmt(ni)}</td></tr>
         <tr onclick="openStatementItemDrawer('OCI')" class="hover:bg-[var(--primary)]/10 cursor-pointer transition-colors"><td class="py-2.5 px-4 pl-8 text-[var(--muted-foreground)]">↳ 기타포괄손익</td><td class="py-2.5 px-3 text-right tabular-nums">0원</td><td class="py-2.5 px-3 text-right tabular-nums">0원</td><td class="py-2.5 px-3 text-right tabular-nums">+${fmt(oci)}</td><td class="py-2.5 px-3 text-right tabular-nums">0원</td><td class="py-2.5 px-4 text-right tabular-nums">+${fmt(oci)}</td></tr>
-        <tr onclick="openStatementItemDrawer('EQUITY')" class="bg-[var(--content)]/70 font-semibold hover:bg-[var(--primary)]/10 cursor-pointer transition-colors"><td class="py-2.5 px-4">기말자본 (${stats.shortLabel})</td><td class="py-2.5 px-3 text-right tabular-nums">${fmt(capStock)}</td><td class="py-2.5 px-3 text-right tabular-nums">${fmt(capSurplus)}</td><td class="py-2.5 px-3 text-right tabular-nums">${fmt(oci)}</td><td class="py-2.5 px-3 text-right tabular-nums">${fmt(endRetained)}</td><td class="py-2.5 px-4 text-right tabular-nums">${fmt(totalEquity)}</td></tr>
+        <tr onclick="openStatementItemDrawer('EQUITY')" class="bg-[var(--content)]/70 font-semibold hover:bg-[var(--primary)]/10 cursor-pointer transition-colors"><td class="py-2.5 px-4">기말자본 (${stats.label} 말일)</td><td class="py-2.5 px-3 text-right tabular-nums">${fmt(capStock)}</td><td class="py-2.5 px-3 text-right tabular-nums">${fmt(capSurplus)}</td><td class="py-2.5 px-3 text-right tabular-nums">${fmt(oci)}</td><td class="py-2.5 px-3 text-right tabular-nums">${fmt(endRetained)}</td><td class="py-2.5 px-4 text-right tabular-nums">${fmt(totalEquity)}</td></tr>
       </tbody></table>`;
   } else if (dartTab === 'CF') {
     wrap.innerHTML = `<table class="w-full text-left border-collapse text-xs">
       <thead><tr class="border-b border-[var(--border)] bg-[var(--content)] text-[var(--muted-foreground)]">
-        <th class="py-2.5 px-4 font-medium">${scopeName} 현금흐름표 항목</th><th class="py-2.5 px-4 text-right font-medium">당기 (${stats.label})</th><th class="py-2.5 px-4 text-right font-medium">전기 동기</th>
+        <th class="py-2.5 px-4 font-medium">${scopeName} 현금흐름표 항목</th><th class="py-2.5 px-4 text-right font-medium">당기 (${stats.label})</th><th class="py-2.5 px-4 text-right font-medium">${prevCompLabel}</th>
       </tr></thead>
       <tbody class="divide-y divide-[var(--card-border)]">
         ${row('I. 영업활동 현금흐름', cfOp, prevCfOp, true, false, '영업활동으로 유입·유출된 순현금입니다.', '당기순이익 + 비현금비용 + 운전자본 변동', 'CF_OP')}
@@ -2410,8 +2547,8 @@ function renderDartStatements(stats: any, taxSum: any): void {
         ${row('II. 투자활동 현금흐름 (장비·개발비 취득)', cfInv, prevCfInv, true, false, '자산 취득·처분 현금입니다.', '처분유입 − 취득지출', 'CF_INV')}
         ${row('III. 재무활동 현금흐름 (차입금 상환 등)', cfFin, prevCfFin, true, false, '자금 조달·상환입니다.', '차입 − 상환 − 배당', 'CF_FIN')}
         ${row('IV. 현금및현금성자산의 순증감 (I+II+III)', netCashFlow, prevNetCash, true, false, '당기 현금 순변동입니다.', '영업CF + 투자CF + 재무CF', 'CF_NET')}
-        ${row('V. 기초 현금및현금성자산', beginCash, prevBeginCash, false, false, '기초 현금입니다.', '전기말 현금', 'CF_BEGIN')}
-        ${row('VI. 기말 현금및현금성자산 (재무상태표 일치)', endCash, beginCash, true, false, '재무상태표 현금과 일치합니다.', 'IV. 순증감 + V. 기초 현금', 'CASH')}
+        ${row('V. 기초 현금및현금성자산', beginCash, prevBeginCash, false, false, '기간 시작일의 현금입니다.', startM === 0 ? '전기말 현금' : '연초 현금 + 1월~직전 달 순이익·현금흐름', 'CF_BEGIN')}
+        ${row('VI. 기말 현금및현금성자산 (재무상태표 일치)', endCash, prevEndCash, true, false, '재무상태표 현금과 일치합니다.', 'IV. 순증감 + V. 기초 현금', 'CASH')}
       </tbody></table>`;
   } else {
     const rows = stats.matchedLedger;
@@ -2756,7 +2893,11 @@ function setPayrollMonth(m: number): void {
   const slider = document.getElementById('bonus-slider') as HTMLInputElement | null;
   const targetMode = (saved?.mode as typeof bonusMode) || (bonusMode === 'INDIVIDUAL' ? 'INDIVIDUAL' : 'PROPORTIONAL');
   const targetTotal = saved ? Number(saved.total || 0) : 0;
-  if (slider) slider.value = String(Math.min(100000000, Math.max(0, targetTotal)));
+  if (slider) {
+    const t = Math.max(0, Math.round(targetTotal));
+    slider.max = String(Math.max(100000000, Math.ceil(t / 10000000) * 10000000));
+    slider.value = String(t);
+  }
   setBonusMode(targetMode, false);
 }
 
@@ -2764,14 +2905,70 @@ function onBonusMonthChange(val: string): void {
   setPayrollMonth(Number(val));
 }
 
-function onBonusSliderInput(val: string): void {
+function onBonusSliderInput(val: string, exact = false): void {
   if (bonusMode === 'INDIVIDUAL') {
     setBonusMode('PROPORTIONAL', false);
   }
   const slider = document.getElementById('bonus-slider') as HTMLInputElement | null;
-  if (slider) slider.value = val;
+  // 끌 때는 10만원 단위로 맞추고, 직접 입력한 금액은 원 단위 그대로 쓴다
+  const n = Math.max(0, Math.round(Number(val) || 0));
+  const amount = exact ? n : Math.round(n / 100000) * 100000;
+  if (slider) {
+    if (amount > Number(slider.max)) slider.max = String(Math.ceil(amount / 10000000) * 10000000);
+    slider.value = String(amount);
+  }
   syncBonusScheduleCurrentMonth();
   renderPayrollSim();
+}
+
+// 보너스 금액(예: 5,000,000원)을 눌러 정확한 금액을 입력한다
+function editBonusAmount(): void {
+  const btn = document.getElementById('bonus-display');
+  const wrap = document.getElementById('bonus-edit-wrap');
+  const input = document.getElementById('bonus-edit-input') as HTMLInputElement | null;
+  const slider = document.getElementById('bonus-slider') as HTMLInputElement | null;
+  if (!btn || !wrap || !input || !slider) return;
+  btn.classList.add('hidden');
+  wrap.classList.remove('hidden');
+  wrap.classList.add('inline-flex');
+  input.value = Number(slider.value || 0).toLocaleString('ko-KR');
+  input.focus();
+  input.select();
+  let done = false;
+  const finish = (apply: boolean) => {
+    if (done) return;
+    done = true;
+    input.onkeydown = null;
+    input.onblur = null;
+    input.oninput = null;
+    wrap.classList.add('hidden');
+    wrap.classList.remove('inline-flex');
+    btn.classList.remove('hidden');
+    if (!apply) return;
+    const raw = input.value.replace(/[^0-9]/g, '');
+    if (!raw) return;
+    const amount = Number(raw);
+    if (amount > 10000000000) {
+      showToast('보너스 총액은 100억원 이하로 입력하세요.');
+      return;
+    }
+    onBonusSliderInput(String(amount), true);
+    showToast(`보너스 총액을 ${amount.toLocaleString('ko-KR')}원으로 적용했습니다.`);
+  };
+  input.oninput = () => {
+    const digits = input.value.replace(/[^0-9]/g, '');
+    input.value = digits ? Number(digits).toLocaleString('ko-KR') : '';
+  };
+  input.onkeydown = (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      finish(true);
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      finish(false);
+    }
+  };
+  input.onblur = () => finish(true);
 }
 
 function setBonusMode(m: 'PROPORTIONAL' | 'EQUAL' | 'STAFF_ONLY' | 'INDIVIDUAL', persist = true): void {
@@ -2787,7 +2984,8 @@ function setBonusMode(m: 'PROPORTIONAL' | 'EQUAL' | 'STAFF_ONLY' | 'INDIVIDUAL',
     if (m === 'INDIVIDUAL') {
       const yearNum = Number(dashYear) || 2026;
       const sum = getMonthActiveEmployees(yearNum, payrollMonth).reduce((s, e) => s + (Number(e.customBonus) || 0), 0);
-      slider.value = String(Math.min(100000000, sum));
+      slider.max = String(Math.max(100000000, Math.ceil(sum / 10000000) * 10000000));
+      slider.value = String(sum);
     }
   }
   if (persist) {
@@ -3681,6 +3879,7 @@ function renderPayrollSim(): void {
       : isLowBracket
         ? `2억 이하 (${Math.round(corpTaxRates()[0] * 100)}% 구간)`
         : `2억 초과 (${Math.round(corpTaxRates()[1] * 100)}% 구간)`;
+  generateBonusAdvisory(true);
 }
 
 async function postMonthlyPayrollToLedger(): Promise<void> {
@@ -3751,7 +3950,7 @@ async function postAnnualPayrollToLedger(): Promise<void> {
   }
 }
 
-function generateBonusAdvisory(): void {
+function generateBonusAdvisory(silent = false): void {
   const B = getEffectiveMonthBonusTotal();
   const risk = B >= 70000000 ? '높음' : B >= 50000000 ? '보통' : '낮음';
   const badge = document.getElementById('sim-risk-badge')!;
@@ -3761,7 +3960,7 @@ function generateBonusAdvisory(): void {
     B <= 45000000
       ? `<div>▸ ${payrollMonth}월 보너스 ${fmt(B)} 지급은 과세표준 2억원 경계(${Math.round(corpTaxRates()[1] * 100)}% 구간) 절감 효과가 뛰어납니다</div><div>↳ 익년 1분기 고정비 유보 여력이 안정적입니다</div><div>↳ 당해 연도 손금 귀속을 위해 지급 월 결산 반영을 권장합니다</div>`
       : `<div>▸ ${payrollMonth}월 보너스 ${fmt(B)} 지급 시 2억원 이하 구간 이후 절세 한계효율이 ${Math.round(corpTaxRates()[0] * 100)}%로 낮아집니다</div><div>↳ 현금 유보 유지를 위해 3,500만~4,000만원 선 분할 지급을 검토하세요</div>`;
-  showToast('보너스·절세 의사결정 의견이 갱신되었습니다');
+  if (!silent) showToast('보너스·절세 의사결정 의견이 갱신되었습니다');
 }
 
 const GRANT_CATEGORY_FILTERS = [
@@ -4517,6 +4716,7 @@ function openStatementItemDrawer(key: string): void {
     openKpiDrawer('NET_PROFIT');
     return;
   }
+  pendingDrawerFromReport = true;
   openKpiDrawer(`STMT:${key}`);
 }
 
@@ -4525,6 +4725,9 @@ function openTaxCheckDrawer(checkId: string): void {
 }
 
 function openKpiDrawer(type: string): void {
+  // 재무보고서 항목에서 연 상세 창은 보고서 기간으로, 대시보드 카드에서 연 창은 대시보드 기간으로 보여 준다
+  kpiDrawerFromReport = pendingDrawerFromReport;
+  pendingDrawerFromReport = false;
   if (activeKpiDrawer !== type) {
     activeDrawerSubFilter = 'ALL';
   }
@@ -4542,6 +4745,7 @@ function openKpiDrawer(type: string): void {
 
 function closeKpiDrawer(): void {
   activeKpiDrawer = null;
+  kpiDrawerFromReport = false;
   activeDrawerSubFilter = 'ALL';
   const hdrActions = document.getElementById('drawer-header-actions');
   if (hdrActions) hdrActions.innerHTML = '';
@@ -5311,7 +5515,7 @@ function renderKpiDrawerContent(type: string): void {
   }
   const hdrActions = document.getElementById('drawer-header-actions');
   if (hdrActions) hdrActions.innerHTML = '';
-  const stats = getSelectedPeriodStats();
+  const stats = kpiDrawerFromReport ? getReportPeriodStats() : getSelectedPeriodStats();
   document.getElementById('drawer-period-badge')!.textContent = stats.label;
   const titleEl = document.getElementById('drawer-title')!;
   const subEl = document.getElementById('drawer-subtitle')!;
@@ -15744,6 +15948,9 @@ async function confirmDeleteJobRole(explicitTargetId?: string): Promise<void> {
 }
 
 Object.assign(window, {
+  editBonusAmount,
+  setDartPeriodType,
+  setDartPeriodKey,
   togglePayrollDeductDetail,
   saveInsuranceBasisSettings,
   orgZoom,

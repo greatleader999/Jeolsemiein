@@ -1682,3 +1682,44 @@ class ErpHrInsuranceTask(Base):
     done_by: Mapped[str] = mapped_column(String(100), nullable=False, default="")
     done_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class ErpHrEvaluation(Base):
+    """반기·연간 경량 성과평가. 목표 3~5개와 자기평가·팀장평가(S/A/B/C/D)를 기록하고 승인 등급으로 보너스를 추천한다."""
+
+    __tablename__ = "erp_hr_evaluations"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    eval_no: Mapped[str] = mapped_column(String(32), nullable=False, unique=True, index=True)
+    period: Mapped[str] = mapped_column(String(10), nullable=False, index=True)  # 2026-H1 · 2026-H2 · 2026
+    emp_id: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+    emp_name: Mapped[str] = mapped_column(String(80), nullable=False, default="")
+    goals: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    self_grade: Mapped[str] = mapped_column(String(1), nullable=False, default="")
+    self_comment: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    lead_grade: Mapped[str] = mapped_column(String(1), nullable=False, default="")
+    lead_comment: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    lead_by: Mapped[str] = mapped_column(String(100), nullable=False, default="")
+    final_grade: Mapped[str] = mapped_column(String(1), nullable=False, default="")
+    state: Mapped[str] = mapped_column(String(16), nullable=False, default="GOALS")  # GOALS · SELF_DONE · LEAD_DONE · APPROVED
+    approved_by: Mapped[str] = mapped_column(String(100), nullable=False, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class ErpHrTraining(Base):
+    """법정의무교육 이수 기록과 직무·품질 자격증 만료 관리."""
+
+    __tablename__ = "erp_hr_trainings"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    emp_id: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+    emp_name: Mapped[str] = mapped_column(String(80), nullable=False, default="")
+    kind: Mapped[str] = mapped_column(String(12), nullable=False, default="STATUTORY")  # STATUTORY · CERT
+    course_code: Mapped[str] = mapped_column(String(32), nullable=False, default="")
+    title: Mapped[str] = mapped_column(String(160), nullable=False, default="")
+    completed_date: Mapped[str] = mapped_column(String(10), nullable=False, default="")
+    expiry_date: Mapped[str] = mapped_column(String(10), nullable=False, default="", index=True)
+    evidence_note: Mapped[str] = mapped_column(String(300), nullable=False, default="")
+    created_by: Mapped[str] = mapped_column(String(100), nullable=False, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

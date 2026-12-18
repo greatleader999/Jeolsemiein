@@ -253,6 +253,18 @@ from app.services.hr_retire_guard_service import (
     get_hr_compliance_overview,
     get_retirement_simulation,
 )
+from app.services.hr_talent_service import (
+    add_training,
+    apply_bonus_recommendation,
+    approve_evaluation,
+    delete_training,
+    get_bonus_recommendation,
+    list_evaluations,
+    list_trainings,
+    save_evaluation_goals,
+    submit_lead_evaluation,
+    submit_self_evaluation,
+)
 from app.services.quality_service import (
     calibrate_gauge,
     create_capa_from_ncr,
@@ -8426,3 +8438,179 @@ def post_hr_insurance_task_done_route(
         return res
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+# ==================== Sprint 7-5 Routes: Lightweight Evaluation, Bonus Recommendation, Statutory Training & Certificates ====================
+
+
+def _hr_talent_call(fn, *args, **kwargs):
+    try:
+        return fn(*args, **kwargs)
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/hr/evaluations")
+def get_hr_evaluations_route(
+    period: str = "",
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_any_permission(db, current_user, ["hr_self", "hr_team", "hr_admin"], "성과평가 조회")
+    return _hr_talent_call(list_evaluations, db, current_user, period, **_hr_time_flags(db, current_user))
+
+
+@router.post("/hr/evaluations")
+def post_hr_evaluation_goals_route(
+    payload: dict[str, Any],
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_any_permission(db, current_user, ["hr_self", "hr_team", "hr_admin"], "성과평가 목표 등록")
+    return _hr_talent_call(
+        save_evaluation_goals,
+        db,
+        current_user,
+        str(payload.get("empId") or ""),
+        str(payload.get("period") or ""),
+        payload.get("goals"),
+        **_hr_time_flags(db, current_user),
+    )
+
+
+@router.post("/hr/evaluations/{eval_id}/self")
+def post_hr_evaluation_self_route(
+    eval_id: str,
+    payload: dict[str, Any],
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_any_permission(db, current_user, ["hr_self", "hr_team", "hr_admin"], "자기평가 입력")
+    return _hr_talent_call(
+        submit_self_evaluation, db, current_user, eval_id, str(payload.get("grade") or ""), str(payload.get("comment") or "")
+    )
+
+
+@router.post("/hr/evaluations/{eval_id}/lead")
+def post_hr_evaluation_lead_route(
+    eval_id: str,
+    payload: dict[str, Any],
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_any_permission(db, current_user, ["hr_team", "hr_admin"], "팀장 평가 입력")
+    return _hr_talent_call(
+        submit_lead_evaluation,
+        db,
+        current_user,
+        eval_id,
+        str(payload.get("grade") or ""),
+        str(payload.get("comment") or ""),
+        **_hr_time_flags(db, current_user),
+    )
+
+
+@router.post("/hr/evaluations/{eval_id}/approve")
+def post_hr_evaluation_approve_route(
+    eval_id: str,
+    payload: dict[str, Any],
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_any_permission(db, current_user, ["hr_admin"], "성과평가 최종 승인")
+    flags = _hr_time_flags(db, current_user)
+    res = _hr_talent_call(
+        approve_evaluation,
+        db,
+        current_user,
+        eval_id,
+        str(payload.get("finalGrade") or ""),
+        is_admin=flags["is_admin"],
+        can_hr_admin=flags["can_hr_admin"],
+    )
+    ev = res["evaluation"]
+    record_audit_log(
+        db,
+        actor_email=current_user.email,
+        actor_name=current_user.name,
+        module="HR_EVAL",
+        action="APPROVE",
+        entity_type="EVALUATION",
+        entity_id=ev["id"],
+        summary=f"{ev['empName']} {ev['period']} 최종 등급 {ev['finalGrade']} 승인",
+    )
+    return res
+
+
+@router.get("/hr/evaluations/bonus-recommendation")
+def get_hr_bonus_recommendation_route(
+    period: str,
+    poolKrw: int = 0,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_any_permission(db, current_user, ["hr_admin"], "성과 보너스 추천 조회")
+    return _hr_talent_call(get_bonus_recommendation, db, period, poolKrw)
+
+
+@router.post("/hr/evaluations/bonus-recommendation/apply")
+def post_hr_bonus_recommendation_apply_route(
+    payload: dict[str, Any],
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_any_permission(db, current_user, ["hr_admin"], "성과 보너스 급여 반영")
+    if not (_is_admin_user(db, current_user) or user_has_permission(db, current_user, "payroll")):
+        raise HTTPException(status_code=403, detail="급여·보너스 권한이 있어야 개별 보너스에 반영할 수 있습니다.")
+    res = _hr_talent_call(
+        apply_bonus_recommendation, db, str(payload.get("period") or ""), int(payload.get("poolKrw") or 0)
+    )
+    record_audit_log(
+        db,
+        actor_email=current_user.email,
+        actor_name=current_user.name,
+        module="HR_EVAL",
+        action="APPLY_BONUS",
+        entity_type="BONUS_RECOMMENDATION",
+        entity_id=res["period"],
+        summary=f"{res['period']} 성과 보너스 {res['appliedCount']}명 · {res['allocatedKrw']:,}원 개별 보너스 반영",
+    )
+    return res
+
+
+@router.get("/hr/trainings")
+def get_hr_trainings_route(
+    refYear: int = 0,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_any_permission(db, current_user, ["hr_self", "hr_team", "hr_admin"], "법정교육·자격 조회")
+    return _hr_talent_call(list_trainings, db, current_user, refYear or None, **_hr_time_flags(db, current_user))
+
+
+@router.post("/hr/trainings")
+def post_hr_training_route(
+    payload: dict[str, Any],
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_any_permission(db, current_user, ["hr_self", "hr_team", "hr_admin"], "법정교육·자격 등록")
+    flags = _hr_time_flags(db, current_user)
+    return _hr_talent_call(
+        add_training, db, current_user, payload, is_admin=flags["is_admin"], can_hr_admin=flags["can_hr_admin"]
+    )
+
+
+@router.delete("/hr/trainings/{training_id}")
+def delete_hr_training_route(
+    training_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_any_permission(db, current_user, ["hr_self", "hr_team", "hr_admin"], "법정교육·자격 삭제")
+    flags = _hr_time_flags(db, current_user)
+    return _hr_talent_call(
+        delete_training, db, current_user, training_id, is_admin=flags["is_admin"], can_hr_admin=flags["can_hr_admin"]
+    )

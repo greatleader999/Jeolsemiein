@@ -941,6 +941,7 @@
             <button type="button" id="btn-hr-sub-PROFILE" onclick="setHrSubTab('PROFILE')" class="px-3 py-1.5 rounded-lg text-[11px] font-medium bg-[var(--content)] text-[var(--muted-foreground)] border border-[var(--card-border)]">인사기록 · 발령 · 증명서</button>
             <button type="button" id="btn-hr-sub-ATTEND" onclick="setHrSubTab('ATTEND')" class="px-3 py-1.5 rounded-lg text-[11px] font-medium bg-[var(--content)] text-[var(--muted-foreground)] border border-[var(--card-border)]">출퇴근 · 주 52시간 · 휴가</button>
             <button type="button" id="btn-hr-sub-RETIRE" onclick="setHrSubTab('RETIRE')" class="px-3 py-1.5 rounded-lg text-[11px] font-medium bg-[var(--content)] text-[var(--muted-foreground)] border border-[var(--card-border)]">퇴직금 · 4대보험 · 세무가드</button>
+            <button type="button" id="btn-hr-sub-TALENT" onclick="setHrSubTab('TALENT')" class="px-3 py-1.5 rounded-lg text-[11px] font-medium bg-[var(--content)] text-[var(--muted-foreground)] border border-[var(--card-border)]">성과 · 교육 · 자격</button>
           </div>
 
           <div id="hr-sub-ORG" class="space-y-4">
@@ -1357,6 +1358,96 @@
                 <div class="font-semibold">청년 소득세 90% 감면 만료</div>
                 <div class="text-[11px] text-[var(--muted-foreground)]">조세특례제한법 제30조 · 취업일부터 5년이 되는 달의 말일까지</div>
                 <div id="hr-youth-list" class="space-y-1.5"></div>
+              </div>
+            </div>
+          </div>
+          <div id="hr-sub-TALENT" class="hidden space-y-4">
+            <!-- Sprint 7-5: 경량 성과평가 · 보너스 추천 · 법정의무교육 · 자격증 -->
+            <div class="flex flex-wrap items-end justify-between gap-2">
+              <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">평가 기간</span>
+                <select id="hr-eval-period" onchange="loadHrTalent()" class="px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]"></select>
+              </label>
+              <span class="text-[11px] text-[var(--muted-foreground)]">목표 등록, 자기평가, 팀장평가, HR 승인 순서 · 등급 S 탁월 · A 우수 · B 보통 · C 미흡 · D 부진</span>
+            </div>
+            <div id="hr-eval-kpis" class="grid grid-cols-2 lg:grid-cols-5 gap-3"></div>
+
+            <div class="p-4 rounded-xl bg-[var(--card)] border border-[var(--border)] space-y-2.5">
+              <div class="font-semibold">성과평가 진행 현황</div>
+              <div class="overflow-x-auto">
+                <table class="w-full min-w-[900px] text-left">
+                  <thead class="text-[var(--muted-foreground)] border-b border-[var(--card-border)]">
+                    <tr><th class="p-2.5 font-medium">임직원</th><th class="p-2.5 font-medium">목표 (가중치)</th><th class="p-2.5 font-medium">자기평가</th><th class="p-2.5 font-medium">팀장평가</th><th class="p-2.5 font-medium">최종</th><th class="p-2.5 font-medium">상태</th><th class="p-2.5 font-medium text-right">처리</th></tr>
+                  </thead>
+                  <tbody id="hr-eval-tbody" class="divide-y divide-[var(--card-border)]"></tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              <div class="p-4 rounded-xl bg-[var(--card)] border border-[var(--border)] space-y-2.5">
+                <div class="font-semibold">평가 목표 등록</div>
+                <div class="text-[11px] text-[var(--muted-foreground)]">목표 1~5개, 가중치 합계 100% · 팀장 평가 전까지 수정할 수 있습니다.</div>
+                <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">대상</span><select id="hr-goal-emp" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]"></select></label>
+                <div id="hr-goal-rows" class="space-y-1.5"></div>
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <button type="button" onclick="addHrGoalRow()" class="btn-secondary h-8 px-3 rounded-lg font-medium">목표 추가</button>
+                  <span id="hr-goal-sum" class="text-[11px] tabular-nums text-[var(--muted-foreground)]"></span>
+                  <button type="button" onclick="saveHrGoals()" class="btn-primary h-8 px-3 rounded-lg font-medium">목표 저장</button>
+                </div>
+              </div>
+
+              <div id="hr-bonus-card" class="hidden p-4 rounded-xl bg-[var(--card)] border border-[var(--border)] space-y-2.5">
+                <div class="font-semibold">성과 연동 보너스 추천</div>
+                <div class="text-[11px] text-[var(--muted-foreground)]">승인 등급 가중치(S 1.5 · A 1.2 · B 1.0 · C 0.8 · D 0.5) × 기본급 비율로 재원을 나눕니다. 반영하면 급여·보너스의 개별 보너스 금액이 바뀝니다.</div>
+                <div class="flex flex-wrap items-end gap-2">
+                  <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">보너스 재원 (원)</span><input id="hr-bonus-pool" type="number" min="0" step="100000" value="10000000" class="w-40 px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] text-right tabular-nums" /></label>
+                  <button type="button" onclick="loadHrBonusRecommendation()" class="btn-secondary h-8 px-3 rounded-lg font-medium">추천액 계산</button>
+                  <button type="button" id="hr-bonus-apply-btn" onclick="applyHrBonusRecommendation()" class="btn-primary h-8 px-3 rounded-lg font-medium">개별 보너스에 반영</button>
+                </div>
+                <div id="hr-bonus-result" class="text-[11px]"></div>
+              </div>
+            </div>
+
+            <div class="flex flex-wrap items-end justify-between gap-2 pt-2">
+              <div class="font-semibold">법정의무교육 · 자격증</div>
+              <span class="text-[11px] text-[var(--muted-foreground)]">자격증은 만료 30일 전부터 알림센터에 경고가 올라갑니다.</span>
+            </div>
+            <div id="hr-train-kpis" class="grid grid-cols-2 lg:grid-cols-4 gap-3"></div>
+            <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+              <div class="lg:col-span-2 p-4 rounded-xl bg-[var(--card)] border border-[var(--border)] space-y-2.5">
+                <div class="font-semibold"><span id="hr-train-year"></span>년 5대 법정의무교육 이수 현황</div>
+                <div class="overflow-x-auto">
+                  <table class="w-full min-w-[720px] text-left">
+                    <thead id="hr-train-thead" class="text-[var(--muted-foreground)] border-b border-[var(--card-border)]"></thead>
+                    <tbody id="hr-train-tbody" class="divide-y divide-[var(--card-border)]"></tbody>
+                  </table>
+                </div>
+              </div>
+              <div class="p-4 rounded-xl bg-[var(--card)] border border-[var(--border)] space-y-2.5">
+                <div class="font-semibold">이수·자격 등록</div>
+                <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">대상</span><select id="hr-train-emp" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]"></select></label>
+                <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">구분</span>
+                  <select id="hr-train-kind" onchange="onHrTrainKindChange()" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]"><option value="STATUTORY">법정의무교육 이수</option><option value="CERT">직무·품질 자격증</option></select>
+                </label>
+                <label id="hr-train-course-wrap" class="space-y-1 block"><span class="text-[var(--muted-foreground)]">과정</span><select id="hr-train-course" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]"></select></label>
+                <label id="hr-train-title-wrap" class="hidden space-y-1 block"><span class="text-[var(--muted-foreground)]">자격증 이름</span><input id="hr-train-title" type="text" placeholder="예: ISO 9001 내부심사원" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" /></label>
+                <div class="grid grid-cols-2 gap-2">
+                  <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">이수·취득일</span><input id="hr-train-done" type="date" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] tabular-nums" /></label>
+                  <label id="hr-train-exp-wrap" class="hidden space-y-1 block"><span class="text-[var(--muted-foreground)]">만료일</span><input id="hr-train-exp" type="date" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] tabular-nums" /></label>
+                </div>
+                <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">증빙 메모</span><input id="hr-train-note" type="text" placeholder="수료증 번호, 교육기관 등" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" /></label>
+                <button type="button" onclick="submitHrTraining()" class="btn-primary w-full h-8 rounded-lg font-medium">등록</button>
+              </div>
+            </div>
+            <div class="p-4 rounded-xl bg-[var(--card)] border border-[var(--border)] space-y-2.5">
+              <div class="font-semibold">자격증 만료 관리</div>
+              <div class="overflow-x-auto">
+                <table class="w-full min-w-[640px] text-left">
+                  <thead class="text-[var(--muted-foreground)] border-b border-[var(--card-border)]">
+                    <tr><th class="p-2.5 font-medium">임직원</th><th class="p-2.5 font-medium">자격증</th><th class="p-2.5 font-medium">취득일</th><th class="p-2.5 font-medium">만료일</th><th class="p-2.5 font-medium">상태</th><th class="p-2.5 font-medium text-right">처리</th></tr>
+                  </thead>
+                  <tbody id="hr-cert-tbody" class="divide-y divide-[var(--card-border)]"></tbody>
+                </table>
               </div>
             </div>
           </div>

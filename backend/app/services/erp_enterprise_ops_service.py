@@ -811,6 +811,17 @@ def get_unified_notifications(db: Session, user: User, allowed_domains: set[str]
             from app.services.hr_retire_guard_service import build_hr_compliance_notifications
 
             hr_items.extend(build_hr_compliance_notifications(db, user))
+        from app.services.hr_talent_service import build_hr_talent_notifications
+
+        hr_items.extend(
+            build_hr_talent_notifications(
+                db,
+                user,
+                is_admin=resolve_access_level(db, user) == "ADMIN",
+                can_hr_admin=user_has_permission(db, user, "hr_admin"),
+                can_hr_team=user_has_permission(db, user, "hr_team"),
+            )
+        )
         cat_counts["HR"] += len(hr_items)
         items.extend(hr_items)
 

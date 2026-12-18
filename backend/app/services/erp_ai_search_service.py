@@ -1847,6 +1847,10 @@ def build_erp_ai_intelligence(
     want_budget = any(k in ql for k in ("예산", "bva", "예산초과", "소진율"))
     want_project = any(k in ql for k in ("프로젝트", "수주별 손익", "잡코스팅", "job costing", "적자 프로젝트"))
     want_hr_expense = any(k in ql for k in ("근태", "연차", "휴가", "연장근무", "지출결의", "경비청구", "법인카드 결의"))
+    # Sprint 7-5: 절세AI HR 코파일럿 (hr 도메인, 권한 범위 그대로 적용)
+    want_hr_52h = any(k in ql for k in ("52시간", "주52", "주 52", "초과근로", "연장근로", "근로시간"))
+    want_hr_retire = any(k in ql for k in ("퇴직금", "퇴직충당", "퇴직급여", "4대보험", "취득신고", "상실신고", "청년 감면", "청년감면", "임원 퇴직"))
+    want_hr_talent = any(k in ql for k in ("법정교육", "의무교육", "자격증", "자격 만료", "성과평가", "평가 등급", "보너스 추천", "인사평가"))
     want_expense_v6 = any(
         k in ql
         for k in (
@@ -2502,6 +2506,131 @@ def build_erp_ai_intelligence(
                 tab="payroll", sub_tab="EXPENSE", entity_id="EXPENSE", action_label="지출결의 관리 열기",
             )
         )
+
+    if (want_hr_52h or want_hr_retire or want_hr_talent) and "hr" in allowed_domains:
+        has_high_specificity_match = True
+        from app.services.auth_service import user_has_permission as _uhp
+
+        hr_flags = {
+            "is_admin": resolve_access_level(db, user) == "ADMIN",
+            "can_hr_admin": _uhp(db, user, "hr_admin"),
+            "can_hr_team": _uhp(db, user, "hr_team"),
+        }
+        hr_mgr = hr_flags["is_admin"] or hr_flags["can_hr_admin"]
+        hr_insight: dict[str, Any] = {}
+        if want_hr_52h:
+            from app.services.hr_time_52h_service import get_hr_time_52h_overview
+
+            ov = get_hr_time_52h_overview(db, user, **hr_flags)
+            ranked = sorted(ov["employees"], key=lambda r: -float(r["weekTotalHours"]))
+            risky = [r for r in ranked if r["riskLevel"] in ("WARNING", "CRITICAL")]
+            scope_txt = {"ADMIN_ALL": "전사", "TEAM_SCOPE": "우리 팀", "SELF_ONLY": "본인"}.get(ov["scopeMode"], "")
+            hr_insight["weekly52h"] = {
+                "scopeMode": ov["scopeMode"],
+                "weekStart": ov["weekStart"],
+                "weekEnd": ov["weekEnd"],
+                "riskyCount": len(risky),
+                "pendingOvertimeCount": ov["kpis"]["pendingOvertimeCount"],
+            }
+            lines = [f"**주 52시간 현황 ({scope_txt} · {ov['weekStart']} ~ {ov['weekEnd']})**"]
+            if risky:
+                lines.append(f"• 경보 대상 **{len(risky)}명** (주의 44시간 이상 · 위험 48시간 이상)")
+            else:
+                lines.append("• 이번 주 44시간을 넘긴 직원이 없습니다.")
+            for r in ranked[:5]:
+                extra = f" · 사전 미승인 연장 {r['weekUnapprovedExtraHours']}h" if r["weekUnapprovedExtraHours"] else ""
+                lines.append(
+                    f"  - **{r['empName']}** ({r['deptName']}): {r['weekTotalHours']}h · 남은 {r['remaining52h']}h · {r['riskLevel']}{extra}"
+                )
+            if ov["kpis"]["pendingOvertimeCount"]:
+                lines.append(f"• 연장근로 사전승인 대기 **{ov['kpis']['pendingOvertimeCount']}건**: 승인 시 52시간 초과 여부를 다시 검사합니다.")
+            if risky:
+                lines.append("• 조치: 위험 직원은 남은 기간 연장근로를 막고, 필요하면 다음 주로 업무를 옮기거나 보상휴가를 검토하세요.")
+            answer_sections.append("\n".join(lines))
+            action_candidates.append(
+                _make_item(
+                    rec_id="HR-52H", domain="hr", domain_label="주 52시간", code="HR-52H",
+                    title="출퇴근 · 주 52시간 · 휴가", subtitle=f"경보 {len(risky)}명",
+                    badge=f"경보 {len(risky)}" if risky else "SAFE", badge_tone="warning" if risky else "success",
+                    tab="hr", sub_tab="ATTEND", entity_id="ATTEND", action_label="52시간 현황 열기",
+                )
+            )
+        if want_hr_retire:
+            from app.services.hr_retire_guard_service import get_hr_compliance_overview, get_retirement_simulation
+
+            sim = get_retirement_simulation(db, user, is_admin=hr_mgr, can_hr_admin=hr_flags["can_hr_admin"])
+            k = sim["kpis"]
+            hr_insight["retirement"] = {"scopeMode": sim["scopeMode"], "kpis": k}
+            if sim["scopeMode"] == "SELF_ONLY":
+                mine = sim["employees"][0] if sim["employees"] else None
+                lines = ["**내 예상 퇴직금**"]
+                if mine:
+                    lines.append(
+                        f"• 재직 {mine['serviceDays']:,}일 · 1일 {('평균' if mine['dailyWageBasis'] == 'AVERAGE' else '통상')}임금 기준 **{mine['severanceKrw']:,}원**"
+                        + ("" if mine["eligible"] else " (1년 미만이라 아직 지급 대상이 아닙니다)")
+                    )
+                else:
+                    lines.append("• 인사 기록에서 본인 정보를 찾지 못했습니다.")
+            else:
+                lines = [
+                    "**퇴직금 · 4대보험 · 세무가드**",
+                    f"• 퇴직급여충당부채 추계 **{k['totalSeveranceLiabilityKrw']:,}원** (대상 {k['eligibleCount']}/{k['employeeCount']}명) · 월 적립 추천 {k['monthlyAccrualKrw']:,}원",
+                ]
+                for r in sim["employees"]:
+                    ex = r.get("executive")
+                    if ex and ex.get("flags"):
+                        lines.append(f"  - 임원 **{r['empName']}**: " + " / ".join(ex["flags"]))
+                if hr_mgr:
+                    comp = get_hr_compliance_overview(db)
+                    ck = comp["kpis"]
+                    hr_insight["compliance"] = ck
+                    lines.append(
+                        f"• 4대보험 신고: 기한 경과 **{ck['overdueTaskCount']}건** · 7일 이내 {ck['dueSoonTaskCount']}건 · 미완료 {ck['openTaskCount']}건"
+                    )
+                    for t in [t for t in comp["insuranceTasks"] if t["status"] in ("OVERDUE", "DUE_SOON")][:4]:
+                        lines.append(f"  - {t['empName']} {t['title']} (기한 {t['dueDate']})")
+                    yd = [y for y in comp["youthReductions"] if y["status"] == "D60"]
+                    if yd:
+                        lines.append("• 청년 소득세 감면 만료 60일 이내: " + ", ".join(f"{y['empName']}({y['expiryDate']})" for y in yd))
+            answer_sections.append("\n".join(lines))
+            action_candidates.append(
+                _make_item(
+                    rec_id="HR-RETIRE", domain="hr", domain_label="퇴직금·세무가드", code="HR-RETIRE",
+                    title="퇴직금 · 4대보험 · 세무가드", subtitle=f"충당부채 {k['totalSeveranceLiabilityKrw']:,}원",
+                    badge="RETIRE", badge_tone="primary",
+                    tab="hr", sub_tab="RETIRE", entity_id="RETIRE", action_label="퇴직금 시뮬레이터 열기",
+                )
+            )
+        if want_hr_talent:
+            from app.services.hr_talent_service import list_evaluations, list_trainings
+
+            tr = list_trainings(db, user, None, **hr_flags)
+            ev = list_evaluations(db, user, "", **hr_flags)
+            tk, ek = tr["kpis"], ev["kpis"]
+            hr_insight["talent"] = {"training": tk, "evaluation": ek, "period": ev["period"]}
+            lines = [
+                f"**성과평가 · 법정교육 · 자격증 ({tr['refYear']}년)**",
+                f"• 법정의무교육 이수율 **{tk['statutoryCompletionPct']}%** · 미이수 {tk['statutoryMissingCount']}건 · 5개 과정 모두 이수 {tk['fullyDoneEmployeeCount']}/{tk['employeeCount']}명",
+                f"• 자격증: 30일 이내 만료 **{tk['certDueSoonCount']}건** · 만료 {tk['certExpiredCount']}건",
+            ]
+            for c in [c for c in tr["certificates"] if c["status"] in ("DUE_SOON", "EXPIRED")][:4]:
+                lines.append(f"  - {c['empName']} {c['title']} (만료 {c['expiryDate']})")
+            lines.append(
+                f"• {ev['period']} 성과평가: 대상 {ek['targetCount']}명 · 자기평가 {ek['selfDoneCount']} · 팀장평가 대기 {ek['awaitingLeadCount']} · 승인 대기 {ek['awaitingApprovalCount']} · 승인 {ek['approvedCount']}"
+            )
+            if hr_mgr and ek["approvedCount"]:
+                lines.append("• 승인 등급은 인사 · HR > 성과 · 교육 화면에서 보너스 재원을 넣어 개인별 추천액으로 나누고 급여의 개별 보너스에 반영할 수 있습니다.")
+            answer_sections.append("\n".join(lines))
+            action_candidates.append(
+                _make_item(
+                    rec_id="HR-TALENT", domain="hr", domain_label="성과·교육", code="HR-TALENT",
+                    title="성과평가 · 법정교육 · 자격증", subtitle=f"이수율 {tk['statutoryCompletionPct']}%",
+                    badge=f"만료임박 {tk['certDueSoonCount']}" if tk["certDueSoonCount"] else "OK",
+                    badge_tone="warning" if tk["certDueSoonCount"] or tk["certExpiredCount"] else "success",
+                    tab="hr", sub_tab="TALENT", entity_id="TALENT", action_label="성과·교육 열기",
+                )
+            )
+        domain_insights["hrCopilot"] = hr_insight
 
     if want_closing and ("mdm" in allowed_domains or "ledger" in allowed_domains):
         has_high_specificity_match = True

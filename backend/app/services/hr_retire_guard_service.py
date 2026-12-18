@@ -350,6 +350,7 @@ def get_hr_compliance_overview(db: Session, ref_date: str = "") -> dict[str, Any
         "kpis": {
             "openTaskCount": sum(1 for t in tasks if not t["done"]),
             "overdueTaskCount": sum(1 for t in tasks if t["status"] == "OVERDUE"),
+            "dueSoonTaskCount": sum(1 for t in tasks if t["status"] == "DUE_SOON"),
             "youthCount": len(youth),
             "youthExpiringCount": sum(1 for y in youth if y["status"] == "D60"),
         },

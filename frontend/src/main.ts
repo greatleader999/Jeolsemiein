@@ -6213,8 +6213,8 @@ function navigateToErpDeepLink(action: ErpDeepLinkAction): void {
     }
   } else if (action.tab === 'mdm' && (sub === 'ITEMS' || sub === 'PARTNERS' || sub === 'PERIOD' || sub === 'ASSETS' || sub === 'CASHFLOW' || sub === 'BUDGET' || sub === 'PROJECT' || sub === 'AUDIT')) {
     setMdmSubTab(sub);
-  } else if (action.tab === 'hr' && (sub === 'ORG' || sub === 'PROFILE' || sub === 'ATTEND' || sub === 'RETIRE')) {
-    setHrSubTab(sub as 'ORG' | 'PROFILE' | 'ATTEND' | 'RETIRE');
+  } else if (action.tab === 'hr' && (sub === 'ORG' || sub === 'PROFILE' || sub === 'ATTEND' || sub === 'RETIRE' || sub === 'TALENT')) {
+    setHrSubTab(sub as 'ORG' | 'PROFILE' | 'ATTEND' | 'RETIRE' | 'TALENT');
   } else if (action.tab === 'payroll' && sub === 'ATTEND' && canAccessTab('hr')) {
     // Sprint 7-3: 근태·연차 딥링크는 인사·HR > 출퇴근·주 52시간 화면으로 연결한다.
     switchTab('hr');
@@ -12383,8 +12383,8 @@ async function deleteEliminationNow(elimId: string): Promise<void> {
 }
 
 // ==================== Sprint 7-1 & 7-2: 동적 직무 역할 · 조직도 · 인사카드 · 발령 · 증명서 ====================
-function setHrSubTab(sub: 'ORG' | 'PROFILE' | 'ATTEND' | 'RETIRE'): void {
-  (['ORG', 'PROFILE', 'ATTEND', 'RETIRE'] as const).forEach((k) => {
+function setHrSubTab(sub: 'ORG' | 'PROFILE' | 'ATTEND' | 'RETIRE' | 'TALENT'): void {
+  (['ORG', 'PROFILE', 'ATTEND', 'RETIRE', 'TALENT'] as const).forEach((k) => {
     document.getElementById(`hr-sub-${k}`)?.classList.toggle('hidden', k !== sub);
     const btn = document.getElementById(`btn-hr-sub-${k}`);
     if (btn) {
@@ -12402,6 +12402,9 @@ function setHrSubTab(sub: 'ORG' | 'PROFILE' | 'ATTEND' | 'RETIRE'): void {
   }
   if (sub === 'RETIRE') {
     void loadHrRetirement();
+  }
+  if (sub === 'TALENT') {
+    void loadHrTalent();
   }
 }
 
@@ -13051,6 +13054,424 @@ async function loadHrCompliance(): Promise<void> {
     }
   } catch (err: any) {
     showToast(err?.message || '4대보험·청년감면 가드 조회 실패');
+  }
+}
+
+// ==================== Sprint 7-5: 성과평가 · 보너스 추천 · 법정교육 · 자격증 ====================
+let hrTalentEval: any = null;
+let hrTalentTrain: any = null;
+let hrBonusLast: { period: string; pool: number } | null = null;
+const HR_GRADES = ['S', 'A', 'B', 'C', 'D'];
+const HR_EVAL_STATE: Record<string, [string, string]> = {
+  GOALS: ['목표 등록', 'bg-[var(--content)] text-[var(--muted-foreground)]'],
+  SELF_DONE: ['팀장평가 대기', 'bg-[var(--warning)]/15 text-[var(--warning)]'],
+  LEAD_DONE: ['승인 대기', 'bg-[var(--primary)]/15 text-[var(--primary)]'],
+  APPROVED: ['확정', 'bg-[var(--success)]/15 text-[var(--success)]'],
+};
+
+function hrTalentTile(label: string, val: string, cls = ''): string {
+  return `<div class="p-3 rounded-xl bg-[var(--card)] border border-[var(--border)]"><div class="text-[var(--muted-foreground)]">${label}</div><div class="text-base font-semibold tabular-nums mt-0.5 ${cls}">${val}</div></div>`;
+}
+
+function hrGradeSelect(id: string, cur = ''): string {
+  return `<select id="${id}" class="h-6 px-1 rounded bg-[var(--content)] border border-[var(--border)] text-[11px]">${HR_GRADES.map(
+    (g) => `<option value="${g}" ${g === cur ? 'selected' : ''}>${g}</option>`
+  ).join('')}</select>`;
+}
+
+function hrGoalRowHtml(title = '', weight = 0): string {
+  return `<div class="hr-goal-row grid grid-cols-[1fr_72px_28px] gap-1.5 items-center">
+    <input type="text" value="${escHtml(title)}" placeholder="목표 (예: 신제품 양산 일정 준수)" class="hr-goal-title px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" oninput="updateHrGoalSum()" />
+    <input type="number" min="5" max="100" step="5" value="${weight || ''}" placeholder="%" class="hr-goal-weight px-2 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] text-right tabular-nums" oninput="updateHrGoalSum()" />
+    <button type="button" onclick="this.closest('.hr-goal-row').remove(); updateHrGoalSum()" class="h-7 rounded-lg text-[var(--muted-foreground)] hover:text-[var(--error)]" aria-label="목표 삭제">×</button>
+  </div>`;
+}
+
+function addHrGoalRow(): void {
+  const box = document.getElementById('hr-goal-rows');
+  if (!box) return;
+  if (box.querySelectorAll('.hr-goal-row').length >= 5) {
+    showToast('목표는 5개까지 등록할 수 있습니다.');
+    return;
+  }
+  box.insertAdjacentHTML('beforeend', hrGoalRowHtml());
+  updateHrGoalSum();
+}
+
+function updateHrGoalSum(): void {
+  const sum = Array.from(document.querySelectorAll<HTMLInputElement>('#hr-goal-rows .hr-goal-weight')).reduce(
+    (s, el) => s + (Number(el.value) || 0),
+    0
+  );
+  const el = document.getElementById('hr-goal-sum');
+  if (el) {
+    el.textContent = `가중치 합계 ${sum}%`;
+    el.style.color = sum === 100 ? 'var(--success)' : 'var(--warning)';
+  }
+}
+
+function fillHrGoalForm(): void {
+  const sel = document.getElementById('hr-goal-emp') as HTMLSelectElement | null;
+  const box = document.getElementById('hr-goal-rows');
+  if (!sel || !box || !hrTalentEval) return;
+  const ev = (hrTalentEval.evaluations || []).find((x: any) => x.empId === sel.value);
+  const goals: any[] = ev?.goals?.length ? ev.goals : [{ title: '', weight: 60 }, { title: '', weight: 40 }];
+  box.innerHTML = goals.map((g) => hrGoalRowHtml(g.title, g.weight)).join('');
+  updateHrGoalSum();
+}
+
+async function loadHrTalent(): Promise<void> {
+  if (!canAccessTab('hr')) return;
+  const isMgr = hasPerm('hr_admin');
+  const pSel = document.getElementById('hr-eval-period') as HTMLSelectElement | null;
+  if (pSel && !pSel.options.length) {
+    const y = new Date().getFullYear();
+    const cur = `${y}-${new Date().getMonth() < 6 ? 'H1' : 'H2'}`;
+    const label = (p: string) => (p.endsWith('-H1') ? `${p.slice(0, 4)} 상반기` : p.endsWith('-H2') ? `${p.slice(0, 4)} 하반기` : `${p} 연간`);
+    pSel.innerHTML = [`${y}-H1`, `${y}-H2`, `${y}`, `${y - 1}-H2`]
+      .map((p) => `<option value="${p}" ${p === cur ? 'selected' : ''}>${label(p)}</option>`)
+      .join('');
+  }
+  document.getElementById('hr-bonus-card')?.classList.toggle('hidden', !isMgr);
+  const applyBtn = document.getElementById('hr-bonus-apply-btn') as HTMLButtonElement | null;
+  if (applyBtn) {
+    applyBtn.disabled = !hasPerm('payroll');
+    applyBtn.title = hasPerm('payroll') ? '' : '급여·보너스 권한이 있어야 반영할 수 있습니다.';
+  }
+  try {
+    const [ev, tr] = await Promise.all([
+      apiGet<any>(`/api/hr/evaluations?period=${encodeURIComponent(pSel?.value || '')}`),
+      apiGet<any>('/api/hr/trainings'),
+    ]);
+    hrTalentEval = ev;
+    hrTalentTrain = tr;
+    renderHrEvaluations();
+    renderHrTrainings();
+  } catch (err: any) {
+    showToast(err?.message || '성과·교육 현황 조회 실패');
+  }
+}
+
+function renderHrEvaluations(): void {
+  const ev = hrTalentEval;
+  if (!ev) return;
+  const k = ev.kpis || {};
+  const kBox = document.getElementById('hr-eval-kpis');
+  if (kBox) {
+    kBox.innerHTML =
+      hrTalentTile('평가 대상', `${k.startedCount || 0} / ${k.targetCount || 0}명`) +
+      hrTalentTile('자기평가 완료', `${k.selfDoneCount || 0}명`) +
+      hrTalentTile('팀장평가 대기', `${k.awaitingLeadCount || 0}건`, k.awaitingLeadCount ? 'text-[var(--warning)]' : '') +
+      hrTalentTile('승인 대기', `${k.awaitingApprovalCount || 0}건`, k.awaitingApprovalCount ? 'text-[var(--primary)]' : '') +
+      hrTalentTile('확정 등급', HR_GRADES.map((g) => `${g}&nbsp;${ev.gradeDistribution?.[g] || 0}`).join(' · '), 'text-[13px]');
+  }
+  const isLead = hasPerm('hr_team');
+  const isMgr = hasPerm('hr_admin');
+  const rows: any[] = ev.evaluations || [];
+  const gradeCell = (g: string, by = '') =>
+    g
+      ? `<span class="font-semibold">${escHtml(g)}</span>${by ? `<div class="text-[10px] text-[var(--muted-foreground)]">${escHtml(by)}</div>` : ''}`
+      : '<span class="text-[var(--muted-foreground)]">-</span>';
+  const tBody = document.getElementById('hr-eval-tbody');
+  if (tBody) {
+    tBody.innerHTML = rows.length
+      ? rows
+          .map((r) => {
+            const [lbl, cls] = HR_EVAL_STATE[r.state] || HR_EVAL_STATE.GOALS;
+            const acts: string[] = [];
+            if (r.isMine && (r.state === 'GOALS' || r.state === 'SELF_DONE')) {
+              acts.push(
+                `${hrGradeSelect(`hr-self-${r.id}`, r.selfGrade || 'B')}<button type="button" onclick="submitHrSelfEval('${escHtml(r.id)}')" class="btn-secondary h-6 px-2 rounded text-[10px]">자기평가</button>`
+              );
+            }
+            if (isLead && !r.isMine && r.state !== 'APPROVED') {
+              acts.push(
+                `${hrGradeSelect(`hr-lead-${r.id}`, r.leadGrade || r.selfGrade || 'B')}<button type="button" onclick="submitHrLeadEval('${escHtml(r.id)}')" class="btn-secondary h-6 px-2 rounded text-[10px]">팀장평가</button>`
+              );
+            }
+            if (isMgr && !r.isMine && r.state === 'LEAD_DONE') {
+              acts.push(
+                `<button type="button" onclick="approveHrEval('${escHtml(r.id)}')" class="btn-primary h-6 px-2 rounded text-[10px]">${escHtml(r.leadGrade)} 등급 승인</button>`
+              );
+            }
+            const goals = (r.goals || [])
+              .map((g: any) => `${escHtml(g.title)} <span class="text-[var(--muted-foreground)]">${Number(g.weight) || 0}%</span>`)
+              .join('<br>');
+            return `<tr class="hover:bg-[var(--content)]/50 align-top">
+              <td class="p-2.5 whitespace-nowrap"><div class="font-medium">${escHtml(r.empName)}</div><div class="text-[10px] text-[var(--muted-foreground)]">${escHtml(r.evalNo)} · ${escHtml(r.deptName)}</div></td>
+              <td class="p-2.5 text-[11px] min-w-[220px]">${goals}</td>
+              <td class="p-2.5" title="${escHtml(r.selfComment || '')}">${gradeCell(r.selfGrade)}</td>
+              <td class="p-2.5" title="${escHtml(r.leadComment || '')}">${gradeCell(r.leadGrade, r.leadBy)}</td>
+              <td class="p-2.5">${gradeCell(r.finalGrade, r.approvedBy)}</td>
+              <td class="p-2.5 whitespace-nowrap"><span class="px-1.5 py-0.5 rounded text-[10px] font-semibold ${cls}">${lbl}</span></td>
+              <td class="p-2.5 text-right whitespace-nowrap"><div class="flex flex-col items-end gap-1">${acts.map((a) => `<div class="flex items-center gap-1">${a}</div>`).join('')}</div></td>
+            </tr>`;
+          })
+          .join('')
+      : `<tr><td colspan="7" class="py-6 text-center text-[var(--muted-foreground)]">이 기간에 등록된 평가가 없습니다. 아래에서 목표를 먼저 등록하세요.</td></tr>`;
+  }
+  const sel = document.getElementById('hr-goal-emp') as HTMLSelectElement | null;
+  if (sel) {
+    const prev = sel.value;
+    const opts = new Map<string, string>();
+    rows
+      .filter((r) => r.state === 'GOALS' || r.state === 'SELF_DONE')
+      .forEach((r) => opts.set(r.empId, `${r.empName} (${r.empId}) · 등록됨`));
+    (ev.notStarted || []).forEach((r: any) => opts.set(r.empId, `${r.empName} (${r.empId})`));
+    const pick = opts.has(prev) ? prev : opts.has(ev.myEmpId) ? ev.myEmpId : '';
+    sel.innerHTML = Array.from(opts.entries())
+      .map(([id, label]) => `<option value="${escHtml(id)}" ${id === pick ? 'selected' : ''}>${escHtml(label)}</option>`)
+      .join('');
+    sel.onchange = fillHrGoalForm;
+    fillHrGoalForm();
+  }
+}
+
+async function saveHrGoals(): Promise<void> {
+  const empId = (document.getElementById('hr-goal-emp') as HTMLSelectElement | null)?.value || '';
+  const goals = Array.from(document.querySelectorAll<HTMLElement>('#hr-goal-rows .hr-goal-row'))
+    .map((row) => ({
+      title: (row.querySelector('.hr-goal-title') as HTMLInputElement).value.trim(),
+      weight: Number((row.querySelector('.hr-goal-weight') as HTMLInputElement).value || 0),
+    }))
+    .filter((g) => g.title || g.weight);
+  if (!empId) {
+    showToast('목표를 등록할 대상이 없습니다.');
+    return;
+  }
+  try {
+    await apiPost('/api/hr/evaluations', { empId, period: hrTalentEval?.period, goals });
+    showToast('평가 목표를 저장했습니다.');
+    await loadHrTalent();
+  } catch (err: any) {
+    showToast(err?.message || '목표 저장 실패');
+  }
+}
+
+async function submitHrSelfEval(id: string): Promise<void> {
+  const grade = (document.getElementById(`hr-self-${id}`) as HTMLSelectElement | null)?.value || '';
+  try {
+    await apiPost(`/api/hr/evaluations/${encodeURIComponent(id)}/self`, { grade });
+    showToast(`자기평가 ${grade} 등급을 제출했습니다.`);
+    await loadHrTalent();
+  } catch (err: any) {
+    showToast(err?.message || '자기평가 제출 실패');
+  }
+}
+
+async function submitHrLeadEval(id: string): Promise<void> {
+  const grade = (document.getElementById(`hr-lead-${id}`) as HTMLSelectElement | null)?.value || '';
+  try {
+    await apiPost(`/api/hr/evaluations/${encodeURIComponent(id)}/lead`, { grade });
+    showToast(`팀장평가 ${grade} 등급을 기록했습니다.`);
+    await loadHrTalent();
+  } catch (err: any) {
+    showToast(err?.message || '팀장평가 기록 실패');
+  }
+}
+
+async function approveHrEval(id: string): Promise<void> {
+  try {
+    await apiPost(`/api/hr/evaluations/${encodeURIComponent(id)}/approve`, {});
+    showToast('최종 등급을 승인했습니다.');
+    await loadHrTalent();
+  } catch (err: any) {
+    showToast(err?.message || '최종 승인 실패');
+  }
+}
+
+async function loadHrBonusRecommendation(): Promise<void> {
+  const period = hrTalentEval?.period || '';
+  const pool = Number((document.getElementById('hr-bonus-pool') as HTMLInputElement | null)?.value || 0);
+  const box = document.getElementById('hr-bonus-result');
+  try {
+    const res = await apiGet<any>(
+      `/api/hr/evaluations/bonus-recommendation?period=${encodeURIComponent(period)}&poolKrw=${pool}`
+    );
+    hrBonusLast = { period, pool };
+    if (!box) return;
+    const rows: any[] = res.rows || [];
+    const th = 'py-1.5 font-medium';
+    box.innerHTML = rows.length
+      ? `<table class="w-full text-left mt-1">
+          <thead class="text-[var(--muted-foreground)] border-b border-[var(--card-border)]"><tr><th class="${th}">임직원</th><th class="${th}">등급</th><th class="${th} text-right">기본급</th><th class="${th} text-right">현재 개별 보너스</th><th class="${th} text-right">추천액</th></tr></thead>
+          <tbody class="divide-y divide-[var(--card-border)]">${rows
+            .map(
+              (r) => `<tr><td class="py-1.5">${escHtml(r.empName)}</td><td class="py-1.5 font-semibold">${escHtml(r.grade)} <span class="font-normal text-[var(--muted-foreground)]">×${r.weight}</span></td><td class="py-1.5 text-right tabular-nums">${fmt(r.baseSalaryKrw)}</td><td class="py-1.5 text-right tabular-nums text-[var(--muted-foreground)]">${fmt(r.currentCustomBonusKrw)}</td><td class="py-1.5 text-right tabular-nums font-semibold">${fmt(r.recommendedKrw)}</td></tr>`
+            )
+            .join('')}</tbody></table>
+          <div class="mt-1.5 text-[var(--muted-foreground)]">배분 ${fmt(res.allocatedKrw)} · 절사 잔액 ${fmt(res.unallocatedKrw)}${res.excludedEmployees?.length ? ` · 미확정 제외 ${res.excludedEmployees.length}명` : ''}</div>`
+      : '<div class="text-[var(--muted-foreground)]">이 기간에 승인된 평가가 없어 추천할 금액이 없습니다.</div>';
+  } catch (err: any) {
+    showToast(err?.message || '보너스 추천 계산 실패');
+  }
+}
+
+async function applyHrBonusRecommendation(): Promise<void> {
+  const period = hrTalentEval?.period || '';
+  const pool = Number((document.getElementById('hr-bonus-pool') as HTMLInputElement | null)?.value || 0);
+  if (!hrBonusLast || hrBonusLast.period !== period || hrBonusLast.pool !== pool) {
+    showToast('추천액을 먼저 계산해 확인한 뒤 반영하세요.');
+    return;
+  }
+  if (!confirm(`${period} 승인 등급 기준 추천액으로 개별 보너스 금액을 덮어씁니다. 계속할까요?`)) return;
+  try {
+    const res = await apiPost<any>('/api/hr/evaluations/bonus-recommendation/apply', { period, poolKrw: pool });
+    const boot = await apiGet<any>('/api/bootstrap');
+    if (Array.isArray(boot.employees)) {
+      employeesSample = boot.employees;
+      renderPayrollSim();
+    }
+    showToast(`${res.appliedCount}명의 개별 보너스에 합계 ${fmt(res.allocatedKrw)}을 반영했습니다.`);
+    await loadHrBonusRecommendation();
+  } catch (err: any) {
+    showToast(err?.message || '개별 보너스 반영 실패');
+  }
+}
+
+function renderHrTrainings(): void {
+  const tr = hrTalentTrain;
+  if (!tr) return;
+  const k = tr.kpis || {};
+  const kBox = document.getElementById('hr-train-kpis');
+  if (kBox) {
+    kBox.innerHTML =
+      hrTalentTile(
+        '법정교육 이수율',
+        `${k.statutoryCompletionPct || 0}%`,
+        (k.statutoryCompletionPct || 0) >= 100 ? 'text-[var(--success)]' : 'text-[var(--warning)]'
+      ) +
+      hrTalentTile('5개 과정 모두 이수', `${k.fullyDoneEmployeeCount || 0} / ${k.employeeCount || 0}명`) +
+      hrTalentTile('자격증 30일 이내 만료', `${k.certDueSoonCount || 0}건`, k.certDueSoonCount ? 'text-[var(--warning)]' : '') +
+      hrTalentTile('자격증 만료', `${k.certExpiredCount || 0}건`, k.certExpiredCount ? 'text-[var(--error)]' : '');
+  }
+  const yEl = document.getElementById('hr-train-year');
+  if (yEl) yEl.textContent = String(tr.refYear);
+  const courses: any[] = tr.courses || [];
+  const head = document.getElementById('hr-train-thead');
+  if (head) {
+    head.innerHTML = `<tr><th class="p-2.5 font-medium">임직원</th>${courses
+      .map(
+        (c) =>
+          `<th class="p-2.5 font-medium text-center" title="${escHtml(c.basis)}">${escHtml(String(c.title).replace('직장 내 ', '').replace(/교육$/, ''))}</th>`
+      )
+      .join('')}<th class="p-2.5 font-medium text-right">이수</th></tr>`;
+  }
+  const body = document.getElementById('hr-train-tbody');
+  if (body) {
+    const matrix: any[] = tr.statutoryMatrix || [];
+    body.innerHTML = matrix.length
+      ? matrix
+          .map(
+            (m) => `<tr class="hover:bg-[var(--content)]/50">
+          <td class="p-2.5 whitespace-nowrap"><span class="font-medium">${escHtml(m.empName)}</span> <span class="text-[10px] text-[var(--muted-foreground)]">${escHtml(m.deptName)}</span></td>
+          ${courses
+            .map((c) => {
+              const x = m.courses?.[c.code];
+              return `<td class="p-2.5 text-center tabular-nums">${
+                x?.done
+                  ? `<span class="text-[var(--success)] font-semibold" title="${escHtml(x.completedDate)}">${escHtml(String(x.completedDate).slice(5))}</span>`
+                  : '<span class="text-[var(--warning)]">미이수</span>'
+              }</td>`;
+            })
+            .join('')}
+          <td class="p-2.5 text-right tabular-nums">${m.doneCount}/${courses.length}</td>
+        </tr>`
+          )
+          .join('')
+      : `<tr><td colspan="${courses.length + 2}" class="py-6 text-center text-[var(--muted-foreground)]">조회 범위 안에 임직원이 없습니다.</td></tr>`;
+  }
+  const certBody = document.getElementById('hr-cert-tbody');
+  if (certBody) {
+    const badge: Record<string, [string, string]> = {
+      EXPIRED: ['만료', 'bg-[var(--error)]/15 text-[var(--error)]'],
+      DUE_SOON: ['만료 임박', 'bg-[var(--warning)]/15 text-[var(--warning)]'],
+      VALID: ['유효', 'bg-[var(--success)]/15 text-[var(--success)]'],
+    };
+    const certs: any[] = tr.certificates || [];
+    certBody.innerHTML = certs.length
+      ? certs
+          .map((c) => {
+            const [lbl, cls] = badge[c.status] || badge.VALID;
+            const canDel = hasPerm('hr_admin') || c.empId === tr.myEmpId;
+            return `<tr class="hover:bg-[var(--content)]/50">
+              <td class="p-2.5 whitespace-nowrap font-medium">${escHtml(c.empName)}</td>
+              <td class="p-2.5">${escHtml(c.title)}${c.evidenceNote ? `<div class="text-[10px] text-[var(--muted-foreground)]">${escHtml(c.evidenceNote)}</div>` : ''}</td>
+              <td class="p-2.5 whitespace-nowrap tabular-nums">${escHtml(c.completedDate || '-')}</td>
+              <td class="p-2.5 whitespace-nowrap tabular-nums">${escHtml(c.expiryDate)}${c.daysLeft !== null && c.daysLeft >= 0 ? ` <span class="text-[10px] text-[var(--muted-foreground)]">D-${c.daysLeft}</span>` : ''}</td>
+              <td class="p-2.5 whitespace-nowrap"><span class="px-1.5 py-0.5 rounded text-[10px] font-semibold ${cls}">${lbl}</span></td>
+              <td class="p-2.5 text-right whitespace-nowrap">${canDel ? `<button type="button" onclick="deleteHrTraining('${escHtml(c.id)}')" class="btn-secondary h-6 px-2 rounded text-[10px]">삭제</button>` : ''}</td>
+            </tr>`;
+          })
+          .join('')
+      : `<tr><td colspan="6" class="py-6 text-center text-[var(--muted-foreground)]">등록된 자격증이 없습니다.</td></tr>`;
+  }
+  const empSel = document.getElementById('hr-train-emp') as HTMLSelectElement | null;
+  if (empSel) {
+    const prev = empSel.value;
+    const list: any[] = hasPerm('hr_admin')
+      ? tr.statutoryMatrix || []
+      : (tr.statutoryMatrix || []).filter((m: any) => m.empId === tr.myEmpId);
+    empSel.innerHTML = list
+      .map(
+        (m) =>
+          `<option value="${escHtml(m.empId)}" ${m.empId === (prev || tr.myEmpId) ? 'selected' : ''}>${escHtml(m.empName)} (${escHtml(m.empId)})</option>`
+      )
+      .join('');
+  }
+  const cSel = document.getElementById('hr-train-course') as HTMLSelectElement | null;
+  if (cSel && !cSel.options.length) {
+    cSel.innerHTML = courses
+      .map((c) => `<option value="${escHtml(c.code)}">${escHtml(c.title)} · ${escHtml(c.basis)}</option>`)
+      .join('');
+  }
+  const doneEl = document.getElementById('hr-train-done') as HTMLInputElement | null;
+  if (doneEl && !doneEl.value) doneEl.value = localIsoDate();
+}
+
+function onHrTrainKindChange(): void {
+  const cert = (document.getElementById('hr-train-kind') as HTMLSelectElement | null)?.value === 'CERT';
+  document.getElementById('hr-train-course-wrap')?.classList.toggle('hidden', cert);
+  document.getElementById('hr-train-title-wrap')?.classList.toggle('hidden', !cert);
+  document.getElementById('hr-train-exp-wrap')?.classList.toggle('hidden', !cert);
+}
+
+async function submitHrTraining(): Promise<void> {
+  const val = (id: string) => (document.getElementById(id) as HTMLInputElement | HTMLSelectElement | null)?.value || '';
+  const kind = val('hr-train-kind');
+  const body: Record<string, string> = {
+    empId: val('hr-train-emp'),
+    kind,
+    completedDate: val('hr-train-done'),
+    evidenceNote: val('hr-train-note'),
+  };
+  if (kind === 'CERT') {
+    body.title = val('hr-train-title');
+    body.expiryDate = val('hr-train-exp');
+  } else {
+    body.courseCode = val('hr-train-course');
+  }
+  try {
+    await apiPost('/api/hr/trainings', body);
+    showToast(kind === 'CERT' ? '자격증을 등록했습니다.' : '법정교육 이수를 기록했습니다.');
+    ['hr-train-title', 'hr-train-exp', 'hr-train-note'].forEach((id) => {
+      const el = document.getElementById(id) as HTMLInputElement | null;
+      if (el) el.value = '';
+    });
+    await loadHrTalent();
+  } catch (err: any) {
+    showToast(err?.message || '교육·자격 등록 실패');
+  }
+}
+
+async function deleteHrTraining(id: string): Promise<void> {
+  if (!confirm('이 교육·자격 기록을 삭제할까요?')) return;
+  try {
+    await apiDelete(`/api/hr/trainings/${encodeURIComponent(id)}`);
+    showToast('기록을 삭제했습니다.');
+    await loadHrTalent();
+  } catch (err: any) {
+    showToast(err?.message || '삭제 실패');
   }
 }
 
@@ -13714,6 +14135,18 @@ Object.assign(window, {
   submitHrOvertime,
   loadHrRetirement,
   toggleHrInsuranceTask,
+  loadHrTalent,
+  addHrGoalRow,
+  updateHrGoalSum,
+  saveHrGoals,
+  submitHrSelfEval,
+  submitHrLeadEval,
+  approveHrEval,
+  loadHrBonusRecommendation,
+  applyHrBonusRecommendation,
+  onHrTrainKindChange,
+  submitHrTraining,
+  deleteHrTraining,
   decideHrOvertime,
   toggleAllHrPromo,
   recordLeavePromotion,

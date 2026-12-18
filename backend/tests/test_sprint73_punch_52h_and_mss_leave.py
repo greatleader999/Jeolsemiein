@@ -163,7 +163,7 @@ def test_sprint73_52h_risk_levels_and_hours_from_timestamps():
     assert _52h_risk_level(42.0) == "CAUTION"
     assert _52h_risk_level(45.0) == "WARNING"
     assert _52h_risk_level(50.0) == "CRITICAL"
-    assert _52h_risk_level(53.0) == "CRITICAL"
+    assert _52h_risk_level(52.0) == "CRITICAL" and _52h_risk_level(53.0) == "VIOLATION"
 
     # 09:00~18:00 은 휴게 1시간 차감 후 8시간, 4시간 근무는 차감 없음
     assert _compute_hours_from_timestamps("2026-12-16T09:00:00+09:00", "2026-12-16T18:00:00+09:00") == 8.0

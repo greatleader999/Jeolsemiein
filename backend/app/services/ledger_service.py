@@ -34,6 +34,7 @@ def serialize_ledger_row(r: TxLedger) -> dict[str, Any]:
         "counterpartyEntityCode": getattr(r, "counterparty_entity_code", "") or "",
         "isIntercompany": bool(getattr(r, "is_intercompany", False)),
         "projectCode": getattr(r, "project_code", "") or "",
+        "sourceDocType": getattr(r, "source_doc_type", "") or "",
     }
 
 

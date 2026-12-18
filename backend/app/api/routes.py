@@ -249,6 +249,7 @@ from app.services.hr_time_52h_service import (
     upsert_manual_punch,
 )
 from app.services.hr_retire_guard_service import (
+    post_severance_accrual,
     complete_insurance_task,
     get_hr_compliance_overview,
     get_retirement_simulation,
@@ -8402,6 +8403,32 @@ def get_hr_retirement_simulation_route(
         is_admin=flags["is_admin"],
         can_hr_admin=flags["can_hr_admin"],
     )
+
+
+@router.post("/hr/retirement-accrual/post")
+def post_hr_retirement_accrual_route(
+    payload: dict[str, Any],
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_any_permission(db, current_user, ["hr_admin"], "퇴직급여충당부채 원장 반영")
+    if not (_is_admin_user(db, current_user) or user_has_permission(db, current_user, "ledger_edit")):
+        raise HTTPException(status_code=403, detail="장부 편집 권한이 있어야 원장에 전표를 반영할 수 있습니다.")
+    try:
+        res = post_severance_accrual(db, current_user, str(payload.get("refDate") or ""))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    record_audit_log(
+        db,
+        actor_email=current_user.email,
+        actor_name=current_user.name,
+        module="HR_RETIRE",
+        action="POST_ACCRUAL",
+        entity_type="LEDGER",
+        entity_id=res["txId"],
+        summary=f"{res['periodYm']} 퇴직급여충당부채 설정 {res['amountKrw']:,}원 원장 반영",
+    )
+    return res
 
 
 @router.get("/hr/compliance")

@@ -1848,9 +1848,20 @@ def build_erp_ai_intelligence(
     want_project = any(k in ql for k in ("프로젝트", "수주별 손익", "잡코스팅", "job costing", "적자 프로젝트"))
     want_hr_expense = any(k in ql for k in ("근태", "연차", "휴가", "연장근무", "지출결의", "경비청구", "법인카드 결의"))
     # Sprint 7-5: 절세AI HR 코파일럿 (hr 도메인, 권한 범위 그대로 적용)
-    want_hr_52h = any(k in ql for k in ("52시간", "주52", "주 52", "초과근로", "연장근로", "근로시간"))
-    want_hr_retire = any(k in ql for k in ("퇴직금", "퇴직충당", "퇴직급여", "4대보험", "취득신고", "상실신고", "청년 감면", "청년감면", "임원 퇴직"))
-    want_hr_talent = any(k in ql for k in ("법정교육", "의무교육", "자격증", "자격 만료", "성과평가", "평가 등급", "보너스 추천", "인사평가"))
+    want_hr_52h = any(
+        k in ql
+        for k in ("52시간", "주52", "주 52", "초과근로", "연장근로", "근로시간", "출퇴근", "출근 기록", "퇴근 기록", "야간근로", "휴일근로")
+    )
+    want_hr_leave = any(
+        k in ql for k in ("연차", "휴가", "잔여 연차", "남은 연차", "연차촉진", "사용촉진", "연차수당")
+    ) and not any(k in ql for k in ("지출결의", "경비청구", "법인카드 결의"))
+    want_hr_retire = any(
+        k in ql
+        for k in ("퇴직금", "퇴직충당", "퇴직급여", "퇴직소득", "4대보험", "취득신고", "상실신고", "청년 감면", "청년감면", "임원 퇴직", "실수령")
+    )
+    want_hr_talent = any(
+        k in ql for k in ("법정교육", "의무교육", "자격증", "자격 만료", "성과평가", "평가 등급", "보너스 추천", "보너스 배분", "인사평가", "목표 평가")
+    )
     want_expense_v6 = any(
         k in ql
         for k in (
@@ -2478,11 +2489,16 @@ def build_erp_ai_intelligence(
                 )
             )
 
-    if want_hr_expense and not want_expense_v6 and ("payroll" in allowed_domains or "ledger" in allowed_domains or "expense" in allowed_domains):
+    if (
+        want_hr_expense
+        and not want_expense_v6
+        and not (want_hr_leave and "hr" in allowed_domains)
+        and ("payroll" in allowed_domains or "ledger" in allowed_domains or "expense" in allowed_domains)
+    ):
         has_high_specificity_match = True
         from app.services.enterprise_ops_v5_service import get_hr_attendance_overview, list_expense_claims
 
-        hr = get_hr_attendance_overview(db, "2026-12") if "payroll" in allowed_domains else {"leaveRequests": [], "attendanceLogs": []}
+        hr = get_hr_attendance_overview(db, date.today().isoformat()[:7]) if "payroll" in allowed_domains else {"leaveRequests": [], "attendanceLogs": []}
         exp = list_expense_claims(db, current_user=user, is_admin=_can_view_all_expenses(db, user))
         domain_insights["hrExpenses"] = {
             "submittedClaims": exp["kpis"]["submittedCount"],
@@ -2507,7 +2523,7 @@ def build_erp_ai_intelligence(
             )
         )
 
-    if (want_hr_52h or want_hr_retire or want_hr_talent) and "hr" in allowed_domains:
+    if (want_hr_52h or want_hr_leave or want_hr_retire or want_hr_talent) and "hr" in allowed_domains:
         has_high_specificity_match = True
         from app.services.auth_service import user_has_permission as _uhp
 
@@ -2518,12 +2534,50 @@ def build_erp_ai_intelligence(
         }
         hr_mgr = hr_flags["is_admin"] or hr_flags["can_hr_admin"]
         hr_insight: dict[str, Any] = {}
-        if want_hr_52h:
+        if want_hr_52h or want_hr_leave:
             from app.services.hr_time_52h_service import get_hr_time_52h_overview
 
             ov = get_hr_time_52h_overview(db, user, **hr_flags)
+        if want_hr_leave:
+            lv_scope = {"ADMIN_ALL": "전사", "TEAM_SCOPE": "우리 팀", "SELF_ONLY": "본인"}.get(ov["scopeMode"], "")
+            sch = ov.get("promotionSchedule") or {}
+            pend = [x for x in ov["leaves"] if x["state"] == "PENDING"]
+            hr_insight["leave"] = {
+                "scopeMode": ov["scopeMode"],
+                "pendingLeaveCount": len(pend),
+                "promotionTargetCount": len(ov["promotionList"]),
+                "promotionPhase": sch.get("phase"),
+            }
+            lines = [f"**연차 · 휴가 현황 ({lv_scope} · {ov['workYm'][:4]}년)**"]
+            for r in sorted(ov["employees"], key=lambda x: -float(x["remainingLeaveDays"]))[:6]:
+                lines.append(
+                    f"  - **{r['empName']}**: 발생 {r['annualQuotaDays']:g}일 · 사용 {r['usedLeaveDays']:g}일 · 잔여 **{r['remainingLeaveDays']:g}일**"
+                )
+            if pend:
+                lines.append(f"• 휴가 결재 대기 **{len(pend)}건**: " + ", ".join(f"{x['empName']}({x['startDate']})" for x in pend[:4]))
+            if ov["promotionList"] and ov["scopeMode"] != "SELF_ONLY":
+                need1 = [x for x in ov["promotionList"] if int(x.get("lastNoticeStage") or 0) < 1]
+                need2 = [x for x in ov["promotionList"] if int(x.get("lastNoticeStage") or 0) == 1]
+                lines.append(
+                    f"• 연차사용촉진 대상(잔여 5일 이상) **{len(ov['promotionList'])}명** · 1차 미통보 {len(need1)}명 · 2차 대기 {len(need2)}명"
+                )
+                if sch:
+                    lines.append(
+                        f"• 법정 기한: 1차 {sch['stage1Start']}~{sch['stage1End']}, 2차 {sch['stage2Deadline']}까지 (근로기준법 제61조). 기한 밖 통보는 미사용 연차수당 면제 효력이 인정되지 않을 수 있습니다."
+                    )
+            answer_sections.append("\n".join(lines))
+            action_candidates.append(
+                _make_item(
+                    rec_id="HR-LEAVE", domain="hr", domain_label="연차·휴가", code="HR-LEAVE",
+                    title="연차 · 휴가 · 연차촉진", subtitle=f"결재 대기 {len(pend)}건",
+                    badge=f"촉진 {len(ov['promotionList'])}" if ov["promotionList"] else "OK",
+                    badge_tone="warning" if ov["promotionList"] else "success",
+                    tab="hr", sub_tab="ATTEND", entity_id="ATTEND", action_label="연차·휴가 화면 열기",
+                )
+            )
+        if want_hr_52h:
             ranked = sorted(ov["employees"], key=lambda r: -float(r["weekTotalHours"]))
-            risky = [r for r in ranked if r["riskLevel"] in ("WARNING", "CRITICAL")]
+            risky = [r for r in ranked if r["riskLevel"] in ("WARNING", "CRITICAL", "VIOLATION")]
             scope_txt = {"ADMIN_ALL": "전사", "TEAM_SCOPE": "우리 팀", "SELF_ONLY": "본인"}.get(ov["scopeMode"], "")
             hr_insight["weekly52h"] = {
                 "scopeMode": ov["scopeMode"],
@@ -2566,16 +2620,27 @@ def build_erp_ai_intelligence(
                 lines = ["**내 예상 퇴직금**"]
                 if mine:
                     lines.append(
-                        f"• 재직 {mine['serviceDays']:,}일 · 1일 {('평균' if mine['dailyWageBasis'] == 'AVERAGE' else '통상')}임금 기준 **{mine['severanceKrw']:,}원**"
+                        f"• 재직 {mine['serviceDays']:,}일 · 1일 {('평균' if mine['dailyWageBasis'] == 'AVERAGE' else '통상')}임금 {mine['appliedDailyWageKrw']:,}원 기준 **{mine['severanceKrw']:,}원**"
                         + ("" if mine["eligible"] else " (1년 미만이라 아직 지급 대상이 아닙니다)")
                     )
+                    if mine["eligible"]:
+                        lines.append(
+                            f"• 퇴직소득세 {mine['retirementIncomeTaxKrw']:,}원 · 지방소득세 {mine['localIncomeTaxKrw']:,}원 (근속 {mine['serviceYearsForTax']}년) · 예상 실수령 **{mine['netSeveranceKrw']:,}원**"
+                        )
                 else:
                     lines.append("• 인사 기록에서 본인 정보를 찾지 못했습니다.")
             else:
                 lines = [
                     "**퇴직금 · 4대보험 · 세무가드**",
-                    f"• 퇴직급여충당부채 추계 **{k['totalSeveranceLiabilityKrw']:,}원** (대상 {k['eligibleCount']}/{k['employeeCount']}명) · 월 적립 추천 {k['monthlyAccrualKrw']:,}원",
+                    f"• 퇴직급여충당부채 추계 **{k['totalSeveranceLiabilityKrw']:,}원** (대상 {k['eligibleCount']}/{k['employeeCount']}명) · 퇴직소득세·지방세 합계 {k['totalRetirementTaxKrw']:,}원",
                 ]
+                js = sim.get("journalSuggestion") or {}
+                if js:
+                    lines.append(
+                        f"• 보충법 설정액 **{js['debit']['amountKrw']:,}원** (추계 {js['estimatedLiabilityKrw']:,} - 기설정 {js['bookedBalanceKrw']:,})"
+                        + (f" · 이번 달 전표 `{js['postedTxId']}` 반영됨" if js.get("postedTxId") else " · 아직 원장 미반영")
+                        + ". 설정액은 전액 손금불산입(유보) 대상입니다."
+                    )
                 for r in sim["employees"]:
                     ex = r.get("executive")
                     if ex and ex.get("flags"):

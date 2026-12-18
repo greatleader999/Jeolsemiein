@@ -35,25 +35,36 @@ def _create_user(client: TestClient, email: str, name: str, role: str, perms: li
 def test_sprint74_severance_executive_limits_and_compliance(monkeypatch):
     monkeypatch.setenv("JEOLSEMIEIN_TEST_DB_URL", "sqlite:///:memory:")
     from app.config import get_settings
-    from app.database import get_engine
+    from app.database import get_engine, get_session_factory
+    from app.models import MasterEmployee
+    from app.services.hr_retire_guard_service import annual_bonus_by_employee
 
     get_settings.cache_clear()
     try:
         with TestClient(app) as client:
             _login(client, *ADMIN)
             _create_user(client, MEMBER[0], "박선임", "팀원", ["hr_self"])
+            db = get_session_factory()()
+            bonuses = annual_bonus_by_employee(db)
+            emp1 = db.query(MasterEmployee).filter(MasterEmployee.emp_id == "EMP001").one()
+            non_tax1 = int(emp1.non_tax_meal or 0) + int(emp1.non_tax_car or 0) + int(emp1.non_tax_childcare or 0) + int(emp1.non_tax_research or 0)
+            base1 = int(emp1.base_salary)
+            db.close()
+            # 기본 보너스 지급 조건(12월 PROPORTIONAL 4,000만)을 기본급 비율로 나눈 금액이 연간 상여다
+            assert sum(bonuses.values()) in range(40_000_000 - 10, 40_000_000 + 10)
 
             sim = client.get("/api/hr/retirement-simulation", params={"refDate": "2026-12-31"}).json()
             assert sim["scopeMode"] == "ADMIN_ALL"
             rows = {r["empId"]: r for r in sim["employees"]}
 
-            # EMP002: 2022-03-01 입사, 월 임금 620만 + 식대 20만, 2026년 잔여 연차는 근태 화면 값 그대로
+            # EMP002: 2022-03-01 입사, 월 지급총액 620만(비과세 식대 포함, 다시 더하지 않음), 잔여 연차는 근태 화면 값 그대로
             e2 = rows["EMP002"]
             ov = client.get("/api/hr/weekly-hours", params={"workYm": "2026-12"}).json()
             remain = next(e for e in ov["employees"] if e["empId"] == "EMP002")["remainingLeaveDays"]
             ordinary = round(6_200_000 / 209 * 8)
             leave_allow = round(remain * ordinary)
-            wage_3m = 6_400_000 * 3 + round(leave_allow * 3 / 12)
+            wage_3m = 6_200_000 * 3 + round(bonuses["EMP002"] * 3 / 12) + round(leave_allow * 3 / 12)
+            assert e2["monthlyWageKrw"] == 6_200_000 and e2["annualBonusKrw"] == bonuses["EMP002"]
             avg_daily = round(wage_3m / 92)  # 2026-10-01 ~ 2026-12-31
             days = (date(2026, 12, 31) - date(2022, 3, 1)).days
             assert e2["eligible"] and e2["serviceDays"] == days
@@ -61,19 +72,27 @@ def test_sprint74_severance_executive_limits_and_compliance(monkeypatch):
             # 달력일수로 나눈 평균임금이 통상임금(8시간분)보다 낮아 통상임금을 적용한다
             assert e2["dailyWageBasis"] == ("AVERAGE" if avg_daily >= ordinary else "ORDINARY")
             assert e2["severanceKrw"] == round(max(avg_daily, ordinary) * 30 * days / 365)
+            # 퇴직소득세: 근속 2022-03-01 ~ 2026-12-31 → 5년(1년 미만 끝수 1년)
+            assert e2["serviceYearsForTax"] == 5
+            assert e2["netSeveranceKrw"] == e2["severanceKrw"] - e2["retirementIncomeTaxKrw"] - e2["localIncomeTaxKrw"]
+            assert e2["retirementIncomeTaxKrw"] > 0
 
             # 1년 미만 EMP006 은 퇴직금 대상이 아니다
             assert rows["EMP006"]["eligible"] is False and rows["EMP006"]["severanceKrw"] == 0
             assert sim["kpis"]["totalSeveranceLiabilityKrw"] == sum(r["severanceKrw"] for r in sim["employees"])
             assert sim["journalSuggestion"]["credit"]["account"] == "퇴직급여충당부채"
 
-            # 대표(EMP001, 2021-01-01 입사, 연 1억 200만): 2020년 이후 6년 → 소득세 한도 1억 2,240만, 손금 한도 6,120만
+            # 대표(EMP001, 2021-01-01 입사): 총급여(비과세 제외 월급 × 12 + 연간 상여) 기준, 2020년 이후 6년
             e1 = rows["EMP001"]
             assert e1["isExecutive"]
             ex = e1["executive"]
-            assert ex["yearsSince2020"] == 6.0 and ex["yearsBefore2020"] == 0.0
-            assert ex["incomeTaxLimitKrw"] == 122_400_000
-            assert ex["corpTaxLimitKrw"] == 61_200_000
+            taxable1 = (base1 - non_tax1) * 12 + bonuses["EMP001"]
+            income_limit = round(taxable1 * 0.1 * 6 * 2)
+            corp_limit = round(taxable1 * 0.1 * 6)
+            assert ex["annualTaxablePayKrw"] == taxable1
+            assert ex["yearsSince2020"] == 6.0 and ex["yearsBefore2020"] == 0.0 and ex["pre2012ExemptKrw"] == 0
+            assert ex["incomeTaxLimitKrw"] == income_limit
+            assert ex["corpTaxLimitKrw"] == corp_limit
             assert ex["flags"] == []  # 법정 퇴직금 수준이면 한도 이내
 
             sim3 = client.get(
@@ -81,8 +100,8 @@ def test_sprint74_severance_executive_limits_and_compliance(monkeypatch):
             ).json()
             ex3 = next(r for r in sim3["employees"] if r["empId"] == "EMP001")["executive"]
             assert ex3["plannedPayKrw"] == round(e1["severanceKrw"] * 3)
-            assert ex3["overCorpLimitKrw"] == ex3["plannedPayKrw"] - 61_200_000
-            assert ex3["overIncomeLimitKrw"] == ex3["plannedPayKrw"] - 122_400_000
+            assert ex3["overCorpLimitKrw"] == max(0, ex3["plannedPayKrw"] - corp_limit)
+            assert ex3["overIncomeLimitKrw"] == max(0, ex3["plannedPayKrw"] - income_limit)
             assert len(ex3["flags"]) == 2 and sim3["kpis"]["executiveAlertCount"] == 1
             sim3a = client.get(
                 "/api/hr/retirement-simulation", params={"refDate": "2026-12-31", "execMultiplier": 3, "articlesRule": True}
@@ -98,7 +117,7 @@ def test_sprint74_severance_executive_limits_and_compliance(monkeypatch):
             ).status_code == 200
             comp = client.get("/api/hr/compliance").json()
             tasks = {t["taskCode"]: t for t in comp["insuranceTasks"] if t["empId"] == "EMP006"}
-            assert set(tasks) == {"LOSS_HEALTH", "LOSS_OTHERS", "SEVERANCE_PAY"}
+            assert set(tasks) == {"LOSS_HEALTH", "LOSS_OTHERS", "SEVERANCE_PAY", "WITHHOLD_RETIRE"}
             assert tasks["LOSS_HEALTH"]["dueDate"] == (eff + timedelta(days=14)).isoformat()
             assert tasks["LOSS_HEALTH"]["status"] == "OVERDUE"
             nm = date(eff.year + (eff.month // 12), eff.month % 12 + 1, 15)
@@ -106,7 +125,7 @@ def test_sprint74_severance_executive_limits_and_compliance(monkeypatch):
             assert comp["kpis"]["overdueTaskCount"] >= 2
             # 다시 조회해도 체크리스트가 중복 생성되지 않는다
             again = client.get("/api/hr/compliance").json()
-            assert len([t for t in again["insuranceTasks"] if t["empId"] == "EMP006"]) == 3
+            assert len([t for t in again["insuranceTasks"] if t["empId"] == "EMP006"]) == 4
 
             notifs = client.get("/api/erp/notifications").json()
             assert any(n["categoryLabel"] == "4대보험·퇴직 신고" for n in notifs["notifications"])

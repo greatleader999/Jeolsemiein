@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import calendar
+import json
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
 from uuid import uuid4
@@ -21,14 +22,18 @@ from uuid import uuid4
 from sqlalchemy.orm import Session
 
 from app.models import (
+    CompanyConfig,
     ErpDepartment,
     ErpHrAppointment,
     ErpHrInsuranceTask,
     ErpLeaveRequest,
     MasterEmployee,
+    TxLedger,
     User,
 )
 from app.services.enterprise_ops_v5_service import calc_legal_annual_leave
+from app.services.inventory_service import assert_period_unlocked
+from app.services.ledger_service import add_ledger_entry
 from app.services.hr_profile_doc_service import _resolve_my_employee
 
 KST = timezone(timedelta(hours=9))
@@ -55,6 +60,11 @@ def _add_months(d: date, months: int) -> date:
 
 def _month_end(d: date) -> date:
     return date(d.year, d.month, calendar.monthrange(d.year, d.month)[1])
+
+
+def _next_month_10(d: date) -> date:
+    n = _add_months(date(d.year, d.month, 1), 1)
+    return date(n.year, n.month, 10)
 
 
 def _next_month_15(d: date) -> date:
@@ -91,17 +101,127 @@ def _used_annual_leave(db: Session, year: int) -> dict[str, float]:
     return out
 
 
+OWNER_RAW_TYPES = {"CORP_CEO", "SOLE_OWNER"}
+SEVERANCE_ACCRUAL_SOURCE = "SEVERANCE_ACCRUAL"
+SEVERANCE_ACCRUAL_ACCOUNT = "인건비(퇴직급여충당금 전입)"
+
+
+def _load_bonus_schedule(db: Session) -> dict[str, dict[str, Any]]:
+    """급여·보너스 화면의 월별 보너스 지급 조건 (CompanyConfig payroll_bonus_schedule)."""
+    row = db.query(CompanyConfig).filter(CompanyConfig.key == "payroll_bonus_schedule").first()
+    default = {"12": {"mode": "PROPORTIONAL", "total": 40_000_000}}
+    if not row or not row.value:
+        return default
+    try:
+        parsed = json.loads(row.value)
+        return parsed if isinstance(parsed, dict) else default
+    except (TypeError, ValueError):
+        return default
+
+
+def annual_bonus_by_employee(db: Session) -> dict[str, int]:
+    """보너스 지급 조건(월별 방식·재원)을 급여 계산과 같은 규칙으로 직원별 연간 상여로 나눈다."""
+    emps = db.query(MasterEmployee).filter(MasterEmployee.status == "ACTIVE").all()
+    if not emps:
+        return {}
+    total_base = sum(int(e.base_salary or 0) for e in emps)
+    staff = [e for e in emps if str(e.raw_type or "").upper() not in OWNER_RAW_TYPES]
+    out: dict[str, int] = {e.emp_id: 0 for e in emps}
+    for cfg in _load_bonus_schedule(db).values():
+        mode = str((cfg or {}).get("mode") or "PROPORTIONAL").upper()
+        pool = max(0, int((cfg or {}).get("total") or 0))
+        for e in emps:
+            if mode == "INDIVIDUAL":
+                b = int(e.custom_bonus or 0)
+            elif mode == "PROPORTIONAL":
+                b = round(pool * int(e.base_salary or 0) / total_base) if total_base > 0 else 0
+            elif mode == "STAFF_ONLY":
+                b = 0 if (str(e.raw_type or "").upper() in OWNER_RAW_TYPES or not staff) else round(pool / len(staff))
+            else:
+                b = round(pool / len(emps))
+            out[e.emp_id] += b
+    return out
+
+
+_INCOME_TAX_BRACKETS = [
+    (14_000_000, 0.06, 0),
+    (50_000_000, 0.15, 1_260_000),
+    (88_000_000, 0.24, 5_760_000),
+    (150_000_000, 0.35, 15_440_000),
+    (300_000_000, 0.38, 19_940_000),
+    (500_000_000, 0.40, 25_940_000),
+    (1_000_000_000, 0.42, 35_940_000),
+    (float("inf"), 0.45, 65_940_000),
+]
+
+
+def _basic_income_tax(base: float) -> float:
+    for limit, rate, deduction in _INCOME_TAX_BRACKETS:
+        if base <= limit:
+            return max(0.0, base * rate - deduction)
+    return 0.0
+
+
+def calc_retirement_income_tax(retire_income: int, service_years: int) -> dict[str, int]:
+    """퇴직소득세 (소득세법 제48조·제55조, 2023년 이후 근속연수공제). 지방소득세는 10%."""
+    income = max(0, int(retire_income or 0))
+    y = max(0, int(service_years or 0))
+    if income <= 0 or y <= 0:
+        return {"serviceYearsForTax": y, "serviceDeductionKrw": 0, "convertedPayKrw": 0, "taxBaseKrw": 0,
+                "retirementIncomeTaxKrw": 0, "localIncomeTaxKrw": 0, "netSeveranceKrw": income}
+    if y <= 5:
+        sd = 1_000_000 * y
+    elif y <= 10:
+        sd = 5_000_000 + 2_000_000 * (y - 5)
+    elif y <= 20:
+        sd = 15_000_000 + 2_500_000 * (y - 10)
+    else:
+        sd = 40_000_000 + 3_000_000 * (y - 20)
+    sd = min(sd, income)
+    conv = (income - sd) * 12 / y
+    if conv <= 8_000_000:
+        cd = conv
+    elif conv <= 70_000_000:
+        cd = 8_000_000 + (conv - 8_000_000) * 0.60
+    elif conv <= 100_000_000:
+        cd = 45_200_000 + (conv - 70_000_000) * 0.55
+    elif conv <= 300_000_000:
+        cd = 61_700_000 + (conv - 100_000_000) * 0.45
+    else:
+        cd = 151_700_000 + (conv - 300_000_000) * 0.35
+    tax_base = max(0.0, conv - cd)
+    tax = int(_basic_income_tax(tax_base) * y / 12) // 10 * 10
+    local = int(tax * 0.1) // 10 * 10
+    return {
+        "serviceYearsForTax": y,
+        "serviceDeductionKrw": int(sd),
+        "convertedPayKrw": int(conv),
+        "taxBaseKrw": int(tax_base),
+        "retirementIncomeTaxKrw": tax,
+        "localIncomeTaxKrw": local,
+        "netSeveranceKrw": income - tax - local,
+    }
+
+
+def _tax_service_years(hire: date, ref: date) -> int:
+    """근속연수: 1년 미만 끝수는 1년으로 본다."""
+    months = (ref.year - hire.year) * 12 + (ref.month - hire.month) + (1 if ref.day >= hire.day else 0)
+    return max(0, -(-max(0, months) // 12))
+
+
 def calc_severance(
     e: MasterEmployee,
     ref: date,
     unused_leave_days: float = 0.0,
+    annual_bonus: int | None = None,
 ) -> dict[str, Any]:
     hire = _parse_date(e.hire_date, ref) or ref
     service_days = max(0, (ref - hire).days)
-    monthly_wage = int(e.base_salary or 0) + int(e.non_tax_meal or 0) + int(e.non_tax_car or 0) + int(
-        e.non_tax_childcare or 0
-    ) + int(e.non_tax_research or 0)
-    annual_bonus = int(e.custom_bonus or 0) * 12
+    # 직원 마스터의 월 급여(base_salary)는 비과세 수당이 포함된 월 지급총액이다. 수당을 다시 더하지 않는다.
+    monthly_wage = int(e.base_salary or 0)
+    if annual_bonus is None:
+        annual_bonus = int(e.custom_bonus or 0) * 12
+    annual_bonus = max(0, int(annual_bonus))
     ordinary_daily = round(int(e.base_salary or 0) / 209.0 * 8.0)
     leave_allowance = round(max(0.0, unused_leave_days) * ordinary_daily)
     three_m_start = _add_months(ref, -3)
@@ -111,7 +231,9 @@ def calc_severance(
     daily = max(avg_daily, ordinary_daily)
     eligible = service_days >= 365
     severance = round(daily * 30 * service_days / 365) if eligible else 0
+    tax = calc_retirement_income_tax(severance, _tax_service_years(hire, ref)) if eligible else calc_retirement_income_tax(0, 0)
     return {
+        **tax,
         "hireDate": hire.isoformat(),
         "serviceDays": service_days,
         "serviceYears": round(service_days / 365.0, 2),
@@ -129,16 +251,30 @@ def calc_severance(
     }
 
 
-def calc_executive_limits(e: MasterEmployee, ref: date, planned_pay: int, articles_rule: bool) -> dict[str, Any]:
+def calc_executive_limits(
+    e: MasterEmployee,
+    ref: date,
+    planned_pay: int,
+    articles_rule: bool,
+    annual_bonus: int | None = None,
+) -> dict[str, Any]:
     hire = _parse_date(e.hire_date, ref) or ref
-    annual_taxable = int(e.base_salary or 0) * 12 + int(e.custom_bonus or 0) * 12
+    non_tax = int(e.non_tax_meal or 0) + int(e.non_tax_car or 0) + int(e.non_tax_childcare or 0) + int(
+        e.non_tax_research or 0
+    )
+    bonus = int(e.custom_bonus or 0) * 12 if annual_bonus is None else int(annual_bonus)
+    # 총급여(비과세 제외) 기준. 3년 평균 대신 현재 연봉을 쓴다.
+    annual_taxable = max(0, int(e.base_salary or 0) - non_tax) * 12 + max(0, bonus)
     part_a_start = max(hire, date(2012, 1, 1))
     part_a_end = min(ref, date(2019, 12, 31) + timedelta(days=1))
     years_a = _years_between(part_a_start, part_a_end) if part_a_start < part_a_end else 0.0
     part_b_start = max(hire, date(2020, 1, 1))
     years_b = _years_between(part_b_start, ref) if part_b_start < ref else 0.0
-    income_limit = round(annual_taxable * 0.1 * years_a * 3 + annual_taxable * 0.1 * years_b * 2)
     total_years = _years_between(hire, ref)
+    # 2011년 이전 근속분은 한도 적용 대상이 아니다. 근속기간 비율로 나눠 한도에 더한다.
+    years_pre = _years_between(hire, date(2012, 1, 1)) if hire < date(2012, 1, 1) else 0.0
+    pre2012_exempt = round(planned_pay * years_pre / total_years) if total_years > 0 else 0
+    income_limit = round(pre2012_exempt + annual_taxable * 0.1 * years_a * 3 + annual_taxable * 0.1 * years_b * 2)
     corp_limit = None if articles_rule else round(annual_taxable * 0.1 * total_years)
 
     over_income = max(0, planned_pay - income_limit)
@@ -150,6 +286,8 @@ def calc_executive_limits(e: MasterEmployee, ref: date, planned_pay: int, articl
         flags.append(f"퇴직소득 한도 초과분 {over_income:,}원은 근로소득으로 과세")
     return {
         "annualTaxablePayKrw": annual_taxable,
+        "yearsBefore2012": round(years_pre, 2),
+        "pre2012ExemptKrw": pre2012_exempt,
         "yearsBefore2020": round(years_a, 2),
         "yearsSince2020": round(years_b, 2),
         "totalYears": round(total_years, 2),
@@ -159,6 +297,7 @@ def calc_executive_limits(e: MasterEmployee, ref: date, planned_pay: int, articl
         "articlesRule": articles_rule,
         "overIncomeLimitKrw": over_income,
         "overCorpLimitKrw": over_corp,
+        "retirementTax": calc_retirement_income_tax(min(planned_pay, income_limit), _tax_service_years(hire, ref)),
         "flags": flags,
     }
 
@@ -181,6 +320,7 @@ def get_retirement_simulation(
         emps = [e for e in emps if me and e.emp_id == me.emp_id]
     depts = {d.id: d.name for d in db.query(ErpDepartment).all()}
     used = _used_annual_leave(db, ref.year)
+    bonuses = annual_bonus_by_employee(db)
 
     rows: list[dict[str, Any]] = []
     total_liab = 0
@@ -188,7 +328,7 @@ def get_retirement_simulation(
     exec_alerts = 0
     for e in emps:
         remain = max(0.0, calc_legal_annual_leave(e.hire_date, ref.year) - used.get(e.emp_id, 0.0))
-        sev = calc_severance(e, ref, remain)
+        sev = calc_severance(e, ref, remain, bonuses.get(e.emp_id, 0))
         row: dict[str, Any] = {
             "empId": e.emp_id,
             "empName": e.name,
@@ -199,7 +339,7 @@ def get_retirement_simulation(
         }
         if row["isExecutive"]:
             planned = round(sev["severanceKrw"] * mult)
-            row["executive"] = calc_executive_limits(e, ref, planned, articles_rule)
+            row["executive"] = calc_executive_limits(e, ref, planned, articles_rule, bonuses.get(e.emp_id, 0))
             if row["executive"]["flags"]:
                 exec_alerts += 1
         total_liab += sev["severanceKrw"]
@@ -207,6 +347,10 @@ def get_retirement_simulation(
             total_monthly_accrual += round(sev["appliedDailyWageKrw"] * 30 / 12)
         rows.append(row)
 
+    booked = booked_severance_provision(db) if is_mgr else 0
+    top_up = max(0, total_liab - booked)
+    ym = ref.strftime("%Y-%m")
+    posted = db.query(TxLedger).filter(TxLedger.tx_id == f"TXSEV-{ym.replace('-', '')}").first() if is_mgr else None
     return {
         "refDate": ref.isoformat(),
         "scopeMode": "ADMIN_ALL" if is_mgr else "SELF_ONLY",
@@ -218,15 +362,74 @@ def get_retirement_simulation(
             "totalSeveranceLiabilityKrw": total_liab,
             "monthlyAccrualKrw": total_monthly_accrual,
             "executiveAlertCount": exec_alerts,
+            "totalRetirementTaxKrw": sum(r["retirementIncomeTaxKrw"] + r["localIncomeTaxKrw"] for r in rows),
         },
         "journalSuggestion": {
-            "memo": f"{ref.strftime('%Y-%m')} 퇴직급여충당부채 월 적립 추천",
-            "debit": {"account": "퇴직급여", "amountKrw": total_monthly_accrual},
-            "credit": {"account": "퇴직급여충당부채", "amountKrw": total_monthly_accrual},
+            "memo": f"{ym} 퇴직급여충당부채 설정 (보충법: 추계액 {total_liab:,}원 - 기설정 잔액 {booked:,}원)",
+            "method": "보충법",
+            "estimatedLiabilityKrw": total_liab,
+            "bookedBalanceKrw": booked,
+            "debit": {"account": "퇴직급여", "amountKrw": top_up},
+            "credit": {"account": "퇴직급여충당부채", "amountKrw": top_up},
+            "taxNote": "충당금 설정액은 손금산입 한도 0%로 전액 손금불산입(유보)되고, 실제 퇴직금을 지급할 때 손금으로 추인됩니다.",
+            "postedTxId": posted.tx_id if posted else "",
         }
         if is_mgr
         else None,
         "employees": rows,
+    }
+
+
+def booked_severance_provision(db: Session) -> int:
+    """원장에 반영한 퇴직급여충당부채 설정 전표 합계 (이 화면에서 전기한 금액 기준)."""
+    rows = db.query(TxLedger).filter(TxLedger.source_doc_type == SEVERANCE_ACCRUAL_SOURCE).all()
+    return sum(int(r.supply_amt or 0) for r in rows)
+
+
+def post_severance_accrual(db: Session, actor: User, ref_date: str = "") -> dict[str, Any]:
+    """보충법으로 퇴직급여충당부채 설정 전표를 월말 일자로 원장에 반영한다. 같은 달은 한 번만 반영한다."""
+    ref = _parse_date(ref_date, _today()) or _today()
+    ym = ref.strftime("%Y-%m")
+    end_date = _month_end(ref).isoformat()
+    assert_period_unlocked(db, end_date)
+    tx_id = f"TXSEV-{ym.replace('-', '')}"
+    if db.query(TxLedger).filter(TxLedger.tx_id == tx_id).first():
+        raise ValueError(f"{ym} 퇴직급여충당부채 설정 전표({tx_id})가 이미 원장에 있습니다.")
+    # 화면에서 본 기준일의 추계액과 같은 금액을 반영한다 (전표 일자만 월말)
+    sim = get_retirement_simulation(db, actor, ref_date=ref.isoformat(), is_admin=True)
+    js = sim["journalSuggestion"]
+    amount = int(js["debit"]["amountKrw"])
+    if amount <= 0:
+        raise ValueError("추계액이 기설정 잔액보다 크지 않아 추가로 설정할 금액이 없습니다.")
+    created = add_ledger_entry(
+        db,
+        {
+            "id": tx_id,
+            "date": end_date,
+            "type": "비용",
+            "evidence": "대체전표",
+            "vendor": "퇴직급여충당부채 설정",
+            "desc": f"[{ym}] 퇴직급여충당부채 설정 보충법 (추계액 {js['estimatedLiabilityKrw']:,} - 기설정 {js['bookedBalanceKrw']:,} · 손금불산입 유보 · 작성:{actor.name})",
+            "supply": amount,
+            "vat": 0,
+            "acct": SEVERANCE_ACCRUAL_ACCOUNT,
+            "deduct": "N",
+            "confirmed": "Y",
+            "aiConfidence": 1.0,
+        },
+    )
+    row = db.query(TxLedger).filter(TxLedger.tx_id == created["id"]).first()
+    if row is not None:
+        row.source_doc_type = SEVERANCE_ACCRUAL_SOURCE
+        row.source_doc_id = f"SEVACC-{ym}"
+        db.commit()
+    return {
+        "ok": True,
+        "txId": created["id"],
+        "periodYm": ym,
+        "amountKrw": amount,
+        "estimatedLiabilityKrw": js["estimatedLiabilityKrw"],
+        "bookedBalanceKrw": js["bookedBalanceKrw"] + amount,
     }
 
 
@@ -241,6 +444,7 @@ def _insurance_templates(app_type: str, eff: date) -> list[tuple[str, str, date]
             ("LOSS_HEALTH", "건강보험 자격상실 신고 (14일 이내)", eff + timedelta(days=14)),
             ("LOSS_OTHERS", "국민연금·고용·산재 자격상실 신고", _next_month_15(eff)),
             ("SEVERANCE_PAY", "퇴직금 지급 (퇴직일부터 14일 이내)", eff + timedelta(days=14)),
+            ("WITHHOLD_RETIRE", "퇴직소득세 원천징수 신고·납부 (지급한 달의 다음 달 10일)", _next_month_10(eff + timedelta(days=14))),
         ]
     return []
 

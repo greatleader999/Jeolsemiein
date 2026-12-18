@@ -1145,6 +1145,11 @@ function computeTaxCheckData(stats: any, grantIncomeAdd = 0) {
   );
   const provisionalSum = provisionalRows.reduce((s: number, r: any) => s + rowCost(r), 0);
   const provisionalInterest = Math.round(provisionalSum * 0.046 * (stats.monthsCount / 12));
+  // 퇴직급여충당금 설정액: 2016년부터 손금산입 한도 0% (법인세법 시행령 제60조·소득세법 시행령 제57조) · 실제 지급 시 손금 추인(유보)
+  const sevProvisionRows = periodRows.filter(
+    (r: any) => r.type !== '매출' && (r.sourceDocType === 'SEVERANCE_ACCRUAL' || String(r.acct || '').includes('퇴직급여충당'))
+  );
+  const sevProvisionDisallowed = sevProvisionRows.reduce((s: number, r: any) => s + rowCost(r), 0);
 
   // 6. 일반기부금 한도 (기준소득금액 = 차감 전 소득 = 영업이익 + 기부금 지출 + 익금산입 지원금)
   const donationRows = periodRows.filter((r: any) => r.acct === '기부금');
@@ -1183,6 +1188,8 @@ function computeTaxCheckData(stats: any, grantIncomeAdd = 0) {
     provisionalRows,
     provisionalSum,
     provisionalInterest,
+    sevProvisionRows,
+    sevProvisionDisallowed,
     donationRows,
     donationUsed,
     donationRate,
@@ -1215,7 +1222,8 @@ function computeDashboardTaxSummary(stats: any) {
   }
 
   const chk = computeTaxCheckData(stats, grantIncomeAdd);
-  const totalDisallowed = chk.entDisallowed + chk.carDisallowed + chk.donationDisallowed + chk.provisionalInterest;
+  const totalDisallowed =
+    chk.entDisallowed + chk.carDisallowed + chk.donationDisallowed + chk.provisionalInterest + chk.sevProvisionDisallowed;
   const taxable = Math.max(0, stats.opProfit + totalDisallowed + grantIncomeAdd);
   const taxInfo = calcEntityTaxBreakdown(taxable);
   const isCorpSme = companyProfile.bizType !== 'INDIVIDUAL' && companyProfile.isSme;
@@ -1255,6 +1263,7 @@ function computeDashboardTaxSummary(stats: any) {
     donationDisallowed: chk.donationDisallowed,
     provisionalSum: chk.provisionalSum,
     provisionalInterest: chk.provisionalInterest,
+    sevProvisionDisallowed: chk.sevProvisionDisallowed,
     grantIncomeAdd,
     generalCreditsApplied,
     exemptCreditsApplied,
@@ -1359,7 +1368,7 @@ function computeTaxAdjustments(stats: any, taxableBase: number, grantIncomeAdd =
       status: taxableBase > threshold ? '상위 세율 구간' : '저율 구간 유지',
       law: isIndivMode ? '소득세법 제55조' : '법인세법 제55조',
       desc: isIndivMode ? '과세표준 8,800만원 초과 시 세율이 24% → 35%로 상승합니다.' : '과세표준 2억원 이하 9%(지방세 포함 9.9%), 초과분 19%가 적용됩니다.',
-      formula: '과세표준 = 영업이익 + 손금불산입(접대비·차량·기부금) + 익금산입 지원금',
+      formula: '과세표준 = 영업이익 + 손금불산입(접대비·차량·기부금·인정이자·퇴직급여충당금) + 익금산입 지원금',
       actionHint: '성과급 지급·R&D 공제로 저율 구간 유지 여부를 시뮬레이션하세요.'
     },
     {
@@ -4457,15 +4466,15 @@ function renderTaxCheckDrawerContent(checkId: string, stats: any): string {
     const threshold = chk.isIndivMode ? 88000000 : 200000000;
     steps = [
       { label: '조회기간 영업이익 (원장 기준)', value: fmt(stats.opProfit) },
-      { label: '+ 손금불산입 (접대비·업무용승용차·기부금·가지급금)', value: `+${fmt(chk.entDisallowed + chk.carDisallowed + chk.donationDisallowed + chk.provisionalInterest)}` },
+      { label: '+ 손금불산입 (접대비·업무용승용차·기부금·가지급금·퇴직급여충당금)', value: `+${fmt(chk.entDisallowed + chk.carDisallowed + chk.donationDisallowed + chk.provisionalInterest + chk.sevProvisionDisallowed)}` },
       { label: '+ 익금산입 지원사업 수혜금', value: `+${fmt(taxSum.grantIncomeAdd)}` },
       { label: '= 추정 과세표준', value: fmt(taxSum.taxable), tone: 'text-[var(--primary)] font-semibold' },
       { label: `저율 구간 기준선 (${chk.isIndivMode ? '24% 이하 8,800만' : '9% 구간 2억'})`, value: fmt(threshold) },
       { label: `산출 ${taxSum.taxInfo.taxLabel} → 공제 후 총 세금 (지방세 포함)`, value: `${fmt(taxSum.taxInfo.national)} → ${fmt(taxSum.finalTaxTotal)}`, tone: 'text-[var(--foreground)] font-semibold' }
     ];
     tableHeading = '세무조정(손금불산입) 영향 전표 목록';
-    tableRows = [...chk.entRows, ...chk.carRows, ...chk.donationRows, ...chk.provisionalRows];
-    emptyNote = '세무조정 대상(접대비·차량·기부금·가지급금) 전표가 없습니다.';
+    tableRows = [...chk.entRows, ...chk.carRows, ...chk.donationRows, ...chk.provisionalRows, ...chk.sevProvisionRows];
+    emptyNote = '세무조정 대상(접대비·차량·기부금·가지급금·퇴직급여충당금) 전표가 없습니다.';
   } else if (checkId === 'EVIDENCE') {
     steps = [
       { label: '3만원 초과 비적격(간이영수증·현금) 건수', value: `${chk.nonQualRows.length}건` },
@@ -4777,8 +4786,8 @@ function renderKpiDrawerContent(type: string): void {
       .join('')}</div>`;
   } else {
     const taxSum = computeDashboardTaxSummary(stats);
-    const { entDisallowed, carDisallowed, donationDisallowed, provisionalInterest, grantIncomeAdd, totalCreditsApplied, voucherSaving, nonTax, taxable, taxInfo, minTaxFloor, finalNational, finalLocal, finalTaxTotal, net } = taxSum;
-    const totalDisallowedSum = entDisallowed + carDisallowed + donationDisallowed + provisionalInterest;
+    const { entDisallowed, carDisallowed, donationDisallowed, provisionalInterest, sevProvisionDisallowed, grantIncomeAdd, totalCreditsApplied, voucherSaving, nonTax, taxable, taxInfo, minTaxFloor, finalNational, finalLocal, finalTaxTotal, net } = taxSum;
+    const totalDisallowedSum = entDisallowed + carDisallowed + donationDisallowed + provisionalInterest + (sevProvisionDisallowed || 0);
     titleEl.textContent = `${stats.shortLabel} 세후 순이익 · ${taxInfo.taxLabel} 상세`;
     subEl.textContent = `세무조정(한도초과) · 지원사업 · ${taxInfo.taxLabel} · 지방소득세(10%) 반영`;
     html = `
@@ -4792,7 +4801,7 @@ function renderKpiDrawerContent(type: string): void {
           <tbody class="divide-y divide-[var(--card-border)]">
             <tr><td class="py-2 px-3">영업이익 (보너스 전)</td><td class="py-2 px-3 text-right tabular-nums">${fmt(stats.opProfit)}</td></tr>
             <tr><td class="py-2 px-3 pl-6 text-[var(--muted-foreground)]">↳ 익금산입 지원금 가산</td><td class="py-2 px-3 text-right tabular-nums">+${fmt(grantIncomeAdd)}</td></tr>
-            ${totalDisallowedSum > 0 ? `<tr><td class="py-2 px-3 pl-6 text-[var(--warning)]">↳ 한도초과 손금불산입 (접대비·차량·기부금·인정이자)</td><td class="py-2 px-3 text-right tabular-nums text-[var(--warning)]">+${fmt(totalDisallowedSum)}</td></tr>` : ''}
+            ${totalDisallowedSum > 0 ? `<tr><td class="py-2 px-3 pl-6 text-[var(--warning)]">↳ 한도초과 손금불산입 (접대비·차량·기부금·인정이자·퇴직급여충당금)</td><td class="py-2 px-3 text-right tabular-nums text-[var(--warning)]">+${fmt(totalDisallowedSum)}</td></tr>` : ''}
             <tr class="font-medium bg-[var(--content)]/50"><td class="py-2 px-3">${taxInfo.taxLabel} 과세표준</td><td class="py-2 px-3 text-right tabular-nums">${fmt(taxable)}</td></tr>
             <tr><td class="py-2 px-3">산출 ${taxInfo.taxLabel}</td><td class="py-2 px-3 text-right tabular-nums">${fmt(taxInfo.national)}</td></tr>
             <tr><td class="py-2 px-3 pl-6 text-[var(--success)]">↳ R&amp;D 등 세액공제 차감</td><td class="py-2 px-3 text-right tabular-nums text-[var(--success)]">-${fmt(totalCreditsApplied)}</td></tr>
@@ -12557,6 +12566,7 @@ const HR_RISK_META: Record<string, { label: string; bar: string; badge: string }
   CAUTION: { label: '주의', bar: 'bg-[var(--warning)]', badge: 'bg-[var(--warning)]/15 text-[var(--warning)]' },
   WARNING: { label: '경고', bar: 'bg-[var(--warning)]', badge: 'bg-[var(--warning)]/20 text-[var(--warning)] dash-pulse-warn' },
   CRITICAL: { label: '한도 임박', bar: 'bg-[var(--error)]', badge: 'bg-[var(--error)]/15 text-[var(--error)]' },
+  VIOLATION: { label: '52시간 초과', bar: 'bg-[var(--error)]', badge: 'bg-[var(--error)]/25 text-[var(--error)] font-bold' },
 };
 
 const HR_LEAVE_TYPE_LABEL: Record<string, string> = {
@@ -12726,6 +12736,18 @@ async function loadHrTime52h(): Promise<void> {
         : `<tr><td colspan="6" class="py-6 text-center text-[var(--muted-foreground)]">올해 휴가 신청 이력이 없습니다.</td></tr>`;
     }
 
+    const schEl = document.getElementById('hr-promo-schedule');
+    const sch = res.promotionSchedule;
+    if (schEl && sch) {
+      const phaseTxt: Record<string, string> = {
+        BEFORE: '1차 통보 전',
+        STAGE1_WINDOW: '1차 통보 기간',
+        STAGE2_WINDOW: '2차 통보 기간',
+        CLOSED: '통보 기한 종료',
+      };
+      schEl.textContent = `1차 ${sch.stage1Start.slice(5)}~${sch.stage1End.slice(5)} · 2차 ~${sch.stage2Deadline.slice(5)} (${phaseTxt[sch.phase] || ''})`;
+      schEl.style.color = sch.phase === 'STAGE1_WINDOW' || sch.phase === 'STAGE2_WINDOW' ? 'var(--warning)' : 'var(--muted-foreground)';
+    }
     const promoBody = document.getElementById('hr-promo-tbody');
     if (promoBody) {
       const promos: any[] = res.promotionList || [];
@@ -12911,6 +12933,7 @@ async function recordLeavePromotion(stage: 1 | 2): Promise<void> {
         ? `${stage}차 통보 ${made}명 기록, ${skipped.length}명 제외 (${skipped.map((s) => `${s.empId}: ${s.reason}`).join(' / ')})`
         : `${stage}차 통보 ${made}명 기록 완료`
     );
+    if (res.timingWarning && made > 0) showToast(res.timingWarning);
     await loadHrTime52h();
   } catch (err: any) {
     showToast(err?.message || '연차촉진 통보 기록 실패');
@@ -12951,7 +12974,18 @@ async function loadHrRetirement(): Promise<void> {
       const j = res.journalSuggestion;
       jEl.classList.toggle('hidden', !j);
       if (j) {
-        jEl.innerHTML = `<span class="font-semibold">${escHtml(j.memo)}</span> · 차변 ${escHtml(j.debit.account)} ${fmt(j.debit.amountKrw)} / 대변 ${escHtml(j.credit.account)} ${fmt(j.credit.amountKrw)}`;
+        const canPost = hasPerm('ledger_edit') && !j.postedTxId && Number(j.debit.amountKrw) > 0;
+        jEl.innerHTML = `<div class="flex flex-wrap items-center justify-between gap-2">
+          <div><span class="font-semibold">${escHtml(j.memo)}</span> · 차변 ${escHtml(j.debit.account)} ${fmt(j.debit.amountKrw)} / 대변 ${escHtml(j.credit.account)} ${fmt(j.credit.amountKrw)}
+            <div class="mt-0.5 text-[var(--muted-foreground)]">${escHtml(j.taxNote || '')}</div></div>
+          ${
+            j.postedTxId
+              ? `<span class="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-[var(--success)]/15 text-[var(--success)]">원장 반영 ${escHtml(j.postedTxId)}</span>`
+              : canPost
+                ? '<button type="button" onclick="postHrSeveranceAccrual()" class="btn-primary h-7 px-2.5 rounded-lg text-[11px] font-medium">이번 달 원장 반영</button>'
+                : ''
+          }
+        </div>`;
       }
     }
     const rows: any[] = res.employees || [];
@@ -12968,10 +13002,12 @@ async function loadHrRetirement(): Promise<void> {
                 <td class="p-2.5 text-right tabular-nums whitespace-nowrap">${fmt(r.ordinaryDailyWageKrw)}</td>
                 <td class="p-2.5 whitespace-nowrap">${r.dailyWageBasis === 'AVERAGE' ? '평균임금' : '통상임금'}</td>
                 <td class="p-2.5 text-right tabular-nums whitespace-nowrap font-semibold">${r.eligible ? fmt(r.severanceKrw) : '<span class="text-[var(--muted-foreground)] font-normal">1년 미만</span>'}</td>
+                <td class="p-2.5 text-right tabular-nums whitespace-nowrap">${r.eligible ? `${fmt((r.retirementIncomeTaxKrw || 0) + (r.localIncomeTaxKrw || 0))}<div class="text-[10px] text-[var(--muted-foreground)]">근속 ${r.serviceYearsForTax}년</div>` : '-'}</td>
+                <td class="p-2.5 text-right tabular-nums whitespace-nowrap font-semibold text-[var(--primary)]">${r.eligible ? fmt(r.netSeveranceKrw) : '-'}</td>
               </tr>`
             )
             .join('')
-        : `<tr><td colspan="7" class="py-6 text-center text-[var(--muted-foreground)]">조회 범위 안에 재직 임직원이 없습니다.</td></tr>`;
+        : `<tr><td colspan="9" class="py-6 text-center text-[var(--muted-foreground)]">조회 범위 안에 재직 임직원이 없습니다.</td></tr>`;
     }
     const execRows = rows.filter((r) => r.executive);
     document.getElementById('hr-exec-card')?.classList.toggle('hidden', !canAdmin || execRows.length === 0);
@@ -13472,6 +13508,18 @@ async function deleteHrTraining(id: string): Promise<void> {
     await loadHrTalent();
   } catch (err: any) {
     showToast(err?.message || '삭제 실패');
+  }
+}
+
+async function postHrSeveranceAccrual(): Promise<void> {
+  const refDate = (document.getElementById('hr-ret-date') as HTMLInputElement | null)?.value || '';
+  if (!confirm('보충법 설정액을 이번 달 말일자 대체전표로 원장에 반영합니다. 같은 달은 한 번만 반영됩니다. 계속할까요?')) return;
+  try {
+    const res = await apiPost<any>('/api/hr/retirement-accrual/post', { refDate });
+    showToast(`퇴직급여충당부채 ${fmt(res.amountKrw)} 원장 반영 (${res.txId})`);
+    await loadHrRetirement();
+  } catch (err: any) {
+    showToast(err?.message || '원장 반영 실패');
   }
 }
 
@@ -14135,6 +14183,7 @@ Object.assign(window, {
   submitHrOvertime,
   loadHrRetirement,
   toggleHrInsuranceTask,
+  postHrSeveranceAccrual,
   loadHrTalent,
   addHrGoalRow,
   updateHrGoalSum,

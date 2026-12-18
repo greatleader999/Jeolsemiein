@@ -1267,6 +1267,7 @@
                 <div class="font-semibold">연차사용촉진 대상 (근로기준법 제61조)</div>
                 <div class="flex flex-wrap items-center gap-2">
                   <span class="text-[11px] text-[var(--muted-foreground)]">잔여 연차 5일 이상</span>
+                  <span id="hr-promo-schedule" class="text-[11px] tabular-nums"></span>
                   <div id="hr-promo-actions" class="hidden table-action-group">
                     <button type="button" onclick="recordLeavePromotion(1)" class="btn-secondary h-7 px-2.5 rounded-lg text-[11px]">선택 1차 통보 기록</button>
                     <button type="button" onclick="recordLeavePromotion(2)" class="btn-secondary h-7 px-2.5 rounded-lg text-[11px]">선택 2차 통보 기록</button>
@@ -1320,7 +1321,7 @@
               <div class="overflow-x-auto">
                 <table class="w-full min-w-[820px] text-left">
                   <thead class="text-[var(--muted-foreground)] border-b border-[var(--card-border)]">
-                    <tr><th class="p-2.5 font-medium">임직원</th><th class="p-2.5 font-medium text-right">재직</th><th class="p-2.5 font-medium text-right">3개월 임금총액</th><th class="p-2.5 font-medium text-right">1일 평균임금</th><th class="p-2.5 font-medium text-right">1일 통상임금</th><th class="p-2.5 font-medium">적용</th><th class="p-2.5 font-medium text-right">예상 퇴직금</th></tr>
+                    <tr><th class="p-2.5 font-medium">임직원</th><th class="p-2.5 font-medium text-right">재직</th><th class="p-2.5 font-medium text-right">3개월 임금총액</th><th class="p-2.5 font-medium text-right">1일 평균임금</th><th class="p-2.5 font-medium text-right">1일 통상임금</th><th class="p-2.5 font-medium">적용</th><th class="p-2.5 font-medium text-right">예상 퇴직금</th><th class="p-2.5 font-medium text-right">퇴직소득세·지방세</th><th class="p-2.5 font-medium text-right">예상 실수령</th></tr>
                   </thead>
                   <tbody id="hr-ret-tbody" class="divide-y divide-[var(--card-border)]"></tbody>
                 </table>
@@ -4235,6 +4236,8 @@
           <button type="button" onclick="askJeolseAi('제품별 실제 공헌이익(진마진)과 무상 AS 비용 분석해줘')" class="px-2.5 py-1 rounded-full bg-[var(--content)] border border-[var(--card-border)] hover:border-[var(--primary)] font-medium transition-colors">제품 진마진</button>
           <button type="button" onclick="askJeolseAi('향후 30일 자금수지와 유동성 부족 위험 분석해줘')" class="px-2.5 py-1 rounded-full bg-[var(--content)] border border-[var(--card-border)] hover:border-[var(--primary)] font-medium transition-colors">자금수지 예측</button>
           <button type="button" onclick="askJeolseAi('현재 워크플로우 병목 발생 위치와 지연 현황 알려줘')" class="px-2.5 py-1 rounded-full bg-[var(--content)] border border-[var(--card-border)] hover:border-[var(--primary)] font-medium transition-colors">워크플로우 병목</button>
+          <button type="button" onclick="askJeolseAi('이번 주 52시간 위험 직원과 연차촉진 대상, 휴가·연장근로 결재 대기 알려줘')" class="px-2.5 py-1 rounded-full bg-[var(--content)] border border-[var(--card-border)] hover:border-[var(--primary)] font-medium transition-colors">52시간 · 연차</button>
+          <button type="button" onclick="askJeolseAi('퇴직금 충당부채와 퇴직소득세, 4대보험 신고 기한, 법정교육·자격증 만료 점검해줘')" class="px-2.5 py-1 rounded-full bg-[var(--content)] border border-[var(--card-border)] hover:border-[var(--primary)] font-medium transition-colors">퇴직금 · 인사 가드</button>
           <button type="button" onclick="askJeolseAi('비용 영수증 입력 메뉴와 사용방법 알려줘')" class="px-2.5 py-1 rounded-full bg-[var(--content)] border border-[var(--card-border)] hover:border-[var(--primary)] font-medium transition-colors">메뉴·사용법</button>
         </div>
 

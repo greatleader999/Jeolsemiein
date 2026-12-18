@@ -320,9 +320,21 @@ def calc_legal_annual_leave(hire_date_str: str, ref_year: int = 2026) -> float:
     return float(min(25, 15 + max(0, (years - 1) // 2)))
 
 
-def calc_overtime_pay_krw(base_salary: int, overtime_hours: float, night_hours: float, holiday_hours: float) -> int:
+def calc_overtime_pay_krw(
+    base_salary: int,
+    overtime_hours: float,
+    night_hours: float,
+    holiday_hours: float,
+    holiday_over8_hours: float = 0.0,
+) -> int:
+    """근로기준법 제56조: 연장 1.5배, 야간 가산 0.5배, 휴일 8시간 이내 1.5배·8시간 초과분 2.0배."""
     hourly = max(0.0, float(base_salary or 0) / 209.0)
-    pay = hourly * (float(overtime_hours) * 1.5 + float(night_hours) * 0.5 + float(holiday_hours) * 1.5)
+    pay = hourly * (
+        float(overtime_hours) * 1.5
+        + float(night_hours) * 0.5
+        + float(holiday_hours) * 1.5
+        + float(holiday_over8_hours or 0.0) * 0.5
+    )
     return round(pay)
 
 

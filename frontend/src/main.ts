@@ -876,6 +876,33 @@ let navFromHistory = false;
 let historyBackPending = false;
 let tabAfterPendingBack = '';
 
+// 화면 안의 하위 탭(예: AS > 시리얼·보증 이력)도 브라우저 이력에 쌓아, 뒤로가기는 직전 화면, 앞으로가기는 그다음 화면으로 간다
+const SUB_DEFAULTS: Record<string, string> = { setDartTab: 'SUMMARY', setWorkflowSubTab: 'RADAR', setMdmSubTab: 'ITEMS', setPayrollSubTab: 'PAYROLL', setExpenseSubTab: 'MAIN', setEngSubTab: 'BOM', setPurchSubTab: 'PO', setInvSubTab: 'SUMMARY', setSalesSubTab: 'SO', setProdSubTab: 'WO', setQcSubTab: 'NCR', setAsSubTab: 'RMA', setHrSubTab: 'ORG' };
+const currentSubByFn: Record<string, string> = {};
+
+function recordSubHistory(fn: string, arg: string): void {
+  const prev = currentSubByFn[fn] ?? SUB_DEFAULTS[fn];
+  currentSubByFn[fn] = arg;
+  if (navFromHistory || historyBackPending) return;
+  const st: any = window.history.state || {};
+  const url = `${window.location.pathname}${window.location.search}#${currentTab}`;
+  const next = { jsm: 1, tab: currentTab, sub: { fn, arg } };
+  if (!st.jsm || st.layer) {
+    window.history.replaceState(next, '', url);
+    return;
+  }
+  if (st.sub && st.sub.fn === fn && st.sub.arg === arg && st.tab === currentTab) return;
+  if (st.tab === currentTab && !st.sub) {
+    if (prev === arg) {
+      window.history.replaceState(next, '', url);
+      return;
+    }
+    // 지금 이력 칸에 하위 탭 정보가 없으면, 바뀌기 전 하위 탭을 적어 두고 새 칸을 쌓는다
+    if (prev !== undefined) window.history.replaceState({ ...st, sub: { fn, arg: prev } }, '', window.location.href);
+  }
+  window.history.pushState(next, '', url);
+}
+
 function recordTabHistory(tabId: string): void {
   if (navFromHistory) return;
   if (historyBackPending) {
@@ -933,6 +960,7 @@ window.addEventListener('popstate', (ev) => {
     if (mDrawer && !mDrawer.classList.contains('hidden') && st.layer !== 'menu') toggleMobileDrawer(false);
     const tab = st.tab || (window.location.hash || '').replace('#', '');
     if (tab && tab !== currentTab && TABS.some((t) => t.id === tab)) switchTab(tab);
+    if (st.sub && typeof (window as any)[st.sub.fn] === 'function') (window as any)[st.sub.fn](st.sub.arg);
   } finally {
     navFromHistory = false;
   }
@@ -1861,6 +1889,7 @@ function setDartPeriodKey(val: string): void {
 }
 
 function setDartTab(tab: string): void {
+  recordSubHistory('setDartTab', tab);
   dartTab = tab;
   document.querySelectorAll<HTMLElement>('.dart-tab').forEach((b) => {
     const on = b.id === 'dtab-' + tab;
@@ -8399,6 +8428,7 @@ function setDashWfPage(page: number): void {
 }
 
 function setWorkflowSubTab(tab: 'RADAR' | 'GRAPH' | 'MY' | 'STUDIO' | 'COMPLETED'): void {
+  recordSubHistory('setWorkflowSubTab', tab);
   workflowSubTab = tab as any;
   (['RADAR', 'GRAPH', 'MY', 'STUDIO', 'COMPLETED'] as const).forEach((t) => {
     const btn = document.getElementById('wf-sub-' + t);
@@ -8488,6 +8518,13 @@ const STATE_LABEL_KO: Record<string, string> = {
   STORED: '보관', SUBMITTED: '상신', SUCCEEDED: '결재 완료', SUCCESS: '성공', SUPERSEDED: '대체됨', TRANSMITTED: '전송 완료',
   UNPAID: '미지급', VALID: '유효', VARIANCE_HOLD: '차이 보류', WAITING: '선행 대기', WITHDRAWN: '회수'
 };
+// AS 보증 구분·보증 상태
+function warrantyKo(code: unknown): string {
+  const raw = String(code ?? '');
+  const map: Record<string, string> = { WARRANTY: '무상보증', PAID: '유상수리', GOODWILL: '보증외 특별무상', IN_WARRANTY: '보증 기간 내', OUT_OF_WARRANTY: '보증 만료', EXPIRED: '보증 만료', AUTO: '자동 판정' };
+  return map[raw.toUpperCase()] || raw;
+}
+
 function stateKo(code: unknown): string {
   const raw = String(code ?? '');
   return STATE_LABEL_KO[raw.toUpperCase()] || raw;
@@ -9272,6 +9309,7 @@ function openWorkflowResubmitModal(): void {
 let mdmData: any = { items: [], partners: [], currencies: [], periodLocks: [] };
 
 function setMdmSubTab(tab: 'ITEMS' | 'PARTNERS' | 'PERIOD' | 'ASSETS' | 'CASHFLOW' | 'BUDGET' | 'PROJECT' | 'CLOSING' | 'AUDIT'): void {
+  recordSubHistory('setMdmSubTab', tab);
   (['ITEMS', 'PARTNERS', 'PERIOD', 'ASSETS', 'CASHFLOW', 'BUDGET', 'PROJECT', 'CLOSING', 'AUDIT'] as const).forEach((t) => {
     const btn = document.getElementById('mdm-sub-' + t);
     const view = document.getElementById('mdm-view-' + t);
@@ -9294,6 +9332,7 @@ function setMdmSubTab(tab: 'ITEMS' | 'PARTNERS' | 'PERIOD' | 'ASSETS' | 'CASHFLO
 }
 
 function setPayrollSubTab(tab: 'PAYROLL' | 'ATTEND' | 'EXPENSE' | 'EXPENSE_VEHICLE' | 'EXPENSE_TRIP' | 'EXPENSE_GUARD'): void {
+  recordSubHistory('setPayrollSubTab', tab);
   if (tab === 'EXPENSE' || tab.startsWith('EXPENSE_')) {
     switchTab('expenses');
     setExpenseSubTab(tab.startsWith('EXPENSE_') ? (tab.replace('EXPENSE_', '') as 'VEHICLE' | 'TRIP' | 'GUARD') : 'MAIN');
@@ -10078,6 +10117,7 @@ async function loadExpenseClaims(): Promise<void> {
 let lastReimburseBankCsv = '';
 
 function setExpenseSubTab(sub: 'MAIN' | 'VEHICLE' | 'TRIP' | 'GUARD'): void {
+  recordSubHistory('setExpenseSubTab', sub);
   const keys: Array<'MAIN' | 'VEHICLE' | 'TRIP' | 'GUARD'> = ['MAIN', 'VEHICLE', 'TRIP', 'GUARD'];
   for (const k of keys) {
     document.getElementById(`exp-sub-${k}`)?.classList.toggle('hidden', k !== sub);
@@ -11451,6 +11491,7 @@ let purchOverviewData: any = null;
 let invOverviewData: any = null;
 
 function setEngSubTab(sub: 'BOM' | 'IMPACT' | 'ECO'): void {
+  recordSubHistory('setEngSubTab', sub);
   document.querySelectorAll<HTMLElement>('.eng-sub-btn').forEach((btn) => {
     const active = btn.id === `eng-sub-${sub}`;
     btn.style.background = active ? 'var(--primary)' : 'var(--content)';
@@ -11774,6 +11815,7 @@ function openEcoWorkflowGraph(caseId: string): void {
 
 // ==================== 구매 · 발주 · 3-Way Matching ====================
 function setPurchSubTab(sub: 'PO' | 'PR' | 'AP' | 'VENDOR'): void {
+  recordSubHistory('setPurchSubTab', sub);
   document.querySelectorAll<HTMLElement>('.purch-sub-btn').forEach((btn) => {
     const active = btn.id === `purch-sub-${sub}`;
     btn.style.background = active ? 'var(--primary)' : 'var(--content)';
@@ -12051,6 +12093,7 @@ async function loadAuthenticatedAppDataRefreshLedger(): Promise<void> {
 
 // ==================== 자재 · 재고 · DDMRP ====================
 function setInvSubTab(sub: 'SUMMARY' | 'LOTS' | 'TXNS' | 'COUNT' | 'LEDGER' | 'AGING' | 'TRANSFER_WMS'): void {
+  recordSubHistory('setInvSubTab', sub);
   document.querySelectorAll<HTMLElement>('.inv-sub-btn').forEach((btn) => {
     const active = btn.id === `inv-sub-${sub}`;
     btn.style.background = active ? 'var(--primary)' : 'var(--content)';
@@ -12224,6 +12267,7 @@ let prodOverviewData: any = null;
 let prodMrpData: any = null;
 
 function setSalesSubTab(sub: 'SO' | 'QUOTE' | 'AR' | 'PRICES'): void {
+  recordSubHistory('setSalesSubTab', sub);
   document.querySelectorAll<HTMLElement>('.sal-sub-btn').forEach((btn) => {
     const active = btn.id === `sal-sub-${sub}`;
     btn.style.background = active ? 'var(--primary)' : 'var(--content)';
@@ -12555,6 +12599,7 @@ async function submitSalesPay(soId: string): Promise<void> {
 
 // ==================== 생산 · MRP · 작업지시 · MES (PP) ====================
 function setProdSubTab(sub: 'WO' | 'MRP' | 'ROUTING' | 'GANTT' | 'SUB' | 'POP'): void {
+  recordSubHistory('setProdSubTab', sub);
   document.querySelectorAll<HTMLElement>('.prd-sub-btn').forEach((btn) => {
     const active = btn.id === `prd-sub-${sub}`;
     btn.style.background = active ? 'var(--primary)' : 'var(--content)';
@@ -12803,6 +12848,7 @@ let qcOverviewData: any = null;
 let asOverviewData: any = null;
 
 function setQcSubTab(sub: 'NCR' | 'INSP' | 'GAUGE' | 'SPC'): void {
+  recordSubHistory('setQcSubTab', sub);
   document.querySelectorAll<HTMLElement>('.qc-sub-btn').forEach((btn) => {
     const active = btn.id === `qc-sub-${sub}`;
     btn.style.background = active ? 'var(--primary)' : 'var(--content)';
@@ -13024,6 +13070,7 @@ async function calibrateGaugeNow(gaugeId: string): Promise<void> {
 
 // ==================== AS 서비스 관리 (CS) ====================
 function setAsSubTab(sub: 'RMA' | 'ASSETS' | 'SBOM' | 'PM'): void {
+  recordSubHistory('setAsSubTab', sub);
   document.querySelectorAll<HTMLElement>('.as-sub-btn').forEach((btn) => {
     const active = btn.id === `as-sub-${sub}`;
     btn.style.background = active ? 'var(--primary)' : 'var(--content)';
@@ -13076,8 +13123,8 @@ function renderAsOverview(): void {
         (t: any) => `<tr class="hover:bg-[var(--content)]/50">
           <td class="py-2.5 px-3 whitespace-nowrap"><div class="font-mono font-semibold">${escHtml(t.ticketNo)}</div><div class="text-[11px] text-[var(--muted-foreground)]">${escHtml(t.receivedDate)}</div></td>
           <td class="py-2.5 px-3"><span class="font-mono font-medium">${escHtml(t.serialNo)}</span> · ${escHtml(t.partnerName)}</td>
-          <td class="py-2.5 px-3"><div>${escHtml(t.symptom)}</div><div class="text-[11px] text-[var(--muted-foreground)]">${escHtml(t.diagnosis || '')}</div></td>
-          <td class="py-2.5 px-3 whitespace-nowrap"><span class="px-2 py-0.5 rounded bg-[var(--content)] border border-[var(--border)]">${escHtml(t.warrantyType)}</span></td>
+          <td class="py-2.5 px-3 w-[28%] min-w-[14rem] max-w-[28rem]" title="${escHtml(t.symptom)}${t.diagnosis ? ' / ' + escHtml(t.diagnosis) : ''}"><div style="display:-webkit-box;-webkit-line-clamp:${t.diagnosis ? 2 : 4};-webkit-box-orient:vertical;overflow:hidden">${escHtml(t.symptom)}</div>${t.diagnosis ? `<div class="text-[11px] text-[var(--muted-foreground)]" style="display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden">${escHtml(t.diagnosis)}</div>` : ''}</td>
+          <td class="py-2.5 px-3 whitespace-nowrap"><span class="px-2 py-0.5 rounded bg-[var(--content)] border border-[var(--border)]">${escHtml(warrantyKo(t.warrantyType))}</span></td>
           <td class="py-2.5 px-3 text-right tabular-nums whitespace-nowrap font-medium">${fmt(t.totalChargeKrw)}</td>
           <td class="py-2.5 px-3 whitespace-nowrap"><span class="px-2 py-0.5 rounded bg-[var(--content)] border border-[var(--border)]">${escHtml(stateKo(t.state))}${t.linkedTxId ? ` (${escHtml(t.linkedTxId)})` : ''}</span></td>
           <td class="py-2.5 px-3 text-right whitespace-nowrap space-x-1">
@@ -13102,7 +13149,7 @@ function renderAsOverview(): void {
           <td class="py-2.5 px-3"><span class="font-mono">${escHtml(a.productItemCode)}</span> ${escHtml(a.productName)} <span class="text-[11px] text-[var(--muted-foreground)]">(${escHtml(a.sbomLabel)})</span></td>
           <td class="py-2.5 px-3">${escHtml(a.partnerName)} · <span class="text-[var(--muted-foreground)]">${escHtml(a.installSite)}</span></td>
           <td class="py-2.5 px-3 tabular-nums whitespace-nowrap">${escHtml(a.shippedDate)} ~ ${escHtml(a.warrantyUntil)}</td>
-          <td class="py-2.5 px-3 whitespace-nowrap"><span class="px-2 py-0.5 rounded font-medium ${a.warrantyStatus === 'IN_WARRANTY' ? 'bg-[var(--success)]/15 text-[var(--success)]' : 'bg-[var(--warning)]/15 text-[var(--warning)]'}">${escHtml(a.warrantyStatus)}</span></td>
+          <td class="py-2.5 px-3 whitespace-nowrap"><span class="px-2 py-0.5 rounded font-medium ${a.warrantyStatus === 'IN_WARRANTY' ? 'bg-[var(--success)]/15 text-[var(--success)]' : 'bg-[var(--warning)]/15 text-[var(--warning)]'}">${escHtml(warrantyKo(a.warrantyStatus))}</span></td>
           <td class="py-2.5 px-3 text-right whitespace-nowrap"><button type="button" onclick="openSerialTimelineDrawer('${escHtml(a.serialNo)}')" class="btn-secondary h-7 px-2 rounded text-[11px]">생애주기</button></td>
         </tr>`
       )
@@ -13165,7 +13212,7 @@ function openAsRepairPanel(ticketId: string): void {
   if (!t || !panel) return;
   panel.classList.remove('hidden');
   panel.innerHTML = `
-    <div class="flex items-center justify-between"><div class="font-semibold text-sm">[${escHtml(t.ticketNo)}] S-BOM 서비스 부품 출고 · 수리 완료 (${escHtml(t.warrantyType)})</div><button type="button" onclick="closeAsActionPanel()" class="btn-icon w-7 h-7">✕</button></div>
+    <div class="flex items-center justify-between"><div class="font-semibold text-sm">[${escHtml(t.ticketNo)}] S-BOM 서비스 부품 출고 · 수리 완료 (${escHtml(warrantyKo(t.warrantyType))})</div><button type="button" onclick="closeAsActionPanel()" class="btn-icon w-7 h-7">✕</button></div>
     <div class="grid grid-cols-2 sm:grid-cols-6 gap-2.5 items-end">
       <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">수리일자</span><input id="as-rep-date" type="date" value="2026-12-15" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" /></label>
       <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">교체 부품코드</span><input id="as-rep-item" type="text" value="SVC-KIT-06" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] uppercase" /></label>
@@ -14257,6 +14304,7 @@ async function deleteEliminationNow(elimId: string): Promise<void> {
 
 // ==================== Sprint 7-1 & 7-2: 동적 직무 역할 · 조직도 · 인사카드 · 발령 · 증명서 ====================
 function setHrSubTab(sub: 'ORG' | 'PROFILE' | 'ATTEND' | 'RETIRE' | 'TALENT'): void {
+  recordSubHistory('setHrSubTab', sub);
   (['ORG', 'PROFILE', 'ATTEND', 'RETIRE', 'TALENT'] as const).forEach((k) => {
     document.getElementById(`hr-sub-${k}`)?.classList.toggle('hidden', k !== sub);
     const btn = document.getElementById(`btn-hr-sub-${k}`);

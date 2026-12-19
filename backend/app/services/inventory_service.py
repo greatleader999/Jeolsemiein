@@ -693,6 +693,8 @@ def ship_transfer_order(db: Session, transfer_id: str, actor: User) -> dict[str,
             ErpStockLot.item_code == tr.item_code,
             ErpStockLot.warehouse_code == tr.from_warehouse_code,
             ErpStockLot.lot_no == tr.lot_no,
+            # 같은 Lot이 여러 Bin에 있으면 예약을 건 Bin과 해제하는 Bin이 같아야 한다
+            *([ErpStockLot.location_bin == tr.from_bin] if (tr.from_bin or "").strip() else []),
         )
         .first()
     )
@@ -721,6 +723,8 @@ def receive_transfer_order(db: Session, transfer_id: str, actor: User, receive_d
             ErpStockLot.item_code == tr.item_code,
             ErpStockLot.warehouse_code == tr.from_warehouse_code,
             ErpStockLot.lot_no == tr.lot_no,
+            # 같은 Lot이 여러 Bin에 있으면 예약을 건 Bin과 해제하는 Bin이 같아야 한다
+            *([ErpStockLot.location_bin == tr.from_bin] if (tr.from_bin or "").strip() else []),
         )
         .first()
     )

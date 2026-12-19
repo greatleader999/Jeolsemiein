@@ -337,6 +337,24 @@ def quick_update_item(db: Session, item_id: int, payload: dict[str, Any]) -> dic
 # ==================== 2. Sales Order & Quote CRUD ====================
 
 
+def _apply_credit_hold(db: Session, so: ErpSalesOrder) -> None:
+    """수주 금액·거래처가 바뀌거나 복제될 때도 여신한도를 다시 확인해 넘으면 여신 보류로 돌린다."""
+    if so.state not in {"CONFIRMED", "HOLD_CREDIT"}:
+        return
+    partner = db.query(ErpPartner).filter(ErpPartner.partner_code == so.partner_code).first()
+    limit = float(partner.credit_limit or 0.0) if partner else 0.0
+    if limit <= 0:
+        return
+    exposure = sum(
+        max(0.0, float(o.total_krw) - float(o.paid_krw))
+        for o in db.query(ErpSalesOrder)
+        .filter(ErpSalesOrder.partner_code == so.partner_code, ErpSalesOrder.state.notin_(["CANCELLED", "CLOSED"]), ErpSalesOrder.id != so.id)
+        .all()
+    )
+    if exposure + float(so.total_krw or 0) > limit:
+        so.state = "HOLD_CREDIT"
+
+
 def update_sales_order(db: Session, so_id: str, payload: dict[str, Any]) -> dict[str, Any]:
     so = db.query(ErpSalesOrder).filter(ErpSalesOrder.id == so_id).first()
     if not so:
@@ -369,6 +387,13 @@ def update_sales_order(db: Session, so_id: str, payload: dict[str, Any]) -> dict
             so.currency = str(payload["currency"]).strip().upper()
             rate_row = db.query(ErpCurrencyRate).filter(ErpCurrencyRate.currency == so.currency).first()
             so.exchange_rate = float(rate_row.krw_rate) if rate_row else 1.0
+            if payload.get("lines") is None:
+                # 통화만 바꿔도 부가세(수출은 0)와 원화 합계를 다시 계산한다
+                for ln in lines:
+                    ln.vat_amt = round(float(ln.supply_amt or 0) * 0.1, 2) if so.currency == "KRW" else 0.0
+                so.total_supply = round(sum(float(ln.supply_amt or 0) for ln in lines), 2)
+                so.total_vat = round(sum(float(ln.vat_amt or 0) for ln in lines), 2)
+                so.total_krw = round((so.total_supply + so.total_vat) * float(so.exchange_rate or 1.0))
 
         if payload.get("lines") is not None:
             raw_lines = list(payload["lines"])
@@ -414,6 +439,7 @@ def update_sales_order(db: Session, so_id: str, payload: dict[str, Any]) -> dict
             so.total_vat = round(tot_vat, 2)
             so.total_krw = round((tot_supply + tot_vat) * float(so.exchange_rate or 1.0))
             lines = new_lines
+        _apply_credit_hold(db, so)
 
     db.commit()
     db.refresh(so)
@@ -492,6 +518,8 @@ def duplicate_sales_order(db: Session, so_id: str, actor_email: str) -> dict[str
         )
         db.add(cln)
         new_lines.append(cln)
+    db.flush()
+    _apply_credit_hold(db, copy_so)
     db.commit()
     db.refresh(copy_so)
     return {"order": _serialize_order(copy_so, new_lines, [])}

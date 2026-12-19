@@ -103,6 +103,19 @@ def _clean_int(raw: Any) -> int:
         return 0
 
 
+def _valid_entity_code(db: Session, raw: Any) -> str:
+    """법인 코드는 법인 마스터에 있는 활성 법인만 받는다. 오타 코드는 연결 재무제표에서 빠지기 때문이다."""
+    code = str(raw or "HQ").strip().upper() or "HQ"
+    if code == "HQ":
+        return code
+    from app.models import ErpLegalEntity
+
+    ent = db.query(ErpLegalEntity).filter(ErpLegalEntity.entity_code == code).first()
+    if ent is None or not ent.is_active:
+        raise ValueError(f"법인 코드 '{code}'는 법인 마스터에 없거나 비활성 상태입니다.")
+    return code
+
+
 def add_ledger_entry(db: Session, data: dict[str, Any]) -> dict[str, Any]:
     tx_date = _normalize_date(data.get("date"))
     raw_type = str(data.get("type") or "비용").strip()
@@ -154,7 +167,7 @@ def add_ledger_entry(db: Session, data: dict[str, Any]) -> dict[str, Any]:
         vat_deductible=deduct_val,
         ai_confidence=float(data.get("conf") if data.get("conf") is not None else 1.0),
         confirmed=conf_flag,
-        entity_code=str(data.get("entityCode") or "HQ").strip().upper() or "HQ",
+        entity_code=_valid_entity_code(db, data.get("entityCode")),
         counterparty_entity_code=str(data.get("counterpartyEntityCode") or "").strip().upper(),
         is_intercompany=bool(data.get("isIntercompany", False)),
         project_code=str(data.get("projectCode") or "").strip().upper(),
@@ -184,6 +197,16 @@ def update_ledger_entry(db: Session, tx_id: str, patch: dict[str, Any]) -> dict[
         row.supply_amt = int(patch["supply"])
     if patch.get("vat") is not None:
         row.vat_amt = int(patch["vat"])
+    # 새 전표 입력과 같은 규칙: 매출취소·매입취소는 매출·매입의 마이너스 금액, 경비는 비용
+    raw_t = str(patch.get("type") or "").strip()
+    if raw_t == "경비":
+        row.tx_type = "비용"
+    elif raw_t in {"매출취소", "매입취소"}:
+        row.tx_type = raw_t[:2]
+        row.supply_amt = -abs(int(row.supply_amt or 0))
+        row.vat_amt = -abs(int(row.vat_amt or 0))
+        if "취소" not in (row.evidence_type or ""):
+            row.evidence_type = "수정세금계산서(취소)"
     if "acct" in patch and patch["acct"] is not None:
         clean_acct = str(patch["acct"]).strip()
         if clean_acct:
@@ -514,6 +537,10 @@ def import_tabular_rows(db: Session, rows: list[list[str]], source_type: str = "
         from app.services.inventory_service import assert_period_unlocked
         assert_period_unlocked(db, tx_date)
 
+        # 3-Way 매칭·매출확정·외주 완료·경비 승인 등으로 이미 원장에 오른 거래를 홈택스·카드 자료로 또 올리면 이중 계상된다
+        if _already_posted_by_system(db, tx_type, vendor, tx_date, supply, vat):
+            continue
+
         row = TxLedger(
             tx_id=_next_unique_tx_id(db, f"TX{tx_date.replace('-', '')[2:8]}-IMP", base_count + idx),
             tx_date=tx_date,
@@ -535,6 +562,27 @@ def import_tabular_rows(db: Session, rows: list[list[str]], source_type: str = "
     for row in created:
         db.refresh(row)
     return [serialize_ledger_row(r) for r in created]
+
+
+SYSTEM_SOURCE_TYPES = ("SO", "PO", "AS_RMA", "SUBCONTRACT", "ETAX", "RETURN", "EXPENSE_CLAIM")
+
+
+def _already_posted_by_system(db: Session, tx_type: str, vendor: str, tx_date: str, supply: int, vat: int) -> bool:
+    """같은 달·같은 거래처·같은 공급가(±10원) 시스템 전표, 또는 같은 날·같은 합계 금액의 경비 승인 전표가 있으면 중복이다."""
+    month = (tx_date or "")[:7]
+    cands = (
+        db.query(TxLedger)
+        .filter(TxLedger.source_doc_type.in_(SYSTEM_SOURCE_TYPES), TxLedger.tx_date.like(f"{month}%"))
+        .all()
+    )
+    for t in cands:
+        if t.source_doc_type == "EXPENSE_CLAIM":
+            if t.tx_date == tx_date and abs(int(t.supply_amt or 0) + int(t.vat_amt or 0) - (supply + vat)) <= 10:
+                return True
+            continue
+        if t.tx_type == tx_type and (t.vendor or "").strip() == (vendor or "").strip() and abs(int(t.supply_amt or 0) - supply) <= 10:
+            return True
+    return False
 
 
 def import_ledger_file(

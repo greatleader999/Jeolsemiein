@@ -144,7 +144,11 @@ def test_sprint34_fixed_assets_ap_cashflow_returns_vendor_stock_count_and_ai(mon
                     },
                 )
                 assert p_ret.status_code == 200, p_ret.text
-                assert p_ret.json()["returnOrder"]["linkedTxId"].startswith("TXRET-")
+                # 3-Way 매칭 전 반품은 원장 전표 없이 처리하고 매칭 때 입고 금액에서 뺀다. 매칭 후 반품만 마이너스 매입 전표
+                if recv_po.get("linkedTxId"):
+                    assert p_ret.json()["returnOrder"]["linkedTxId"].startswith("TXRET-")
+                else:
+                    assert p_ret.json()["returnOrder"]["linkedTxId"] == ""
                 # 누적 반품은 입고 수량을 넘을 수 없다
                 over = client.post(
                     "/api/erp/returns",

@@ -252,6 +252,10 @@ def test_gmail_register_and_google_oauth_flow(monkeypatch):
             json={"email": "myshop.user@gmail.com", "password": "mypassword123"},
         )
         assert relogin.status_code == 200
+        # 관리자가 이미 있는 회사에서 스스로 가입한 계정은 대표자를 골라도 일반 권한이다
+        assert relogin.json()["user"]["accessLevel"] == "USER"
+        assert client.put("/api/auth/google/config", json={"clientId": "x.apps.googleusercontent.com", "clientSecret": "y", "redirectUri": ""}).status_code == 403
+        assert client.post("/api/auth/login", json={"email": "admin@jeolsemiein.local", "password": "jeolsemiein2026!"}).status_code == 200
 
         # 2. 설정 API를 통해 Google OAuth Client ID / Secret 등록 -> 활성화 확인
         cfg_res = client.put(

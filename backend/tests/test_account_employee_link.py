@@ -133,3 +133,87 @@ def test_ledger_erp_pending_lists_unposted_documents():
         assert body["count"] == len(body["items"])
         for it in body["items"]:
             assert it["kind"] in {"SO", "PO", "AS"} and it["amountKrw"] >= 0 and it["tab"]
+
+
+def test_linkage_audit_locks_cancel_and_payroll_months():
+    with TestClient(app) as client:
+        assert client.post("/api/auth/login", json={"email": "admin@jeolsemiein.local", "password": "jeolsemiein2026!"}).status_code == 200
+
+        # 급여 결산 전표(PAY)는 일괄 삭제로도 지울 수 없다
+        assert client.post("/api/payroll/post-ledger", json={"year": 2026, "month": 11}).status_code == 200
+        bulk = client.post("/api/ledger/bulk-action", json={"txIds": ["PAY-2026-11"], "action": "DELETE"})
+        assert bulk.status_code in (400, 409)
+        from app import database
+        from app.models import TxLedger
+
+        chk = database.get_session_factory()()
+        try:
+            assert chk.query(TxLedger).filter(TxLedger.tx_id == "PAY-2026-11").first() is not None
+        finally:
+            chk.close()
+
+        # 연간 일괄 반영은 이미 반영한 달을 덮어쓰지 않는다
+        ann = client.post("/api/payroll/post-year-ledger", json={"year": 2026}).json()
+        assert "2026-11" in ann["skippedPostedMonths"]
+
+        # 전표 유형을 매출취소로 고치면 매출의 마이너스 금액으로 저장된다
+        add = client.post(
+            "/api/ledger",
+            json={"date": "2026-12-03", "type": "매출", "evidence": "전자세금계산서", "vendor": "감사테스트", "desc": "x", "supply": 100000, "vat": 10000, "acct": "용역·상품매출", "deduct": "Y"},
+        )
+        assert add.status_code == 200, add.text
+        tid = add.json()["row"]["id"]
+        p = client.patch(f"/api/ledger/{tid}", json={"type": "매출취소"})
+        assert p.status_code == 200, p.text
+        row = p.json()["row"]
+        assert row["type"] == "매출" and row["supply"] == -100000 and row["vat"] == -10000
+
+        # 없는 법인 코드는 받지 않는다
+        bad = client.post(
+            "/api/ledger",
+            json={"date": "2026-12-03", "type": "비용", "evidence": "법인카드", "vendor": "x", "desc": "x", "supply": 1000, "vat": 100, "acct": "관리비", "deduct": "Y", "entityCode": "HQ2"},
+        )
+        assert bad.status_code == 400
+
+        # 승인된 지출결의는 승인 취소로 원장 전표를 지우고 반려 상태로 돌린다
+        c = client.post(
+            "/api/payroll/expenses",
+            json={"vendor": "감사식당", "supplyAmt": 50000, "vatAmt": 5000, "claimDate": "2026-12-04", "accountCode": "직원복지(복리후생비)", "description": "회식"},
+        )
+        assert c.status_code == 200, c.text
+        cid = c.json()["claim"]["id"]
+        ap = client.post(f"/api/payroll/expenses/{cid}/decide", json={"decision": "APPROVE"})
+        assert ap.status_code == 200, ap.text
+        tx = ap.json()["claim"]["linkedTxId"]
+        assert tx
+        cx = client.post(f"/api/payroll/expenses/{cid}/decide", json={"decision": "CANCEL"})
+        assert cx.status_code == 200, cx.text
+        assert cx.json()["claim"]["state"] == "REJECTED" and cx.json()["removedTxId"] == tx
+
+
+def test_iqc_fail_quarantines_and_ncr_scrap_reduces_stock():
+    from app import database
+    from app.models import ErpStockLot
+
+    def qty(wh: str) -> float:
+        s = database.get_session_factory()()
+        try:
+            return sum(float(l.qty_on_hand) for l in s.query(ErpStockLot).filter(ErpStockLot.item_code == "RAW-MCU-03", ErpStockLot.lot_no == "LOT-202611-MCU1", ErpStockLot.warehouse_code == wh).all())
+        finally:
+            s.close()
+
+    with TestClient(app) as client:
+        assert client.post("/api/auth/login", json={"email": "admin@jeolsemiein.local", "password": "jeolsemiein2026!"}).status_code == 200
+        raw0, quar0 = qty("WH-RAW"), qty("WH-QUAR")
+        insp = client.post(
+            "/api/quality/inspections",
+            json={"inspType": "IQC", "itemCode": "RAW-MCU-03", "lotNo": "LOT-202611-MCU1", "sampleQty": 20, "defectQty": 2, "inspDate": "2026-12-15"},
+        )
+        assert insp.status_code == 200, insp.text
+        assert qty("WH-RAW") == raw0 - 2 and qty("WH-QUAR") == quar0 + 2
+        ncr_id = insp.json()["inspection"]["ncrId"]
+        sc = client.post(f"/api/quality/ncrs/{ncr_id}/dispose", json={"disposition": "SCRAP", "scrapDate": "2026-12-15"})
+        assert sc.status_code == 200, sc.text
+        assert qty("WH-QUAR") == quar0
+        again = client.post(f"/api/quality/ncrs/{ncr_id}/dispose", json={"disposition": "SCRAP", "scrapDate": "2026-12-15"})
+        assert again.status_code in (400, 409)

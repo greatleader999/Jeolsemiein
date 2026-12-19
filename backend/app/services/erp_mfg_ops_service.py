@@ -555,15 +555,10 @@ def create_subcontract_order(db: Session, payload: dict[str, Any], actor_email: 
 
     mats = payload.get("materials")
     if not mats:
-        bl = (
-            db.query(ErpBomBaseline)
-            .filter(
-                ErpBomBaseline.product_item_code == item_code,
-                ErpBomBaseline.state == "RELEASED",
-            )
-            .order_by(ErpBomBaseline.view_kind.desc(), ErpBomBaseline.version.desc(), ErpBomBaseline.created_at.desc())
-            .first()
-        )
+        # 작업지시와 같은 규칙(MBOM 우선, 낡은 MBOM 제외, 유효일 적용)으로 자재 목록을 고른다. 서비스 BOM은 쓰지 않는다
+        from app.services.production_service import _select_prod_baseline
+
+        bl = _select_prod_baseline(db, item_code)
         if bl:
             rollup = compute_baseline_rollup(db, bl.id)
             mats = [
@@ -618,37 +613,41 @@ def issue_subcontract_materials(db: Session, sub_id: str, issue_date: str, actor
         m_code = str(m.get("itemCode") or "").strip().upper()
         req_qty = round(float(m.get("qtyPerUnit") or 1.0) * float(sub.qty_ordered or 1.0), 4)
         if m_code and req_qty > 0:
-            lot = (
+            # 여러 Lot에 나뉜 재고를 원자재 창고 우선, 입고 순(FIFO)으로 불출한다. 격리창고 재고는 쓰지 않는다
+            lots = (
                 db.query(ErpStockLot)
-                .filter(
-                    ErpStockLot.item_code == m_code,
-                    ErpStockLot.warehouse_code == "WH-RAW",
-                    ErpStockLot.qty_on_hand > 0,
+                .filter(ErpStockLot.item_code == m_code, ErpStockLot.warehouse_code != "WH-QUAR", ErpStockLot.qty_on_hand > 0)
+                .order_by((ErpStockLot.warehouse_code == "WH-RAW").desc(), ErpStockLot.received_date.asc())
+                .all()
+            )
+            rem = req_qty
+            for lot in lots:
+                if rem <= 1e-6:
+                    break
+                lot_avail = max(0.0, float(lot.qty_on_hand) - float(lot.qty_reserved or 0) - float(lot.qty_quarantine or 0))
+                take = min(rem, lot_avail)
+                if take <= 0:
+                    continue
+                record_inventory_txn(
+                    db,
+                    {
+                        "txnType": "ISSUE",
+                        "txnDate": eff_date,
+                        "itemCode": m_code,
+                        "warehouseCode": lot.warehouse_code,
+                        "lotNo": lot.lot_no,
+                        "locationBin": lot.location_bin,
+                        "qty": take,
+                        "refDocType": "SUB",
+                        "refDocId": sub.sub_no,
+                        "note": f"외주 사급자재 불출 ({sub.partner_name})",
+                    },
+                    actor_email,
+                    auto_commit=False,
                 )
-                .order_by(ErpStockLot.qty_on_hand.desc())
-                .first()
-            ) or (
-                db.query(ErpStockLot)
-                .filter(ErpStockLot.item_code == m_code, ErpStockLot.qty_on_hand > 0)
-                .order_by(ErpStockLot.qty_on_hand.desc())
-                .first()
-            )
-            record_inventory_txn(
-                db,
-                {
-                    "txnType": "ISSUE",
-                    "txnDate": eff_date,
-                    "itemCode": m_code,
-                    "warehouseCode": lot.warehouse_code if lot else "WH-RAW",
-                    "lotNo": lot.lot_no if lot else "",
-                    "qty": req_qty,
-                    "refDocType": "SUB",
-                    "refDocId": sub.sub_no,
-                    "note": f"외주 사급자재 불출 ({sub.partner_name})",
-                },
-                actor_email,
-                auto_commit=False,
-            )
+                rem = round(rem - take, 4)
+            if rem > 1e-6:
+                raise ValueError(f"외주 사급자재 재고 부족: {m_code} {rem:g}개가 모자랍니다.")
             updated_mats.append({**m, "issuedQty": req_qty})
         else:
             updated_mats.append(m)

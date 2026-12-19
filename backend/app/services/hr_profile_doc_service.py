@@ -278,6 +278,8 @@ def update_employee_hr_profile(
             st = str(payload["status"]).strip().upper()
             if st in {"ACTIVE", "ON_LEAVE", "RESIGNED"}:
                 emp.status = st
+                if st == "RESIGNED":
+                    _lock_account_of_resigned(db, emp)
         if "roleId" in payload and payload["roleId"] is not None:
             rid = str(payload["roleId"]).strip()
             role_obj = db.query(ErpJobRole).filter(ErpJobRole.id == rid).first() if rid else None
@@ -407,6 +409,8 @@ def create_hr_appointment(db: Session, payload: dict[str, Any], actor: User) -> 
         # 퇴직일 전까지는 재직자로 남긴다. 퇴직일이 지나면 refresh_employee_status 가 RESIGNED 로 바꾼다.
         emp.resign_date = eff_date
         emp.status = "RESIGNED" if eff_date < date.today().isoformat() else "ACTIVE"
+        if emp.status == "RESIGNED":
+            _lock_account_of_resigned(db, emp)
     elif app_type == "LEAVE_ABS":
         emp.status = "ON_LEAVE"
     elif app_type == "RETURN":

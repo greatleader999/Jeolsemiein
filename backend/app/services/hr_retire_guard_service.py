@@ -649,7 +649,11 @@ def _user_for_emp(users: list[User], emp: MasterEmployee | None) -> User | None:
         hit = next((u for u in users if (u.email or "").strip().lower() == em), None)
         if hit:
             return hit
-    return next((u for u in users if (u.name or "").strip() == emp.name.strip()), None)
+        # 실제 이메일이 있는데 계정이 없으면 같은 이름의 다른 사람(외부 세무사 등)에게 결재가 가지 않도록 찾지 않는다
+        if not em.endswith(".local"):
+            return None
+    same = [u for u in users if (u.name or "").strip() == emp.name.strip()]
+    return same[0] if len(same) == 1 else None
 
 
 def resolve_dynamic_assignee(

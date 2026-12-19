@@ -4496,10 +4496,23 @@ async function postAnnualPayrollToLedger(): Promise<void> {
       ok: boolean;
       year: number;
       monthsPosted: number;
+      skippedPostedMonths?: string[];
       annualGrossPay: number;
       annualEmployerIns: number;
       rows: any[];
     }>('/api/payroll/post-year-ledger', { year: yearNum });
+    const already = res.skippedPostedMonths || [];
+    if (
+      already.length &&
+      window.confirm(
+        `${already.length}개월(${already[0]}~${already[already.length - 1]})은 이미 결산 반영되어 그대로 두었습니다. 지금 급여·인원 기준으로 다시 계산해 덮어쓸까요? 지난 달에 급여 변경이 있었다면 금액이 달라질 수 있습니다.`
+      )
+    ) {
+      const redo = await apiPost<any>('/api/payroll/post-year-ledger', { year: yearNum, overwrite: true });
+      res.rows = redo.rows;
+      res.annualGrossPay = redo.annualGrossPay;
+      res.annualEmployerIns = redo.annualEmployerIns;
+    }
     for (const row of res.rows || []) {
       const idx = ledgerRows.findIndex((r) => r.id === row.id);
       if (idx >= 0) ledgerRows[idx] = row;
@@ -6620,6 +6633,16 @@ function hydrateRegionSelects(): void {
   });
 }
 
+async function reloadCompanyProfileFromServer(): Promise<void> {
+  try {
+    const boot = await apiGet<any>('/api/bootstrap');
+    Object.assign(companyProfile, boot.companyProfile || {});
+    syncCompanyInputs();
+  } catch {
+    /* 다음 새로고침 때 다시 불러온다 */
+  }
+}
+
 async function updateBizTaxConfig(): Promise<void> {
   companyProfile.bizType = (document.getElementById('cfg-biz-type') as HTMLSelectElement)?.value || 'CORP';
   companyProfile.vatType = (document.getElementById('cfg-vat-type') as HTMLSelectElement)?.value || 'GENERAL';
@@ -6637,9 +6660,16 @@ async function updateBizTaxConfig(): Promise<void> {
   companyProfile.mainProducts = ((document.getElementById('cfg-main-products') as HTMLInputElement)?.value || '').trim();
   companyProfile.businessField = ((document.getElementById('cfg-business-field') as HTMLInputElement)?.value || '').trim();
 
+  // 저장 권한이 없거나 실패하면 화면 값만 바뀌고 서버는 그대로이므로, 오류를 알리고 서버 값으로 되돌린다
+  try {
+    await apiPut('/api/company', companyProfile);
+  } catch (err: any) {
+    showToast(err?.message || '설정을 저장하지 못했습니다. 기업 정보 수정 권한을 확인하세요.');
+    await reloadCompanyProfileFromServer();
+    return;
+  }
   renderDashboard();
   renderPayrollSim();
-  await apiPut('/api/company', companyProfile).catch(() => {});
   await syncGrantsNow(true);
   showToast(`세무·소재지·사업 분야 저장 및 맞춤 지원사업(${grants.length}건) 갱신 완료`);
 }
@@ -6660,8 +6690,14 @@ async function saveCompanyProfile(): Promise<void> {
   const bizKeyVal = (bizKeyEl?.value || '').trim();
   const payload: Record<string, any> = { ...companyProfile };
   if (bizKeyVal) payload.bizinfoApiKey = bizKeyVal;
+  try {
+    await apiPut('/api/company', payload);
+  } catch (err: any) {
+    showToast(err?.message || '기업 정보를 저장하지 못했습니다. 기업 정보 수정 권한을 확인하세요.');
+    await reloadCompanyProfileFromServer();
+    return;
+  }
   renderCompanyBrand();
-  await apiPut('/api/company', payload).catch(() => {});
   if (bizKeyEl && bizKeyVal) {
     bizKeyEl.value = '';
     bizKeyEl.placeholder = '저장됨 — 변경 시에만 입력';
@@ -10290,8 +10326,13 @@ async function loadExpenseClaims(): Promise<void> {
                 rowBtns += `<button type="button" onclick="openExpenseClaimEditModal('${escHtml(c.id)}')" class="btn-secondary h-6 px-2 rounded text-[10px]">수정</button><button type="button" onclick="deleteExpenseClaimRow('${escHtml(c.id)}')" class="btn-secondary h-6 px-2 rounded text-[10px] text-[var(--error)]">삭제</button>`;
               } else if (c.state === 'REJECTED') {
                 rowBtns += `<button type="button" onclick="requestExpenseClaimApproval('${escHtml(c.id)}')" class="btn-primary h-6 px-2 rounded text-[10px]">승인요청</button><button type="button" onclick="openExpenseClaimEditModal('${escHtml(c.id)}')" class="btn-secondary h-6 px-2 rounded text-[10px]">수정</button><button type="button" onclick="deleteExpenseClaimRow('${escHtml(c.id)}')" class="btn-secondary h-6 px-2 rounded text-[10px] text-[var(--error)]">삭제</button>`;
-              } else if (c.state === 'APPROVED' && c.isReimbursable && c.reimbState !== 'PAID' && canApprove) {
-                rowBtns += `<button type="button" onclick="reimburseExpenseClaimRow('${escHtml(c.id)}')" class="btn-secondary h-6 px-2 rounded text-[10px] text-[var(--primary)]">환급완료</button>`;
+              } else if (c.state === 'APPROVED' && canApprove) {
+                if (c.isReimbursable && c.reimbState !== 'PAID') {
+                  rowBtns += `<button type="button" onclick="reimburseExpenseClaimRow('${escHtml(c.id)}')" class="btn-secondary h-6 px-2 rounded text-[10px] text-[var(--primary)]">환급완료</button>`;
+                }
+                if (c.reimbState !== 'PAID') {
+                  rowBtns += `<button type="button" onclick="decideExpenseClaim('${escHtml(c.id)}','CANCEL')" class="btn-secondary h-6 px-2 rounded text-[10px] text-[var(--error)]">승인 취소</button>`;
+                }
               }
               return `<tr class="hover:bg-[var(--content)]/50">
                 <td class="p-2.5 text-center"><input type="checkbox" class="exp-claim-row-chk rounded border-[var(--border)] accent-[var(--primary)] cursor-pointer" ${checked} onchange="toggleExpenseClaimSelection('${escHtml(c.id)}', this.checked)" aria-label="${escHtml(c.claimNo)} 선택" /></td>
@@ -10593,9 +10634,19 @@ async function submitExpenseClaim(): Promise<void> {
   }
 }
 
-async function decideExpenseClaim(claimId: string, decision: 'APPROVE' | 'REJECT'): Promise<void> {
+async function decideExpenseClaim(claimId: string, decision: 'APPROVE' | 'REJECT' | 'CANCEL'): Promise<void> {
+  if (decision === 'CANCEL' && !window.confirm('승인을 취소하면 원장 전표가 삭제되고 반려 상태로 돌아갑니다. 수정 후 다시 승인 요청할 수 있습니다. 진행할까요?')) return;
   try {
     const res = await apiPost<any>(`/api/payroll/expenses/${encodeURIComponent(claimId)}/decide`, { decision });
+    if (decision === 'CANCEL') {
+      ledgerRows = ledgerRows.filter((x) => x.id !== res.removedTxId);
+      renderLedger();
+      renderDashboard(false);
+      await loadExpenseClaims();
+      void loadUnifiedNotifications();
+      showToast(`승인 취소 · 원장 전표(${res.removedTxId || ''}) 삭제`);
+      return;
+    }
     if (res.ledgerRow) {
       ledgerRows.unshift(res.ledgerRow);
       renderLedger();

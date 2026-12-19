@@ -262,8 +262,10 @@ def bulk_action_ledger(db: Session, tx_ids: list[str], action: str, actor: User)
 
     if act == "DELETE":
         # 수주·발주·세금계산서·지출결의·반품 등 원천 문서가 연결된 전표를 지우면 문서는 '전기 완료'로 남고 원장에서만 사라진다.
-        doc_types = {"SO", "PO", "ETAX", "ETAX_CANCEL", "EXPENSE_CLAIM", "RETURN", "AS_RMA", "SUBCONTRACT"}
-        protected = [r.tx_id for r in targets if str(r.source_doc_type or "").strip().upper() in doc_types and str(r.source_doc_id or "").strip()]
+        # 급여 결산(PAY/INS)·감가상각·외화 환산 전표까지 전표 편집 창과 같은 잠금 규칙을 쓴다
+        from app.services.ledger_service import ledger_lock_reason
+
+        protected = [r.tx_id for r in targets if ledger_lock_reason(r)]
         if protected:
             raise ValueError(
                 f"원천 문서와 연결된 전표 {len(protected)}건({', '.join(protected[:3])}{' 외' if len(protected) > 3 else ''})은 "

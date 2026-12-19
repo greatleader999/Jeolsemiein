@@ -473,7 +473,7 @@ def issue_etax_invoice(db: Session, payload: dict[str, Any], user: User) -> dict
             (
                 t
                 for t in db.query(TxLedger)
-                .filter(TxLedger.tx_type == tx_type_v, TxLedger.vendor == p_name, TxLedger.source_doc_type.in_(["SO", "PO"]))
+                .filter(TxLedger.tx_type == tx_type_v, TxLedger.vendor == p_name, TxLedger.source_doc_type.in_(["SO", "PO", "AS_RMA", "SUBCONTRACT"]))
                 .all()
                 if abs(int(t.supply_amt or 0) - supply_amt) <= 10 and t.tx_id not in already_linked
             ),

@@ -53,6 +53,8 @@ from app.models import (
     GrantMatched,
     MasterEmployee,
     TxLedger,
+    ErpArPayment,
+    ErpApPayment,
     User,
 )
 from app.services.plm_bridge_service import (
@@ -586,6 +588,8 @@ class PayrollPostLedgerRequest(BaseModel):
 
 class PayrollPostYearRequest(BaseModel):
     year: int = Field(ge=2020, le=2100)
+    # 이미 결산 반영한 달도 현재 인사 기준으로 다시 계산할지 (기본: 건드리지 않음)
+    overwrite: bool = False
 
 
 class BonusSimRequest(BaseModel):
@@ -946,6 +950,12 @@ def register(req: RegisterRequest, response: Response, db: Session = Depends(get
                 status_code=409,
                 detail="이미 비밀번호가 등록된 이메일 계정입니다. 로그인하거나 '비밀번호 찾기 (Gmail)'를 이용하세요.",
             )
+        # Google로 로그인해 온 계정이나 잠긴 계정(퇴사 등)은 이메일만 알면 가로챌 수 있으므로 여기서 비밀번호를 정할 수 없다
+        if existing.google_sub or not existing.is_active:
+            raise HTTPException(
+                status_code=409,
+                detail="이미 등록된 계정입니다. Google 로그인을 이용하거나 관리자에게 비밀번호 설정을 요청하세요.",
+            )
         existing.password_hash = hash_password(req.password)
         existing.name = req.name.strip() or existing.name
         # 관리자가 미리 등록한 계정의 직책·권한은 가입자가 바꿀 수 없다
@@ -959,6 +969,9 @@ def register(req: RegisterRequest, response: Response, db: Session = Depends(get
 
     kind = "개인 Gmail" if email.endswith("@gmail.com") else "사내"
     role_val = req.role.strip() or "대표자"
+    # 관리자가 이미 있으면 스스로 가입한 계정은 직책과 상관없이 일반 권한으로 만든다. 관리자 권한은 관리자가 계정 관리에서 준다.
+    has_admin = any(resolve_access_level(db, u) == "ADMIN" for u in db.query(User).filter(User.is_active.is_(True)).all())
+    grant_admin = role_val in ADMIN_ROLES and not has_admin
     user = User(
         email=email,
         name=req.name.strip() or email.split("@")[0],
@@ -966,8 +979,8 @@ def register(req: RegisterRequest, response: Response, db: Session = Depends(get
         kind=kind,
         password_hash=hash_password(req.password),
         avatar_color="#0F766E",
-        access_level=("ADMIN" if role_val in ADMIN_ROLES else "USER"),
-        permissions_json=("" if role_val in ADMIN_ROLES else json.dumps(DEFAULT_USER_PERMISSIONS, ensure_ascii=False)),
+        access_level=("ADMIN" if grant_admin else "USER"),
+        permissions_json=("" if grant_admin else json.dumps(DEFAULT_USER_PERMISSIONS, ensure_ascii=False)),
         is_active=True,
     )
     db.add(user)
@@ -1256,6 +1269,8 @@ def patch_managed_user(
         eff_level = resolve_access_level(db, target)
         target.permissions_json = "" if eff_level == "ADMIN" else json.dumps(normalize_permissions(req.permissions), ensure_ascii=False)
     if req.isActive is not None:
+        if not req.isActive:
+            _assert_no_open_workflow_tasks(db, target, "비활성화")
         target.is_active = req.isActive
     if req.newPassword is not None:
         target.password_hash = hash_password(req.newPassword)
@@ -1273,6 +1288,22 @@ def patch_managed_user(
     }
 
 
+def _assert_no_open_workflow_tasks(db: Session, target: User, action: str) -> None:
+    """결재 대기 중인 업무가 있는 계정을 지우거나 끄면 결재가 멈추므로, 먼저 다른 사람에게 넘기게 한다."""
+    from app.models import ErpWorkflowCaseTask
+
+    n = (
+        db.query(ErpWorkflowCaseTask)
+        .filter(ErpWorkflowCaseTask.assignee_id == target.id, ErpWorkflowCaseTask.state.in_(["PENDING", "ON_HOLD", "WAITING"]))
+        .count()
+    )
+    if n:
+        raise HTTPException(
+            status_code=409,
+            detail=f"{target.name} 계정에 결재 대기 업무 {n}건이 있어 {action}할 수 없습니다. 워크플로우에서 담당자를 먼저 바꾸세요.",
+        )
+
+
 @router.delete("/auth/users/{user_id}")
 def delete_managed_user(
     user_id: int,
@@ -1285,6 +1316,7 @@ def delete_managed_user(
     target = db.query(User).filter(User.id == user_id).first()
     if not target:
         raise HTTPException(status_code=404, detail="계정을 찾을 수 없습니다.")
+    _assert_no_open_workflow_tasks(db, target, "삭제")
     # 계정을 지워도 인사 기록은 남긴다. 연결 표시(로그인 이메일)만 풀어 다음 계정과 다시 연결할 수 있게 한다
     _link_user_employee(db, target, "")
     db.delete(target)
@@ -1488,8 +1520,9 @@ def update_company(
         "company_region_hq": eff_hq,
         "company_region_lab": normalize_optional_region(req.labRegion) if req.labRegion is not None else None,
         "company_region_factory": normalize_optional_region(req.factoryRegion) if req.factoryRegion is not None else None,
-        "bizinfo_api_key": req.bizinfoApiKey.strip() if (req.bizinfoApiKey is not None and req.bizinfoApiKey.strip()) else None,
-        "admin_email": req.adminEmail,
+        # 관리자 메일·외부 API 키는 관리자만 바꾼다. 비관리자 화면은 관리자 메일을 빈 값으로 받으므로 빈 값으로 덮어쓰지 않는다
+        "bizinfo_api_key": req.bizinfoApiKey.strip() if (_is_admin_user(db, _user) and req.bizinfoApiKey is not None and req.bizinfoApiKey.strip()) else None,
+        "admin_email": req.adminEmail.strip().lower() if (_is_admin_user(db, _user) and req.adminEmail and req.adminEmail.strip()) else None,
         "ins_size_tier": (req.insSizeTier.strip().upper() if req.insSizeTier.strip().upper() in {"AUTO", "UNDER150", "PRIORITY150", "TO999", "OVER1000"} else "AUTO")
         if req.insSizeTier is not None
         else None,
@@ -1546,7 +1579,10 @@ def create_ledger(
                 status_code=400,
                 detail=f"[{req.acct}] 연간 예산 한도를 초과하여 원장 등록이 차단되었습니다 ({budget_chk.get('utilizationPct')}%).",
             )
-    row = add_ledger_entry(db, req.model_dump())
+    try:
+        row = add_ledger_entry(db, req.model_dump())
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     return {"row": row, "budgetCheck": budget_chk}
 
 
@@ -1614,13 +1650,21 @@ def get_ledger_erp_pending(
     """제조·운영 ERP에서 생겼지만 아직 매입·매출·비용 원장에 오르지 않은 문서."""
     _require_permission(db, _user, "ledger_view", "매입·매출·비용 조회")
     items: list[dict[str, Any]] = []
-    for so in db.query(ErpSalesOrder).filter(ErpSalesOrder.state.in_(["SHIPPED", "PARTIAL_SHIPPED"])).all():
+    for so in db.query(ErpSalesOrder).filter(ErpSalesOrder.state.in_(["SHIPPED", "PARTIAL_SHIPPED", "BILLED"])).all():
+        # 출하한 금액 중 아직 매출 확정하지 않은 금액 (부분 출하 뒤 추가 출하분 포함)
+        so_lines = db.query(ErpSalesOrderLine).filter(ErpSalesOrderLine.so_id == so.id).all()
+        shipped_krw = round(sum(float(ln.qty_shipped or 0) * float(ln.unit_price or 0) for ln in so_lines) * float(so.exchange_rate or 1.0))
+        billed_ids = {t.tx_id for t in db.query(TxLedger).filter(TxLedger.tx_type == "매출", TxLedger.source_doc_type == "SO", TxLedger.source_doc_id == so.so_no).all()}
         if (so.linked_tx_id or "").strip():
+            billed_ids.add(so.linked_tx_id)
+        billed_krw = sum(int(t.supply_amt or 0) for t in db.query(TxLedger).filter(TxLedger.tx_id.in_(list(billed_ids) + [f"{i}-CXL" for i in billed_ids])).all()) if billed_ids else 0
+        unbilled = shipped_krw - billed_krw
+        if unbilled <= 10:
             continue
         items.append(
             {
                 "kind": "SO", "docNo": so.so_no, "partner": so.partner_name, "date": so.order_date, "state": so.state,
-                "amountKrw": int(round(float(so.total_supply or 0))) if (so.currency or "KRW") == "KRW" else int(round(float(so.total_krw or 0))),
+                "amountKrw": int(unbilled),
                 "action": "영업 · 수주에서 매출확정(AR)을 누르면 매출 전표가 만들어집니다", "tab": "sales",
             }
         )
@@ -1736,6 +1780,9 @@ def _employee_mail_to(sess: Session | None, emp: MasterEmployee) -> str:
     if sess is None:
         return em
     if em and sess.query(User).filter(User.email == em.lower()).first():
+        return em
+    # 임직원에 실제 받을 수 있는 이메일이 있으면 그 주소로 보낸다. 성명이 같은 계정으로 보내는 것은 주소가 없을 때만
+    if em and not em.lower().endswith(".local"):
         return em
     same = [u for u in sess.query(User).filter(User.is_active.is_(True)).all() if (u.name or "").strip() == (emp.name or "").strip()]
     if len(same) == 1:
@@ -1918,6 +1965,15 @@ def update_employee(
     emp.employment_type = label
     emp.hire_date = hire_date_val
     emp.resign_date = resign_date_val
+    # 퇴직일을 지우면 재직자로 되돌리고, 지난 퇴직일을 넣으면 퇴직 처리한다 (급여 대상·계정 잠금과 맞춘다)
+    today_s = date.today().isoformat()
+    if not resign_date_val and (emp.status or "").upper() == "RESIGNED":
+        emp.status = "ACTIVE"
+    elif resign_date_val and resign_date_val < today_s and (emp.status or "").upper() != "RESIGNED":
+        emp.status = "RESIGNED"
+        from app.services.hr_profile_doc_service import _lock_account_of_resigned
+
+        _lock_account_of_resigned(db, emp)
     emp.is_youth = req.youth.upper()
     emp.dependents_count = req.dep
     emp.base_salary = req.base
@@ -2192,12 +2248,23 @@ def post_annual_payroll_to_ledger(
     annual_gross = 0
     annual_ins = 0
     skipped_locked: list[str] = []
+    skipped_posted: list[str] = []
     for m in range(1, 13):
         # 마감 잠금된 달은 다시 쓰지 않는다 (확정된 재무제표 보호)
         try:
             _assert_period_unlocked(db, f"{req.year:04d}-{m:02d}-25")
         except HTTPException:
             skipped_locked.append(f"{req.year:04d}-{m:02d}")
+            continue
+        # 급여 이력(발령 전 급여)이 따로 없으므로, 이미 반영한 지난 달을 지금 급여로 덮어쓰지 않는다
+        ym_key = f"{req.year:04d}-{m:02d}"
+        prev_pay = db.query(TxLedger).filter(TxLedger.tx_id == f"PAY-{ym_key}").first()
+        if prev_pay is not None and not req.overwrite:
+            prev_ins = db.query(TxLedger).filter(TxLedger.tx_id == f"INS-{ym_key}").first()
+            skipped_posted.append(ym_key)
+            annual_gross += int(prev_pay.supply_amt or 0)
+            annual_ins += int(prev_ins.supply_amt or 0) if prev_ins else 0
+            posted_rows.extend([r for r in (prev_pay, prev_ins) if r is not None])
             continue
         m_cfg = sched.get(str(m), {"mode": "PROPORTIONAL", "total": 0})
         mode = str(m_cfg.get("mode") or "PROPORTIONAL")
@@ -2222,8 +2289,9 @@ def post_annual_payroll_to_ledger(
     return {
         "ok": True,
         "year": req.year,
-        "monthsPosted": 12 - len(skipped_locked),
+        "monthsPosted": 12 - len(skipped_locked) - len(skipped_posted),
         "skippedLockedMonths": skipped_locked,
+        "skippedPostedMonths": skipped_posted,
         "annualGrossPay": annual_gross,
         "annualEmployerIns": annual_ins,
         "rows": [serialize_ledger_row(r) for r in posted_rows],
@@ -4572,20 +4640,11 @@ def update_mdm_item(
         raise HTTPException(status_code=404, detail="품목을 찾을 수 없습니다.")
     new_code = req.itemCode.strip().upper() or item.item_code
     if new_code != item.item_code:
-        has_ref = any(
-            [
-                db.query(ErpBomBaseline).filter(ErpBomBaseline.product_item_code == item.item_code).first(),
-                db.query(ErpBomOccurrence).filter(ErpBomOccurrence.child_item_code == item.item_code).first(),
-                db.query(ErpWorkOrder).filter(ErpWorkOrder.product_item_code == item.item_code).first(),
-                db.query(ErpStockLot).filter(ErpStockLot.item_code == item.item_code).first(),
-                db.query(ErpSalesOrderLine).filter(ErpSalesOrderLine.item_code == item.item_code).first(),
-                db.query(ErpPurchaseOrderLine).filter(ErpPurchaseOrderLine.item_code == item.item_code).first(),
-            ]
-        )
-        if has_ref:
+        item_refs = _code_refs(db, ITEM_CODE_REFS, item.item_code)
+        if item_refs:
             raise HTTPException(
                 status_code=409,
-                detail=f"품목코드 '{item.item_code}'는 BOM/작업지시/재고/수주/발주에서 참조 중이므로 코드를 변경할 수 없습니다.",
+                detail=f"품목코드 '{item.item_code}'는 {', '.join(item_refs)}에서 참조 중이므로 코드를 변경할 수 없습니다.",
             )
     item.item_code = new_code
     item.name = req.name.strip() or item.name
@@ -4615,23 +4674,7 @@ def delete_mdm_item(
     item = db.query(ErpItem).filter(ErpItem.id == item_id).first()
     if not item:
         raise HTTPException(status_code=404, detail="품목을 찾을 수 없습니다.")
-    refs: list[str] = []
-    if db.query(ErpBomBaseline).filter(ErpBomBaseline.product_item_code == item.item_code).first():
-        refs.append("BOM")
-    if db.query(ErpBomOccurrence).filter(ErpBomOccurrence.child_item_code == item.item_code).first():
-        refs.append("BOM 구성")
-    if db.query(ErpWorkOrder).filter(ErpWorkOrder.product_item_code == item.item_code).first():
-        refs.append("작업지시")
-    if db.query(ErpStockLot).filter(ErpStockLot.item_code == item.item_code).first():
-        refs.append("재고 Lot")
-    if db.query(ErpSalesOrderLine).filter(ErpSalesOrderLine.item_code == item.item_code).first():
-        refs.append("수주")
-    if db.query(ErpPurchaseOrderLine).filter(ErpPurchaseOrderLine.item_code == item.item_code).first():
-        refs.append("발주")
-    if db.query(ErpAsAsset).filter(ErpAsAsset.product_item_code == item.item_code).first():
-        refs.append("AS 자산")
-    if db.query(ErpNcrReport).filter(ErpNcrReport.item_code == item.item_code).first():
-        refs.append("NCR")
+    refs = _code_refs(db, ITEM_CODE_REFS, item.item_code)
     if refs:
         raise HTTPException(
             status_code=409,
@@ -4687,18 +4730,13 @@ def update_mdm_partner(
         raise HTTPException(status_code=404, detail="거래처를 찾을 수 없습니다.")
     new_code = req.partnerCode.strip().upper() or p.partner_code
     if new_code != p.partner_code:
-        has_ref = any(
-            [
-                db.query(ErpSalesOrder).filter(ErpSalesOrder.partner_code == p.partner_code).first(),
-                db.query(ErpPurchaseOrder).filter(ErpPurchaseOrder.partner_code == p.partner_code).first(),
-                db.query(ErpAsAsset).filter(ErpAsAsset.partner_code == p.partner_code).first(),
-            ]
-        )
-        if has_ref:
+        partner_refs = _code_refs(db, PARTNER_CODE_REFS, p.partner_code)
+        if partner_refs:
             raise HTTPException(
                 status_code=409,
-                detail=f"거래처코드 '{p.partner_code}'는 수주/발주/AS 자산에서 참조 중이므로 코드를 변경할 수 없습니다.",
+                detail=f"거래처코드 '{p.partner_code}'는 {', '.join(partner_refs)}에서 참조 중이므로 코드를 변경할 수 없습니다.",
             )
+    old_partner_name = p.name
     p.partner_code = new_code
     p.name = req.name.strip() or p.name
     p.biz_no = req.bizNo.strip()
@@ -4710,10 +4748,56 @@ def update_mdm_partner(
     p.currency = req.currency.strip().upper() or "KRW"
     p.credit_limit = req.creditLimit
     sync_partner_name_references(db, p.partner_code, p.name)
+    # 원장·입금·지급은 거래처명으로 묶이므로 상호가 바뀌면 함께 바꿔야 중복 확인과 거래처별 집계가 이어진다
+    if old_partner_name and old_partner_name != p.name:
+        for t in db.query(TxLedger).filter(TxLedger.vendor == old_partner_name).all():
+            t.vendor = p.name
+        for pay in db.query(ErpArPayment).filter(ErpArPayment.partner_code == p.partner_code).all():
+            pay.partner_name = p.name
+        for pay in db.query(ErpApPayment).filter(ErpApPayment.partner_code == p.partner_code).all():
+            pay.partner_name = p.name
     db.commit()
     db.refresh(p)
     record_audit_log(db, actor_email=_user.email, actor_name=_user.name, module="MDM", action="UPDATE", entity_type="PARTNER", entity_id=p.partner_code, summary=f"거래처 마스터 수정 ({p.partner_code} · {p.name})")
     return {"partner": _serialize_partner(p)}
+
+
+import app.models as _erp_models
+
+# 거래처·품목 코드를 참조하는 모든 문서. 코드 변경·삭제 전에 빠짐없이 확인한다.
+PARTNER_CODE_REFS = [
+    ("ErpSalesQuote", "partner_code", "견적"), ("ErpSalesOrder", "partner_code", "수주"),
+    ("ErpPurchaseOrder", "partner_code", "발주"), ("ErpAsAsset", "partner_code", "AS 자산"),
+    ("ErpAsTicket", "partner_code", "AS 티켓"), ("ErpAsPmSchedule", "partner_code", "예방점검"),
+    ("ErpArPayment", "partner_code", "입금"), ("ErpApPayment", "partner_code", "지급"),
+    ("ErpReturnOrder", "partner_code", "반품"), ("ErpVendorPriceList", "partner_code", "매입 단가"),
+    ("ErpCustomerPriceList", "partner_code", "판매 단가"), ("ErpSubcontractOrder", "partner_code", "외주"),
+    ("ErpEtaxInvoice", "partner_code", "세금계산서"), ("ErpProject", "partner_code", "프로젝트"),
+]
+ITEM_CODE_REFS = [
+    ("ErpBomBaseline", "product_item_code", "BOM"), ("ErpBomOccurrence", "child_item_code", "BOM 구성"),
+    ("ErpRoutingStep", "product_item_code", "공정"), ("ErpWorkOrder", "product_item_code", "작업지시"),
+    ("ErpStockLot", "item_code", "재고 Lot"), ("ErpInvTxn", "item_code", "재고 이력"),
+    ("ErpPurchaseRequest", "item_code", "구매요청"), ("ErpPurchaseOrderLine", "item_code", "발주"),
+    ("ErpSalesOrderLine", "item_code", "수주"), ("ErpQcInspection", "item_code", "검사"),
+    ("ErpQcSpec", "item_code", "검사 기준"), ("ErpNcrReport", "item_code", "NCR"),
+    ("ErpAsAsset", "product_item_code", "AS 자산"), ("ErpAsTicket", "product_item_code", "AS 티켓"),
+    ("ErpAsPmSchedule", "product_item_code", "예방점검"), ("ErpReturnOrder", "item_code", "반품"),
+    ("ErpVendorPriceList", "item_code", "매입 단가"), ("ErpCustomerPriceList", "item_code", "판매 단가"),
+    ("ErpStockCount", "item_code", "재고 실사"), ("ErpSubcontractOrder", "product_item_code", "외주"),
+    ("ErpWarehouseTransferOrder", "item_code", "창고 이동"),
+]
+
+
+def _code_refs(db: Session, specs: list[tuple[str, str, str]], code: str) -> list[str]:
+    out: list[str] = []
+    for model_name, col, label in specs:
+        model = getattr(_erp_models, model_name, None)
+        if model is None or not hasattr(model, col):
+            continue
+        if db.query(model).filter(getattr(model, col) == code).first() and label not in out:
+            out.append(label)
+    return out
 
 
 @router.delete("/mdm/partners/{partner_id}")
@@ -4726,15 +4810,7 @@ def delete_mdm_partner(
     p = db.query(ErpPartner).filter(ErpPartner.id == partner_id).first()
     if not p:
         raise HTTPException(status_code=404, detail="거래처를 찾을 수 없습니다.")
-    refs: list[str] = []
-    if db.query(ErpSalesOrder).filter(ErpSalesOrder.partner_code == p.partner_code).first():
-        refs.append("수주(SO)")
-    if db.query(ErpPurchaseOrder).filter(ErpPurchaseOrder.partner_code == p.partner_code).first():
-        refs.append("발주(PO)")
-    if db.query(ErpAsAsset).filter(ErpAsAsset.partner_code == p.partner_code).first():
-        refs.append("AS 자산")
-    if db.query(ErpAsTicket).filter(ErpAsTicket.partner_code == p.partner_code).first():
-        refs.append("AS 티켓")
+    refs = _code_refs(db, PARTNER_CODE_REFS, p.partner_code)
     if refs:
         raise HTTPException(
             status_code=409,
@@ -6367,7 +6443,7 @@ def get_fin_connectors(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    _require_any_permission(db, current_user, ["settings", "ledger_view", "ledger_edit"], "외부 금융·홈택스 연계 허브")
+    _require_any_permission(db, current_user, ["ledger_view", "ledger_edit"], "외부 금융·홈택스 연계 허브")
     return get_connector_hub(db)
 
 

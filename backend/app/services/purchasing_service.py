@@ -356,7 +356,20 @@ def match_po_invoice_3way(
     fx = float(po.exchange_rate or 1.0)
     # 이미 매칭·전기한 금액. 부분 입고를 먼저 매칭한 뒤 추가 입고분이 생기면 그 차액만 새로 매칭한다.
     already_matched = round(sum(float(ln.invoice_matched_amt or 0) for ln in lines if ln.match_state == "MATCHED"))
-    received_total = round(sum(float(ln.qty_received) * float(ln.unit_price) * fx for ln in lines))
+    # 매칭 전에 공급사로 반품한 수량(원장 전기 없이 처리됨)은 청구 대상이 아니므로 입고 금액에서 뺀다
+    from app.models import ErpReturnOrder
+
+    pre_match_returns = (
+        db.query(ErpReturnOrder)
+        .filter(ErpReturnOrder.return_kind == "PURCHASE_RETURN", ErpReturnOrder.ref_doc_id == po.id, ErpReturnOrder.linked_tx_id == "", ErpReturnOrder.state != "CANCELLED")
+        .all()
+    )
+    returned_qty: dict[str, float] = {}
+    for r in pre_match_returns:
+        returned_qty[r.item_code] = returned_qty.get(r.item_code, 0.0) + float(r.qty or 0)
+    received_total = round(
+        sum(max(0.0, float(ln.qty_received) - returned_qty.pop(ln.item_code, 0.0)) * float(ln.unit_price) * fx for ln in lines)
+    )
     if po.linked_tx_id and received_total - already_matched <= 10:
         return {
             "matched": True,

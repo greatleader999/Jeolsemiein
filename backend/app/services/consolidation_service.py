@@ -176,6 +176,10 @@ def delete_legal_entity(db: Session, entity_code: str) -> dict[str, Any]:
     row = db.query(ErpLegalEntity).filter(ErpLegalEntity.entity_code == code).first()
     if not row:
         raise ValueError(f"법인 '{code}'를 찾을 수 없습니다.")
+    # 이 법인 전표가 남아 있는데 법인을 끄면 그 매출·매입이 연결 재무제표에서 말없이 빠진다
+    n_tx = db.query(TxLedger).filter(TxLedger.entity_code == code).count()
+    if n_tx:
+        raise ValueError(f"법인 '{code}' 전표 {n_tx}건이 원장에 있어 비활성화할 수 없습니다. 전표의 법인을 먼저 옮기세요.")
     row.is_active = False
     db.commit()
     return {"ok": True, "entityCode": code}
@@ -323,7 +327,7 @@ def get_consolidated_statements(
                 non_op += sup if t.tx_type == "매출" else -cost
             elif t.tx_type == "매출":
                 rev += sup
-            elif acct == "외주용역비" or (t.tx_type == "매입" and (acct in {"", "미분류"} or "매입" in acct)):
+            elif acct in {"외주용역비", "외주가공비"} or (t.tx_type == "매입" and (acct in {"", "미분류"} or "매입" in acct)):
                 cogs += cost
             else:
                 exp += cost

@@ -45,6 +45,8 @@ def _select_prod_baseline(db: Session, product_item_code: str, target_date: str 
             .order_by(ErpBomBaseline.version.desc(), ErpBomBaseline.created_at.desc())
             .all()
         )
+        # ECO로 EBOM이 바뀌어 낡은(stale) MBOM은 건너뛰고, 모두 낡았으면 EBOM을 쓴다
+        rows = [b for b in rows if not (vk == "MBOM" and bool(getattr(b, "is_stale", False)))]
         if not rows:
             continue
         date_matched = [

@@ -750,8 +750,31 @@ def decide_expense_claim(
     if not row:
         raise ValueError("경비 지출결의를 찾을 수 없습니다.")
     dec = str(decision or "").strip().upper()
-    if dec not in {"APPROVE", "REJECT"}:
-        raise ValueError("APPROVE 또는 REJECT 를 지정하세요.")
+    if dec not in {"APPROVE", "REJECT", "CANCEL"}:
+        raise ValueError("APPROVE, REJECT, CANCEL 중 하나를 지정하세요.")
+    if dec == "CANCEL":
+        # 승인 취소: 원장 전표를 지우고 반려 상태로 돌려 수정 후 다시 승인 요청할 수 있게 한다
+        if row.state != "APPROVED":
+            raise ValueError("승인된 지출결의만 승인 취소할 수 있습니다.")
+        if (getattr(row, "reimb_state", "") or "") == "PAID":
+            raise ValueError("이미 환급을 마친 지출결의는 승인 취소할 수 없습니다.")
+        tx = db.query(TxLedger).filter(TxLedger.tx_id == row.linked_tx_id).first() if row.linked_tx_id else None
+        assert_period_unlocked(db, tx.tx_date if tx else row.claim_date)
+        removed = row.linked_tx_id
+        if tx is not None:
+            db.delete(tx)
+        row.linked_tx_id = ""
+        row.state = "REJECTED"
+        row.reject_reason = str(reject_reason or "").strip() or "승인 취소"
+        row.approved_by = actor.email
+        row.updated_at = datetime.now(timezone.utc)
+        db.commit()
+        return {
+            "claim": next(c for c in list_expense_claims(db)["claims"] if c["id"] == row.id),
+            "ledgerRow": None,
+            "removedTxId": removed,
+            "budgetWarning": None,
+        }
     if row.state != "SUBMITTED":
         raise ValueError(f"이미 처리된 경비 지출결의입니다({row.state}).")
 
@@ -762,6 +785,16 @@ def decide_expense_claim(
         yr = int(row.claim_date[:4]) if row.claim_date[:4].isdigit() else 2026
         budget_warn = check_budget_status(db, yr, row.account_code, add_amt_krw=int(row.supply_amt or 0))
         if not row.linked_tx_id:
+            # 카드·현금 자료로 먼저 들어온 미확정 전표(같은 날·같은 합계)는 이 지출결의 전표와 같은 거래이므로 지운다
+            total = int(row.supply_amt or 0) + int(row.vat_amt or 0)
+            for dup in (
+                db.query(TxLedger)
+                .filter(TxLedger.tx_date == row.claim_date, TxLedger.confirmed == "N", TxLedger.source_doc_type.notin_(["SO", "PO", "AS_RMA", "SUBCONTRACT", "ETAX", "ETAX_CANCEL", "RETURN", "EXPENSE_CLAIM", "FX_REVAL", "DEPRECIATION"]), TxLedger.tx_type.in_(["비용", "매입"]))
+                .all()
+            ):
+                if abs(int(dup.supply_amt or 0) + int(dup.vat_amt or 0) - total) <= 10:
+                    db.delete(dup)
+                    break
             ledger_row = add_ledger_entry(
                 db,
                 {
@@ -901,7 +934,13 @@ def bulk_action_expense_claims(
             if row.state != "SUBMITTED":
                 skipped.append({"id": row.id, "claimNo": row.claim_no, "reason": f"승인 대기 상태가 아닙니다({row.state})."})
                 continue
-            res = decide_expense_claim(db, row.id, "APPROVE", actor)
+            # 한 건이 마감 잠금 등으로 실패해도 앞 건만 반영되고 400이 나지 않도록 건별로 건너뛴다
+            try:
+                res = decide_expense_claim(db, row.id, "APPROVE", actor)
+            except ValueError as exc:
+                db.rollback()
+                skipped.append({"id": row.id, "claimNo": row.claim_no, "reason": str(exc)})
+                continue
             processed_ids.append(row.id)
             if res.get("claim", {}).get("linkedTxId"):
                 posted_tx_ids.append(str(res["claim"]["linkedTxId"]))
@@ -915,6 +954,7 @@ def bulk_action_expense_claims(
             if row.state == "APPROVED":
                 skipped.append({"id": row.id, "claimNo": row.claim_no, "reason": "승인·원장 전기된 건은 삭제할 수 없습니다."})
                 continue
+            _release_trip_of_claim(db, row.id)
             db.delete(row)
             processed_ids.append(row.id)
 
@@ -932,6 +972,15 @@ def bulk_action_expense_claims(
     }
 
 
+def _release_trip_of_claim(db: Session, claim_id: str) -> None:
+    """지출결의를 지우면 연결된 출장 정산서를 다시 상신할 수 있게 풀어 준다."""
+    from app.models import ErpTripSettlement
+
+    for trip in db.query(ErpTripSettlement).filter(ErpTripSettlement.claim_id == claim_id).all():
+        trip.claim_id = ""
+        trip.state = "DRAFT"
+
+
 def delete_expense_claim(
     db: Session,
     claim_id: str,
@@ -946,6 +995,7 @@ def delete_expense_claim(
     if row.state == "APPROVED":
         raise ValueError("승인·원장 전기된 경비 지출결의는 삭제할 수 없습니다.")
     cno = row.claim_no
+    _release_trip_of_claim(db, row.id)
     db.delete(row)
     db.commit()
     return {"deleted": True, "id": claim_id, "claimNo": cno}

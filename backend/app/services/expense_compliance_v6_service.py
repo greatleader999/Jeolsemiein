@@ -533,7 +533,9 @@ def delete_trip_settlement(db: Session, trip_id: str, actor: User, is_admin: boo
         raise ValueError("출장 정산서를 찾을 수 없습니다.")
     if not is_admin and row.owner_email != actor.email:
         raise PermissionError("본인이 작성한 출장 정산서만 삭제할 수 있습니다.")
-    if row.state == "APPROVED":
+    # 화면의 상태는 연결된 지출결의에서 오므로, 지출결의가 승인(원장 전기)됐으면 지울 수 없다
+    linked = db.query(ErpExpenseClaim).filter(ErpExpenseClaim.id == row.claim_id).first() if row.claim_id else None
+    if row.state == "APPROVED" or (linked is not None and linked.state == "APPROVED"):
         raise ValueError("승인 완료된 출장 정산서는 삭제할 수 없습니다.")
     trip_no = row.trip_no
     db.delete(row)

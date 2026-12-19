@@ -224,6 +224,37 @@ def record_qc_inspection(db: Session, payload: dict[str, Any], actor: User) -> d
 
     ncr_id = ""
     ncr_no = ""
+    # 불합격 Lot은 불량 수량만큼 격리창고(WH-QUAR)로 옮겨 생산 투입·출하에 쓰이지 않게 한다
+    fail_lot = str(payload.get("lotNo") or "").strip()
+    if req_result == "FAIL" and fail_lot and defect_qty > 0:
+        src_lot = (
+            db.query(ErpStockLot)
+            .filter(ErpStockLot.item_code == item_code, ErpStockLot.lot_no == fail_lot, ErpStockLot.warehouse_code != "WH-QUAR", ErpStockLot.qty_on_hand > 0)
+            .order_by(ErpStockLot.qty_on_hand.desc())
+            .first()
+        )
+        if src_lot is not None:
+            move_qty = min(defect_qty, max(0.0, float(src_lot.qty_on_hand) - float(src_lot.qty_reserved or 0)))
+            if move_qty > 0:
+                record_inventory_txn(
+                    db,
+                    {
+                        "txnType": "TRANSFER",
+                        "txnDate": insp_date,
+                        "itemCode": item_code,
+                        "warehouseCode": src_lot.warehouse_code,
+                        "lotNo": fail_lot,
+                        "locationBin": src_lot.location_bin,
+                        "toWarehouseCode": "WH-QUAR",
+                        "qty": move_qty,
+                        "refDocType": insp_type,
+                        "refDocId": insp_no,
+                        "note": f"{insp_no} 검사 불합격분 격리",
+                    },
+                    actor_name=actor.name,
+                    auto_commit=False,
+                )
+
     if req_result == "FAIL" and bool(payload.get("autoCreateNcr", True)):
         ncr = create_ncr_report(
             db,
@@ -290,15 +321,21 @@ def dispose_ncr(
     disp = disposition.strip().upper()
     if disp not in {"USE_AS_IS", "REWORK", "RETURN_VENDOR", "SCRAP"}:
         raise ValueError("처분 구분은 USE_AS_IS, REWORK, RETURN_VENDOR, SCRAP 중 하나여야 합니다.")
+    if ncr.state == "CLOSED":
+        raise ValueError("이미 처분이 끝난 NCR입니다.")
 
-    if disp == "SCRAP" and post_scrap_to_ledger:
-        target_wh = warehouse_code or "WH-QUAR"
+    # 폐기는 원장 기록 여부와 상관없이 재고를 줄인다 (원장에는 올리지 않음: 매입 시 비용 처리)
+    if disp == "SCRAP":
         target_lot = lot_no or ncr.lot_no
-        lot = (
-            db.query(ErpStockLot)
-            .filter(ErpStockLot.item_code == ncr.item_code, ErpStockLot.warehouse_code == target_wh, ErpStockLot.qty_on_hand > 0)
-            .first()
-        )
+        q = db.query(ErpStockLot).filter(ErpStockLot.item_code == ncr.item_code, ErpStockLot.qty_on_hand > 0)
+        lot = None
+        if warehouse_code:
+            lot = q.filter(ErpStockLot.warehouse_code == warehouse_code, *( [ErpStockLot.lot_no == target_lot] if target_lot else [] )).first()
+        if lot is None and target_lot:
+            lot = q.filter(ErpStockLot.lot_no == target_lot).order_by((ErpStockLot.warehouse_code == "WH-QUAR").desc()).first()
+        if lot is None:
+            lot = q.filter(ErpStockLot.warehouse_code == "WH-QUAR").first()
+        target_wh = lot.warehouse_code if lot else (warehouse_code or "WH-QUAR")
         if lot or target_lot:
             res = record_inventory_txn(
                 db,
@@ -318,6 +355,37 @@ def dispose_ncr(
                 auto_commit=False,
             )
             ncr.linked_tx_id = res["txn"]["linkedTxId"]
+
+    # 공급사 반품은 구매 반품으로 처리해 재고 출고와 마이너스 매입 전표를 함께 만든다
+    if disp == "RETURN_VENDOR":
+        insp = db.query(ErpQcInspection).filter(ErpQcInspection.insp_no == ncr.source_ref).first()
+        po_ref = insp.ref_doc_id if insp is not None and (insp.ref_doc_type or "").upper() == "PO" and insp.ref_doc_id else ""
+        if not po_ref:
+            raise ValueError("발주(PO) 입고검사에서 나온 NCR만 공급사 반품할 수 있습니다. 구매 반품 화면에서 발주를 지정해 처리하세요.")
+        from app.services.erp_finance_ops_service import create_return_order
+
+        quar = (
+            db.query(ErpStockLot)
+            .filter(ErpStockLot.item_code == ncr.item_code, ErpStockLot.lot_no == (lot_no or ncr.lot_no), ErpStockLot.qty_on_hand > 0)
+            .order_by((ErpStockLot.warehouse_code == "WH-QUAR").desc())
+            .first()
+        ) if (lot_no or ncr.lot_no) else None
+        ret = create_return_order(
+            db,
+            {
+                "returnKind": "PURCHASE_RETURN",
+                "returnDate": scrap_date or datetime.now(timezone.utc).date().isoformat(),
+                "refDocId": po_ref,
+                "itemCode": ncr.item_code,
+                "qty": ncr.defect_qty,
+                "lotNo": quar.lot_no if quar else (lot_no or ncr.lot_no),
+                "warehouseCode": quar.warehouse_code if quar else (warehouse_code or ""),
+                "allowQuarantine": True,
+                "reason": f"{ncr.ncr_no} 부적합 공급사 반품",
+            },
+            actor_name,
+        )
+        ncr.linked_tx_id = str((ret.get("returnOrder") or ret.get("return") or {}).get("linkedTxId") or "")
 
     ncr.disposition = disp
     ncr.state = "CLOSED" if disp in {"USE_AS_IS", "SCRAP", "RETURN_VENDOR"} else "DISPOSITIONED"

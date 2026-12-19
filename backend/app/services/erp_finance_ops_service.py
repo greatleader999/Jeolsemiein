@@ -491,6 +491,8 @@ def create_return_order(db: Session, payload: dict[str, Any], actor_email: str) 
             fx_rate = float(so.exchange_rate or 1.0) if doc_currency != "KRW" else 1.0
             linked_so = so
             ln = db.query(ErpSalesOrderLine).filter(ErpSalesOrderLine.so_id == so.id, ErpSalesOrderLine.item_code == item_code).first()
+            if ln is None:
+                raise ValueError(f"{so.so_no}에 없는 품목({item_code})은 이 수주로 반품할 수 없습니다.")
             if ln:
                 shipped_qty = float(ln.qty_shipped or 0)
                 prior = _prior_returned(so.id)
@@ -593,6 +595,8 @@ def create_return_order(db: Session, payload: dict[str, Any], actor_email: str) 
                 "qty": qty,
                 "refDocType": "RET",
                 "refDocId": ref_no or "PURCHASE_RETURN",
+                # 격리창고의 불량품을 공급사로 돌려보내는 것은 허용한다
+                "allowQuarantine": wh_code == "WH-QUAR",
                 "note": f"매입 반품 출고 ({partner_name})",
             },
             actor_email,
@@ -609,24 +613,32 @@ def create_return_order(db: Session, payload: dict[str, Any], actor_email: str) 
         linked_so.total_krw = max(float(linked_so.paid_krw or 0), float(linked_so.total_krw or 0) - (supply + vat))
     ret_no = next_doc_no(db, ErpReturnOrder, ErpReturnOrder.return_no, "RET")
     tx_id = f"TXRET-{str(uuid4())[:6].upper()}"
-    db.add(
-        TxLedger(
-            tx_id=tx_id,
-            tx_date=ret_date,
-            evidence_type="수정세금계산서(취소)",
-            tx_type="매출" if kind == "SALES_RETURN" else "매입",
-            vendor=partner_name or "반품거래처",
-            description=f"[{'매출반품' if kind == 'SALES_RETURN' else '매입반품'}] {ret_no} {item.name} {qty:g}개 ({payload.get('reason') or '반품 정산'})",
-            supply_amt=-supply,
-            vat_amt=-vat,
-            account_code="용역·상품매출" if kind == "SALES_RETURN" else "원재료·상품매입",
-            vat_deductible="Y" if doc_currency == "KRW" else "N",
-            ai_confidence=1.0,
-            confirmed="Y",
-            source_doc_type="RETURN",
-            source_doc_id=ret_no,
+    # 아직 3-Way 매칭(매입 전기) 전인 발주의 반품은 매입이 원장에 없으므로 마이너스 매입을 올리지 않는다.
+    # 반품 수량은 3-Way 매칭 때 입고 금액에서 빠진다.
+    unmatched_po = None
+    if kind == "PURCHASE_RETURN" and ref_id:
+        unmatched_po = db.query(ErpPurchaseOrder).filter(ErpPurchaseOrder.id == ref_id, ErpPurchaseOrder.linked_tx_id == "").first()
+    if unmatched_po is not None:
+        tx_id = ""
+    else:
+        db.add(
+            TxLedger(
+                tx_id=tx_id,
+                tx_date=ret_date,
+                evidence_type="수정세금계산서(취소)",
+                tx_type="매출" if kind == "SALES_RETURN" else "매입",
+                vendor=partner_name or "반품거래처",
+                description=f"[{'매출반품' if kind == 'SALES_RETURN' else '매입반품'}] {ret_no} {item.name} {qty:g}개 ({payload.get('reason') or '반품 정산'})",
+                supply_amt=-supply,
+                vat_amt=-vat,
+                account_code="용역·상품매출" if kind == "SALES_RETURN" else "원재료·상품매입",
+                vat_deductible="Y" if doc_currency == "KRW" else "N",
+                ai_confidence=1.0,
+                confirmed="Y",
+                source_doc_type="RETURN",
+                source_doc_id=ret_no,
+            )
         )
-    )
     row = ErpReturnOrder(
         id=str(uuid4()),
         return_no=ret_no,

@@ -121,6 +121,7 @@ def run_what_if_simulation(db: Session, params: dict[str, Any] | None = None) ->
         max(0, sim_pretax),
         entity_type=biz_type,
         is_sme=is_sme,
+        tax_year=year_i,
     )
     sim_tax = int(sim_tax_res["total"])
     sim_net = sim_pretax + grant_benefit - sim_tax
@@ -325,7 +326,10 @@ def detect_enterprise_anomalies(
                 "고액 미확정 전표는 부가세/결산 집계 전 증빙 검증이 필요합니다.",
                 "ledger",
             )
-        ent_cap = calc_entertainment_limit(rev_sum, is_sme=True).get("annualLimit", 36_000_000)
+        # 회사 설정의 중소기업 여부로 접대비 한도를 본다 (일반기업 기본한도 1,200만원)
+        sme_row = db.query(CompanyConfig).filter(CompanyConfig.key == "is_sme").first()
+        co_is_sme = ((sme_row.value if sme_row else "true") or "true").strip().lower() == "true"
+        ent_cap = calc_entertainment_limit(rev_sum, is_sme=co_is_sme).get("annualLimit", 36_000_000 if co_is_sme else 12_000_000)
         if ent_cap > 0 and ent_sum > ent_cap * 0.8:
             _add(
                 "HIGH" if ent_sum > ent_cap else "MEDIUM",

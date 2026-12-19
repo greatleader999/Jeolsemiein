@@ -173,9 +173,18 @@ def get_sales_overview(db: Session) -> dict[str, Any]:
     today = date.today()
     aging = {"bucket0_30": 0, "bucket31_60": 0, "bucket61Plus": 0}
     ar_outstanding = 0
+    # 매출채권은 원장에 매출 확정한 금액(부가세 포함)에서 입금액을 뺀 값이다. 부분 출하 후 청구한 수주도 포함한다.
+    billed_gross: dict[str, int] = {}
+    linked_ids = {o["linkedTxId"]: o["soNo"] for o in ser_orders if o.get("linkedTxId")}
+    for t in db.query(TxLedger).filter(TxLedger.tx_type == "매출").all():
+        so_no = t.source_doc_id if t.source_doc_type == "SO" else linked_ids.get(t.tx_id)
+        if t.source_doc_type == "ETAX_CANCEL" and t.tx_id.endswith("-CXL"):
+            so_no = linked_ids.get(t.tx_id[: -len("-CXL")]) or so_no
+        if so_no:
+            billed_gross[so_no] = billed_gross.get(so_no, 0) + int(t.supply_amt or 0) + int(t.vat_amt or 0)
     for so_dict in ser_orders:
-        bal = so_dict["arBalanceKrw"]
-        if so_dict["state"] in {"SHIPPED", "BILLED"} and bal > 0:
+        bal = max(0, billed_gross.get(so_dict["soNo"], 0) - int(so_dict["paidKrw"] or 0))
+        if bal > 0:
             ar_outstanding += bal
             ref_str = so_dict["billedDate"] or so_dict["dueDate"] or so_dict["orderDate"]
             try:
@@ -543,6 +552,7 @@ def ship_sales_order(
                     "itemCode": ln.item_code,
                     "warehouseCode": lot.warehouse_code,
                     "lotNo": lot.lot_no,
+                    "locationBin": lot.location_bin,
                     "qty": take,
                     "refDocType": "SO",
                     "refDocId": so.so_no,
@@ -552,6 +562,8 @@ def ship_sales_order(
                 auto_commit=False,
             )
             to_issue = round(to_issue - take, 4)
+        if to_issue > 1e-6:
+            raise ValueError(f"출하 재고 부족: {ln.item_code} {to_issue:g}개를 출고할 Lot이 없습니다.")
 
         ln.qty_shipped = round(float(ln.qty_shipped) + ship_qty, 4)
         shipped_any = True
@@ -614,11 +626,12 @@ def bill_sales_order(db: Session, *, so_id: str, bill_date: str, invoice_no: str
         db.query(TxLedger)
         .filter(
             TxLedger.tx_type == "매출",
-            TxLedger.tx_date == b_date,
             TxLedger.vendor == so.partner_name,
         )
         .all()
     )
+    # 같은 날 직접 입력한 전표, 또는 매출확정 전에 먼저 발행한 세금계산서 전표(날짜 무관)를 같은 매출로 본다
+    existing = [t for t in existing if t.tx_date == b_date or t.source_doc_type == "ETAX"]
     # 다른 수주에 이미 연결됐거나 다른 원천 문서가 있는 전표는 이 수주의 중복 전표로 보지 않는다
     linked_elsewhere = {
         x.linked_tx_id for x in db.query(ErpSalesOrder).filter(ErpSalesOrder.id != so.id, ErpSalesOrder.linked_tx_id != "").all()
@@ -633,7 +646,7 @@ def bill_sales_order(db: Session, *, so_id: str, bill_date: str, invoice_no: str
             for t in existing
             if abs(int(t.supply_amt) - shipped_supply_krw) <= 10
             and t.tx_id not in linked_elsewhere
-            and not (t.source_doc_type and str(t.source_doc_id or "") != so.so_no)
+            and (t.source_doc_type == "ETAX" or not (t.source_doc_type and str(t.source_doc_id or "") != so.so_no))
         ),
         None,
     )

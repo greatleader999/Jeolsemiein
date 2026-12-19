@@ -536,16 +536,20 @@ async def exchange_google_code(db: Session, code: str, default_redirect_uri: str
     user = db.query(User).filter(User.email == email).first()
     if not user:
         kind = "개인 Gmail" if email.endswith("@gmail.com") else "Google"
+        # 처음 쓰는 회사(활성 관리자 없음)의 첫 계정만 관리자로 만들고, 그 뒤 새 Google 계정은 일반 권한으로 만든다
+        has_admin = any(resolve_access_level(db, u) == "ADMIN" for u in db.query(User).filter(User.is_active.is_(True)).all())
         user = User(
             email=email,
             name=name,
-            role="대표자",
+            role="대표자" if not has_admin else "경리담당",
             kind=kind,
             password_hash="",
             avatar_color="#0F766E",
             avatar_img=picture,
             google_sub=sub,
             is_active=True,
+            access_level="" if not has_admin else "USER",
+            permissions_json="" if not has_admin else json.dumps(DEFAULT_USER_PERMISSIONS, ensure_ascii=False),
         )
         db.add(user)
     else:

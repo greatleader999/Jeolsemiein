@@ -189,7 +189,7 @@ def aggregate_period_ledger(
             else:
                 non_deduct_vat += v
 
-            if t == "매입" or acct == "외주용역비":
+            if t == "매입" or acct in {"외주용역비", "외주가공비"}:
                 cogs += cost_amt
             elif "인건비" in acct or "복지" in acct:
                 labor += cost_amt

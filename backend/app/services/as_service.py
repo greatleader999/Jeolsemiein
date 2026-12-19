@@ -195,6 +195,9 @@ def create_as_ticket(db: Session, payload: dict[str, Any], actor: User) -> dict[
         raise ValueError("AS 접수 시리얼 번호를 입력하세요.")
 
     asset = db.query(ErpAsAsset).filter(ErpAsAsset.serial_no == serial_no).first()
+    # 등록되지 않은 시리얼을 임의의 고객·제품으로 접수하면 유상 매출이 엉뚱한 거래처로 잡힌다
+    if asset is None and not (str(payload.get("partnerCode") or "").strip() and str(payload.get("productItemCode") or "").strip()):
+        raise ValueError("등록되지 않은 시리얼입니다. 고객(거래처)과 제품을 지정하거나 설치 자산을 먼저 등록하세요.")
     prod_code = str(payload.get("productItemCode") or (asset.product_item_code if asset else "PRD-CTRL-01")).strip().upper()
     it = db.query(ErpItem).filter(ErpItem.item_code == prod_code).first()
 
@@ -306,6 +309,7 @@ def consume_as_parts(
                     "itemCode": c_code,
                     "warehouseCode": lot.warehouse_code,
                     "lotNo": lot.lot_no,
+                    "locationBin": lot.location_bin,
                     "qty": take,
                     "refDocType": "RMA",
                     "refDocId": t.ticket_no,
@@ -316,6 +320,8 @@ def consume_as_parts(
             )
             added_parts_cost += float(res["txn"]["totalCost"])
             rem = round(rem - take, 4)
+        if rem > 1e-6:
+            raise ValueError(f"AS 부품 재고 부족: {c_code} {rem:g}개를 출고할 Lot이 없습니다.")
 
         parts_used.append({"itemCode": c_code, "qty": qty, "costKrw": round(added_parts_cost), "issueDate": i_date})
 
@@ -358,11 +364,12 @@ def bill_as_ticket(db: Session, *, ticket_id: str, bill_date: str, invoice_no: s
         db.query(TxLedger)
         .filter(
             TxLedger.tx_type == "매출",
-            TxLedger.tx_date == b_date,
             TxLedger.vendor == t.partner_name,
         )
         .all()
     )
+    # 같은 날 직접 입력한 전표, 또는 유상매출확정 전에 먼저 발행한 세금계산서 전표(날짜 무관)를 같은 매출로 본다
+    existing = [r for r in existing if r.tx_date == b_date or r.source_doc_type == "ETAX"]
     # 다른 원천 문서(수주·세금계산서 등)에서 온 전표나 다른 AS 티켓에 이미 연결된 전표는 중복으로 보지 않는다
     linked_other = {
         x.linked_tx_id for x in db.query(ErpAsTicket).filter(ErpAsTicket.id != t.id, ErpAsTicket.linked_tx_id != "").all()
@@ -372,7 +379,7 @@ def bill_as_ticket(db: Session, *, ticket_id: str, bill_date: str, invoice_no: s
             row
             for row in existing
             if abs(int(row.supply_amt) - supply_amt) <= 10
-            and not row.source_doc_type
+            and (not row.source_doc_type or row.source_doc_type == "ETAX")
             and row.tx_id not in linked_other
         ),
         None,

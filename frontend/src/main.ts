@@ -3640,7 +3640,7 @@ async function loadPayslipMailLogs(empId: string): Promise<void> {
           .map(
             (l: any) => `<div class="flex items-center justify-between gap-2 py-1.5 border-b border-[var(--card-border)] last:border-0">
               <span class="truncate">${escHtml(String(l.createdAt || '').replace('T', ' ').slice(0, 16))} · ${escHtml(l.toEmail)}</span>
-              <span class="shrink-0 font-medium ${l.state === 'FAILED' ? 'text-[var(--danger)]' : l.state === 'SENT' ? 'text-[var(--success)]' : 'text-[var(--warning)]'}" title="${escHtml(l.error || '')}">${stateLabel[l.state] || escHtml(l.state)}</span>
+              <span class="shrink-0 font-medium ${l.state === 'FAILED' ? 'text-[var(--danger)]' : l.state === 'SENT' ? 'text-[var(--success)]' : 'text-[var(--warning)]'}" title="${escHtml(l.error || '')}">${stateLabel[l.state] || escHtml(stateKo(l.state))}</span>
             </div>`,
           )
           .join('')
@@ -5042,7 +5042,7 @@ async function submitEntryModal(e: Event): Promise<void> {
       const res = await apiPost<{ case: WorkflowCaseDetail }>(`/api/workflow/cases/${encodeURIComponent(selectedWorkflowCaseId)}/resubmit`, { strategy, body });
       await loadWorkflowRadar();
       openWorkflowCaseGraph(res.case.id);
-      showToast(`Cycle #${res.case.cycle} 재상신되었습니다`);
+      showToast(`${res.case.cycle}차로 재상신되었습니다`);
     }
     closeEntryModal();
   } catch (err: any) {
@@ -5842,7 +5842,7 @@ function renderTaxCheckDrawerContent(checkId: string, stats: any): string {
         <div class="text-[var(--muted-foreground)]">${escHtml(card.law)}</div>
         <div class="text-lg font-semibold tabular-nums mt-0.5 truncate">${escHtml(card.valueText)}</div>
       </div>
-      <span class="px-2.5 py-1 rounded-md text-xs font-medium shrink-0 border border-[var(--border)] bg-[var(--card)]" style="color:${card.colorVar}">${escHtml(card.status)}</span>
+      <span class="px-2.5 py-1 rounded-md text-xs font-medium shrink-0 border border-[var(--border)] bg-[var(--card)]" style="color:${card.colorVar}">${escHtml(stateKo(card.status))}</span>
     </div>
     ${renderStepRows(steps)}
     <div class="p-3.5 rounded-xl bg-[var(--content)]/60 border border-[var(--card-border)] space-y-1.5 text-xs leading-relaxed">
@@ -8470,6 +8470,29 @@ async function loadWorkflowRadar(): Promise<void> {
   }
 }
 
+// 화면에 내부 상태 코드(영문)를 그대로 보이지 않도록, 회계·세무·ERP에서 쓰는 말로 바꿔 표시한다
+const STATE_LABEL_KO: Record<string, string> = {
+  ACKED: '수신 확인', ACTIVE: '진행 중', ADJUSTED: '조정 완료', ADJUSTED_PENDING_APPROVAL: '조정 승인 대기',
+  APPROVED: '승인', AT_RISK: '지연 주의', BILLED: '청구 완료', BOTTLENECK: '병목', CANCELLED: '취소', CC: '참조',
+  CLOSED: '종결', COMMITTED: '확정', COMPLETED: '완료', CONFIRMED: '확정', CONVERTED: '전환 완료', DELIVERED: '납품 완료',
+  DIAGNOSING: '진단 중', DONE: '완료', DRAFT: '작성 중', DUE_SOON: '기한 임박', ERROR: '오류', EXECUTED_CMS: '이체 실행',
+  EXPIRED: '만료', EXPORTED_CSV: '파일 내보냄', FAILED: '실패', HOLD: '보류', HOLD_CREDIT: '여신 보류', IN_PROGRESS: '진행 중',
+  IN_REVIEW: '검토 중', IN_TRANSIT: '운송 중', ISSUED: '발행', ISSUED_MANUAL: '수동 발행', LINKED: '연결됨', LOSS: '실주',
+  MATCHED: '대사 완료', ON_HOLD: '보류', ON_LEAVE: '휴직', OPEN: '미결', ORDERED: '발주 완료', OVERLOAD: '과부하',
+  PAID: '지급 완료', PARTIAL_RECEIVED: '부분 입고', PARTIAL_SHIPPED: '부분 출하', PAUSED: '일시 중지', PENDING: '결재 대기',
+  PENDING_SIGN: '서명 대기', POSTED: '전기 완료', PUBLISHED: '게시', QUOTE: '견적', READY: '준비 완료', READY_MANUAL: '수동 처리 대기',
+  READY_SANDBOX: '테스트 준비', RECEIVED: '입고 완료', RECORDED_MANUAL: '수동 기록', REFERENCE: '참조', REGISTERED: '등록',
+  REJECTED: '반려', RELEASED: '확정 배포', REPAIRED: '수리 완료', REPORTED: '신고 완료', REQUESTED: '요청', RESIGNED: '퇴사',
+  RETIRED: '폐기', REWORK: '반려 (재상신 대기)', RUNNING: '가동 중', SELF_DONE: '본인 평가 완료', LEAD_DONE: '평가자 평가 완료',
+  GOALS: '목표 설정', SENT: '발송 완료', SHIPPED: '출하 완료', SIGNED: '서명 완료', SKIPPED_UNCONFIGURED: '설정 없음 (건너뜀)',
+  STORED: '보관', SUBMITTED: '상신', SUCCEEDED: '결재 완료', SUCCESS: '성공', SUPERSEDED: '대체됨', TRANSMITTED: '전송 완료',
+  UNPAID: '미지급', VALID: '유효', VARIANCE_HOLD: '차이 보류', WAITING: '선행 대기', WITHDRAWN: '회수'
+};
+function stateKo(code: unknown): string {
+  const raw = String(code ?? '');
+  return STATE_LABEL_KO[raw.toUpperCase()] || raw;
+}
+
 // 결재 문서 상태를 전자결재·ERP에서 쓰는 말로 표시한다
 function workflowCaseStateLabel(state: string): string {
   const map: Record<string, string> = {
@@ -8625,7 +8648,7 @@ async function loadCompletedWorkflows(page = 1): Promise<void> {
                   <td class="py-2.5 px-3 whitespace-nowrap"><div class="font-mono font-semibold text-[var(--primary)]">${escHtml(c.caseNo)}</div><div class="text-[10px] text-[var(--muted-foreground)] tabular-nums">${escHtml(compDay)}</div></td>
                   <td class="py-2.5 px-3"><div class="font-medium">${escHtml(c.title)}</div><div class="text-[10px] text-[var(--muted-foreground)]">${escHtml(c.blueprintCode)} · 기안 ${escHtml(c.authorName || '-')} · v${c.version || 1}</div></td>
                   <td class="py-2.5 px-3 max-w-xs truncate text-[11px] text-[var(--muted-foreground)]" title="${escHtml(nodesTxt)}">${escHtml(nodesTxt || '-')}</td>
-                  <td class="py-2.5 px-3"><div class="flex flex-wrap items-center gap-1"><span class="px-1.5 py-0.5 rounded text-[10px] font-semibold ${stateCls}">${escHtml(c.state)}</span>${archBadge}</div>${c.archiveNote ? `<div class="text-[10px] text-[var(--muted-foreground)] mt-0.5 truncate max-w-[200px]">${escHtml(c.archiveNote)}</div>` : ''}</td>
+                  <td class="py-2.5 px-3"><div class="flex flex-wrap items-center gap-1"><span class="px-1.5 py-0.5 rounded text-[10px] font-semibold ${stateCls}">${escHtml(stateKo(c.state))}</span>${archBadge}</div>${c.archiveNote ? `<div class="text-[10px] text-[var(--muted-foreground)] mt-0.5 truncate max-w-[200px]">${escHtml(c.archiveNote)}</div>` : ''}</td>
                   <td class="py-2.5 px-3 text-right whitespace-nowrap"><div class="table-action-group"><button type="button" onclick="openCompletedWorkflowModal('${escHtml(c.id)}', false)" class="btn-secondary h-6 px-2 rounded text-[10px]">열람</button>${adminBtns}</div></td>
                 </tr>`;
               })
@@ -8657,13 +8680,13 @@ function openCompletedWorkflowModal(caseId: string, editMode = false): void {
   if (!modal || !bodyEl) return;
 
   if (titleEl) titleEl.textContent = `[${c.caseNo}] ${c.title}`;
-  if (metaEl) metaEl.textContent = `${c.blueprintCode} · 기안자 ${c.authorName || '-'} · 완료 ${String(c.completedAt || '').slice(0, 16).replace('T', ' ')} · ${c.state}`;
+  if (metaEl) metaEl.textContent = `${c.blueprintCode} · 기안자 ${c.authorName || '-'} · 완료 ${String(c.completedAt || '').slice(0, 16).replace('T', ' ')} · ${stateKo(c.state)}`;
 
   const stepsHtml = (c.nodes || [])
     .map(
       (n: any) => `<div class="p-2 rounded-lg bg-[var(--content)] border border-[var(--card-border)] flex items-center justify-between gap-2">
         <div><span class="font-medium">${escHtml(n.title)}</span> <span class="text-[var(--muted-foreground)]">(${escHtml(n.dept || '')} · ${escHtml(n.assigneeName || '미배정')})</span></div>
-        <span class="px-1.5 py-0.5 rounded bg-[var(--card)] border border-[var(--card-border)] text-[10px]">${escHtml(n.state)}</span>
+        <span class="px-1.5 py-0.5 rounded bg-[var(--card)] border border-[var(--card-border)] text-[10px]">${escHtml(stateKo(n.state))}</span>
       </div>`
     )
     .join('');
@@ -8825,7 +8848,7 @@ function renderWorkflowRadarView(): void {
                   ${stateBadge}
                 </div>
                 <div class="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                  <span class="text-[var(--muted-foreground)] tabular-nums">${escHtml(c.caseNo)} · Cycle #${c.cycle} · ${c.totalAgeHours}h 경과</span>
+                  <span class="text-[var(--muted-foreground)] tabular-nums">${escHtml(c.caseNo)} · ${c.cycle}차 상신 · ${c.totalAgeHours}시간 경과</span>
                   ${bnSummary}
                 </div>
                 <div class="h-1.5 rounded-full bg-[var(--card)] overflow-hidden"><div class="h-full rounded-full" style="width:${c.progressPct}%; background:${c.hasBottleneck ? 'var(--error)' : 'var(--primary)'}"></div></div>
@@ -8852,8 +8875,8 @@ function renderWorkflowGraphView(): void {
   const badgesEl = document.getElementById('wf-graph-badges');
   if (badgesEl) {
     badgesEl.innerHTML = [
-      `<span class="px-2 py-0.5 rounded bg-[var(--content)] border border-[var(--border)] tabular-nums">Cycle #${detail.cycle}</span>`,
-      `<span class="px-2 py-0.5 rounded bg-[var(--content)] border border-[var(--border)]">${escHtml(detail.state)}</span>`,
+      `<span class="px-2 py-0.5 rounded bg-[var(--content)] border border-[var(--border)] tabular-nums" title="반려 후 다시 올릴 때마다 1씩 늘어납니다">${detail.cycle}차 상신</span>`,
+      `<span class="px-2 py-0.5 rounded bg-[var(--content)] border border-[var(--border)]">${escHtml(workflowCaseStateLabel(detail.state))}</span>`,
       detail.externalSource === 'TECHMENTOR' ? `<span class="px-2 py-0.5 rounded bg-[var(--warning)]/15 text-[var(--warning)] font-medium">TechMentor 연계 (${escHtml(detail.externalCaseId)})</span>` : '',
       (detail as any).hasBottleneck ? `<span class="px-2 py-0.5 rounded bg-[var(--error)]/15 text-[var(--error)] font-semibold">병목 ${(detail as any).bottleneckNodes.length}건 감지</span>` : ''
     ]
@@ -8865,10 +8888,9 @@ function renderWorkflowGraphView(): void {
 
   const metaEl = document.getElementById('wf-graph-meta');
   if (metaEl) {
-    const hashShort = detail.manifestHash ? `${detail.manifestHash.slice(0, 12)}…` : '-';
     metaEl.innerHTML = `
       <span>▸ ${escHtml((detail as any).body || '설명 없음')}</span>
-      <span class="tabular-nums shrink-0">진행 ${(detail as any).doneCount}/${(detail as any).totalNodesCount} (${(detail as any).progressPct}%) · Hash ${escHtml(hashShort)}</span>`;
+      <span class="tabular-nums shrink-0">진행 ${(detail as any).doneCount}/${(detail as any).totalNodesCount} (${(detail as any).progressPct}%)</span>`;
   }
   const activeTaskId = activeKpiDrawer?.startsWith('WF_NODE:') ? activeKpiDrawer.split(':')[2] || '' : '';
   stageEl.innerHTML = renderWorkflowDagSvg(detail, workflowGraphZoom, activeTaskId);
@@ -8888,10 +8910,10 @@ function renderWorkflowMyAndBlueprints(): void {
         : tasks
             .map(
               (t) => `<tr onclick="openWorkflowNodeDrawer('${escHtml(t.caseId)}', '${escHtml(t.taskId)}')" class="hover:bg-[var(--content)]/60 cursor-pointer">
-                <td class="py-2.5 px-3"><div class="font-medium">${escHtml(t.caseTitle)}</div><div class="text-[11px] text-[var(--muted-foreground)] tabular-nums">${escHtml(t.caseNo)} · Cycle #${t.cycle}</div></td>
+                <td class="py-2.5 px-3"><div class="font-medium">${escHtml(t.caseTitle)}</div><div class="text-[11px] text-[var(--muted-foreground)] tabular-nums">${escHtml(t.caseNo)} · ${t.cycle}차 상신</div></td>
                 <td class="py-2.5 px-3 whitespace-nowrap"><span class="font-medium">${escHtml(t.title)}</span> <span class="text-[11px] text-[var(--muted-foreground)]">[${t.systemOwner === 'TECHMENTOR' ? 'TechMentor' : '절세ERP'}]</span></td>
                 <td class="py-2.5 px-3 whitespace-nowrap">${escHtml(t.dept)} · ${escHtml(t.assigneeName)}</td>
-                <td class="py-2.5 px-3 whitespace-nowrap">${t.visualState === 'BOTTLENECK' ? `<span class="px-2 py-0.5 rounded bg-[var(--error)]/15 text-[var(--error)] font-semibold">병목 +${t.overdueHours}h</span>` : `<span class="px-2 py-0.5 rounded bg-[var(--primary)]/15 text-[var(--primary)] font-medium">${escHtml(t.state)}</span>`}</td>
+                <td class="py-2.5 px-3 whitespace-nowrap">${t.visualState === 'BOTTLENECK' ? `<span class="px-2 py-0.5 rounded bg-[var(--error)]/15 text-[var(--error)] font-semibold">병목 +${t.overdueHours}h</span>` : `<span class="px-2 py-0.5 rounded bg-[var(--primary)]/15 text-[var(--primary)] font-medium">${escHtml(stateKo(t.state))}</span>`}</td>
                 <td class="py-2.5 px-3 text-right whitespace-nowrap"><button type="button" onclick="event.stopPropagation(); openWorkflowNodeDrawer('${escHtml(t.caseId)}', '${escHtml(t.taskId)}')" class="btn-secondary h-7 px-2.5 rounded font-medium">검토·결재 ›</button></td>
               </tr>`
             )
@@ -8909,7 +8931,7 @@ function renderWorkflowMyAndBlueprints(): void {
           <td class="py-2.5 px-3 font-mono font-semibold whitespace-nowrap">${escHtml(b.code)}</td>
           <td class="py-2.5 px-3"><div class="font-medium">${escHtml(b.name)}</div><div class="text-[11px] text-[var(--muted-foreground)]">${escHtml(b.description)}</div></td>
           <td class="py-2.5 px-3 tabular-nums whitespace-nowrap">${(b.definition?.nodes || []).length}노드</td>
-          <td class="py-2.5 px-3 whitespace-nowrap"><span class="px-2 py-0.5 rounded bg-[var(--success)]/15 text-[var(--success)] font-medium">v${b.version} · ${escHtml(b.state)}</span></td>
+          <td class="py-2.5 px-3 whitespace-nowrap"><span class="px-2 py-0.5 rounded bg-[var(--success)]/15 text-[var(--success)] font-medium">v${b.version} · ${escHtml(stateKo(b.state))}</span></td>
           <td class="py-2.5 px-3 text-right whitespace-nowrap space-x-1">
             <button type="button" onclick="openWorkflowBlueprintInStudio('${escHtml(b.id)}')" class="btn-secondary h-7 px-2.5 rounded font-medium">스튜디오 편집</button>
             <button type="button" onclick="openCreateWorkflowCaseModal('${escHtml(b.code)}')" class="btn-secondary h-7 px-2.5 rounded font-medium">기안</button>
@@ -8943,7 +8965,7 @@ function renderWorkflowNodeDrawerContent(caseId: string, taskId: string): string
   if (!node) return '';
 
   titleEl.textContent = `${node.title} (${node.dept})`;
-  subEl.textContent = `${detail.caseNo} · ${detail.blueprintCode} · Cycle #${detail.cycle}`;
+  subEl.textContent = `${detail.caseNo} · ${detail.blueprintCode} · ${detail.cycle}차 상신`;
 
   const canAct = node.state === 'PENDING' || node.state === 'ON_HOLD';
   const caseMutable = detail.state === 'ACTIVE' || detail.state === 'REWORK';
@@ -8962,7 +8984,7 @@ function renderWorkflowNodeDrawerContent(caseId: string, taskId: string): string
     (n: WorkflowNodeItem) => n.nodeType !== 'CC' && n.key !== node.key
   );
   const returnOpts = returnTargets
-    .map((n: WorkflowNodeItem) => `<option value="${escHtml(n.key)}">${escHtml(n.title)} (${escHtml(n.state)})</option>`)
+    .map((n: WorkflowNodeItem) => `<option value="${escHtml(n.key)}">${escHtml(n.title)} (${escHtml(stateKo(n.state))})</option>`)
     .join('');
 
   return `
@@ -8973,7 +8995,7 @@ function renderWorkflowNodeDrawerContent(caseId: string, taskId: string): string
       </div>
       <span class="px-2.5 py-1 rounded-md text-xs font-semibold bg-[var(--card)] border border-[var(--border)]" style="color:${
         node.visualState === 'BOTTLENECK' ? 'var(--error)' : node.visualState === 'DONE' ? 'var(--success)' : 'var(--primary)'
-      }">${escHtml(node.state)}</span>
+      }">${escHtml(stateKo(node.state))}</span>
     </div>
 
     <div class="rounded-xl border border-[var(--card-border)] divide-y divide-[var(--card-border)] text-xs">
@@ -9364,7 +9386,7 @@ async function loadHrAttendance(): Promise<void> {
                   <td class="p-2.5 font-medium">${escHtml(lv.empName)}</td>
                   <td class="p-2.5">${escHtml(lv.leaveType)} · ${escHtml(lv.startDate)} (${lv.days}일)</td>
                   <td class="p-2.5 text-[var(--muted-foreground)]">${escHtml(lv.reason || '-')}</td>
-                  <td class="p-2.5"><span class="px-1.5 py-0.5 rounded text-[10px] font-semibold ${badgeCls}">${escHtml(lv.state)}</span></td>
+                  <td class="p-2.5"><span class="px-1.5 py-0.5 rounded text-[10px] font-semibold ${badgeCls}">${escHtml(stateKo(lv.state))}</span></td>
                   <td class="p-2.5 text-right whitespace-nowrap"><div class="table-action-group">${
                     lv.state === 'PENDING' && canDecide
                       ? `<button type="button" onclick="decideLeaveRequest('${escHtml(lv.id)}','APPROVE')" class="btn-primary h-6 px-2 rounded text-[10px]">승인</button><button type="button" onclick="decideLeaveRequest('${escHtml(lv.id)}','REJECT')" class="btn-secondary h-6 px-2 rounded text-[10px] text-[var(--error)]">반려</button>`
@@ -10043,7 +10065,7 @@ async function loadExpenseClaims(): Promise<void> {
                 <td class="p-2.5 min-w-[160px]"><div class="font-medium">${escHtml(c.vendor)}</div><div class="text-[10px] text-[var(--muted-foreground)]">${escHtml(c.description || '-')}</div></td>
                 <td class="p-2.5 whitespace-nowrap"><div>${escHtml(c.accountCode)}</div><div class="text-[10px] text-[var(--muted-foreground)]">부가세 ${c.deduct === 'N' ? '불공제' : '공제'}</div></td>
                 <td class="p-2.5 text-right tabular-nums font-semibold whitespace-nowrap">${fmt((c.supplyAmt || 0) + (c.vatAmt || 0))}</td>
-                <td class="p-2.5 whitespace-nowrap"><span class="px-1.5 py-0.5 rounded text-[10px] font-semibold ${badgeCls}">${escHtml(c.state)}</span>${c.linkedTxId ? `<div class="font-mono text-[10px] text-[var(--muted-foreground)] mt-0.5">${escHtml(c.linkedTxId)}</div>` : ''}${reimbTag}</td>
+                <td class="p-2.5 whitespace-nowrap"><span class="px-1.5 py-0.5 rounded text-[10px] font-semibold ${badgeCls}">${escHtml(stateKo(c.state))}</span>${c.linkedTxId ? `<div class="font-mono text-[10px] text-[var(--muted-foreground)] mt-0.5">${escHtml(c.linkedTxId)}</div>` : ''}${reimbTag}</td>
                 <td class="p-2.5 text-right whitespace-nowrap"><div class="table-action-group">${rowBtns || '-'}</div></td>
               </tr>`;
             })
@@ -10160,7 +10182,7 @@ async function loadTripSettlements(): Promise<void> {
               <td class="p-2.5 whitespace-nowrap"><div class="font-mono font-semibold">${escHtml(t.tripNo)}</div><div class="text-[10px] text-[var(--muted-foreground)] tabular-nums">${escHtml(t.startDate)} ~ ${escHtml(t.endDate)} (${t.daysCount}일)</div></td>
               <td class="p-2.5"><div class="font-medium">${escHtml(t.empName)} · ${escHtml(t.title)}</div><div class="text-[10px] text-[var(--muted-foreground)]">${escHtml(t.destination)} ${t.projectCode ? `· ${escHtml(t.projectCode)}` : ''}</div></td>
               <td class="p-2.5 text-right tabular-nums whitespace-nowrap"><div class="font-semibold">${fmt(t.totalKrw)}</div><div class="text-[10px] text-[var(--muted-foreground)]">일비 ${fmt(t.perDiemTotalKrw)} · 숙박 ${fmt(t.lodgingKrw)} · 교통 ${fmt(t.transportKrw)}</div></td>
-              <td class="p-2.5 whitespace-nowrap"><div>${pkMap[t.paymentKind] || t.paymentKind}</div><span class="px-1.5 py-0.5 rounded text-[10px] font-semibold ${t.state === 'APPROVED' ? 'bg-[var(--success)]/15 text-[var(--success)]' : 'bg-[var(--warning)]/15 text-[var(--warning)]'}">${escHtml(t.state)}</span></td>
+              <td class="p-2.5 whitespace-nowrap"><div>${pkMap[t.paymentKind] || t.paymentKind}</div><span class="px-1.5 py-0.5 rounded text-[10px] font-semibold ${t.state === 'APPROVED' ? 'bg-[var(--success)]/15 text-[var(--success)]' : 'bg-[var(--warning)]/15 text-[var(--warning)]'}">${escHtml(stateKo(t.state))}</span></td>
               <td class="p-2.5 text-right whitespace-nowrap"><div class="table-action-group">${
                 t.state === 'DRAFT'
                   ? `<button type="button" onclick="convertTripToClaimRow('${escHtml(t.id)}')" class="btn-primary h-6 px-2 rounded text-[10px]">지출결의 전환</button><button type="button" onclick="deleteTripSettlementRow('${escHtml(t.id)}')" class="btn-secondary h-6 px-2 rounded text-[10px] text-[var(--error)]">삭제</button>`
@@ -10379,7 +10401,7 @@ function openExpenseClaimEditModal(claimId: string): void {
   }
   (document.getElementById('exp-edit-id') as HTMLInputElement).value = String(claim.id);
   const noEl = document.getElementById('exp-edit-claim-no');
-  if (noEl) noEl.textContent = `${claim.claimNo} · ${claim.empName} (${claim.state})`;
+  if (noEl) noEl.textContent = `${claim.claimNo} · ${claim.empName} (${stateKo(claim.state)})`;
   (document.getElementById('exp-edit-date') as HTMLInputElement).value = String(claim.claimDate || '2026-12-16').slice(0, 10);
   (document.getElementById('exp-edit-category') as HTMLSelectElement).value = String(claim.expenseCategory || 'CORP_CARD');
   (document.getElementById('exp-edit-vendor') as HTMLInputElement).value = String(claim.vendor || '');
@@ -10603,7 +10625,7 @@ async function loadProjectsPnl(): Promise<void> {
                 <td class="p-2.5 text-right tabular-nums">${fmt(p.woCostKrw)}</td>
                 <td class="p-2.5 text-right tabular-nums">${fmt(p.directExpKrw)}</td>
                 <td class="p-2.5 text-right tabular-nums font-semibold ${p.grossProfitKrw < 0 ? 'text-[var(--error)]' : 'text-[var(--primary)]'}">${fmt(p.grossProfitKrw)} (${p.marginPct}%)</td>
-                <td class="p-2.5"><span class="px-1.5 py-0.5 rounded text-[10px] font-semibold ${stCls}">${escHtml(p.status)}</span></td>
+                <td class="p-2.5"><span class="px-1.5 py-0.5 rounded text-[10px] font-semibold ${stCls}">${escHtml(stateKo(p.status))}</span></td>
                 <td class="p-2.5 text-right">${canEdit ? `<button type="button" onclick="deleteProjectRow('${escHtml(p.id)}')" class="btn-secondary h-6 px-2 rounded text-[10px] text-[var(--error)]">삭제</button>` : '-'}</td>
               </tr>`;
             })
@@ -11233,7 +11255,7 @@ async function loadPlmBridgeStatus(): Promise<void> {
           : obs
               .map(
                 (ev) => `<div class="p-2.5 flex items-center justify-between gap-2">
-                  <div class="min-w-0"><div class="font-medium truncate">[${escHtml(ev.direction)}] ${escHtml(ev.eventType)}</div><div class="text-[11px] text-[var(--muted-foreground)] truncate">${escHtml(ev.state)} · 시도 ${ev.attempts}회 ${ev.lastError ? `(${escHtml(ev.lastError)})` : ''}</div></div>
+                  <div class="min-w-0"><div class="font-medium truncate">[${escHtml(ev.direction)}] ${escHtml(ev.eventType)}</div><div class="text-[11px] text-[var(--muted-foreground)] truncate">${escHtml(stateKo(ev.state))} · 시도 ${ev.attempts}회 ${ev.lastError ? `(${escHtml(ev.lastError)})` : ''}</div></div>
                   ${ev.direction === 'OUTBOUND' ? `<button type="button" onclick="retryPlmOutbox('${escHtml(ev.id)}')" class="btn-secondary h-7 px-2 rounded text-[11px] shrink-0">재전송</button>` : ''}
                 </div>`
               )
@@ -11468,7 +11490,7 @@ function renderSelectedBomTree(): void {
       bl.viewKind === 'EBOM' ? 'var(--primary)' : bl.viewKind === 'MBOM' ? 'var(--success)' : 'var(--warning)';
     badgesEl.innerHTML = [
       `<span class="px-2 py-0.5 rounded font-semibold bg-[var(--content)] border border-[var(--border)]" style="color:${vkColor}">${escHtml(bl.viewKind)}</span>`,
-      `<span class="px-2 py-0.5 rounded bg-[var(--content)] border border-[var(--border)]">${escHtml(bl.state)}</span>`,
+      `<span class="px-2 py-0.5 rounded bg-[var(--content)] border border-[var(--border)]">${escHtml(stateKo(bl.state))}</span>`,
       `<span class="px-2 py-0.5 rounded bg-[var(--content)] border border-[var(--border)]">${escHtml(bl.effectivityType)} ${
         bl.serialFromNo != null ? `SN-${bl.serialFromNo}~${bl.serialToNo ?? ''}` : escHtml(bl.effectiveFrom)
       }</span>`,
@@ -11485,7 +11507,7 @@ function renderSelectedBomTree(): void {
   const totalEl = document.getElementById('eng-bom-total-cost');
   if (totalEl) totalEl.textContent = fmt(bundle.totalStandardCost || 0);
   const hashEl = document.getElementById('eng-bom-hash-badge');
-  if (hashEl) hashEl.textContent = bl.sourceHash ? `v${bl.version || 1} · SHA-256 ${String(bl.sourceHash).slice(0, 12)}` : '';
+  if (hashEl) hashEl.textContent = bl.sourceHash ? `버전 ${bl.version || 1}` : '';
 
   const isEditable = hasPerm('eng_edit') && bl.state === 'DRAFT';
   const addBarEl = document.getElementById('bom-inline-add-bar');
@@ -11541,7 +11563,7 @@ function renderEngineeringOverview(): void {
   const optsHtml = bundles
     .map(
       (b) =>
-        `<option value="${escHtml(b.baseline.id)}">[${escHtml(b.baseline.viewKind)}] ${escHtml(b.baseline.productItemCode)} · ${escHtml(b.baseline.baselineLabel)} (${escHtml(b.baseline.state)})</option>`
+        `<option value="${escHtml(b.baseline.id)}">[${escHtml(b.baseline.viewKind)}] ${escHtml(b.baseline.productItemCode)} · ${escHtml(b.baseline.baselineLabel)} (${escHtml(stateKo(b.baseline.state))})</option>`
     )
     .join('');
 
@@ -11572,7 +11594,7 @@ function renderEngineeringOverview(): void {
             .map(
               (ev) => `<div class="py-2 flex items-center justify-between gap-2">
                 <div><span class="font-medium">${escHtml(ev.eventType)}</span> <span class="text-[var(--muted-foreground)]">(${escHtml(ev.direction)})</span></div>
-                <span class="px-1.5 py-0.5 rounded bg-[var(--content)] border border-[var(--border)] text-[10px]">${escHtml(ev.state)} · ${escHtml(ev.manifestHash)}</span>
+                <span class="px-1.5 py-0.5 rounded bg-[var(--content)] border border-[var(--border)] text-[10px]">${escHtml(stateKo(ev.state))}</span>
               </div>`
             )
             .join('');
@@ -11595,7 +11617,7 @@ function renderEngineeringOverview(): void {
                 <td class="py-2.5 px-3 font-mono whitespace-nowrap">${escHtml(e.targetItemCode)}</td>
                 <td class="py-2.5 px-3 whitespace-nowrap">${escHtml(e.disposition)} · ${escHtml(e.effectivityMode)} (${escHtml(e.effectivityValue)})</td>
                 <td class="py-2.5 px-3 text-right tabular-nums whitespace-nowrap font-medium ${e.estCostDeltaKrw > 0 ? 'text-[var(--warning)]' : 'text-[var(--success)]'}">${e.estCostDeltaKrw >= 0 ? '+' : ''}${fmt(e.estCostDeltaKrw)}</td>
-                <td class="py-2.5 px-3 whitespace-nowrap"><span class="px-2 py-0.5 rounded bg-[var(--content)] border border-[var(--border)] font-medium" style="color:${stColor}">${escHtml(e.state)}</span></td>
+                <td class="py-2.5 px-3 whitespace-nowrap"><span class="px-2 py-0.5 rounded bg-[var(--content)] border border-[var(--border)] font-medium" style="color:${stColor}">${escHtml(stateKo(e.state))}</span></td>
                 <td class="py-2.5 px-3 text-right whitespace-nowrap space-x-1">
                   ${e.workflowCaseId ? `<button type="button" onclick="openEcoWorkflowGraph('${escHtml(e.workflowCaseId)}')" class="btn-secondary h-7 px-2 rounded font-medium">워크플로우 그래프</button>` : ''}
                   ${canEdit && e.state !== 'RELEASED' ? `<button type="button" onclick="releaseEcoOrder('${escHtml(e.id)}')" class="btn-primary h-7 px-2 rounded font-medium">릴리즈</button>` : ''}
@@ -11636,7 +11658,7 @@ async function pushSelectedBomToTechMentor(): Promise<void> {
       baselineId: selectedBomBaselineId
     });
     await loadEngineeringOverview();
-    showToast(`TechMentor Flexible BOM Outbox 적재 완료 (Hash ${String(res.sourceHash || '').slice(0, 8)})`);
+    showToast('TechMentor Flexible BOM 전송 대기열에 등록했습니다');
   } catch (err: any) {
     showToast(err?.message || 'TechMentor 동기화에 실패했습니다');
   }
@@ -11816,7 +11838,7 @@ function renderPurchasingOverview(): void {
                     ? `<span class="px-2 py-0.5 rounded bg-[var(--success)]/15 text-[var(--success)] font-medium">매입확정(${escHtml(po.linkedTxId)})</span>`
                     : hasHold
                       ? `<span class="px-2 py-0.5 rounded bg-[var(--error)]/15 text-[var(--error)] font-semibold">차이 보류 (HOLD)</span>`
-                      : `<span class="px-2 py-0.5 rounded bg-[var(--primary)]/15 text-[var(--primary)] font-medium">${escHtml(po.state)}</span>`;
+                      : `<span class="px-2 py-0.5 rounded bg-[var(--primary)]/15 text-[var(--primary)] font-medium">${escHtml(stateKo(po.state))}</span>`;
               const canReceive = (canEdit || hasPerm('inv_edit')) && (po.state === 'ISSUED' || po.state === 'PARTIAL_RECEIVED');
               const canMatch = canEdit && (po.state === 'PARTIAL_RECEIVED' || po.state === 'RECEIVED');
               const canCancel = canEdit && po.state === 'ISSUED' && !po.linkedTxId && !(po.lines || []).some((ln: any) => ln.qtyReceived > 0);
@@ -11855,7 +11877,7 @@ function renderPurchasingOverview(): void {
                 <td class="py-2.5 px-3"><span class="font-mono font-medium">${escHtml(pr.itemCode)}</span> ${escHtml(pr.itemName)}</td>
                 <td class="py-2.5 px-3 text-right tabular-nums whitespace-nowrap">${pr.qty}</td>
                 <td class="py-2.5 px-3"><div>${escHtml(pr.requiredDate)}</div><div class="text-[11px] text-[var(--muted-foreground)]">${escHtml(pr.sourceRef)} · ${escHtml(pr.reason)}</div></td>
-                <td class="py-2.5 px-3 whitespace-nowrap"><span class="px-2 py-0.5 rounded bg-[var(--content)] border border-[var(--border)]">${escHtml(pr.state)}</span></td>
+                <td class="py-2.5 px-3 whitespace-nowrap"><span class="px-2 py-0.5 rounded bg-[var(--content)] border border-[var(--border)]">${escHtml(stateKo(pr.state))}</span></td>
                 <td class="py-2.5 px-3 text-right whitespace-nowrap">
                   ${canEdit && pr.state === 'OPEN' ? `<button type="button" onclick="convertPrToPo('${escHtml(pr.id)}', '${escHtml(pr.itemCode)}', ${pr.qty})" class="btn-primary h-7 px-2.5 rounded font-medium">PO 전환</button>` : '-'}
                 </td>
@@ -12267,8 +12289,8 @@ function renderSalesOverview(): void {
                     : so.state === 'CLOSED'
                       ? `<span class="px-2 py-0.5 rounded bg-[var(--success)]/15 text-[var(--success)] font-medium">수금완료</span>`
                       : so.linkedTxId
-                        ? `<span class="px-2 py-0.5 rounded bg-[var(--success)]/15 text-[var(--success)] font-medium">${escHtml(so.state)} (${escHtml(so.linkedTxId)})</span>`
-                        : `<span class="px-2 py-0.5 rounded bg-[var(--primary)]/15 text-[var(--primary)] font-medium">${escHtml(so.state)}</span>`;
+                        ? `<span class="px-2 py-0.5 rounded bg-[var(--success)]/15 text-[var(--success)] font-medium">${escHtml(stateKo(so.state))} (${escHtml(so.linkedTxId)})</span>`
+                        : `<span class="px-2 py-0.5 rounded bg-[var(--primary)]/15 text-[var(--primary)] font-medium">${escHtml(stateKo(so.state))}</span>`;
               const canShip = (canEdit || hasPerm('inv_edit')) && (so.state === 'CONFIRMED' || so.state === 'PARTIAL_SHIPPED');
               const canBill = canEdit && (so.state === 'PARTIAL_SHIPPED' || so.state === 'SHIPPED') && !so.linkedTxId;
               const canPay = canEdit && so.arBalanceKrw > 0 && so.state !== 'HOLD_CREDIT' && so.state !== 'CANCELLED';
@@ -12322,7 +12344,7 @@ function renderSalesOverview(): void {
           <td class="py-2.5 px-3 whitespace-nowrap">${escHtml(q.partnerName)}</td>
           <td class="py-2.5 px-3 text-right tabular-nums whitespace-nowrap">${fmt(q.totalKrw)}</td>
           <td class="py-2.5 px-3 text-right tabular-nums font-medium ${q.marginPct < 15 ? 'text-[var(--error)]' : 'text-[var(--success)]'}">${q.marginPct}%</td>
-          <td class="py-2.5 px-3 whitespace-nowrap"><span class="px-2 py-0.5 rounded bg-[var(--content)] border border-[var(--border)]">${escHtml(q.state)}</span></td>
+          <td class="py-2.5 px-3 whitespace-nowrap"><span class="px-2 py-0.5 rounded bg-[var(--content)] border border-[var(--border)]">${escHtml(stateKo(q.state))}</span></td>
           <td class="py-2.5 px-3 text-right whitespace-nowrap space-x-1">
             ${canEdit && q.state === 'OPEN' ? `<button type="button" onclick="convertQuoteToSo('${escHtml(q.id)}')" class="btn-primary h-7 px-2 rounded font-medium">SO 전환</button><button type="button" onclick="openEditErpDocDrawer('QUOTE', '${escHtml(q.id)}')" class="btn-secondary h-7 px-2 rounded">수정</button>` : ''}
             ${q.workflowCaseId ? `<button type="button" onclick="openEcoWorkflowGraph('${escHtml(q.workflowCaseId)}')" class="btn-secondary h-7 px-2 rounded font-medium">결재</button>` : ''}
@@ -12604,7 +12626,7 @@ function renderProductionOverview(): void {
           <td class="py-2.5 px-3"><span class="font-mono font-medium">${escHtml(wo.productItemCode)}</span> ${escHtml(wo.productName)}${wo.soNo ? `<div class="text-[11px] text-[var(--muted-foreground)]">수주 ${escHtml(wo.soNo)}</div>` : ''}</td>
           <td class="py-2.5 px-3 text-right tabular-nums whitespace-nowrap">${wo.qtyPlanned} / <span class="text-[var(--success)]">${wo.qtyGood}</span> / <span class="text-[var(--error)]">${wo.qtyScrap}</span></td>
           <td class="py-2.5 px-3 text-right tabular-nums whitespace-nowrap"><div>표준 ${fmt(wo.stdTotalCost)}</div><div class="text-[11px] ${wo.costVarianceKrw > 0 ? 'text-[var(--warning)]' : 'text-[var(--success)]'}">실제 ${fmt(wo.actualTotalCost)} (${wo.costVarianceKrw >= 0 ? '+' : ''}${fmt(wo.costVarianceKrw)})</div></td>
-          <td class="py-2.5 px-3 whitespace-nowrap"><span class="px-2 py-0.5 rounded bg-[var(--content)] border border-[var(--border)] font-medium" style="color:${stColor}">${escHtml(wo.state)}</span> <span class="text-[11px] text-[var(--muted-foreground)]">${wo.materialsIssued ? '자재불출완료' : '미불출'}</span>${wo.isBomStale ? `<div class="text-[10px] font-semibold text-[var(--warning)] mt-0.5">BOM 갱신됨(v${wo.bomVersion || 1})</div>` : ''}</td>
+          <td class="py-2.5 px-3 whitespace-nowrap"><span class="px-2 py-0.5 rounded bg-[var(--content)] border border-[var(--border)] font-medium" style="color:${stColor}">${escHtml(stateKo(wo.state))}</span> <span class="text-[11px] text-[var(--muted-foreground)]">${wo.materialsIssued ? '자재불출완료' : '미불출'}</span>${wo.isBomStale ? `<div class="text-[10px] font-semibold text-[var(--warning)] mt-0.5">BOM 갱신됨(v${wo.bomVersion || 1})</div>` : ''}</td>
           <td class="py-2.5 px-3 text-right whitespace-nowrap space-x-1">
             ${canIssue ? `<button type="button" onclick="issueWorkOrderMaterials('${escHtml(wo.id)}')" class="btn-secondary h-7 px-2 rounded font-medium">자재불출</button>` : ''}
             ${canAct ? `<button type="button" onclick="openWoMesPanel('${escHtml(wo.id)}')" class="btn-secondary h-7 px-2 rounded font-medium">MES실적</button>` : ''}
@@ -12834,7 +12856,7 @@ function renderQualityOverview(): void {
           <td class="py-2.5 px-3 whitespace-nowrap"><div class="font-mono font-semibold">${escHtml(n.ncrNo)}</div><div class="text-[11px] text-[var(--muted-foreground)]">${escHtml(n.sourceType)} ${escHtml(n.sourceRef)}</div></td>
           <td class="py-2.5 px-3"><span class="font-mono font-medium">${escHtml(n.itemCode)}</span> ${escHtml(n.itemName)}<div class="text-[11px] text-[var(--muted-foreground)]">${escHtml(n.lotNo || '-')} · ${n.defectQty}개</div></td>
           <td class="py-2.5 px-3"><span class="px-1.5 py-0.5 rounded bg-[var(--error)]/15 text-[var(--error)] text-[10px] font-semibold mr-1">${escHtml(n.severity)}</span>${escHtml(n.defectDesc)}</td>
-          <td class="py-2.5 px-3 whitespace-nowrap"><span class="px-2 py-0.5 rounded bg-[var(--content)] border border-[var(--border)]">${escHtml(n.disposition)} · ${escHtml(n.state)}</span></td>
+          <td class="py-2.5 px-3 whitespace-nowrap"><span class="px-2 py-0.5 rounded bg-[var(--content)] border border-[var(--border)]">${escHtml(n.disposition)} · ${escHtml(stateKo(n.state))}</span></td>
           <td class="py-2.5 px-3 text-right whitespace-nowrap space-x-1">
             ${canEdit && n.state === 'OPEN' ? `<button type="button" onclick="disposeNcrOrder('${escHtml(n.id)}', 'REWORK')" class="btn-secondary h-7 px-2 rounded font-medium">재작업</button>` : ''}
             ${canEdit && !n.capaId ? `<button type="button" onclick="createCapaFromNcr('${escHtml(n.id)}')" class="btn-secondary h-7 px-2 rounded font-medium">CAPA</button>` : ''}
@@ -12855,7 +12877,7 @@ function renderQualityOverview(): void {
           <td class="py-2.5 px-3 font-mono font-semibold whitespace-nowrap">${escHtml(c.capaNo)}</td>
           <td class="py-2.5 px-3"><div class="font-medium">${escHtml(c.title)}</div><div class="text-[11px] text-[var(--muted-foreground)]">${escHtml(c.rootCauseD4 || c.correctiveD5 || '')}</div></td>
           <td class="py-2.5 px-3 whitespace-nowrap">${escHtml(c.ownerName)} · ${escHtml(c.dueDate)}</td>
-          <td class="py-2.5 px-3 whitespace-nowrap"><span class="px-2 py-0.5 rounded bg-[var(--content)] border border-[var(--border)]">${escHtml(c.state)}</span></td>
+          <td class="py-2.5 px-3 whitespace-nowrap"><span class="px-2 py-0.5 rounded bg-[var(--content)] border border-[var(--border)]">${escHtml(stateKo(c.state))}</span></td>
           <td class="py-2.5 px-3 text-right whitespace-nowrap space-x-1">
             ${canEdit && c.state !== 'CLOSED' ? `<button type="button" onclick="closeCapaOrder('${escHtml(c.id)}')" class="btn-primary h-7 px-2 rounded font-medium">유효성종결</button>` : ''}
             ${c.workflowCaseId ? `<button type="button" onclick="openEcoWorkflowGraph('${escHtml(c.workflowCaseId)}')" class="btn-secondary h-7 px-2 rounded font-medium">결재</button>` : ''}
@@ -13057,7 +13079,7 @@ function renderAsOverview(): void {
           <td class="py-2.5 px-3"><div>${escHtml(t.symptom)}</div><div class="text-[11px] text-[var(--muted-foreground)]">${escHtml(t.diagnosis || '')}</div></td>
           <td class="py-2.5 px-3 whitespace-nowrap"><span class="px-2 py-0.5 rounded bg-[var(--content)] border border-[var(--border)]">${escHtml(t.warrantyType)}</span></td>
           <td class="py-2.5 px-3 text-right tabular-nums whitespace-nowrap font-medium">${fmt(t.totalChargeKrw)}</td>
-          <td class="py-2.5 px-3 whitespace-nowrap"><span class="px-2 py-0.5 rounded bg-[var(--content)] border border-[var(--border)]">${escHtml(t.state)}${t.linkedTxId ? ` (${escHtml(t.linkedTxId)})` : ''}</span></td>
+          <td class="py-2.5 px-3 whitespace-nowrap"><span class="px-2 py-0.5 rounded bg-[var(--content)] border border-[var(--border)]">${escHtml(stateKo(t.state))}${t.linkedTxId ? ` (${escHtml(t.linkedTxId)})` : ''}</span></td>
           <td class="py-2.5 px-3 text-right whitespace-nowrap space-x-1">
             ${(canEdit || hasPerm('inv_edit')) && t.state !== 'BILLED' && t.state !== 'CLOSED' ? `<button type="button" onclick="openAsRepairPanel('${escHtml(t.id)}')" class="btn-secondary h-7 px-2 rounded font-medium">S-BOM수리</button>` : ''}
             ${canEdit && t.warrantyType === 'PAID' && t.totalChargeKrw > 0 && !t.linkedTxId ? `<button type="button" onclick="billAsTicketNow('${escHtml(t.id)}')" class="btn-primary h-7 px-2 rounded font-medium">유상매출확정</button>` : ''}
@@ -13653,7 +13675,7 @@ async function loadWmsTransferPanel(): Promise<void> {
                 <td class="py-2 px-3"><span class="font-mono">${escHtml(t.itemCode)}</span> ${escHtml(t.itemName)}<div class="text-[11px] text-[var(--muted-foreground)]">Lot ${escHtml(t.lotNo)}</div></td>
                 <td class="py-2 px-3 whitespace-nowrap">${escHtml(t.fromWarehouseCode)}/${escHtml(t.fromBin)} → <strong>${escHtml(t.toWarehouseCode)}/${escHtml(t.toBin)}</strong></td>
                 <td class="py-2 px-3 text-right tabular-nums">${t.qty}</td>
-                <td class="py-2 px-3"><span class="px-2 py-0.5 rounded bg-[var(--content)] border border-[var(--border)] font-medium">${escHtml(t.state)}</span></td>
+                <td class="py-2 px-3"><span class="px-2 py-0.5 rounded bg-[var(--content)] border border-[var(--border)] font-medium">${escHtml(stateKo(t.state))}</span></td>
                 <td class="py-2 px-3 text-right whitespace-nowrap space-x-1">
                   ${canEdit && t.state === 'REQUESTED' ? `<button type="button" onclick="actWmsTransfer('${escHtml(t.id)}','approve')" class="btn-secondary h-7 px-2 rounded">승인</button>` : ''}
                   ${canEdit && t.state === 'APPROVED' ? `<button type="button" onclick="actWmsTransfer('${escHtml(t.id)}','ship')" class="btn-secondary h-7 px-2 rounded">출고</button>` : ''}
@@ -13831,13 +13853,13 @@ function renderPopTerminalState(res: any): void {
   const canEdit = hasPerm('prod_edit');
   body.innerHTML = `<div class="p-3 rounded-lg bg-[var(--content)] border border-[var(--border)] flex flex-wrap items-center justify-between gap-2">
     <div><span class="font-mono font-bold text-sm text-[var(--primary)]">${escHtml(wo.woNo)}</span> · <strong>${escHtml(wo.productName)}</strong> (${escHtml(wo.productItemCode)})</div>
-    <div class="tabular-nums">계획 <strong>${wo.qtyPlanned}</strong> / 양품 <strong class="text-[var(--success)]">${wo.qtyGood}</strong> / 불량 <strong class="text-[var(--error)]">${wo.qtyScrap}</strong> · 상태 <strong>${escHtml(wo.state)}</strong></div>
+    <div class="tabular-nums">계획 <strong>${wo.qtyPlanned}</strong> / 양품 <strong class="text-[var(--success)]">${wo.qtyGood}</strong> / 불량 <strong class="text-[var(--error)]">${wo.qtyScrap}</strong> · 상태 <strong>${escHtml(stateKo(wo.state))}</strong></div>
   </div>
   <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
     ${steps.length === 0 ? '<div class="text-[var(--muted-foreground)]">등록된 라우팅 공정이 없습니다.</div>' : steps.map((st) => `<div class="p-3 rounded-xl border border-[var(--border)] bg-[var(--card)] space-y-2">
       <div class="flex items-center justify-between gap-2">
         <div><span class="font-mono font-bold">${st.stepNo}.</span> <strong>${escHtml(st.opName)}</strong> <span class="text-[var(--muted-foreground)]">(${escHtml(st.workCenterCode)})</span></div>
-        <span class="px-2 py-0.5 rounded bg-[var(--content)] border border-[var(--border)] font-semibold">${escHtml(st.status)}</span>
+        <span class="px-2 py-0.5 rounded bg-[var(--content)] border border-[var(--border)] font-semibold">${escHtml(stateKo(st.status))}</span>
       </div>
       <div class="text-[11px] text-[var(--muted-foreground)] flex justify-between"><span>양품 ${st.qtyGood} · 불량 ${st.qtyScrap} · 가동 ${st.runHours}h</span><code>${escHtml(st.barcodeToken)}</code></div>
       ${canEdit ? `<div class="flex flex-wrap gap-1.5 pt-1">
@@ -13952,7 +13974,7 @@ async function saveFinanceConnector(code: string): Promise<void> {
 async function testFinanceConnector(code: string): Promise<void> {
   try {
     const res = await apiPost<any>(`/api/finance/connectors/${encodeURIComponent(code)}/test`, {});
-    showToast(`${code}: ${res.status} — ${res.message}`);
+    showToast(`${code}: ${stateKo(res.status)} — ${res.message}`);
     await loadFinanceConnectorHub();
   } catch (err: any) {
     showToast(err?.message || '연결 테스트 실패');
@@ -14007,7 +14029,7 @@ async function openFinHubModal(tab: 'ETAX' | 'BATCH'): Promise<void> {
           <td class="py-2 px-3 font-mono">${escHtml(i.invoiceNo)} <span class="text-[var(--muted-foreground)]">${escHtml(i.issueDate)}</span></td>
           <td class="py-2 px-3">${escHtml(i.partnerName)}</td>
           <td class="py-2 px-3 text-right tabular-nums">${fmt(i.totalAmt)}원</td>
-          <td class="py-2 px-3">${escHtml(i.transmitMode)} · <strong>${escHtml(i.state)}</strong></td>
+          <td class="py-2 px-3">${escHtml(i.transmitMode)} · <strong>${escHtml(stateKo(i.state))}</strong></td>
           <td class="py-2 px-3 text-right">${i.state !== 'CANCELLED' ? `<button type="button" onclick="cancelEtaxInvoice('${escHtml(i.id)}')" class="btn-secondary h-6 px-2 rounded text-[var(--error)]">취소</button>` : '-'}</td>
         </tr>`).join('')}</tbody>
       </table>
@@ -14027,7 +14049,7 @@ async function openFinHubModal(tab: 'ETAX' | 'BATCH'): Promise<void> {
         <tbody class="divide-y divide-[var(--card-border)]">${batches.length === 0 ? '<tr><td colspan="4" class="py-4 text-center text-[var(--muted-foreground)]">생성된 이체 배치가 없습니다.</td></tr>' : batches.map((b) => `<tr>
           <td class="py-2 px-3 font-mono">${escHtml(b.batchNo)} (${escHtml(b.transferDate)})</td>
           <td class="py-2 px-3 text-right tabular-nums">${b.totalCount}건 · ${fmt(b.totalAmt)}원</td>
-          <td class="py-2 px-3">${escHtml(b.channel)} · <strong>${escHtml(b.state)}</strong></td>
+          <td class="py-2 px-3">${escHtml(b.channel)} · <strong>${escHtml(stateKo(b.state))}</strong></td>
           <td class="py-2 px-3 text-right space-x-1"><button type="button" onclick="processPaymentBatchNow('${escHtml(b.id)}','EXPORT_CSV')" class="btn-secondary h-7 px-2 rounded">은행CSV</button><button type="button" onclick="processPaymentBatchNow('${escHtml(b.id)}','EXECUTE_CMS')" class="btn-primary h-7 px-2 rounded">CMS실행</button></td>
         </tr>`).join('')}</tbody>
       </table>
@@ -14802,7 +14824,7 @@ async function loadHrOverview(): Promise<void> {
                 <td class="p-2.5 whitespace-nowrap">${escHtml(e.deptName || '미배정')}</td>
                 <td class="p-2.5 whitespace-nowrap">${escHtml(e.roleName || e.employmentType)}${e.jobGrade ? ` · ${escHtml(e.jobGrade)}` : ''}</td>
                 <td class="p-2.5 whitespace-nowrap tabular-nums">${escHtml(e.hireDate || '-')}</td>
-                <td class="p-2.5 whitespace-nowrap"><span class="px-1.5 py-0.5 rounded text-[10px] font-semibold ${e.status === 'ACTIVE' ? 'bg-[var(--success)]/15 text-[var(--success)]' : 'bg-[var(--content)] text-[var(--muted-foreground)]'}">${escHtml(e.status)}</span></td>
+                <td class="p-2.5 whitespace-nowrap"><span class="px-1.5 py-0.5 rounded text-[10px] font-semibold ${e.status === 'ACTIVE' ? 'bg-[var(--success)]/15 text-[var(--success)]' : 'bg-[var(--content)] text-[var(--muted-foreground)]'}">${escHtml(stateKo(e.status))}</span></td>
                 <td class="p-2.5 text-right whitespace-nowrap"><div class="table-action-group"><button type="button" onclick="openHrProfileModal('${escHtml(e.empId)}')" class="btn-secondary h-6 px-2 rounded text-[10px]">인사카드</button><button type="button" onclick="quickIssueOwnCert('EMPLOYMENT_CERT','${escHtml(e.empId)}')" class="btn-secondary h-6 px-2 rounded text-[10px]">재직증명</button></div></td>
               </tr>`
             )
@@ -17088,7 +17110,7 @@ async function loadDocumentFlowIntoDrawer(docType: string, docId: string, bodyEl
                 <div class="text-[11px] text-[var(--muted-foreground)] mt-1 pl-7">${escHtml(s.title)}${s.date ? ` · ${escHtml(s.date)}` : ''}${s.amountKrw ? ` · ${fmt(s.amountKrw)}` : ''}</div>
               </div>
               <div class="flex items-center gap-1.5 shrink-0">
-                <span class="px-2 py-0.5 rounded text-[10px] font-semibold bg-[var(--content)]" style="color:${toneColor(s.tone)}">${escHtml(s.state)}</span>
+                <span class="px-2 py-0.5 rounded text-[10px] font-semibold bg-[var(--content)]" style="color:${toneColor(s.tone)}">${escHtml(stateKo(s.state))}</span>
                 ${s.tab ? `<button type="button" onclick="navigateToErpDeepLink({tab:'${escHtml(s.tab)}',subTab:'${escHtml(s.subTab || '')}',entityId:'${escHtml(s.entityId || '')}',label:'${escHtml(s.code)}'})" class="btn-secondary h-7 px-2 rounded">이동 ›</button>` : ''}
               </div>
             </div>`
@@ -17314,7 +17336,7 @@ async function loadApOverview(): Promise<void> {
                 <td class="py-2.5 px-3 text-right whitespace-nowrap">${
                   canEdit
                     ? `<button type="button" onclick="submitApPayment('${escHtml(b.poId)}', ${Math.round(Number(b.balanceKrw || 0))}, '${escHtml(b.poNo)}')" class="btn-primary h-7 px-2.5 rounded font-medium">전액 지급</button>`
-                    : `<span class="text-[var(--muted-foreground)]">${escHtml(b.state)}</span>`
+                    : `<span class="text-[var(--muted-foreground)]">${escHtml(stateKo(b.state))}</span>`
                 }</td>
               </tr>`
             )
@@ -17537,7 +17559,7 @@ async function loadStockCounts(): Promise<void> {
                 <td class="py-2.5 px-3 text-right tabular-nums whitespace-nowrap">${c.bookQty} / <span class="font-semibold">${c.countedQty}</span></td>
                 <td class="py-2.5 px-3 text-right tabular-nums whitespace-nowrap ${c.diffQty === 0 ? 'text-[var(--success)]' : 'text-[var(--warning)] font-semibold'}">${c.diffQty >= 0 ? '+' : ''}${c.diffQty} (${fmt(c.diffValueKrw)})</td>
                 <td class="py-2.5 px-3 whitespace-nowrap">
-                  <span class="px-2 py-0.5 rounded bg-[var(--content)] border border-[var(--border)]">${escHtml(c.state)}</span>
+                  <span class="px-2 py-0.5 rounded bg-[var(--content)] border border-[var(--border)]">${escHtml(stateKo(c.state))}</span>
                   ${c.workflowCaseId ? `<button type="button" onclick="openEcoWorkflowGraph('${escHtml(c.workflowCaseId)}')" class="btn-secondary h-7 px-2 rounded ml-1">INV-01 결재</button>` : ''}
                 </td>
               </tr>`
@@ -17745,7 +17767,7 @@ async function loadProductionCrp(): Promise<void> {
             </div>
             <div class="text-[11px] text-[var(--muted-foreground)] flex justify-between">
               <span>배정 ${w.scheduledHours}h / 가용 ${w.horizonCapacityHrs}h</span>
-              <span>WO ${w.activeWoCount}건 (${escHtml(w.status)})</span>
+              <span>WO ${w.activeWoCount}건 (${escHtml(stateKo(w.status))})</span>
             </div>
           </div>`;
         })
@@ -17800,7 +17822,7 @@ async function loadSubcontracts(): Promise<void> {
                 <td class="py-2.5 px-3"><div class="font-medium">${escHtml(s.partnerName)} (${escHtml(s.partnerCode)})</div><div class="text-[11px] text-[var(--muted-foreground)]"><span class="font-mono">${escHtml(s.productItemCode)}</span> ${escHtml(s.productName)}</div></td>
                 <td class="py-2.5 px-3 text-right tabular-nums whitespace-nowrap">${s.qtyOrdered} / <span class="font-semibold">${s.qtyReceived}</span></td>
                 <td class="py-2.5 px-3 text-right tabular-nums font-medium whitespace-nowrap">${fmt(s.totalFeeKrw)}</td>
-                <td class="py-2.5 px-3 whitespace-nowrap"><span class="px-2 py-0.5 rounded bg-[var(--content)] border border-[var(--border)]">${escHtml(s.state)}</span> ${s.linkedTxId ? `<span class="font-mono text-[var(--success)]">${escHtml(s.linkedTxId)}</span>` : ''}</td>
+                <td class="py-2.5 px-3 whitespace-nowrap"><span class="px-2 py-0.5 rounded bg-[var(--content)] border border-[var(--border)]">${escHtml(stateKo(s.state))}</span> ${s.linkedTxId ? `<span class="font-mono text-[var(--success)]">${escHtml(s.linkedTxId)}</span>` : ''}</td>
                 <td class="py-2.5 px-3 text-right whitespace-nowrap space-x-1">
                   ${canEdit && s.state === 'OPEN' ? `<button type="button" onclick="issueSubcontractMaterials('${escHtml(s.id)}')" class="btn-secondary h-7 px-2 rounded">사급출고</button><button type="button" onclick="deleteErpDocNow('SUB', '${escHtml(s.id)}', '${escHtml(s.subNo)}')" class="btn-secondary h-7 px-2 rounded text-[var(--error)]">삭제</button>` : ''}
                   ${canEdit && s.state !== 'COMPLETED' ? `<button type="button" onclick="completeSubcontractOrder('${escHtml(s.id)}', ${Number(s.qtyOrdered)})" class="btn-primary h-7 px-2 rounded font-medium">완료입고</button>` : ''}
@@ -17994,7 +18016,7 @@ async function loadAsPmSchedules(): Promise<void> {
                 <td class="py-2.5 px-3"><div class="font-medium">${escHtml(p.title)}</div><div class="text-[11px] text-[var(--muted-foreground)]">${escHtml(p.partnerName)} · 담당 ${escHtml(p.technician)}</div></td>
                 <td class="py-2.5 px-3 text-right tabular-nums whitespace-nowrap">${p.cycleDays}일 / ${p.completedCount}회</td>
                 <td class="py-2.5 px-3 font-mono whitespace-nowrap">${escHtml(p.nextDueDate)}</td>
-                <td class="py-2.5 px-3 whitespace-nowrap"><span class="px-2 py-0.5 rounded ${stCls}">${escHtml(p.status)}</span></td>
+                <td class="py-2.5 px-3 whitespace-nowrap"><span class="px-2 py-0.5 rounded ${stCls}">${escHtml(stateKo(p.status))}</span></td>
                 <td class="py-2.5 px-3 text-right whitespace-nowrap space-x-1">
                   ${canEdit ? `<button type="button" onclick="completeAsPmSchedule('${escHtml(p.id)}', '${escHtml(p.pmNo)}')" class="btn-primary h-7 px-2 rounded font-medium">점검완료</button><button type="button" onclick="openEditErpDocDrawer('PM', '${escHtml(p.id)}')" class="btn-secondary h-7 px-2 rounded">수정</button><button type="button" onclick="deleteErpDocNow('PM', '${escHtml(p.id)}', '${escHtml(p.pmNo)}')" class="btn-secondary h-7 px-2 rounded text-[var(--error)]">삭제</button>` : ''}
                   <button type="button" onclick="openSerialTimelineDrawer('${escHtml(p.serialNo)}')" class="btn-secondary h-7 px-2 rounded">생애주기</button>
@@ -19062,7 +19084,7 @@ async function loadInventoryAging(): Promise<void> {
                       : l.status === 'SLOW_MOVING'
                         ? 'bg-[var(--warning)]/15 text-[var(--warning)]'
                         : 'bg-[var(--success)]/15 text-[var(--success)]'
-                  }">${escHtml(l.status)}</span></td>
+                  }">${escHtml(stateKo(l.status))}</span></td>
                 </tr>`
               )
               .join('');

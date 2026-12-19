@@ -1619,6 +1619,20 @@ def classify_ledger(
     return {"classified": len(updated), "rows": updated}
 
 
+def _employee_mail_to(sess: Session | None, emp: MasterEmployee) -> str:
+    """급여명세서 받는 사람: 계정과 연결된 임직원 이메일, 아니면 성명이 같은 계정이 한 명뿐일 때 그 계정 이메일."""
+    em = (getattr(emp, "email", "") or "").strip()
+    if sess is None:
+        return em
+    if em and sess.query(User).filter(User.email == em.lower()).first():
+        return em
+    same = [u for u in sess.query(User).filter(User.is_active.is_(True)).all() if (u.name or "").strip() == (emp.name or "").strip()]
+    if len(same) == 1:
+        return same[0].email
+    # 예시 데이터의 .local 주소는 실제로 받을 수 없으므로 비운다
+    return "" if em.lower().endswith(".local") else em
+
+
 def _serialize_employee(emp: MasterEmployee) -> dict[str, Any]:
     from sqlalchemy.orm import object_session
 
@@ -1647,6 +1661,7 @@ def _serialize_employee(emp: MasterEmployee) -> dict[str, Any]:
         "hireDate": emp.hire_date or "2026-01-01",
         "resignDate": emp.resign_date or "",
         "email": getattr(emp, "email", "") or "",
+        "mailTo": _employee_mail_to(sess, emp),
         "deptId": getattr(emp, "dept_id", "") or "",
         "roleId": getattr(emp, "role_id", "") or "",
         "jobGrade": getattr(emp, "job_grade", "") or "",

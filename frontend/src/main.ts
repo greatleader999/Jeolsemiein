@@ -3059,7 +3059,8 @@ function onBonusMonthChange(val: string): void {
 
 function onBonusSliderInput(val: string, exact = false): void {
   if (bonusMode === 'INDIVIDUAL') {
-    setBonusMode('PROPORTIONAL', false);
+    // 개인별 배분 중 총액을 고치면 개인별 금액을 새 총액에 맞춰 다시 나눈다
+    distributeBonusToIndividuals(Math.max(0, Math.round(Number(val) || 0)));
   }
   const slider = document.getElementById('bonus-slider') as HTMLInputElement | null;
   // 끌 때는 10만원 단위로 맞추고, 직접 입력한 금액은 원 단위 그대로 쓴다
@@ -3132,7 +3133,43 @@ function editBonusAmount(): void {
   input.onblur = () => finish(true);
 }
 
-function setBonusMode(m: 'PROPORTIONAL' | 'EQUAL' | 'STAFF_ONLY' | 'INDIVIDUAL', persist = true): void {
+// 개인별 배분으로 바꾸거나 개인별 배분 중 총액을 고치면, 입력한 총액을 개인별 금액으로 나눠 저장한다
+// (기존 개인별 금액이 있으면 그 비율대로, 없으면 기본급 비례로)
+function distributeBonusToIndividuals(total: number): void {
+  const yearNum = Number(dashYear) || 2026;
+  const emps = getMonthActiveEmployees(yearNum, payrollMonth);
+  if (!emps.length) return;
+  const cur = emps.map((e) => Number(e.customBonus) || 0);
+  const curSum = cur.reduce((s, v) => s + v, 0);
+  if (curSum === total) return;
+  const weights = curSum > 0 ? cur : emps.map((e) => Number(e.base) || 0);
+  const alloc = allocateByWeights(Math.max(0, Math.round(total)), weights.some((w) => w > 0) ? weights : emps.map(() => 1));
+  emps.forEach((e, i) => {
+    if ((Number(e.customBonus) || 0) === alloc[i]) return;
+    e.customBonus = alloc[i];
+    apiPut(`/api/employees/${encodeURIComponent(e.id)}`, {
+      name: e.name,
+      rawType: e.rawType,
+      youth: e.youth,
+      dep: Number(e.dep) || 1,
+      base: Number(e.base) || 0,
+      meal: Number(e.meal) || 0,
+      carAllowance: Number(e.carAllowance) || 0,
+      childcareAllowance: Number(e.childcareAllowance) || 0,
+      childcareKids: Number(e.childcareKids ?? 1),
+      researchAllowance: Number(e.researchAllowance) || 0,
+      customBonus: alloc[i],
+      hireDate: e.hireDate || `${yearNum}-01-01`,
+      resignDate: e.resignDate || ''
+    }).catch(() => showToast(`${e.name} 개인별 보너스 저장 실패`));
+  });
+}
+
+function setBonusMode(mIn: 'PROPORTIONAL' | 'EQUAL' | 'STAFF_ONLY' | 'INDIVIDUAL', persist = true): void {
+  // 균등·직원만 배분은 없앴다. 예전에 저장된 값은 급여 비례로 본다
+  const m: 'PROPORTIONAL' | 'INDIVIDUAL' = mIn === 'INDIVIDUAL' ? 'INDIVIDUAL' : 'PROPORTIONAL';
+  const enteredTotal = Number((document.getElementById('bonus-slider') as HTMLInputElement | null)?.value || 0);
+  if (persist && m === 'INDIVIDUAL' && bonusMode !== 'INDIVIDUAL') distributeBonusToIndividuals(enteredTotal);
   bonusMode = m;
   document.querySelectorAll<HTMLElement>('.bmode-btn').forEach((btn) => {
     const on = btn.id === 'bmode-' + m;
@@ -3397,7 +3434,7 @@ function buildPayslipHtml(r: PayslipRecord): string {
       <tr>
         <td style="${infoLabel}">부&nbsp;&nbsp;&nbsp;&nbsp;서:</td><td style="${infoVal}">${escHtml(r.deptName)}</td>
         <td style="${infoLabel}">직&nbsp;&nbsp;&nbsp;&nbsp;급:</td><td style="${infoVal}">${escHtml(r.jobGrade || r.typeLabel)}</td>
-        <td style="${infoLabel}">호&nbsp;&nbsp;&nbsp;&nbsp;봉:</td><td style="${infoVal}"></td>
+        <td style="${infoLabel}">기&nbsp;&nbsp;&nbsp;&nbsp;타:</td><td style="${infoVal}"></td>
       </tr>
     </table>
     <table style="width:100%;border-collapse:collapse;table-layout:fixed;border:1px solid ${line};">
@@ -3422,7 +3459,6 @@ function buildPayslipHtml(r: PayslipRecord): string {
         </tr>
       </tbody>
     </table>
-    <div style="margin-top:6px;font-size:10px;color:rgb(85,85,85);">적용 기준: ${escHtml(r.basis)}. 국민연금은 기준소득월액 상·하한, 소득세는 간이세액 방식 추정치이며 연말정산에서 확정됩니다.</div>
     <table style="width:100%;border-collapse:collapse;margin-top:8px;font-size:12px;"><tr>
       <td style="text-align:left;">귀하의 노고에 감사드립니다.</td>
       <td style="text-align:right;">${company}</td>
@@ -3836,6 +3872,8 @@ function renderPayrollSim(): void {
   const prevMonthCount = payrollMonth > 1 ? getMonthActiveEmployees(yearNum, payrollMonth - 1).length : monthEmps.length;
   const deltaHead = payrollMonth > 1 ? monthEmps.length - prevMonthCount : 0;
   const B = getEffectiveMonthBonusTotal();
+  // 개인별 금액을 고치면 총액도 따라가게 해서, 급여 비례로 바꿔도 금액이 유지되게 한다
+  if (bonusMode === 'INDIVIDUAL' && Number(slider.value || 0) !== B) setBonusSliderValue(B);
   document.getElementById('bonus-display')!.textContent = fmt(B);
   const summaryBar = document.getElementById('payroll-summary-bar');
 
@@ -3960,10 +3998,10 @@ function renderPayrollSim(): void {
       if (ot > 0) earnings.push({ label: '연장·야간·휴일수당', amount: ot });
       if (monthBonus > 0) earnings.push({ label: '상여', amount: monthBonus });
       const deductions = [
-        { label: `국민연금 ${pctLabel(ins.npsRate)}`, amount: empNps },
-        { label: `건강보험 ${pctLabel(ins.nhisRate)}`, amount: empNhis },
-        { label: `장기요양 ${pctLabel(ins.ltcRateOfNhis)}`, amount: empLtc },
-        { label: `고용보험 ${pctLabel(ins.eiWorkerRate)}`, amount: empEi },
+        { label: '국민연금', amount: empNps },
+        { label: '건강보험', amount: empNhis },
+        { label: '장기요양', amount: empLtc },
+        { label: '고용보험', amount: empEi },
         { label: '소득세', amount: taxParts.incomeTax },
         { label: '지방소득세', amount: taxParts.localTax },
       ].filter((d) => d.amount > 0);
@@ -3983,7 +4021,7 @@ function renderPayrollSim(): void {
         deptName: String(e.deptName || ''),
         jobGrade: String(e.jobGrade || ''),
         hireDate: String(e.hireDate || ''),
-        email: String(e.email || ''),
+        email: String(e.mailTo ?? e.email ?? ''),
         typeLabel: String(typeDisplay(e, skipSoleOwner)),
         year: yearNum,
         month: payrollMonth,

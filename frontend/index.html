@@ -735,10 +735,10 @@
                     <option value="9">9월</option><option value="10">10월</option><option value="11">11월</option><option value="12" selected>12월</option>
                   </select>
                 </div>
-                <button type="button" id="bonus-display" onclick="editBonusAmount()" title="눌러서 보너스 총액을 원 단위로 직접 입력합니다" data-tip-title="보너스 금액 직접 입력" data-tip="슬라이더로 대략 맞춘 뒤 금액을 눌러 정확한 금액을 입력하면 급여·4대보험·법인세 계산에 그대로 반영됩니다." class="text-base font-semibold tabular-nums text-[var(--primary)] px-1.5 -mr-1.5 rounded-md border border-transparent hover:border-[var(--border)] hover:bg-[var(--content)] focus-ring cursor-text">40,000,000원</button>
+                <button type="button" id="bonus-display" onclick="editBonusAmount()" title="눌러서 보너스 총액을 원 단위로 직접 입력합니다" data-tip-title="보너스 금액 직접 입력" data-tip="금액을 눌러 보너스 총액을 원 단위로 입력하면 급여·4대보험·법인세 계산에 그대로 반영됩니다." class="min-w-[9rem] h-8 text-right text-base font-semibold tabular-nums text-[var(--primary)] px-2 rounded-md border border-[var(--border)] bg-[var(--content)] hover:border-[var(--primary)] focus-ring cursor-text">40,000,000원</button>
                 <span id="bonus-edit-wrap" class="hidden items-center gap-1"><input id="bonus-edit-input" type="text" inputmode="numeric" autocomplete="off" aria-label="보너스 총액 직접 입력" class="w-36 h-8 px-2 rounded-md bg-[var(--content)] border border-[var(--primary)] text-right text-sm font-semibold tabular-nums focus-ring" /><span class="text-sm font-semibold">원</span></span>
               </div>
-              <div class="space-y-2">
+              <div class="hidden">
                 <input id="bonus-slider" type="range" min="0" max="100000000" step="1" value="40000000" oninput="onBonusSliderInput(this.value)" class="w-full accent-[var(--primary)] cursor-pointer" aria-label="목표 보너스 총액" />
                 <div class="flex justify-between text-xs text-[var(--muted-foreground)] tabular-nums">
                   <span>0원</span><span id="bonus-scale-mid">5,000만원</span><span id="bonus-scale-max">1억원</span>
@@ -746,15 +746,9 @@
               </div>
               <div class="space-y-2">
                 <div class="text-xs text-[var(--muted-foreground)]">배분 기준</div>
-                <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                <div class="grid grid-cols-2 gap-2">
                   <button onclick="setBonusMode('PROPORTIONAL')" id="bmode-PROPORTIONAL" data-tip-title="기본급 비례 배분" data-tip="각 직원의 월 기본급 비중에 맞춰 전 직원에게 보너스를 나눕니다." class="bmode-btn px-2 py-2 rounded-lg text-xs font-medium flex items-center justify-center gap-1 focus-ring">
                     <span data-icon="sliders"></span><span>급여 비례</span>
-                  </button>
-                  <button onclick="setBonusMode('EQUAL')" id="bmode-EQUAL" data-tip-title="균등 배분" data-tip="임직원 전원에게 동일한 금액으로 나눕니다." class="bmode-btn px-2 py-2 rounded-lg text-xs font-medium flex items-center justify-center gap-1 focus-ring">
-                    <span data-icon="payroll"></span><span>균등</span>
-                  </button>
-                  <button onclick="setBonusMode('STAFF_ONLY')" id="bmode-STAFF_ONLY" data-tip-title="직원 중심 배분" data-tip="법인 대표이사를 제외한 임직원에게만 지급합니다." class="bmode-btn px-2 py-2 rounded-lg text-xs font-medium flex items-center justify-center gap-1 focus-ring">
-                    <span data-icon="check"></span><span>직원만</span>
                   </button>
                   <button onclick="setBonusMode('INDIVIDUAL')" id="bmode-INDIVIDUAL" data-tip-title="개인별 배분" data-tip="임직원 행을 클릭해 개인별로 입력한 보너스 금액을 그대로 적용합니다." class="bmode-btn px-2 py-2 rounded-lg text-xs font-medium flex items-center justify-center gap-1 focus-ring">
                     <span data-icon="user"></span><span>개인별 배분</span>

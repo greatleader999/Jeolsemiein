@@ -398,6 +398,8 @@ def post_monthly_depreciation(db: Session, period_ym: str, actor_email: str) -> 
             account_code="감가상각비",
             vat_deductible="N",
             ai_confidence=1.0,
+            source_doc_type="DEPRECIATION",
+            source_doc_id=tx_id,
             confirmed="Y",
         )
     )
@@ -617,7 +619,7 @@ def create_return_order(db: Session, payload: dict[str, Any], actor_email: str) 
             description=f"[{'매출반품' if kind == 'SALES_RETURN' else '매입반품'}] {ret_no} {item.name} {qty:g}개 ({payload.get('reason') or '반품 정산'})",
             supply_amt=-supply,
             vat_amt=-vat,
-            account_code="제품매출" if kind == "SALES_RETURN" else "원재료매입",
+            account_code="용역·상품매출" if kind == "SALES_RETURN" else "원재료·상품매입",
             vat_deductible="Y" if doc_currency == "KRW" else "N",
             ai_confidence=1.0,
             confirmed="Y",

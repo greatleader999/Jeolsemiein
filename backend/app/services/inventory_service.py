@@ -279,7 +279,9 @@ def record_inventory_txn(db: Session, payload: dict[str, Any], actor_name: str, 
         txn_unit_cost = float(lot.unit_cost or item.standard_cost)
         lot.qty_on_hand = round(float(lot.qty_on_hand) - qty, 4)
         lot.row_version = int(getattr(lot, "row_version", 1) or 1) + 1
-        if txn_type == "SCRAP" and bool(payload.get("postScrapToLedger")):
+        # 이 시스템은 매입 시점에 원재료·상품매입을 전액 비용으로 잡으므로, 폐기 손실을 원장에 또 올리면 같은 원가가 두 번 잡힌다.
+        # 폐기 금액은 재고 거래 이력에만 남기고 원장 전표는 만들지 않는다.
+        if txn_type == "SCRAP" and False:
             loss_amt = round(qty * txn_unit_cost)
             if loss_amt > 0:
                 tx_id = f"TXSCRAP-{str(uuid4())[:6].upper()}"

@@ -887,6 +887,7 @@ function switchTab(tabId: string): void {
   if (tabId === 'workflow') loadWorkflowRadar();
   if (tabId === 'hr') void loadHrOverview();
   if (tabId === 'expenses') void loadExpenseClaims();
+  if (tabId === 'ledger') void loadLedgerErpPending();
   if (tabId === 'sales') loadSalesOverview();
   if (tabId === 'engineering') loadEngineeringOverview();
   if (tabId === 'production') loadProductionOverview();
@@ -1167,7 +1168,7 @@ function classifyCostBucket(r: any): 'REVENUE' | 'PURCHASE' | 'LABOR' | 'SALES' 
   const acct = String(r.acct || '');
   if (r.type === '매출') return 'REVENUE';
   // 매입 유형이라도 지급수수료 등 판관비 계정이면 계정대로 분류한다 (원가는 상품·원재료 매입과 외주용역비)
-  if (acct === '외주용역비' || (r.type === '매입' && (acct === '' || acct === '미분류' || acct.includes('매입')))) return 'PURCHASE';
+  if (acct === '외주용역비' || acct === '외주가공비' || (r.type === '매입' && (acct === '' || acct === '미분류' || acct.includes('매입')))) return 'PURCHASE';
   if (acct.includes('인건비') || acct.includes('복지')) return 'LABOR';
   if (['판매비', '판촉비', '판촉비(광고선전비)', '접대비', '출장비', '출장비(여비교통비)'].includes(acct)) return 'SALES';
   if (acct.includes('차량') || acct.includes('장비')) return 'RENT';
@@ -2894,11 +2895,11 @@ function renderDashboard(animate = true): void {
 
 // ==================== 7. 매입·매출·비용 원장 ====================
 const ACCOUNT_GROUPS = [
-  { group: '매출 · 매입 · 외주', items: ['용역·상품매출', '원재료·상품매입', '외주용역비'] },
+  { group: '매출 · 매입 · 외주', items: ['용역·상품매출', '원재료·상품매입', '외주용역비', '외주가공비'] },
   { group: '인건비 · 직원복지', items: ['인건비', '직원복지(복리후생비)'] },
   { group: '영업 · 판매 · 접대', items: ['판매비', '판촉비(광고선전비)', '접대비', '출장비(여비교통비)'] },
   { group: '차량 · 장비 임차/유지', items: ['차량유지비', '차량 렌트(임차료)', '장비 렌트(리스·임차료)'] },
-  { group: '일반 관리비 · 임차 · 경비', items: ['관리비', '임차료(사무실·매장)', '지급수수료', '보험료·세금과공과', '소모품비', '통신·수도광열비', '도서인쇄비', '기부금', '기타 경비', '미분류'] }
+  { group: '일반 관리비 · 임차 · 경비', items: ['관리비', '임차료(사무실·매장)', '지급수수료', '보험료·세금과공과', '소모품비', '통신·수도광열비', '도서인쇄비', '감가상각비', '기부금', '기타 경비', '미분류'] }
 ];
 
 function setLedgerFilter(f: string): void {
@@ -3145,6 +3146,36 @@ async function deleteEditingLedger(): Promise<void> {
     showToast(`${r.id} 전표를 삭제했습니다`);
   } catch (err: any) {
     showToast(err?.message || '전표 삭제 실패');
+  }
+}
+
+// 제조·운영 ERP에서 생겼지만 아직 원장에 오르지 않은 문서 (출하 후 매출확정 전, 입고 후 3-Way 매칭 전, 유상 AS 매출확정 전)
+async function loadLedgerErpPending(): Promise<void> {
+  const box = document.getElementById('ledger-erp-pending');
+  if (!box) return;
+  try {
+    const res = await apiGet<{ items: any[]; count: number; totalKrw: number }>('/api/ledger/erp-pending');
+    if (!res.count) {
+      box.classList.add('hidden');
+      return;
+    }
+    const kindLabel: Record<string, string> = { SO: '영업 출하', PO: '구매 입고', AS: '유상 AS' };
+    box.classList.remove('hidden');
+    box.innerHTML = `
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="font-semibold text-[var(--warning)]">제조·운영 ERP에서 아직 원장에 반영되지 않은 문서 ${res.count}건 · 공급가 ${fmt(res.totalKrw)}</div>
+        <div class="text-[var(--muted-foreground)]">출하·입고·수리만으로는 매출·매입이 잡히지 않고, 아래 단계를 마쳐야 원장에 올라갑니다</div>
+      </div>
+      <div class="space-y-1">${res.items
+        .map(
+          (i) => `<div class="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 rounded-lg border border-[var(--card-border)]">
+          <span><span class="px-1.5 py-0.5 rounded bg-[var(--content)] border border-[var(--border)] text-[11px]">${escHtml(kindLabel[i.kind] || i.kind)}</span> <span class="font-mono">${escHtml(i.docNo)}</span> ${escHtml(i.partner)} · ${escHtml(stateKo(i.state))} · <span class="tabular-nums">${fmt(i.amountKrw)}</span></span>
+          <span class="flex items-center gap-2"><span class="text-[var(--muted-foreground)]">${escHtml(i.action)}</span><button type="button" onclick="switchTab('${escHtml(i.tab)}')" class="btn-secondary h-7 px-2 rounded-md text-[11px] font-medium">이동</button></span>
+        </div>`
+        )
+        .join('')}</div>`;
+  } catch {
+    box.classList.add('hidden');
   }
 }
 

@@ -218,7 +218,7 @@ def test_phase2_inventory_moving_avg_ddmrp_trace_and_period_lock(monkeypatch):
             )
             assert tr.status_code == 200
 
-            # Scrap 2 EA with postScrapToLedger=True -> posts exactly 1 tx_ledger loss row
+            # Scrap 2 EA: 재고만 줄이고 원장 손실 전표는 만들지 않는다 (매입 시 비용 처리 완료)
             scrap = client.post(
                 "/api/inventory/txns",
                 json={
@@ -232,7 +232,8 @@ def test_phase2_inventory_moving_avg_ddmrp_trace_and_period_lock(monkeypatch):
                 },
             )
             assert scrap.status_code == 200
-            assert scrap.json()["txn"]["linkedTxId"].startswith("TXSCRAP-")
+            # 매입 시 이미 비용으로 잡힌 원가이므로 폐기 손실 전표를 원장에 다시 올리지 않는다
+            assert scrap.json()["txn"]["linkedTxId"] == ""
 
             # Lot trace returns chronological events
             tr_res = client.get("/api/inventory/trace/LOT-202611-MCU1")

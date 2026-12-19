@@ -262,7 +262,7 @@ def bulk_action_ledger(db: Session, tx_ids: list[str], action: str, actor: User)
 
     if act == "DELETE":
         # 수주·발주·세금계산서·지출결의·반품 등 원천 문서가 연결된 전표를 지우면 문서는 '전기 완료'로 남고 원장에서만 사라진다.
-        doc_types = {"SO", "PO", "ETAX", "ETAX_CANCEL", "EXPENSE_CLAIM", "RETURN", "AS_RMA"}
+        doc_types = {"SO", "PO", "ETAX", "ETAX_CANCEL", "EXPENSE_CLAIM", "RETURN", "AS_RMA", "SUBCONTRACT"}
         protected = [r.tx_id for r in targets if str(r.source_doc_type or "").strip().upper() in doc_types and str(r.source_doc_id or "").strip()]
         if protected:
             raise ValueError(

@@ -719,6 +719,8 @@ def complete_subcontract_order(db: Session, sub_id: str, payload: dict[str, Any]
                 vat_deductible="Y",
                 ai_confidence=1.0,
                 confirmed="Y",
+                source_doc_type="SUBCONTRACT",
+                source_doc_id=str(sub.id),
             )
         )
 

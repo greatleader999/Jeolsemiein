@@ -116,7 +116,7 @@ def test_phase4_quality_inspection_ncr_capa_ecr_scrap_and_gauge(monkeypatch):
                 },
             )
             assert ok_scrap.status_code == 200
-            assert ok_scrap.json()["ncr"]["linkedTxId"].startswith("TXSCRAP-")
+            assert ok_scrap.json()["ncr"]["linkedTxId"] == ""
 
             # 5. Calibrate overdue gauge -> status becomes VALID
             overdue_g = next(g for g in ov["gauges"] if g["status"] == "OVERDUE")

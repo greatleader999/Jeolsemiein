@@ -50,14 +50,16 @@ LINKED_SOURCE_LABELS = {
     "RETURN": "반품",
     "AS_RMA": "AS 유상수리",
     "FX_REVAL": "외화 환산",
+    "SUBCONTRACT": "외주임가공",
+    "DEPRECIATION": "감가상각",
 }
 
 
 def ledger_lock_reason(r: Any) -> str:
     src = str(getattr(r, "source_doc_type", "") or "").strip().upper()
-    if src:
-        label = LINKED_SOURCE_LABELS.get(src, src)
-        return f"{label} 화면에서 만든 전표라 그 화면에서 고쳐야 합니다."
+    # 카드·은행 연동으로 들어온 전표는 검토해서 고치는 대상이므로 잠그지 않는다
+    if src in LINKED_SOURCE_LABELS:
+        return f"{LINKED_SOURCE_LABELS[src]} 화면에서 만든 전표라 그 화면에서 고쳐야 합니다."
     tid = str(getattr(r, "tx_id", "") or "")
     if re.match(r"^(PAY|INS)-\d{4}-\d{2}$", tid):
         return "급여 결산 반영으로 만든 전표라 급여 화면에서 다시 결산 반영해야 합니다."

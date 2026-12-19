@@ -1606,6 +1606,47 @@ def patch_ledger(
     return {"row": updated}
 
 
+@router.get("/ledger/erp-pending")
+def get_ledger_erp_pending(
+    _user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """제조·운영 ERP에서 생겼지만 아직 매입·매출·비용 원장에 오르지 않은 문서."""
+    _require_permission(db, _user, "ledger_view", "매입·매출·비용 조회")
+    items: list[dict[str, Any]] = []
+    for so in db.query(ErpSalesOrder).filter(ErpSalesOrder.state.in_(["SHIPPED", "PARTIAL_SHIPPED"])).all():
+        if (so.linked_tx_id or "").strip():
+            continue
+        items.append(
+            {
+                "kind": "SO", "docNo": so.so_no, "partner": so.partner_name, "date": so.order_date, "state": so.state,
+                "amountKrw": int(round(float(so.total_supply or 0))) if (so.currency or "KRW") == "KRW" else int(round(float(so.total_krw or 0))),
+                "action": "영업 · 수주에서 매출확정(AR)을 누르면 매출 전표가 만들어집니다", "tab": "sales",
+            }
+        )
+    for po in db.query(ErpPurchaseOrder).filter(ErpPurchaseOrder.state.in_(["RECEIVED", "PARTIAL_RECEIVED"])).all():
+        if (po.linked_tx_id or "").strip():
+            continue
+        items.append(
+            {
+                "kind": "PO", "docNo": po.po_no, "partner": po.partner_name, "date": po.order_date, "state": po.state,
+                "amountKrw": int(round(float(po.total_supply or 0))),
+                "action": "구매에서 매입 세금계산서와 3-Way 매칭을 하면 매입 전표가 만들어집니다", "tab": "purchasing",
+            }
+        )
+    for t in db.query(ErpAsTicket).filter(ErpAsTicket.state.in_(["REPAIRED", "CLOSED"])).all():
+        if (t.warranty_type or "").upper() != "PAID" or float(t.total_charge_krw or 0) <= 0 or (t.linked_tx_id or "").strip():
+            continue
+        items.append(
+            {
+                "kind": "AS", "docNo": t.ticket_no, "partner": t.partner_name, "date": t.received_date, "state": t.state,
+                "amountKrw": int(round(float(t.total_charge_krw or 0))),
+                "action": "AS · 서비스에서 유상매출확정을 누르면 매출 전표가 만들어집니다", "tab": "as",
+            }
+        )
+    return {"items": items, "count": len(items), "totalKrw": sum(i["amountKrw"] for i in items)}
+
+
 @router.delete("/ledger/{tx_id}")
 def delete_ledger(
     tx_id: str,

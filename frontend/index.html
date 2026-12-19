@@ -647,6 +647,7 @@
 
         <!-- ==================== 2. 매입·매출·비용 관리 ==================== -->
         <section id="tab-ledger" class="tab-panel hidden space-y-4">
+          <div id="ledger-erp-pending" class="hidden p-3.5 rounded-xl bg-[var(--card)] border border-[var(--warning)]/40 space-y-2 text-xs"></div>
           <div class="flex flex-wrap items-center justify-between gap-3 p-3 rounded-xl bg-[var(--card)] border border-[var(--border)]">
             <div class="flex flex-wrap items-center gap-1.5" role="group" aria-label="전표 필터">
               <button onclick="setLedgerFilter('ALL')" id="filter-ALL" data-tip-title="전체 내역" data-tip="수집된 모든 매출·매입·비용 내역을 표시합니다." class="ledger-filter px-3 py-1.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 focus-ring">
@@ -2894,7 +2895,7 @@
                 <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">수량</span><input id="inv-txn-qty" type="number" step="1" value="10" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] tabular-nums text-right" /></label>
                 <button type="button" onclick="submitInventoryTxn()" class="btn-primary h-8 px-3 rounded-lg font-medium">수불 반영</button>
               </div>
-              <label class="inline-flex items-center gap-2 text-[var(--muted-foreground)] cursor-pointer">
+              <label class="hidden inline-flex items-center gap-2 text-[var(--muted-foreground)] cursor-pointer">
                 <input id="inv-txn-scrap-ledger" type="checkbox" class="rounded" />
                 <span>폐기(SCRAP) 확정 시 재고폐기손실 전표를 회계 원장(`tx_ledger`)에 함께 기록</span>
               </label>

@@ -122,3 +122,14 @@ def test_ledger_row_edit_and_delete():
         assert client.patch("/api/ledger/TX-LOCK-1", json={"supply": 2000}).status_code == 409
         assert client.patch("/api/ledger/TX-LOCK-1", json={"acct": "상품매출", "supply": 1000}).status_code == 200
         assert client.delete("/api/ledger/TX-LOCK-1").status_code == 409
+
+
+def test_ledger_erp_pending_lists_unposted_documents():
+    with TestClient(app) as client:
+        assert client.post("/api/auth/login", json={"email": "admin@jeolsemiein.local", "password": "jeolsemiein2026!"}).status_code == 200
+        res = client.get("/api/ledger/erp-pending")
+        assert res.status_code == 200
+        body = res.json()
+        assert body["count"] == len(body["items"])
+        for it in body["items"]:
+            assert it["kind"] in {"SO", "PO", "AS"} and it["amountKrw"] >= 0 and it["tab"]

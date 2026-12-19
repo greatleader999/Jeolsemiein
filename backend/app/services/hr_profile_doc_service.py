@@ -399,6 +399,7 @@ def create_hr_appointment(db: Session, payload: dict[str, Any], actor: User) -> 
     emp.dept_id = to_dept_id
     emp.role_id = to_role_id
     emp.job_grade = to_grade
+    # 급여 변경은 기준 급여에 바로 넣는다. 시행일 전 달의 급여 결산은 발령의 변경 전 급여로 다시 계산한다 (_emps_as_of_month)
     if new_sal > 0 and (raw_new_sal not in (None, "", 0, "0") or app_type == "SALARY"):
         emp.base_salary = new_sal
     if app_type == "HIRE":
@@ -412,10 +413,13 @@ def create_hr_appointment(db: Session, payload: dict[str, Any], actor: User) -> 
         if emp.status == "RESIGNED":
             _lock_account_of_resigned(db, emp)
     elif app_type == "LEAVE_ABS":
-        emp.status = "ON_LEAVE"
+        # 미래 날짜 휴직은 시행일이 되면 refresh_employee_status 가 휴직으로 바꾼다
+        if eff_date <= date.today().isoformat():
+            emp.status = "ON_LEAVE"
     elif app_type == "RETURN":
         emp.resign_date = ""
-        emp.status = "ACTIVE"
+        if eff_date <= date.today().isoformat():
+            emp.status = "ACTIVE"
 
     if sync_user_role and to_role:
         _sync_linked_user_role(db, emp, to_role)
@@ -438,6 +442,23 @@ def refresh_employee_status(db: Session, today: str | None = None) -> int:
             e.status = "RESIGNED"
             changed += 1
             _lock_account_of_resigned(db, e)
+    # 시행일이 된 휴직·복직 발령을 반영한다
+    last_leave: dict[str, ErpHrAppointment] = {}
+    for a in (
+        db.query(ErpHrAppointment)
+        .filter(ErpHrAppointment.app_type.in_(["LEAVE_ABS", "RETURN"]), ErpHrAppointment.effective_date <= t)
+        .order_by(ErpHrAppointment.effective_date.asc())
+        .all()
+    ):
+        last_leave[a.emp_id] = a
+    for e in db.query(MasterEmployee).filter(MasterEmployee.status.in_(["ACTIVE", "ON_LEAVE"])).all():
+        a = last_leave.get(e.emp_id)
+        if a is None:
+            continue
+        want = "ON_LEAVE" if a.app_type == "LEAVE_ABS" else "ACTIVE"
+        if e.status != want:
+            e.status = want
+            changed += 1
     if changed:
         db.commit()
     return changed

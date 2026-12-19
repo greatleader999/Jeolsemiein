@@ -598,7 +598,7 @@ def create_subcontract_order(db: Session, payload: dict[str, Any], actor_email: 
     return {"subcontract": _serialize_subcontract(row)}
 
 
-def issue_subcontract_materials(db: Session, sub_id: str, issue_date: str, actor_email: str) -> dict[str, Any]:
+def issue_subcontract_materials(db: Session, sub_id: str, issue_date: str, actor_email: str, auto_commit: bool = True) -> dict[str, Any]:
     sub = db.query(ErpSubcontractOrder).filter(ErpSubcontractOrder.id == sub_id).first()
     if not sub:
         raise ValueError("외주 임가공 오더를 찾을 수 없습니다.")
@@ -654,8 +654,11 @@ def issue_subcontract_materials(db: Session, sub_id: str, issue_date: str, actor
 
     sub.materials_json = updated_mats
     sub.state = "ISSUED"
-    db.commit()
-    db.refresh(sub)
+    if auto_commit:
+        db.commit()
+        db.refresh(sub)
+    else:
+        db.flush()
     return {"subcontract": _serialize_subcontract(sub)}
 
 
@@ -675,14 +678,22 @@ def complete_subcontract_order(db: Session, sub_id: str, payload: dict[str, Any]
 
     if sub.state == "OPEN":
         # 사급 자재 출고 없이 완료하면 원자재 재고가 그대로 남는다. 완료 시점에 백플러시로 출고한다.
-        issue_subcontract_materials(db, sub.id, recv_date, actor_email)
-        db.refresh(sub)
+        # 출고와 완료 입고를 한 번에 저장해, 입고가 실패하면 출고도 함께 취소되게 한다
+        issue_subcontract_materials(db, sub.id, recv_date, actor_email, auto_commit=False)
     if sub.state != "ISSUED":
         raise ValueError(f"사급 자재 출고가 끝나지 않은 외주 오더({sub.state})는 완료 입고할 수 없습니다.")
 
     item = db.query(ErpItem).filter(ErpItem.item_code == sub.product_item_code).first()
     wh_target = "WH-SEMI" if (item and item.item_type == "SEMI") else "WH-FG"
-    unit_cost = float(item.standard_cost if item else 0.0) + float(sub.unit_fee_krw or 0.0)
+    # 입고 단가 = 실제로 불출한 사급자재 원가 / 입고 수량 + 개당 가공비 (표준원가에는 자재가 이미 들어 있어 중복된다)
+    from app.models import ErpInvTxn
+
+    issued_cost = sum(
+        abs(float(t.total_cost or 0))
+        for t in db.query(ErpInvTxn).filter(ErpInvTxn.txn_type == "ISSUE", ErpInvTxn.ref_doc_type == "SUB", ErpInvTxn.ref_doc_id == sub.sub_no).all()
+    )
+    mat_unit = issued_cost / qty_recv if issued_cost > 0 else float(item.standard_cost if item else 0.0)
+    unit_cost = round(mat_unit + float(sub.unit_fee_krw or 0.0), 2)
     record_inventory_txn(
         db,
         {

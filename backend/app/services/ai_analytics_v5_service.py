@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from app.models import (
     CompanyConfig,
+    ConfigTaxRate,
     ErpAsPmSchedule,
     ErpCalibrationGauge,
     ErpExpenseClaim,
@@ -87,11 +88,16 @@ def run_what_if_simulation(db: Session, params: dict[str, Any] | None = None) ->
     applied_grants = db.query(GrantMatched).filter(GrantMatched.apply_to_sim.is_(True)).all()
     grant_benefit = sum(int(g.est_cash_benefit or 0) for g in applied_grants)
 
+    corp_rate_rows = [
+        {"rule_key": r.rule_key, "rate_value": r.rate_value, "effective_from": r.effective_from, "effective_to": r.effective_to}
+        for r in db.query(ConfigTaxRate).filter(ConfigTaxRate.status == "ACTIVE", ConfigTaxRate.rule_key.like("CORP_%")).all()
+    ]
     base_tax_res = calculate_income_or_corp_tax(
         max(0, base_op),
         entity_type=biz_type,
         is_sme=is_sme,
         tax_year=year_i,
+        rate_rows=corp_rate_rows,
     )
     base_tax = int(base_tax_res["total"])
     base_net = base_op + grant_benefit - base_tax
@@ -122,6 +128,7 @@ def run_what_if_simulation(db: Session, params: dict[str, Any] | None = None) ->
         entity_type=biz_type,
         is_sme=is_sme,
         tax_year=year_i,
+        rate_rows=corp_rate_rows,
     )
     sim_tax = int(sim_tax_res["total"])
     sim_net = sim_pretax + grant_benefit - sim_tax

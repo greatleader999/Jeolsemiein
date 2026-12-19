@@ -402,7 +402,54 @@ def create_work_order(db: Session, payload: dict[str, Any], actor: User) -> dict
     return {"wo": _serialize_wo(wo, [])}
 
 
-def issue_work_order_materials(db: Session, *, wo_id: str, issue_date: str, actor_name: str) -> dict[str, Any]:
+def _wo_issue_components(db: Session, wo: ErpWorkOrder) -> list[tuple[str, float]]:
+    """작업지시 1개당 불출할 자재 (품목, 단위 소요량).
+
+    - 하위 작업지시(반제품)가 따로 있는 노드는 그 아래 원자재를 펼치지 않고 반제품 자체를 불출한다.
+      하위 작업지시가 원자재를 쓰므로, 상위까지 원자재를 펼치면 같은 원자재가 두 번 빠진다.
+    - 자기 BOM이 없는 반제품 하위 작업지시는 상위 작업지시 BOM에서 그 반제품 아래 구성만 불출한다.
+    """
+    def _collect(tree: list[dict[str, Any]], stop_items: set[str], root_key: str | None, root_mult: float) -> dict[str, float]:
+        out: dict[str, float] = {}
+        skipped: set[str] = set()
+        allowed: set[str] = set()
+        for node in tree:
+            key = node["occurrenceKey"]
+            parent = node.get("parentKey") or ""
+            if root_key is not None:
+                if parent == root_key or parent in allowed:
+                    allowed.add(key)
+                else:
+                    continue
+            if parent in skipped:
+                skipped.add(key)
+                continue
+            code = node["childItemCode"]
+            qty = float(node["cumulativeQty"]) / root_mult
+            if code in stop_items and node.get("hasChildren"):
+                out[code] = round(out.get(code, 0.0) + qty, 6)
+                skipped.add(key)
+            elif not node.get("hasChildren"):
+                out[code] = round(out.get(code, 0.0) + qty, 6)
+        return out
+
+    child_items = {
+        c.product_item_code
+        for c in db.query(ErpWorkOrder).filter(ErpWorkOrder.parent_wo_id == wo.id, ErpWorkOrder.state != "CANCELLED").all()
+    }
+    if wo.bom_baseline_id:
+        tree = compute_baseline_rollup(db, wo.bom_baseline_id)["tree"]
+        return list(_collect(tree, child_items, None, 1.0).items())
+    parent = db.query(ErpWorkOrder).filter(ErpWorkOrder.id == (wo.parent_wo_id or "")).first() if wo.parent_wo_id else None
+    if parent is not None and parent.bom_baseline_id:
+        tree = compute_baseline_rollup(db, parent.bom_baseline_id)["tree"]
+        node = next((n for n in tree if n["childItemCode"] == wo.product_item_code and n.get("hasChildren")), None)
+        if node is not None and float(node["cumulativeQty"]) > 0:
+            return list(_collect(tree, set(), node["occurrenceKey"], float(node["cumulativeQty"])).items())
+    return []
+
+
+def issue_work_order_materials(db: Session, *, wo_id: str, issue_date: str, actor_name: str, auto_commit: bool = True) -> dict[str, Any]:
     wo = db.query(ErpWorkOrder).filter(ErpWorkOrder.id == wo_id).first()
     if not wo:
         raise ValueError("작업지시(WO)를 찾을 수 없습니다.")
@@ -416,17 +463,16 @@ def issue_work_order_materials(db: Session, *, wo_id: str, issue_date: str, acto
     i_date = str(issue_date or datetime.now(timezone.utc).date().isoformat())[:10]
     assert_period_unlocked(db, i_date)
 
-    if not wo.bom_baseline_id:
+    components = _wo_issue_components(db, wo)
+    if not components:
         raise ValueError(f"{wo.product_item_code} 에 연결된 BOM 베이스라인이 없어 소요 자재를 산출할 수 없습니다.")
 
-    rollup = compute_baseline_rollup(db, wo.bom_baseline_id)
     total_issued_cost = 0.0
 
-    for comp in rollup["rollup"]:
-        req_qty = round(float(comp["totalQuantity"]) * float(wo.qty_planned), 4)
+    for c_code, per_unit in components:
+        req_qty = round(float(per_unit) * float(wo.qty_planned), 4)
         if req_qty <= 0:
             continue
-        c_code = comp["itemCode"]
         lots = (
             db.query(ErpStockLot)
             .filter(
@@ -457,6 +503,7 @@ def issue_work_order_materials(db: Session, *, wo_id: str, issue_date: str, acto
                     "itemCode": c_code,
                     "warehouseCode": lot.warehouse_code,
                     "lotNo": lot.lot_no,
+                    "locationBin": lot.location_bin,
                     "qty": take,
                     "refDocType": "WO",
                     "refDocId": wo.wo_no,
@@ -472,7 +519,10 @@ def issue_work_order_materials(db: Session, *, wo_id: str, issue_date: str, acto
     wo.actual_material_cost = round(total_issued_cost)
     if wo.state in {"PLANNED", "RELEASED"}:
         wo.state = "IN_PROGRESS"
-    db.commit()
+    if auto_commit:
+        db.commit()
+    else:
+        db.flush()
     return {"alreadyIssued": False, "wo": _serialize_wo(wo, reports)}
 
 
@@ -565,10 +615,10 @@ def complete_work_order(
     c_date = str(complete_date or datetime.now(timezone.utc).date().isoformat())[:10]
     assert_period_unlocked(db, c_date)
 
-    if not wo.materials_issued and wo.bom_baseline_id:
+    if not wo.materials_issued and _wo_issue_components(db, wo):
         # 자재 불출 없이 완료하면 완제품만 늘고 원자재는 그대로 남는다. 완료 시점에 BOM 소요량을 백플러시로 불출한다.
-        issue_work_order_materials(db, wo_id=wo.id, issue_date=c_date, actor_name=actor_name)
-        db.refresh(wo)
+        # 불출과 완제품 입고를 한 번에 저장해, 입고가 실패하면 불출도 함께 취소되게 한다
+        issue_work_order_materials(db, wo_id=wo.id, issue_date=c_date, actor_name=actor_name, auto_commit=False)
 
     eff_mat = float(wo.actual_material_cost) if wo.materials_issued else float(wo.std_material_cost)
     eff_labor = float(wo.actual_labor_cost) if float(wo.actual_labor_cost) > 0 else float(wo.std_labor_cost)

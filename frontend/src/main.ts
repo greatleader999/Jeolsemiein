@@ -1011,8 +1011,13 @@ function toggleDashGrants(): void {
 
 // ==================== 5. 세무·재무 계산 엔진 ====================
 function corpTaxRates(year = Number(dashYear) || new Date().getFullYear()): [number, number, number, number] {
-  // 법인세법 제55조: 2026.1.1 이후 개시 사업연도부터 구간별 1%p 인상
-  return year >= 2026 ? [0.1, 0.2, 0.22, 0.25] : [0.09, 0.19, 0.21, 0.24];
+  // 법인세법 제55조: 2026.1.1 이후 개시 사업연도부터 구간별 1%p 인상. 세율·4대보험 화면에서 승인한 CORP_1~4 세율이 있으면 그 값을 쓴다
+  const defaults: [number, number, number, number] = year >= 2026 ? [0.1, 0.2, 0.22, 0.25] : [0.09, 0.19, 0.21, 0.24];
+  return defaults.map((d, i) => {
+    const row = pickRateInForce(`CORP_${i + 1}`, `${year}-01`);
+    const v = Number(row?.rateValue);
+    return v > 0 && v < 1 ? v : d;
+  }) as [number, number, number, number];
 }
 
 function calcCorpTaxBreakdown(taxable: number, year?: number) {
@@ -3004,12 +3009,12 @@ function renderLedger(): void {
         <td class="py-2.5 px-3 text-right tabular-nums whitespace-nowrap">${fmt(r.supply)}</td>
         <td class="py-2.5 px-3 text-right tabular-nums whitespace-nowrap">${fmt(r.vat)}</td>
         <td class="py-2.5 px-3 whitespace-nowrap">
-          <select ${canEditLedger ? `onchange="patchLedgerItem(${idx}, { acct: this.value })"` : 'disabled'} aria-label="계정과목" class="px-2 py-1 rounded-md bg-[var(--content)] border border-[var(--border)] text-xs max-w-[165px]">
+          <select ${canEditLedger && !r.lockReason ? `onchange="patchLedgerItem(${idx}, { acct: this.value })"` : `disabled title="${escHtml(r.lockReason || '')}"`} aria-label="계정과목" class="px-2 py-1 rounded-md bg-[var(--content)] border border-[var(--border)] text-xs max-w-[165px]">
             ${acctOptionsHtml(r.acct)}
           </select>
         </td>
         <td class="py-2.5 px-3 text-center whitespace-nowrap">
-          <button ${canEditLedger ? `onclick="patchLedgerItem(${idx}, { deduct: '${r.deduct === 'Y' ? 'N' : 'Y'}' })"` : 'disabled'} class="px-2.5 py-1 rounded-md font-medium transition-colors focus-ring ${r.deduct === 'Y' ? 'bg-[var(--success)]/15 text-[var(--success)]' : 'bg-[var(--error)]/15 text-[var(--error)]'}">
+          <button ${canEditLedger && !r.lockReason ? `onclick="patchLedgerItem(${idx}, { deduct: '${r.deduct === 'Y' ? 'N' : 'Y'}' })"` : `disabled title="${escHtml(r.lockReason || '')}"`} class="px-2.5 py-1 rounded-md font-medium transition-colors focus-ring ${r.deduct === 'Y' ? 'bg-[var(--success)]/15 text-[var(--success)]' : 'bg-[var(--error)]/15 text-[var(--error)]'}">
             ${r.deduct === 'Y' ? '공제' : '불공제'}
           </button>
         </td>
@@ -3062,7 +3067,7 @@ function openLedgerEditModal(idx: number): void {
   (form.elements.namedItem('desc') as HTMLInputElement | null)?.removeAttribute('required');
   const lock = String(r.lockReason || '');
   if (lock) {
-    ['type', 'evidence', 'date', 'vendor', 'supply', 'vat'].forEach((n) => {
+    ['type', 'evidence', 'date', 'vendor', 'supply', 'vat', 'acct', 'deduct'].forEach((n) => {
       const el = form.elements.namedItem(n) as HTMLInputElement | null;
       if (el) {
         el.disabled = true;
@@ -3076,7 +3081,7 @@ function openLedgerEditModal(idx: number): void {
     footer.innerHTML = `
       <button type="button" onclick="deleteEditingLedger()" ${lock ? 'disabled title="' + escHtml(lock) + '"' : ''} class="btn-secondary h-9 px-3 rounded-lg font-medium text-[var(--error)] ${lock ? 'opacity-50 cursor-not-allowed' : ''}">전표 삭제</button>
       <div class="flex items-center gap-2">
-        <label class="inline-flex items-center gap-1.5 text-[var(--muted-foreground)]"><input type="checkbox" name="confirmed" value="Y" ${r.confirmed === 'Y' ? 'checked' : ''} class="accent-[var(--primary)]" />확정</label>
+        <label class="inline-flex items-center gap-1.5 text-[var(--muted-foreground)]"><input type="checkbox" name="confirmed" value="Y" ${r.confirmed === 'Y' ? 'checked' : ''} ${lock && r.confirmed === 'Y' ? 'disabled' : ''} class="accent-[var(--primary)]" />확정</label>
         <button type="button" onclick="closeEntryModal()" class="btn-secondary h-9 px-3 rounded-lg font-medium">취소</button>
         <button type="submit" class="btn-primary h-9 px-4 rounded-lg font-medium">저장</button>
       </div>`;
@@ -3084,7 +3089,7 @@ function openLedgerEditModal(idx: number): void {
   const head = form.firstElementChild as HTMLElement | null;
   if (head) {
     head.innerHTML = lock
-      ? `↳ ${escHtml(lock)} 이 화면에서는 계정과목·공제·적요·프로젝트·차량번호·확정만 바꿀 수 있습니다.`
+      ? `↳ ${escHtml(lock)} 이 화면에서는 적요·프로젝트·차량번호만 바꿀 수 있습니다.`
       : '↳ 바꾼 내용은 저장하면 원장·대시보드·부가세·법인세·재무제표 계산에 바로 반영됩니다. 확정을 풀면 계산에서 빠집니다.';
     if (lock) head.className = 'pl-2.5 border-l-2 border-[var(--warning)] text-[var(--warning)]';
   }
@@ -3108,7 +3113,8 @@ async function saveEditingLedger(fd: FormData): Promise<void> {
     desc: String(fd.get('desc') ?? r.desc ?? '').trim(),
     projectCode: String(fd.get('projectCode') || '').trim().toUpperCase(),
     vehicleNo: String(fd.get('vehicleNo') || '').replace(/\s/g, ''),
-    confirmed: fd.get('confirmed') === 'Y' ? 'Y' : 'N',
+    // 잠긴 확정 전표는 확정 칸이 잠겨 값이 오지 않으므로 보내지 않는다
+    confirmed: r.lockReason && r.confirmed === 'Y' ? undefined : fd.get('confirmed') === 'Y' ? 'Y' : 'N',
   };
   if (!r.lockReason) {
     const vendor = String(fd.get('vendor') || '').trim();

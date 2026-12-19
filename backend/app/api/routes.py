@@ -1599,7 +1599,8 @@ def patch_ledger(
         raise HTTPException(status_code=404, detail="전표를 찾을 수 없습니다.")
     _assert_period_unlocked(db, existing.tx_date)
     patch = req.model_dump(exclude_none=True)
-    core_keys = {"date", "evidence", "type", "vendor", "supply", "vat"}
+    # 원천 문서가 계정과목·공제 여부를 정하므로 잠긴 전표는 계정과목·공제도 원장에서 바꾸지 않는다
+    core_keys = {"date", "evidence", "type", "vendor", "supply", "vat", "acct", "deduct"}
     changed_core = [
         k
         for k in core_keys & patch.keys()
@@ -1612,12 +1613,17 @@ def patch_ledger(
                 "vendor": existing.vendor,
                 "supply": existing.supply_amt,
                 "vat": existing.vat_amt,
+                "acct": existing.account_code,
+                "deduct": existing.vat_deductible,
             }[k]
         ).strip()
     ]
     lock_reason = ledger_lock_reason(existing)
     if changed_core and lock_reason:
-        raise HTTPException(status_code=409, detail=f"{lock_reason} 일자·구분·증빙·거래처·금액은 여기서 바꿀 수 없습니다.")
+        raise HTTPException(status_code=409, detail=f"{lock_reason} 일자·구분·증빙·거래처·금액·계정과목·공제는 여기서 바꿀 수 없습니다.")
+    # 잠긴 전표의 확정을 풀면 원천 문서는 반영 완료인데 손익·세금에서만 빠지므로 막는다
+    if lock_reason and str(patch.get("confirmed") or "").upper() == "N" and existing.confirmed != "N":
+        raise HTTPException(status_code=409, detail=f"{lock_reason} 확정을 풀 수 없습니다.")
     if "date" in patch:
         try:
             date.fromisoformat(str(patch["date"]).strip()[:10])
@@ -2036,6 +2042,41 @@ def _payroll_company_cfg(db: Session) -> dict[str, str]:
     return {r.key: r.value for r in rows}
 
 
+def _emps_as_of_month(db: Session, emps: list[dict[str, Any]], year: int, month: int) -> list[dict[str, Any]]:
+    """인사발령 이력으로 그 달 기준의 기본급과 휴직 여부를 되돌려 계산한다.
+
+    - 그 달 이후에 시행된 급여 변경 발령이 있으면 첫 발령의 '변경 전 급여'를 그 달 급여로 쓴다.
+    - 휴직·복직 발령이 있으면 그 달 1일 기준 마지막 발령으로 휴직 여부를 정한다 (월 중 휴직 시작 달은 급여 지급).
+    """
+    from calendar import monthrange
+
+    from app.models import ErpHrAppointment
+
+    m_first = f"{year:04d}-{month:02d}-01"
+    m_last = f"{year:04d}-{month:02d}-{monthrange(year, month)[1]:02d}"
+    apps_by_emp: dict[str, list[Any]] = {}
+    for a in db.query(ErpHrAppointment).order_by(ErpHrAppointment.effective_date.asc()).all():
+        apps_by_emp.setdefault(str(a.emp_id), []).append(a)
+    out: list[dict[str, Any]] = []
+    for e in emps:
+        e2 = dict(e)
+        apps = apps_by_emp.get(str(e.get("id") or ""), [])
+        # 급여가 실제로 바뀐 발령만 본다 (휴직·전보 발령도 변경 전후 급여를 같은 값으로 기록한다)
+        later_sal = [
+            a
+            for a in apps
+            if int(a.new_salary_krw or 0) > 0 and int(a.prev_salary_krw or 0) > 0 and int(a.new_salary_krw) != int(a.prev_salary_krw) and (a.effective_date or "") > m_last
+        ]
+        if later_sal:
+            e2["base"] = int(later_sal[0].prev_salary_krw)
+        leave_events = [a for a in apps if a.app_type in {"LEAVE_ABS", "RETURN"} and (a.effective_date or "")]
+        if leave_events and str(e2.get("status") or "ACTIVE") in {"ACTIVE", "ON_LEAVE"}:
+            before = [a for a in leave_events if a.effective_date <= m_first]
+            e2["status"] = "ON_LEAVE" if (before and before[-1].app_type == "LEAVE_ABS") else "ACTIVE"
+        out.append(e2)
+    return out
+
+
 def _upsert_payroll_ledger_month(
     db: Session,
     year: int,
@@ -2047,6 +2088,7 @@ def _upsert_payroll_ledger_month(
     rates: list[dict[str, Any]],
 ) -> tuple[dict[str, Any], TxLedger, TxLedger]:
     work_ym = f"{year:04d}-{month:02d}"
+    emps = _emps_as_of_month(db, emps, year, month)
     overtime_by_emp: dict[str, int] = {}
     for lg in db.query(ErpAttendanceLog).filter(ErpAttendanceLog.work_ym == work_ym).all():
         overtime_by_emp[str(lg.emp_id)] = overtime_by_emp.get(str(lg.emp_id), 0) + int(getattr(lg, "overtime_pay_krw", 0) or 0)
@@ -5589,8 +5631,13 @@ def post_sal_approve_credit(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    if not (_is_admin_user(db, current_user) or user_has_permission(db, current_user, "sales_edit")):
+    # 여신 보류는 결재(SAL-01) 승인으로 풀리는 것이 원칙이다. 결재 없이 직접 푸는 것은 관리자만 할 수 있다
+    if not _is_admin_user(db, current_user):
         _require_permission(db, current_user, "sales_edit", "여신 보류 수주 승인")
+        so_row = db.query(ErpSalesOrder).filter(ErpSalesOrder.id == so_id).first()
+        case = db.query(ErpWorkflowCase).filter(ErpWorkflowCase.id == (so_row.workflow_case_id if so_row else "")).first() if so_row and so_row.workflow_case_id else None
+        if case is None or case.state != "SUCCEEDED":
+            raise HTTPException(status_code=403, detail="여신 보류는 여신 결재가 승인되어야 풀 수 있습니다. 결재 없이 해제하려면 관리자에게 요청하세요.")
     try:
         return approve_so_credit_hold(db, so_id)
     except ValueError as exc:

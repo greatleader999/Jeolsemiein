@@ -23,9 +23,33 @@ CORP_BRACKETS_2026 = [
 CORP_BRACKETS = CORP_BRACKETS_2026
 
 
-def corp_brackets_for(tax_year: int | None = None) -> list[tuple[int, int, float, int]]:
+def corp_brackets_for(tax_year: int | None = None, rate_rows: list[dict[str, Any]] | None = None) -> list[tuple[int, int, float, int]]:
+    """법인세 구간. 세율·4대보험 화면에서 승인한 CORP_1~4 세율(사업연도 1월 1일 시행분)이 있으면 그 세율을 쓴다."""
     y = int(tax_year or date.today().year)
-    return CORP_BRACKETS_2026 if y >= 2026 else CORP_BRACKETS_2023
+    base = CORP_BRACKETS_2026 if y >= 2026 else CORP_BRACKETS_2023
+    if not rate_rows:
+        return base
+    day = f"{y:04d}-01-01"
+    rates: list[float] = []
+    for i, (_lo, _hi, default_rate, _ded) in enumerate(base, start=1):
+        cands = [
+            r
+            for r in rate_rows
+            if str(r.get("rule_key") or r.get("key") or "") == f"CORP_{i}"
+            and str(r.get("effective_from") or r.get("effFrom") or "0000-00-00") <= day <= str(r.get("effective_to") or r.get("effTo") or "9999-12-31")
+        ]
+        cands.sort(key=lambda r: str(r.get("effective_from") or r.get("effFrom") or ""), reverse=True)
+        v = float(cands[0].get("rate_value") or cands[0].get("rateValue") or 0) if cands else 0.0
+        rates.append(v if 0 < v < 1 else default_rate)
+    out: list[tuple[int, int, float, int]] = []
+    ded = 0.0
+    prev_rate = 0.0
+    for (lo, hi, _r, _d), rate in zip(base, rates):
+        # 누진공제액 = 앞 구간 공제액 + 구간 하한 x (이번 세율 - 앞 세율)
+        ded = ded + lo * (rate - prev_rate)
+        out.append((lo, hi, rate, int(round(ded))))
+        prev_rate = rate
+    return out
 
 INC_BRACKETS = [
     (0, 14_000_000, 0.06, 0),
@@ -54,6 +78,7 @@ def calculate_income_or_corp_tax(
     general_credits: float | int = 0,
     exempt_credits: float | int = 0,
     tax_year: int | None = None,
+    rate_rows: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     is_indiv = is_individual_entity(entity_type)
     tax_label = "종합소득세" if is_indiv else "법인세"
@@ -70,7 +95,7 @@ def calculate_income_or_corp_tax(
             "total": 0,
         }
 
-    brackets = INC_BRACKETS if is_indiv else corp_brackets_for(tax_year)
+    brackets = INC_BRACKETS if is_indiv else corp_brackets_for(tax_year, rate_rows)
     rate, deduction = brackets[-1][2], brackets[-1][3]
     for b_min, b_max, b_rate, b_ded in brackets:
         if (b_min < base <= b_max) or (b_min == 0 and base <= b_max):

@@ -272,6 +272,16 @@ def bulk_action_ledger(db: Session, tx_ids: list[str], action: str, actor: User)
                 "여기서 삭제할 수 없습니다. 해당 문서 화면에서 취소·반품으로 처리하세요."
             )
 
+    if act in {"UNCONFIRM", "DEDUCT_Y", "DEDUCT_N"}:
+        from app.services.ledger_service import ledger_lock_reason
+
+        locked = [r.tx_id for r in targets if ledger_lock_reason(r)]
+        if locked:
+            raise ValueError(
+                f"원천 문서·급여 결산과 연결된 전표 {len(locked)}건({', '.join(locked[:3])}{' 외' if len(locked) > 3 else ''})은 "
+                "확정 해제나 공제 변경을 할 수 없습니다. 해당 문서 화면에서 처리하세요."
+            )
+
     updated_rows: list[dict[str, Any]] = []
     deleted_ids: list[str] = []
     for row in targets:

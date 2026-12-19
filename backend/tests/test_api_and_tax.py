@@ -1208,7 +1208,8 @@ def test_payroll_nontax_allowances_individual_bonus_and_ledger_posting(monkeypat
 
             # 5. 결산 반영(화면 확인 후 호출)은 확정 전표로 넣어 바로 손익에 반영하고, 미확정으로 바꿔 둔 달도 다시 반영하면 확정된다
             assert all(r["confirmed"] == "Y" for r in d1["rows"])
-            assert client.patch("/api/ledger/PAY-2026-06", json={"confirmed": "N"}).status_code == 200
+            # 급여 결산 전표는 원장에서 확정을 풀 수 없다 (급여 화면에서 다시 결산 반영)
+            assert client.patch("/api/ledger/PAY-2026-06", json={"confirmed": "N"}).status_code == 409
             post3 = client.post(
                 "/api/payroll/post-ledger",
                 json={"year": 2026, "month": 6, "bonusMode": "PROPORTIONAL", "bonusTotal": 9_000_000},

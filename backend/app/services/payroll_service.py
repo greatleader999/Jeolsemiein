@@ -264,8 +264,8 @@ def simulate_year_end_bonus(
     p_before = max(0, int(profit_before or 0))
     p_after = max(0, p_before - deductible_bonus - ins_delta)
 
-    tax_before = calculate_income_or_corp_tax(p_before, entity_type=entity_type, is_sme=is_sme)["total"]
-    tax_after = calculate_income_or_corp_tax(p_after, entity_type=entity_type, is_sme=is_sme)["total"]
+    tax_before = calculate_income_or_corp_tax(p_before, entity_type=entity_type, is_sme=is_sme, rate_rows=active_rates)["total"]
+    tax_after = calculate_income_or_corp_tax(p_after, entity_type=entity_type, is_sme=is_sme, rate_rows=active_rates)["total"]
     tax_saving = max(0, tax_before - tax_after)
     net_cash_out = effective_B + ins_delta - tax_saving
 

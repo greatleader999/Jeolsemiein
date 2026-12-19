@@ -3887,8 +3887,8 @@
           <div class="p-5 rounded-xl bg-[var(--card)] border border-[var(--border)] space-y-4 text-xs">
             <div class="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <h2 class="text-sm font-semibold">계정 관리 (이메일·비밀번호 &amp; Google 로그인)</h2>
-                <p class="text-[var(--muted-foreground)] mt-0.5">Google 계정과 별개로 이메일·비밀번호 로그인 계정을 추가하거나 비밀번호를 설정합니다</p>
+                <h2 class="text-sm font-semibold">내 계정 로그인 (이메일·비밀번호 &amp; Google)</h2>
+                <p class="text-[var(--muted-foreground)] mt-0.5">Google 계정과 별개로 이메일 로그인용 비밀번호를 등록하거나 바꿉니다</p>
               </div>
             </div>
 
@@ -3912,80 +3912,9 @@
               </div>
             </div>
 
-            <div id="admin-create-user-row" class="space-y-3 pt-1">
-              <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-end">
-                <label class="lg:col-span-3 space-y-1 block">
-                  <span class="text-[var(--muted-foreground)]">새 사용자 이메일</span>
-                  <input id="new-user-email" type="email" placeholder="staff@company.com" class="w-full px-3 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" />
-                </label>
-                <label class="lg:col-span-2 space-y-1 block">
-                  <span class="text-[var(--muted-foreground)]">성명</span>
-                  <input id="new-user-name" type="text" placeholder="김경리" class="w-full px-3 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" />
-                </label>
-                <label class="lg:col-span-2 space-y-1 block">
-                  <div class="flex items-center justify-between gap-1">
-                    <span class="text-[var(--muted-foreground)]">직무 역할</span>
-                    <button type="button" onclick="openJobRolesModal()" class="text-[11px] font-medium text-[var(--primary)] hover:underline whitespace-nowrap">역할 편집</button>
-                  </div>
-                  <select id="new-user-role" onchange="syncNewUserAccessLevelFromRole()" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]">
-                    <option value="경리담당">경리담당</option>
-                    <option value="인사담당">인사담당</option>
-                    <option value="팀장">팀장</option>
-                    <option value="팀원">팀원</option>
-                    <option value="관리임원">관리임원</option>
-                    <option value="CFO">CFO</option>
-                    <option value="대표자">대표자</option>
-                    <option value="외부 세무사">외부 세무사</option>
-                  </select>
-                </label>
-                <label class="lg:col-span-2 space-y-1 block">
-                  <span class="text-[var(--muted-foreground)]">권한 구분</span>
-                  <select id="new-user-access-level" onchange="onNewUserAccessLevelChange()" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]">
-                    <option value="USER" selected>사용자 (권한 지정)</option>
-                    <option value="ADMIN">관리자 (전체 권한)</option>
-                  </select>
-                </label>
-                <label class="lg:col-span-2 space-y-1 block">
-                  <span class="text-[var(--muted-foreground)]">초기 비밀번호 (4자+)</span>
-                  <input id="new-user-password" type="password" placeholder="비밀번호 입력" class="w-full px-3 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" />
-                </label>
-                <div class="lg:col-span-1 flex justify-end">
-                  <button type="button" onclick="createManagedUser()" class="btn-secondary w-full h-8 px-2.5 rounded-lg inline-flex items-center justify-center gap-1 font-medium focus-ring whitespace-nowrap">
-                    <span data-icon="plus"></span><span>추가</span>
-                  </button>
-                </div>
-              </div>
-
-              <div id="new-user-perms-box" class="p-3.5 rounded-lg bg-[var(--content)]/60 border border-[var(--card-border)] space-y-2.5">
-                <div class="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <span class="font-semibold text-[var(--foreground)]">사용자 접근 권한 선택</span>
-                    <span class="ml-1.5 text-[var(--muted-foreground)]">관리자가 선택한 메뉴·기능만 허용됩니다 (AI 키·계정관리 제외)</span>
-                  </div>
-                  <div class="flex items-center gap-1.5">
-                    <button type="button" onclick="setNewUserPermPreset('DEFAULT')" class="btn-secondary px-2 py-1 rounded text-[11px] font-medium">기본 실무</button>
-                    <button type="button" onclick="setNewUserPermPreset('READONLY')" class="btn-secondary px-2 py-1 rounded text-[11px] font-medium">조회 전용</button>
-                    <button type="button" onclick="setNewUserPermPreset('ALL')" class="btn-secondary px-2 py-1 rounded text-[11px] font-medium">업무 전체</button>
-                  </div>
-                </div>
-                <div id="new-user-perms-list" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2"></div>
-              </div>
-            </div>
-
-            <div class="overflow-x-auto rounded-lg border border-[var(--card-border)]">
-              <table class="w-full text-left border-collapse">
-                <thead class="bg-[var(--content)] text-[var(--muted-foreground)]">
-                  <tr>
-                    <th class="py-2 px-3 font-medium">이메일</th>
-                    <th class="py-2 px-3 font-medium">성명</th>
-                    <th class="py-2 px-3 font-medium">직무 역할</th>
-                    <th class="py-2 px-3 font-medium">권한 구분 · 접근 권한</th>
-                    <th class="py-2 px-3 font-medium">인증 방식</th>
-                    <th class="py-2 px-3 font-medium text-right">관리</th>
-                  </tr>
-                </thead>
-                <tbody id="managed-users-tbody" class="divide-y divide-[var(--card-border)]"></tbody>
-              </table>
+            <div id="settings-open-accounts" class="hidden flex flex-wrap items-center justify-between gap-2 p-3 rounded-lg border border-[var(--card-border)]">
+              <span class="text-[var(--muted-foreground)]">사용자 계정 추가·권한·임직원 연결은 설정 하위의 계정 관리 메뉴(관리자 전용)에서 합니다</span>
+              <button type="button" onclick="switchTab('accounts')" class="btn-secondary h-8 px-3 rounded-lg inline-flex items-center gap-1.5 font-medium focus-ring"><span data-icon="lock"></span><span>계정 관리 열기</span></button>
             </div>
           </div>
 
@@ -4149,6 +4078,107 @@
               <button type="button" onclick="loadFinanceConnectorHub()" class="btn-secondary h-8 px-3 rounded-lg font-medium">상태 새로고침</button>
             </div>
             <div id="settings-fin-connectors-grid" class="grid grid-cols-1 lg:grid-cols-2 gap-3"></div>
+          </div>
+        </section>
+
+        <!-- ==================== 6-1. 설정 > 계정 관리 (관리자 전용) ==================== -->
+        <section id="tab-accounts" class="tab-panel hidden space-y-5">
+          <div class="p-5 rounded-xl bg-[var(--card)] border border-[var(--border)] space-y-3 text-xs">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 class="text-sm font-semibold">계정과 인사 임직원 연결 현황</h2>
+                <p class="text-[var(--muted-foreground)] mt-0.5">로그인 계정과 인사 · HR 임직원은 따로 등록하고, 계정마다 임직원 한 명을 연결합니다. 연결된 계정만 본인 인사 · 급여명세서 · 휴가 신청을 쓸 수 있고, 퇴사 처리되면 계정이 자동으로 잠깁니다.</p>
+              </div>
+              <button type="button" onclick="autoLinkAccountsToEmployees()" class="btn-secondary h-8 px-3 rounded-lg inline-flex items-center gap-1.5 font-medium focus-ring"><span data-icon="user"></span><span>성명이 같은 임직원과 자동 연결</span></button>
+            </div>
+            <div id="account-match-summary" class="grid grid-cols-2 lg:grid-cols-4 gap-2"></div>
+            <div id="account-unlinked-emps" class="space-y-1.5"></div>
+          </div>
+          <div class="p-5 rounded-xl bg-[var(--card)] border border-[var(--border)] space-y-4 text-xs">
+            <div>
+              <h2 class="text-sm font-semibold">사용자 계정 · 접근 권한</h2>
+              <p class="text-[var(--muted-foreground)] mt-0.5">관리자만 계정을 추가 · 잠금 · 삭제하고 메뉴별 권한을 정합니다</p>
+            </div>
+            <div id="admin-create-user-row" class="space-y-3 pt-1">
+              <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-end">
+                <label class="lg:col-span-12 sm:col-span-2 space-y-1 block">
+                  <span class="text-[var(--muted-foreground)]">연결할 임직원 (인사 · HR 재직자 중 계정이 없는 사람 · 외부 세무사 등은 연결 안 함)</span>
+                  <select id="new-user-emp" onchange="onNewUserEmpChange()" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]"><option value="">연결 안 함 (임직원이 아닌 계정)</option></select>
+                </label>
+                <label class="lg:col-span-3 space-y-1 block">
+                  <span class="text-[var(--muted-foreground)]">새 사용자 이메일</span>
+                  <input id="new-user-email" type="email" placeholder="staff@company.com" class="w-full px-3 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" />
+                </label>
+                <label class="lg:col-span-2 space-y-1 block">
+                  <span class="text-[var(--muted-foreground)]">성명</span>
+                  <input id="new-user-name" type="text" placeholder="김경리" class="w-full px-3 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" />
+                </label>
+                <label class="lg:col-span-2 space-y-1 block">
+                  <div class="flex items-center justify-between gap-1">
+                    <span class="text-[var(--muted-foreground)]">직무 역할</span>
+                    <button type="button" onclick="openJobRolesModal()" class="text-[11px] font-medium text-[var(--primary)] hover:underline whitespace-nowrap">역할 편집</button>
+                  </div>
+                  <select id="new-user-role" onchange="syncNewUserAccessLevelFromRole()" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]">
+                    <option value="경리담당">경리담당</option>
+                    <option value="인사담당">인사담당</option>
+                    <option value="팀장">팀장</option>
+                    <option value="팀원">팀원</option>
+                    <option value="관리임원">관리임원</option>
+                    <option value="CFO">CFO</option>
+                    <option value="대표자">대표자</option>
+                    <option value="외부 세무사">외부 세무사</option>
+                  </select>
+                </label>
+                <label class="lg:col-span-2 space-y-1 block">
+                  <span class="text-[var(--muted-foreground)]">권한 구분</span>
+                  <select id="new-user-access-level" onchange="onNewUserAccessLevelChange()" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]">
+                    <option value="USER" selected>사용자 (권한 지정)</option>
+                    <option value="ADMIN">관리자 (전체 권한)</option>
+                  </select>
+                </label>
+                <label class="lg:col-span-2 space-y-1 block">
+                  <span class="text-[var(--muted-foreground)]">초기 비밀번호 (4자+)</span>
+                  <input id="new-user-password" type="password" placeholder="비밀번호 입력" class="w-full px-3 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" />
+                </label>
+                <div class="lg:col-span-1 flex justify-end">
+                  <button type="button" onclick="createManagedUser()" class="btn-secondary w-full h-8 px-2.5 rounded-lg inline-flex items-center justify-center gap-1 font-medium focus-ring whitespace-nowrap">
+                    <span data-icon="plus"></span><span>추가</span>
+                  </button>
+                </div>
+              </div>
+
+              <div id="new-user-perms-box" class="p-3.5 rounded-lg bg-[var(--content)]/60 border border-[var(--card-border)] space-y-2.5">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <span class="font-semibold text-[var(--foreground)]">사용자 접근 권한 선택</span>
+                    <span class="ml-1.5 text-[var(--muted-foreground)]">관리자가 선택한 메뉴·기능만 허용됩니다 (AI 키·계정관리 제외)</span>
+                  </div>
+                  <div class="flex items-center gap-1.5">
+                    <button type="button" onclick="setNewUserPermPreset('DEFAULT')" class="btn-secondary px-2 py-1 rounded text-[11px] font-medium">기본 실무</button>
+                    <button type="button" onclick="setNewUserPermPreset('READONLY')" class="btn-secondary px-2 py-1 rounded text-[11px] font-medium">조회 전용</button>
+                    <button type="button" onclick="setNewUserPermPreset('ALL')" class="btn-secondary px-2 py-1 rounded text-[11px] font-medium">업무 전체</button>
+                  </div>
+                </div>
+                <div id="new-user-perms-list" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2"></div>
+              </div>
+            </div>
+
+            <div class="overflow-x-auto rounded-lg border border-[var(--card-border)]">
+              <table class="w-full text-left border-collapse">
+                <thead class="bg-[var(--content)] text-[var(--muted-foreground)]">
+                  <tr>
+                    <th class="py-2 px-3 font-medium">이메일</th>
+                    <th class="py-2 px-3 font-medium">성명</th>
+                    <th class="py-2 px-3 font-medium">연결 임직원 (인사 · HR)</th>
+                    <th class="py-2 px-3 font-medium">직무 역할</th>
+                    <th class="py-2 px-3 font-medium">권한 구분 · 접근 권한</th>
+                    <th class="py-2 px-3 font-medium">인증 방식</th>
+                    <th class="py-2 px-3 font-medium text-right">관리</th>
+                  </tr>
+                </thead>
+                <tbody id="managed-users-tbody" class="divide-y divide-[var(--card-border)]"></tbody>
+              </table>
+            </div>
           </div>
         </section>
         </main>

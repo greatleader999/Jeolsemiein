@@ -198,7 +198,8 @@ const TABS = [
   { id: 'quality', group: 'ERP', label: '품질 · QM', meta: '수입·공정·출하 검사 · NCR · CAPA 8D · 계측기 교정', icon: 'quality', tip: 'IQC/IPQC/OQC 검사, 부적합 MRB 처분, CAPA 8D, 계측기 교정 및 설계 ECR 승격을 관리합니다.' },
   { id: 'as', group: 'ERP', label: 'AS · 서비스', meta: '시리얼 · 보증 · RMA · S-BOM 부품 출고 · 유상 정산', icon: 'asService', tip: '출하 시리얼 보증 관리, S-BOM 부품 출고 수리, 유상 AS 매출 확정 및 품질 NCR 연계를 처리합니다.' },
   { id: 'mdm', group: 'ERP', label: '기준정보 · MDM', meta: '품목·거래처·다중통화·회계월마감', icon: 'mdm', tip: 'ERP 공용 품목·거래처 마스터, 환율 및 회계 기간 잠금을 관리합니다.' },
-  { id: 'settings', group: 'SYS', label: '설정', meta: '기업 프로필·DB서버·AI·PLM 연계', icon: 'settings', tip: '사업자 정보, AI 공급자, 계정 권한 및 TechMentor PLM 연계를 관리합니다.' }
+  { id: 'settings', group: 'SYS', label: '설정', meta: '기업 프로필·DB서버·AI·PLM 연계', icon: 'settings', tip: '사업자 정보, AI 공급자, 계정 권한 및 TechMentor PLM 연계를 관리합니다.' },
+  { id: 'accounts', group: 'SYS', label: '계정 관리', meta: '로그인 계정 · 접근 권한 · 인사 임직원 연결 (관리자 전용)', icon: 'lock', tip: '사용자 계정을 추가·잠금하고 메뉴 권한과 인사 임직원 연결을 관리합니다. 관리자만 볼 수 있습니다.' }
 ];
 
 let currentUser: any = null;
@@ -340,6 +341,8 @@ function hasPerm(perm: string): boolean {
 
 function canAccessTab(tabId: string): boolean {
   if (isCurrentUserAdmin) return true;
+  // 계정 관리는 관리자 전용
+  if (tabId === 'accounts') return false;
   if (tabId === 'settings') return true;
   if (tabId === 'dashboard') return hasPerm('dashboard');
   if (tabId === 'ledger') return hasPerm('ledger_view') || hasPerm('ledger_edit');
@@ -687,7 +690,7 @@ function renderNavigation(): void {
         : '';
     return `
       <button onclick="switchTab('${t.id}')" data-nav="${t.id}" data-tip-title="${t.label}" data-tip="${t.tip}"
-        class="nav-item w-full h-9 px-2.5 rounded-lg flex items-center gap-2.5 text-xs font-medium focus-ring ${sidebarCollapsed ? 'justify-center px-0' : ''}">
+        class="nav-item w-full h-9 px-2.5 rounded-lg flex items-center gap-2.5 text-xs font-medium focus-ring ${sidebarCollapsed ? 'justify-center px-0' : t.id === 'accounts' ? 'pl-7' : ''}">
         ${renderNavIconSlot(t.icon, svgIcon(t.icon, 18), 18, 'd')}
         <span class="sidebar-label truncate ${sidebarCollapsed ? 'hidden' : ''}">${t.label}</span>
         ${bnBadge}
@@ -730,7 +733,7 @@ function renderNavigation(): void {
           : '';
       return `
         <button onclick="switchTab('${t.id}'); toggleMobileDrawer(false)" data-nav="${t.id}"
-          class="nav-item w-full h-9 px-2.5 rounded-lg flex items-center gap-2.5 text-xs font-medium focus-ring">
+          class="nav-item w-full h-9 px-2.5 rounded-lg flex items-center gap-2.5 text-xs font-medium focus-ring ${t.id === 'accounts' ? 'pl-7' : ''}">
           ${renderNavIconSlot(t.icon, svgIcon(t.icon, 18), 18, 'm')}
           <span class="truncate">${t.label}</span>
           ${bnBadge}
@@ -860,7 +863,11 @@ function switchTab(tabId: string): void {
     loadPlmBridgeStatus();
     loadFinanceConnectorHub();
   }
-  if (tabId === 'settings') void loadSettingsPayrollCards();
+  if (tabId === 'settings') {
+    void loadSettingsPayrollCards();
+    document.getElementById('settings-open-accounts')?.classList.toggle('hidden', !isCurrentUserAdmin);
+  }
+  if (tabId === 'accounts') void loadManagedUsers();
   recordTabHistory(tabId);
 }
 
@@ -4917,6 +4924,8 @@ async function submitEntryModal(e: Event): Promise<void> {
       }
       if (isActiveVal !== null) payload.isActive = String(isActiveVal) === 'true';
       if (newPassword) payload.newPassword = newPassword;
+      const empIdVal = fd.get('empId');
+      if (empIdVal !== null) payload.empId = String(empIdVal);
       const res = await apiPatch<{ user: any }>(`/api/auth/users/${editingUserId}`, payload);
       if (res.user?.isSelf) {
         currentUser = { ...currentUser, ...res.user };
@@ -6394,6 +6403,9 @@ function downloadDbBackup(): void {
 }
 
 let managedUsers: any[] = [];
+// 계정 관리: 인사 임직원 목록(연결 상태 포함)과 연결 현황 요약
+let accountEmployees: any[] = [];
+let accountMatch: any = {};
 
 function renderPermissionCheckboxes(selectedKeys: string[], inputName: string): string {
   const selSet = new Set(selectedKeys);
@@ -6529,6 +6541,11 @@ function renderManagedUsers(): void {
       return `<tr ${rowAttrs}>
         <td class="py-2 px-3 tabular-nums whitespace-nowrap">${escHtml(u.email)}</td>
         <td class="py-2 px-3 whitespace-nowrap font-medium">${escHtml(u.name)}</td>
+        <td class="py-2 px-3 whitespace-nowrap">${
+          u.empId
+            ? `${escHtml(u.empName)} <span class="text-[var(--muted-foreground)] tabular-nums">${escHtml(u.empId)}</span>${u.empStatus && u.empStatus !== 'ACTIVE' ? ' <span class="text-[var(--error)]">퇴사·휴직</span>' : ''}`
+            : '<span class="text-[var(--warning)]">미연결</span>'
+        }</td>
         <td class="py-2 px-3 whitespace-nowrap">${escHtml(u.role)}</td>
         <td class="py-2 px-3">${permCell}</td>
         <td class="py-2 px-3 whitespace-nowrap"><div class="inline-flex items-center gap-1">${authBadges || '-'} · ${activeBadge}</div></td>
@@ -6536,6 +6553,77 @@ function renderManagedUsers(): void {
       </tr>`;
     })
     .join('');
+  renderAccountMatchPanel();
+}
+
+// 계정 ↔ 인사 임직원 연결 현황과 계정이 없는 재직자 목록
+function renderAccountMatchPanel(): void {
+  const sumEl = document.getElementById('account-match-summary');
+  const listEl = document.getElementById('account-unlinked-emps');
+  const sel = document.getElementById('new-user-emp') as HTMLSelectElement | null;
+  if (sel) {
+    const keep = sel.value;
+    const free = accountEmployees.filter((e) => e.status === 'ACTIVE' && !e.linkedUserId);
+    sel.innerHTML =
+      '<option value="">연결 안 함 (임직원이 아닌 계정)</option>' +
+      free.map((e) => `<option value="${escHtml(e.id)}">${escHtml(e.name)} (${escHtml(e.id)})</option>`).join('');
+    if (free.some((e) => e.id === keep)) sel.value = keep;
+  }
+  if (!sumEl || !listEl) return;
+  const m = accountMatch || {};
+  const card = (label: string, val: number, tone = '') =>
+    `<div class="p-3 rounded-lg bg-[var(--content)] border border-[var(--card-border)]"><div class="text-[var(--muted-foreground)]">${label}</div><div class="text-lg font-semibold tabular-nums ${tone}">${Number(val) || 0}</div></div>`;
+  sumEl.innerHTML = [
+    card('재직 임직원 (인사 · HR)', m.activeEmployees),
+    card('계정과 연결된 재직자', m.linkedActive, 'text-[var(--success)]'),
+    card('계정이 없는 재직자', m.activeWithoutAccount, m.activeWithoutAccount ? 'text-[var(--warning)]' : ''),
+    card('임직원과 연결 안 된 계정', m.accountsWithoutEmployee, m.accountsWithoutEmployee ? 'text-[var(--warning)]' : ''),
+  ].join('');
+  const free = accountEmployees.filter((e) => e.status === 'ACTIVE' && !e.linkedUserId);
+  const resignedOpen = Number(m.resignedWithActiveAccount) || 0;
+  listEl.innerHTML =
+    (free.length
+      ? `<div class="text-[var(--muted-foreground)]">계정이 없는 재직자: 로그인이 필요 없는 현장 인력이면 그대로 두고, 필요하면 계정을 만들어 연결하세요</div>` +
+        free
+          .map(
+            (e) => `<div class="flex items-center justify-between gap-2 px-3 py-1.5 rounded-lg border border-[var(--card-border)]">
+          <span><span class="font-medium">${escHtml(e.name)}</span> <span class="text-[var(--muted-foreground)] tabular-nums">${escHtml(e.id)}</span></span>
+          <button type="button" onclick="prefillAccountForEmployee('${escHtml(e.id)}')" class="btn-secondary h-7 px-2 rounded-md text-[11px] font-medium">계정 만들기</button>
+        </div>`
+          )
+          .join('')
+      : '<div class="text-[var(--muted-foreground)]">재직 임직원이 모두 계정과 연결되어 있습니다</div>') +
+    (resignedOpen ? `<div class="text-[var(--error)]">퇴사 · 휴직 임직원과 연결된 활성 계정 ${resignedOpen}개가 있습니다. 잠금을 검토하세요</div>` : '');
+}
+
+function onNewUserEmpChange(): void {
+  const sel = document.getElementById('new-user-emp') as HTMLSelectElement | null;
+  const emp = accountEmployees.find((e) => e.id === sel?.value);
+  if (!emp) return;
+  const nameEl = document.getElementById('new-user-name') as HTMLInputElement | null;
+  if (nameEl) nameEl.value = emp.name;
+  const emailEl = document.getElementById('new-user-email') as HTMLInputElement | null;
+  // 예시 데이터의 .local 주소는 실제 메일이 아니므로 채우지 않는다
+  if (emailEl && !emailEl.value && emp.email && !/\.local$/i.test(emp.email)) emailEl.value = emp.email;
+}
+
+function prefillAccountForEmployee(empId: string): void {
+  const sel = document.getElementById('new-user-emp') as HTMLSelectElement | null;
+  if (sel) sel.value = empId;
+  onNewUserEmpChange();
+  document.getElementById('new-user-email')?.focus();
+  document.getElementById('admin-create-user-row')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+}
+
+async function autoLinkAccountsToEmployees(): Promise<void> {
+  try {
+    const res = await apiPost<any>('/api/auth/users/auto-link-employees', {});
+    await loadManagedUsers();
+    const skipped = (res.skipped || []).length;
+    showToast(res.linkedCount ? `${res.linkedCount}개 계정을 임직원과 연결했습니다${skipped ? ` · 연결 못 한 계정 ${skipped}개는 편집에서 직접 고르세요` : ''}` : `새로 연결할 계정이 없습니다${skipped ? ` · ${skipped}개는 편집에서 직접 고르세요` : ''}`);
+  } catch (err: any) {
+    showToast(err?.message || '임직원 자동 연결 실패');
+  }
 }
 
 async function loadManagedUsers(): Promise<void> {
@@ -6552,6 +6640,8 @@ async function loadManagedUsers(): Promise<void> {
       applyJobRolesCatalog(res.jobRoles);
     }
     managedUsers = res.users || [];
+    accountEmployees = Array.isArray((res as any).employees) ? (res as any).employees : [];
+    accountMatch = (res as any).accountMatch || {};
     const selfRow = managedUsers.find((item) => item.isSelf);
     if (selfRow) {
       currentUser = { ...currentUser, ...selfRow };
@@ -6598,6 +6688,15 @@ function openEditManagedUserModal(userId: number): void {
         </select>
       </label>
     </div>
+    <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">연결 임직원 (인사 · HR)</span>
+      <select name="empId" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]">
+        <option value="">연결 안 함 (임직원이 아닌 계정)</option>
+        ${accountEmployees
+          .filter((e) => e.id === u.empId || !e.linkedUserId)
+          .map((e) => `<option value="${escHtml(e.id)}" ${e.id === u.empId ? 'selected' : ''}>${escHtml(e.name)} (${escHtml(e.id)})${e.status !== 'ACTIVE' ? ' · 퇴사·휴직' : ''}</option>`)
+          .join('')}
+      </select>
+    </label>
     <div id="edit-user-perms-box" class="p-3 rounded-lg bg-[var(--content)]/50 border border-[var(--card-border)] space-y-2 ${accessLevel === 'ADMIN' ? 'hidden' : ''}">
       <div class="font-medium text-[var(--foreground)]">사용자 허용 기능 선택 <span class="text-[11px] font-normal text-[var(--muted-foreground)]">(체크한 메뉴·기능만 접근 가능)</span></div>
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-56 overflow-y-auto pr-1">
@@ -6679,7 +6778,8 @@ async function createManagedUser(): Promise<void> {
     return;
   }
   try {
-    await apiPost('/api/auth/users', { email, name: name || email.split('@')[0], role, accessLevel, permissions, password });
+    const empId = (document.getElementById('new-user-emp') as HTMLSelectElement | null)?.value || '';
+    await apiPost('/api/auth/users', { email, name: name || email.split('@')[0], role, accessLevel, permissions, password, empId });
     if (emailEl) emailEl.value = '';
     if (nameEl) nameEl.value = '';
     if (pwEl) pwEl.value = '';
@@ -16609,6 +16709,9 @@ Object.assign(window, {
   setDashboardGaugePreset,
   saveMyPassword,
   createManagedUser,
+  onNewUserEmpChange,
+  prefillAccountForEmployee,
+  autoLinkAccountsToEmployees,
   onNewUserAccessLevelChange,
   syncNewUserAccessLevelFromRole,
   setNewUserPermPreset,

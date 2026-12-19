@@ -433,9 +433,29 @@ def refresh_employee_status(db: Session, today: str | None = None) -> int:
         if rd and rd < t:
             e.status = "RESIGNED"
             changed += 1
+            _lock_account_of_resigned(db, e)
     if changed:
         db.commit()
     return changed
+
+
+def _lock_account_of_resigned(db: Session, emp: MasterEmployee) -> None:
+    """퇴사 처리된 임직원과 연결된 로그인 계정을 잠근다. 마지막 남은 활성 관리자 계정은 잠그지 않는다."""
+    from app.services.auth_service import resolve_access_level
+
+    em = (emp.email or "").strip().lower()
+    if not em:
+        return
+    user = db.query(User).filter(User.email == em).first()
+    if user is None or not user.is_active:
+        return
+    if resolve_access_level(db, user) == "ADMIN":
+        other_admins = [
+            u for u in db.query(User).filter(User.is_active.is_(True), User.id != user.id).all() if resolve_access_level(db, u) == "ADMIN"
+        ]
+        if not other_admins:
+            return
+    user.is_active = False
 
 
 def delete_hr_appointment(db: Session, app_id: str) -> dict[str, Any]:

@@ -656,6 +656,8 @@ class AdminUserCreateRequest(BaseModel):
     password: str = Field(min_length=4)
     accessLevel: Literal["ADMIN", "USER"] | None = None
     permissions: list[str] | None = None
+    # 연결할 임직원 사번 (외부 세무사처럼 임직원이 아닌 계정은 비움)
+    empId: str | None = None
 
 
 class AdminUserPatchRequest(BaseModel):
@@ -665,6 +667,8 @@ class AdminUserPatchRequest(BaseModel):
     newPassword: str | None = Field(default=None, min_length=4)
     accessLevel: Literal["ADMIN", "USER"] | None = None
     permissions: list[str] | None = None
+    # "" 이면 연결 해제, None 이면 그대로
+    empId: str | None = None
 
 
 def _google_popup_html(ok: bool, error: str = "") -> HTMLResponse:
@@ -995,6 +999,99 @@ def _require_any_permission(db: Session, user: User, perms: list[str], feature_l
         )
 
 
+# ==================== 계정 ↔ 인사 임직원 연결 ====================
+# 로그인 계정(User)과 인사 임직원(MasterEmployee)은 별도 기록이다. 임직원의 이메일이 계정 로그인 이메일과 같으면
+# 같은 사람으로 본다 (본인 인사·급여명세서·휴가 신청이 모두 이 기준으로 본인을 찾는다).
+def _employee_of_user(db: Session, user: User) -> MasterEmployee | None:
+    em = (user.email or "").strip().lower()
+    if not em:
+        return None
+    return next((e for e in db.query(MasterEmployee).all() if (e.email or "").strip().lower() == em), None)
+
+
+def _link_user_employee(db: Session, user: User, emp_id: str) -> None:
+    em = (user.email or "").strip().lower()
+    emp_id = (emp_id or "").strip().upper()
+    all_emps = db.query(MasterEmployee).all()
+    if emp_id:
+        target = next((e for e in all_emps if e.emp_id == emp_id), None)
+        if target is None:
+            raise HTTPException(status_code=404, detail=f"연결할 임직원({emp_id})을 찾을 수 없습니다.")
+        cur = (target.email or "").strip().lower()
+        if cur and cur != em and db.query(User).filter(User.email == cur).first():
+            raise HTTPException(status_code=409, detail=f"{target.name} 임직원은 이미 다른 계정({cur})과 연결되어 있습니다.")
+    # 한 계정은 임직원 한 명에게만 연결한다
+    for e in all_emps:
+        if (e.email or "").strip().lower() == em and e.emp_id != emp_id:
+            e.email = ""
+    if emp_id:
+        target.email = user.email
+
+
+def _account_employee_overview(db: Session, users: list[User]) -> dict[str, Any]:
+    emps = db.query(MasterEmployee).order_by(MasterEmployee.emp_id.asc()).all()
+    user_by_email = {(u.email or "").strip().lower(): u for u in users}
+    rows = []
+    for e in emps:
+        u = user_by_email.get((e.email or "").strip().lower()) if (e.email or "").strip() else None
+        rows.append(
+            {
+                "id": e.emp_id,
+                "name": e.name,
+                "status": e.status,
+                "rawType": e.raw_type,
+                "email": e.email or "",
+                "linkedUserId": u.id if u else None,
+                "linkedUserEmail": u.email if u else "",
+            }
+        )
+    active = [r for r in rows if r["status"] == "ACTIVE"]
+    linked_emails = {r["linkedUserEmail"].lower() for r in rows if r["linkedUserEmail"]}
+    return {
+        "employees": rows,
+        "summary": {
+            "activeEmployees": len(active),
+            "linkedActive": sum(1 for r in active if r["linkedUserId"]),
+            "activeWithoutAccount": sum(1 for r in active if not r["linkedUserId"]),
+            "accounts": len(users),
+            "accountsWithoutEmployee": sum(1 for u in users if (u.email or "").lower() not in linked_emails),
+            "resignedWithActiveAccount": sum(
+                1 for r in rows if r["status"] != "ACTIVE" and r["linkedUserId"] and next((u for u in users if u.id == r["linkedUserId"] and u.is_active), None)
+            ),
+        },
+    }
+
+
+@router.post("/auth/users/auto-link-employees")
+def auto_link_users_to_employees(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """성명이 정확히 같은 임직원이 한 명뿐이고 아직 다른 계정과 연결되지 않았으면 연결한다."""
+    _require_admin_user(db, current_user, "관리자 계정만 임직원 연결을 바꿀 수 있습니다.")
+    users = db.query(User).order_by(User.id.asc()).all()
+    user_emails = {(u.email or "").strip().lower() for u in users}
+    emps = db.query(MasterEmployee).all()
+    linked: list[dict[str, str]] = []
+    skipped: list[dict[str, str]] = []
+    for u in users:
+        if _employee_of_user(db, u) is not None:
+            continue
+        cands = [
+            e
+            for e in emps
+            if (e.name or "").strip() == (u.name or "").strip() and (e.email or "").strip().lower() not in user_emails
+        ]
+        if len(cands) == 1:
+            _link_user_employee(db, u, cands[0].emp_id)
+            user_emails.add((u.email or "").strip().lower())
+            linked.append({"user": u.email, "empId": cands[0].emp_id, "empName": cands[0].name})
+        else:
+            skipped.append({"user": u.email, "reason": "같은 성명 임직원 없음" if not cands else "같은 성명 임직원이 여러 명"})
+    db.commit()
+    return {"linkedCount": len(linked), "linked": linked, "skipped": skipped}
+
+
 @router.get("/auth/users")
 def list_users(
     current_user: User = Depends(get_current_user),
@@ -1002,8 +1099,16 @@ def list_users(
 ):
     is_admin = _is_admin_user(db, current_user)
     rows = db.query(User).order_by(User.id.asc()).all() if is_admin else [current_user]
+    overview = _account_employee_overview(db, rows) if is_admin else {"employees": [], "summary": {}}
+    emp_by_email = {(r["linkedUserEmail"] or "").lower(): r for r in overview["employees"] if r["linkedUserEmail"]}
+    if not is_admin:
+        me = _employee_of_user(db, current_user)
+        if me is not None:
+            emp_by_email[(current_user.email or "").lower()] = {"id": me.emp_id, "name": me.name, "status": me.status}
     return {
         "isAdmin": is_admin,
+        "employees": overview["employees"],
+        "accountMatch": overview["summary"],
         "permissionCatalog": ASSIGNABLE_PERMISSIONS,
         "defaultUserPermissions": DEFAULT_USER_PERMISSIONS,
         "jobRoles": list_job_roles(db)["roles"],
@@ -1012,6 +1117,9 @@ def list_users(
                 **serialize_user(u, db),
                 "isActive": bool(u.is_active),
                 "isSelf": u.id == current_user.id,
+                "empId": (emp_by_email.get((u.email or "").lower()) or {}).get("id", ""),
+                "empName": (emp_by_email.get((u.email or "").lower()) or {}).get("name", ""),
+                "empStatus": (emp_by_email.get((u.email or "").lower()) or {}).get("status", ""),
             }
             for u in rows
         ],
@@ -1071,6 +1179,8 @@ def create_managed_user(
         existing.access_level = level
         existing.permissions_json = perms_json
         existing.is_active = True
+        if req.empId is not None:
+            _link_user_employee(db, existing, req.empId)
         clear_login_failures(db, email)
         db.commit()
         db.refresh(existing)
@@ -1090,6 +1200,9 @@ def create_managed_user(
         is_active=True,
     )
     db.add(user)
+    db.flush()
+    if req.empId:
+        _link_user_employee(db, user, req.empId)
     db.commit()
     db.refresh(user)
     return {"user": {**serialize_user(user, db), "isActive": True, "isSelf": False}}
@@ -1139,6 +1252,8 @@ def patch_managed_user(
     if req.newPassword is not None:
         target.password_hash = hash_password(req.newPassword)
         clear_login_failures(db, target.email)
+    if req.empId is not None:
+        _link_user_employee(db, target, req.empId)
     db.commit()
     db.refresh(target)
     return {
@@ -1162,6 +1277,8 @@ def delete_managed_user(
     target = db.query(User).filter(User.id == user_id).first()
     if not target:
         raise HTTPException(status_code=404, detail="계정을 찾을 수 없습니다.")
+    # 계정을 지워도 인사 기록은 남긴다. 연결 표시(로그인 이메일)만 풀어 다음 계정과 다시 연결할 수 있게 한다
+    _link_user_employee(db, target, "")
     db.delete(target)
     db.commit()
     return {"ok": True}

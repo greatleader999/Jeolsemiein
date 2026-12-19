@@ -8470,6 +8470,18 @@ async function loadWorkflowRadar(): Promise<void> {
   }
 }
 
+// 결재 문서 상태를 전자결재·ERP에서 쓰는 말로 표시한다
+function workflowCaseStateLabel(state: string): string {
+  const map: Record<string, string> = {
+    ACTIVE: '결재 진행 중',
+    REWORK: '반려 (재상신 대기)',
+    SUCCEEDED: '결재 완료',
+    CANCELLED: '취소',
+    FAILED: '중단',
+  };
+  return map[String(state || '').toUpperCase()] || String(state || '');
+}
+
 function renderDashboardWorkflowProgress(): void {
   const card = document.getElementById('dash-wf-progress-card');
   const grid = document.getElementById('dash-wf-pipelines');
@@ -8540,8 +8552,8 @@ function renderDashboardWorkflowProgress(): void {
             <span class="font-medium truncate">${escHtml(c.title)}</span>
           </div>
           <div class="flex items-center gap-1.5 shrink-0 text-[11px]">
-            ${c.hasBottleneck ? `<span class="px-1.5 py-0.5 rounded bg-[var(--error)]/15 text-[var(--error)] font-semibold">병목 ${c.maxBottleneckScore || 0}점</span>` : ''}
-            <span class="px-1.5 py-0.5 rounded bg-[var(--card)] border border-[var(--border)]">${escHtml(c.state)}</span>
+            ${c.hasBottleneck ? `<span class="px-1.5 py-0.5 rounded bg-[var(--error)]/15 text-[var(--error)] font-semibold" title="결재 지연 위험도 (0~100점): 결재 기한 초과 35~60점 + 단독 지체 30점 + 반려 후 재결재 25점 + PLM 연동 실패 20점. 30점 이상이면 병목으로 봅니다">지연 위험도 ${c.maxBottleneckScore || 0}점</span>` : ''}
+            <span class="px-1.5 py-0.5 rounded bg-[var(--card)] border border-[var(--border)]">${escHtml(workflowCaseStateLabel(c.state))}</span>
           </div>
         </div>
         <div class="flex items-center gap-1 overflow-x-auto pb-0.5">${chain}</div>
@@ -8798,8 +8810,8 @@ function renderWorkflowRadarView(): void {
                 c.state === 'SUCCEEDED'
                   ? `<span class="px-2 py-0.5 rounded bg-[var(--success)]/15 text-[var(--success)] font-medium">완료</span>`
                   : c.state === 'REWORK'
-                    ? `<span class="px-2 py-0.5 rounded bg-[var(--warning)]/15 text-[var(--warning)] font-medium">반려 · 재작업</span>`
-                    : `<span class="px-2 py-0.5 rounded bg-[var(--primary)]/15 text-[var(--primary)] font-medium">진행 중</span>`;
+                    ? `<span class="px-2 py-0.5 rounded bg-[var(--warning)]/15 text-[var(--warning)] font-medium">반려 (재상신 대기)</span>`
+                    : `<span class="px-2 py-0.5 rounded bg-[var(--primary)]/15 text-[var(--primary)] font-medium">결재 진행 중</span>`;
               const bnSummary = c.hasBottleneck
                 ? `<span class="px-2 py-0.5 rounded bg-[var(--error)]/15 text-[var(--error)] font-semibold">병목: ${c.bottleneckNodes.map((b: any) => `${b.dept}(${b.title})`).join(', ')}</span>`
                 : `<span class="text-[var(--muted-foreground)]">진행률 ${c.progressPct}% (${c.doneCount}/${c.totalNodesCount})</span>`;

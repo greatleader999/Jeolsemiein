@@ -481,7 +481,7 @@
                 <span class="inline-flex items-center gap-1 tabular-nums text-[var(--success)] font-medium">+14.2% 전년 대비 <span data-icon="chevronRight" class="opacity-70"></span></span>
               </div>
               <div id="kpi-revenue" class="text-2xl font-medium tabular-nums tracking-tight">-</div>
-              <div id="kpi-cost-sub" class="text-xs text-[var(--muted-foreground)] tabular-nums">-</div>
+              <div id="kpi-cost-sub" class="hidden text-xs text-[var(--muted-foreground)] tabular-nums">-</div>
             </div>
 
             <div onclick="openKpiDrawer('OP_PROFIT')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openKpiDrawer('OP_PROFIT');}" role="button" tabindex="0"
@@ -492,7 +492,7 @@
                 <span id="kpi-margin-badge" class="tabular-nums text-[var(--foreground)] font-medium">이익률 15.9%</span>
               </div>
               <div id="kpi-op-profit" class="text-2xl font-medium tabular-nums tracking-tight">-</div>
-              <div id="kpi-item-match" class="text-xs text-[var(--muted-foreground)] tabular-nums">보너스 지급 전 기준</div>
+              <div id="kpi-item-match" class="hidden text-xs text-[var(--muted-foreground)] tabular-nums">보너스 지급 전 기준</div>
             </div>
 
             <div onclick="openKpiDrawer('VAT')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openKpiDrawer('VAT');}" role="button" tabindex="0"
@@ -503,7 +503,7 @@
                 <span id="kpi-vat-badge" class="tabular-nums text-[var(--warning)] font-medium">불공제 3건 제외</span>
               </div>
               <div id="kpi-vat" class="text-2xl font-medium tabular-nums tracking-tight">-</div>
-              <div id="kpi-vat-sub" class="text-xs text-[var(--muted-foreground)] tabular-nums">-</div>
+              <div id="kpi-vat-sub" class="hidden text-xs text-[var(--muted-foreground)] tabular-nums">-</div>
             </div>
 
             <div onclick="openKpiDrawer('NET_PROFIT')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openKpiDrawer('NET_PROFIT');}" role="button" tabindex="0"
@@ -514,7 +514,7 @@
                 <span id="kpi-grant-badge" class="text-[var(--primary)] font-medium">지원사업 2건 포함</span>
               </div>
               <div id="kpi-net-profit" class="text-2xl font-medium tabular-nums tracking-tight text-[var(--primary)]">-</div>
-              <div id="kpi-corp-tax" class="text-xs text-[var(--muted-foreground)] tabular-nums">-</div>
+              <div id="kpi-corp-tax" class="hidden text-xs text-[var(--muted-foreground)] tabular-nums">-</div>
             </div>
           </div>
 
@@ -525,7 +525,7 @@
               <div class="flex flex-wrap items-center justify-between gap-3">
                 <div class="space-y-1">
                   <h2 class="text-sm font-semibold">월별 매출 · 비용 · 영업이익</h2>
-                  <p class="text-xs text-[var(--muted-foreground)] pl-2.5 border-l-2 border-[var(--card-border)]">↳ 단위: 백만원 · 막대에 마우스를 올리면 상세 금액을 확인합니다</p>
+                  <p class="text-xs text-[var(--muted-foreground)] pl-2.5 border-l-2 border-[var(--card-border)]">↳ 단위: 백만원</p>
                 </div>
                 <div class="flex items-center gap-4 text-xs text-[var(--muted-foreground)]">
                   <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-sm inline-block" style="background: var(--chart-1)"></span>매출</span>
@@ -541,7 +541,7 @@
                 <div class="flex items-center justify-between gap-2">
                   <div class="flex items-center gap-2 min-w-0">
                     <h2 class="text-sm font-semibold whitespace-nowrap">한도 · 세무조정 점검</h2>
-                    <span id="tax-checks-count-badge" class="px-1.5 py-0.5 rounded bg-[var(--content)] border border-[var(--card-border)] text-[11px] tabular-nums text-[var(--muted-foreground)] whitespace-nowrap shrink-0">7항목</span>
+                    <span id="tax-checks-count-badge" class="px-1.5 py-0.5 rounded bg-[var(--content)] border border-[var(--card-border)] text-[11px] tabular-nums text-[var(--muted-foreground)] whitespace-nowrap shrink-0 hidden">7항목</span>
                   </div>
                   <div class="flex items-center gap-1 shrink-0">
                     <button type="button" id="btn-toggle-checks" onclick="toggleTaxChecksExpand()" data-tip-title="점검 항목 펼치기/접기" data-tip="기본 3개 핵심 한도 외에 적격증빙·부가세 불공제·가지급금·기부금 등 전체 7개 세무조정 점검 항목을 펼쳐 봅니다."
@@ -592,7 +592,7 @@
               <div class="flex flex-wrap items-center gap-2">
                 <div id="dash-wf-kpi-pills" class="flex flex-wrap items-center gap-1.5"></div>
                 <button type="button" onclick="switchTab('workflow'); setWorkflowSubTab('COMPLETED');" class="btn-secondary h-7 px-2.5 rounded-lg font-medium">완료된 Workflow</button>
-                <button type="button" onclick="switchTab('workflow'); setWorkflowSubTab('GRAPH');" class="btn-secondary h-7 px-2.5 rounded-lg font-medium">그래픽 전체보기</button>
+                <button type="button" onclick="switchTab('workflow'); setWorkflowSubTab('GRAPH');" class="btn-secondary h-7 px-2.5 rounded-lg font-medium">전체Workflow</button>
               </div>
             </div>
             <div id="dash-wf-pipelines" class="space-y-2.5"></div>

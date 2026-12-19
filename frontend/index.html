@@ -559,7 +559,7 @@
 
               <div class="pt-3 border-t border-[var(--card-border)] flex items-center justify-between text-xs">
                 <span class="text-[var(--muted-foreground)]">미확정 전표 처리</span>
-                <button onclick="switchTab('ledger'); setLedgerFilter('UNCONFIRMED');" data-tip-title="미확정 전표 확인" data-tip="AI 신뢰도가 낮거나 확인이 필요한 매입·매출 전표만 모아봅니다." class="btn-secondary px-2.5 py-1.5 rounded-lg inline-flex items-center gap-1.5 font-medium focus-ring">
+                <button onclick="switchTab('ledger'); setLedgerFilter('UNCONFIRMED');" data-tip-title="미확정 전표 확인" data-tip="AI 분류 확신도가 낮거나 확인이 필요한 매입·매출 전표만 모아봅니다." class="btn-secondary px-2.5 py-1.5 rounded-lg inline-flex items-center gap-1.5 font-medium focus-ring">
                   <span data-icon="filter"></span>
                   <span id="dash-unconfirmed-dot" class="dash-status-dot dash-pulse-warn hidden" style="background:var(--warning)"></span>
                   <span id="dash-unconfirmed-cnt" class="tabular-nums">3건 검토</span>
@@ -655,7 +655,7 @@
               <button onclick="setLedgerFilter('EXPENSE')" id="filter-EXPENSE" data-tip-title="비용·경비만" data-tip="관리비, 인건비, 출장비, 판촉비, 접대비, 차량·장비 렌트 등 비용 내역만 모아봅니다." class="ledger-filter px-3 py-1.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 focus-ring">
                 <span data-icon="payroll"></span><span>비용·경비</span>
               </button>
-              <button onclick="setLedgerFilter('UNCONFIRMED')" id="filter-UNCONFIRMED" data-tip-title="검토 필요 내역" data-tip="미확정 상태이거나 분류 신뢰도가 85% 미만인 전표만 걸러냅니다." class="ledger-filter px-3 py-1.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 focus-ring">
+              <button onclick="setLedgerFilter('UNCONFIRMED')" id="filter-UNCONFIRMED" data-tip-title="검토 필요 내역" data-tip="미확정 상태이거나 AI 분류 확신도가 85% 미만인 전표만 걸러냅니다." class="ledger-filter px-3 py-1.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 focus-ring">
                 <span data-icon="alert"></span><span>검토 필요</span>
               </button>
               <button onclick="setLedgerFilter('NON_DEDUCT')" id="filter-NON_DEDUCT" data-tip-title="부가세 불공제" data-tip="접대비·간이영수증·비영업용 승용차 등 매입세액 불공제 항목을 모아서 봅니다." class="ledger-filter px-3 py-1.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 focus-ring">
@@ -704,7 +704,7 @@
                   <th class="py-3 px-3 text-right font-medium whitespace-nowrap">부가세</th>
                   <th class="py-3 px-3 font-medium whitespace-nowrap">세무·회계 계정</th>
                   <th class="py-3 px-3 text-center font-medium whitespace-nowrap">공제 여부</th>
-                  <th class="py-3 px-3 text-right font-medium whitespace-nowrap">신뢰도</th>
+                  <th class="py-3 px-3 text-right font-medium whitespace-nowrap" title="AI가 계정과목을 자동으로 분류할 때 그 분류가 맞을 것으로 본 정도입니다. 85% 미만이면 검토가 필요합니다.">AI 분류 확신도</th>
                   <th class="py-3 px-4 text-center font-medium whitespace-nowrap">확정</th>
                 </tr>
               </thead>

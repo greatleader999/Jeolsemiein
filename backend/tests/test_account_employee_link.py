@@ -90,3 +90,35 @@ def test_account_employee_link_and_resign_lock():
         mine = client.get("/api/auth/users").json()
         assert mine["isAdmin"] is False and len(mine["users"]) == 1 and mine["employees"] == []
         assert client.post("/api/auth/users/auto-link-employees").status_code == 403
+
+
+def test_ledger_row_edit_and_delete():
+    with TestClient(app) as client:
+        assert client.post("/api/auth/login", json={"email": "admin@jeolsemiein.local", "password": "jeolsemiein2026!"}).status_code == 200
+        made = client.post(
+            "/api/ledger",
+            json={"date": "2026-12-15", "evidence": "법인카드", "type": "비용", "vendor": "테스트상점", "desc": "a", "supply": 100000, "vat": 10000, "acct": "소모품비"},
+        )
+        assert made.status_code == 200, made.text
+        tid = made.json()["row"]["id"]
+        assert made.json()["row"]["lockReason"] == ""
+        res = client.patch(f"/api/ledger/{tid}", json={"vendor": "바뀐상점", "supply": 200000, "vat": 20000, "date": "2026-12-16", "confirmed": "Y"})
+        assert res.status_code == 200, res.text
+        row = res.json()["row"]
+        assert (row["vendor"], row["supply"], row["vat"], row["date"], row["confirmed"]) == ("바뀐상점", 200000, 20000, "2026-12-16", "Y")
+        assert client.delete(f"/api/ledger/{tid}").status_code == 200
+        assert client.patch(f"/api/ledger/{tid}", json={"desc": "x"}).status_code == 404
+
+        # 원천 문서와 연결된 전표는 금액을 못 바꾸고 삭제도 막는다
+        from app.database import get_session_factory
+        from app.models import TxLedger
+
+        db = get_session_factory()()
+        try:
+            db.add(TxLedger(tx_id="TX-LOCK-1", tx_date="2026-12-10", evidence_type="전자세금계산서", tx_type="매출", vendor="고객사", description="", supply_amt=1000, vat_amt=100, source_doc_type="SO", source_doc_id="SO-1"))
+            db.commit()
+        finally:
+            db.close()
+        assert client.patch("/api/ledger/TX-LOCK-1", json={"supply": 2000}).status_code == 409
+        assert client.patch("/api/ledger/TX-LOCK-1", json={"acct": "상품매출", "supply": 1000}).status_code == 200
+        assert client.delete("/api/ledger/TX-LOCK-1").status_code == 409

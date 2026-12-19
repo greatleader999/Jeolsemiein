@@ -471,14 +471,19 @@ let headerPopoverKind: 'theme' | 'help' | 'notifications' | null = null;
 let headerPopoverAnchor: HTMLElement | null = null;
 let headerNotifCatFilter = 'ALL';
 let headerNotifReadIds = new Set<string>();
+// 사용자가 지운 알림 (같은 알림이 다시 계산돼 와도 숨긴다)
+let headerNotifDismissedIds = new Set<string>();
 
 function loadReadNotifIds(): void {
   try {
     const email = String(currentUser?.email || 'default').trim().toLowerCase();
     const raw = localStorage.getItem(`jeolse.notif.read.${email}`);
     headerNotifReadIds = new Set(raw ? JSON.parse(raw) : []);
+    const rawDis = localStorage.getItem(`jeolse.notif.dismissed.${email}`);
+    headerNotifDismissedIds = new Set(rawDis ? JSON.parse(rawDis) : []);
   } catch {
     headerNotifReadIds = new Set();
+    headerNotifDismissedIds = new Set();
   }
 }
 
@@ -486,6 +491,7 @@ function saveReadNotifIds(): void {
   try {
     const email = String(currentUser?.email || 'default').trim().toLowerCase();
     localStorage.setItem(`jeolse.notif.read.${email}`, JSON.stringify(Array.from(headerNotifReadIds).slice(-200)));
+    localStorage.setItem(`jeolse.notif.dismissed.${email}`, JSON.stringify(Array.from(headerNotifDismissedIds).slice(-300)));
   } catch {
     // ignore
   }
@@ -598,6 +604,36 @@ function clickHeaderNotif(idx: number, nid: string): void {
   }
   closeHeaderPopover();
   jumpToUnifiedNotif(idx);
+}
+
+// 받은 알림 목록에서 지운 알림을 빼고 분류별 건수를 다시 센다
+function applyNotifDismissals(res: any): any {
+  const all: any[] = Array.isArray(res?.notifications) ? res.notifications : [];
+  const kept = all.filter((n, idx) => !headerNotifDismissedIds.has(String(n.id || n.docCode || idx)));
+  const categoryCounts: Record<string, number> = {};
+  kept.forEach((n) => {
+    categoryCounts[n.category] = (categoryCounts[n.category] || 0) + 1;
+  });
+  return {
+    ...res,
+    notifications: kept,
+    totalCount: kept.length,
+    errorCount: kept.filter((n) => n.severity === 'error').length,
+    warningCount: kept.filter((n) => n.severity === 'warning').length,
+    infoCount: kept.filter((n) => n.severity !== 'error' && n.severity !== 'warning').length,
+    categoryCounts,
+  };
+}
+
+function dismissHeaderNotif(nid: string): void {
+  if (!nid) return;
+  headerNotifDismissedIds.add(nid);
+  saveReadNotifIds();
+  unifiedNotifsCache = applyNotifDismissals(unifiedNotifsCache);
+  syncBellBadges();
+  renderHeaderPopoverBody();
+  const bodyEl = document.getElementById('drawer-body');
+  if (bodyEl && document.getElementById('notif-center-root')) renderNotificationCenterDrawer(bodyEl);
 }
 
 function markAllHeaderNotifsRead(): void {
@@ -2959,7 +2995,7 @@ function renderLedger(): void {
       const idx = ledgerRows.indexOf(r);
       const isChecked = selectedLedgerIds.has(r.id);
       const confColor = r.conf >= 0.85 ? 'var(--success)' : r.conf > 0 ? 'var(--warning)' : 'var(--error)';
-      return `<tr class="hover:bg-[var(--content)]/60">
+      return `<tr class="hover:bg-[var(--content)]/60 ${canEditLedger ? 'cursor-pointer' : ''}" ${canEditLedger ? `onclick="onLedgerRowClick(event, ${idx})" title="클릭하면 이 전표를 수정·삭제할 수 있습니다"` : ''}>
         <td class="py-2.5 pl-3 pr-1 text-center"><input type="checkbox" class="ledger-row-cb accent-[var(--primary)] cursor-pointer" data-txid="${escHtml(r.id)}" ${isChecked ? 'checked' : ''} ${canEditLedger ? `onchange="toggleLedgerRowCheck('${escHtml(r.id)}', this.checked)"` : 'disabled'} aria-label="전표 선택" /></td>
         <td class="py-2.5 px-4 whitespace-nowrap"><div class="font-medium tabular-nums leading-tight">${escHtml(r.date)}</div><div class="text-[var(--muted-foreground)] leading-tight truncate max-w-[115px]">↳ ${escHtml(r.evidence)}</div></td>
         <td class="py-2.5 px-3 whitespace-nowrap">${escHtml(r.type)}</td>
@@ -2984,6 +3020,132 @@ function renderLedger(): void {
     })
     .join('');
   updateLedgerBulkBar();
+}
+
+// ==================== 전표 행 편집 (수정 · 삭제 · 저장) ====================
+let editingLedgerIdx: number | null = null;
+
+function onLedgerRowClick(ev: MouseEvent, idx: number): void {
+  // 행 안의 체크박스·계정 선택·공제·확정 버튼은 그대로 동작하게 둔다
+  if ((ev.target as HTMLElement | null)?.closest('input, select, button, a, label')) return;
+  openLedgerEditModal(idx);
+}
+
+function openLedgerEditModal(idx: number): void {
+  const r = ledgerRows[idx];
+  if (!r || !hasPerm('ledger_edit')) return;
+  openEntryModal('ledger');
+  modalMode = 'ledger_edit';
+  editingLedgerIdx = idx;
+  document.getElementById('modal-title')!.textContent = `전표 수정 · 삭제 (${r.id})`;
+  const form = document.getElementById('modal-form') as HTMLFormElement;
+  const setVal = (name: string, v: unknown) => {
+    const el = form.elements.namedItem(name) as HTMLInputElement | HTMLSelectElement | null;
+    if (!el) return;
+    if (el instanceof HTMLSelectElement && v && !Array.from(el.options).some((o) => o.value === String(v))) {
+      el.insertAdjacentHTML('afterbegin', `<option value="${escHtml(v)}">${escHtml(v)}</option>`);
+    }
+    el.value = String(v ?? '');
+  };
+  setVal('type', r.type);
+  setVal('evidence', r.evidence);
+  setVal('date', r.date);
+  setVal('acct', r.acct);
+  setVal('vendor', r.vendor);
+  setVal('desc', r.desc);
+  setVal('projectCode', r.projectCode || '');
+  setVal('vehicleNo', r.vehicleNo || '');
+  setVal('supply', Number(r.supply) || 0);
+  setVal('vat', Number(r.vat) || 0);
+  setVal('deduct', r.deduct === 'N' ? 'N' : 'Y');
+  (form.elements.namedItem('desc') as HTMLInputElement | null)?.removeAttribute('required');
+  const lock = String(r.lockReason || '');
+  if (lock) {
+    ['type', 'evidence', 'date', 'vendor', 'supply', 'vat'].forEach((n) => {
+      const el = form.elements.namedItem(n) as HTMLInputElement | null;
+      if (el) {
+        el.disabled = true;
+        el.classList.add('opacity-60');
+      }
+    });
+  }
+  const footer = form.querySelector('div.pt-2.flex.justify-end');
+  if (footer) {
+    footer.className = 'pt-2 flex flex-wrap items-center justify-between gap-2';
+    footer.innerHTML = `
+      <button type="button" onclick="deleteEditingLedger()" ${lock ? 'disabled title="' + escHtml(lock) + '"' : ''} class="btn-secondary h-9 px-3 rounded-lg font-medium text-[var(--error)] ${lock ? 'opacity-50 cursor-not-allowed' : ''}">전표 삭제</button>
+      <div class="flex items-center gap-2">
+        <label class="inline-flex items-center gap-1.5 text-[var(--muted-foreground)]"><input type="checkbox" name="confirmed" value="Y" ${r.confirmed === 'Y' ? 'checked' : ''} class="accent-[var(--primary)]" />확정</label>
+        <button type="button" onclick="closeEntryModal()" class="btn-secondary h-9 px-3 rounded-lg font-medium">취소</button>
+        <button type="submit" class="btn-primary h-9 px-4 rounded-lg font-medium">저장</button>
+      </div>`;
+  }
+  const head = form.firstElementChild as HTMLElement | null;
+  if (head) {
+    head.innerHTML = lock
+      ? `↳ ${escHtml(lock)} 이 화면에서는 계정과목·공제·적요·프로젝트·차량번호·확정만 바꿀 수 있습니다.`
+      : '↳ 바꾼 내용은 저장하면 원장·대시보드·부가세·법인세·재무제표 계산에 바로 반영됩니다. 확정을 풀면 계산에서 빠집니다.';
+    if (lock) head.className = 'pl-2.5 border-l-2 border-[var(--warning)] text-[var(--warning)]';
+  }
+}
+
+function refreshAfterLedgerChange(): void {
+  // 원장이 바뀌면 기간 집계·대시보드·세무 점검·재무제표를 모두 다시 계산한다
+  setDashPeriodType(dashPeriodType);
+  renderLedger();
+  renderDashboard();
+  void loadUnifiedNotifications();
+}
+
+async function saveEditingLedger(fd: FormData): Promise<void> {
+  if (editingLedgerIdx === null) return;
+  const r = ledgerRows[editingLedgerIdx];
+  if (!r) return;
+  const payload: any = {
+    acct: fd.get('acct'),
+    deduct: fd.get('deduct'),
+    desc: String(fd.get('desc') ?? r.desc ?? '').trim(),
+    projectCode: String(fd.get('projectCode') || '').trim().toUpperCase(),
+    vehicleNo: String(fd.get('vehicleNo') || '').replace(/\s/g, ''),
+    confirmed: fd.get('confirmed') === 'Y' ? 'Y' : 'N',
+  };
+  if (!r.lockReason) {
+    const vendor = String(fd.get('vendor') || '').trim();
+    if (!vendor) {
+      showToast('거래처 / 가맹점명을 입력하세요');
+      return;
+    }
+    Object.assign(payload, {
+      date: fd.get('date'),
+      evidence: fd.get('evidence'),
+      type: fd.get('type'),
+      vendor,
+      supply: Number(fd.get('supply')) || 0,
+      vat: Number(fd.get('vat')) || 0,
+    });
+  }
+  const res = await apiPatch<{ row: any }>(`/api/ledger/${encodeURIComponent(r.id)}`, payload);
+  if (res?.row) ledgerRows[editingLedgerIdx] = res.row;
+  closeEntryModal();
+  refreshAfterLedgerChange();
+  showToast(`${r.id} 전표를 저장했습니다`);
+}
+
+async function deleteEditingLedger(): Promise<void> {
+  if (editingLedgerIdx === null) return;
+  const r = ledgerRows[editingLedgerIdx];
+  if (!r) return;
+  if (!window.confirm(`${r.date} ${r.vendor} ${fmt(r.supply)} 전표를 삭제할까요? 삭제하면 되돌릴 수 없습니다.`)) return;
+  try {
+    await apiDelete(`/api/ledger/${encodeURIComponent(r.id)}`);
+    ledgerRows = ledgerRows.filter((x) => x.id !== r.id);
+    selectedLedgerIds.delete(r.id);
+    closeEntryModal();
+    refreshAfterLedgerChange();
+    showToast(`${r.id} 전표를 삭제했습니다`);
+  } catch (err: any) {
+    showToast(err?.message || '전표 삭제 실패');
+  }
 }
 
 async function patchLedgerItem(idx: number, patch: any): Promise<void> {
@@ -4741,6 +4903,7 @@ function openEntryModal(mode: string): void {
 
 function closeEntryModal(): void {
   editingEmployeeId = null;
+  editingLedgerIdx = null;
   editingUserId = null;
   const modal = document.getElementById('entry-modal')!;
   modal.classList.add('hidden');
@@ -4935,6 +5098,8 @@ async function submitEntryModal(e: Event): Promise<void> {
       } else {
         showToast('입력한 비용·전표가 데이터베이스 원장에 등록되었습니다');
       }
+    } else if (modalMode === 'ledger_edit') {
+      await saveEditingLedger(fd);
     } else if (modalMode === 'import') {
       const src = String(fd.get('sourceType') || 'HOMETAX_PURCHASE');
       const fileInput = formEl.querySelector('input[name="csvFile"]') as HTMLInputElement | null;
@@ -16662,6 +16827,7 @@ Object.assign(window, {
   setHeaderNotifFilter,
   clickHeaderNotif,
   markAllHeaderNotifsRead,
+  dismissHeaderNotif,
   toggleMobileDrawer,
   toggleAiSessionsSidebar,
   toggleAiSessionsSortOrder,
@@ -16821,6 +16987,8 @@ Object.assign(window, {
   setLedgerFilter,
   renderLedger,
   patchLedgerItem,
+  onLedgerRowClick,
+  deleteEditingLedger,
   runAiClassify,
   setBonusMode,
   setPayrollMonth,
@@ -18913,7 +19081,7 @@ function syncBellBadges(): void {
 async function loadUnifiedNotifications(): Promise<void> {
   try {
     const res = await apiGet<any>('/api/erp/notifications');
-    unifiedNotifsCache = res;
+    unifiedNotifsCache = applyNotifDismissals(res);
     syncBellBadges();
     if (headerPopoverKind === 'notifications') {
       renderHeaderPopoverBody();

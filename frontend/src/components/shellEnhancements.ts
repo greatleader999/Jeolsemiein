@@ -528,7 +528,7 @@ export function buildNotificationPopoverHtml(
                     : n.severity === 'warning'
                       ? 'bg-[var(--warning)]/15 text-[var(--warning)]'
                       : 'bg-[var(--primary)]/15 text-[var(--primary)]';
-                return `<button type="button" onclick="clickHeaderNotif(${idx}, '${escHtml(nid)}')" class="w-full text-left p-2.5 rounded-xl border transition-colors space-y-1 ${
+                return `<div role="button" tabindex="0" onclick="clickHeaderNotif(${idx}, '${escHtml(nid)}')" onkeydown="if(event.key==='Enter'){clickHeaderNotif(${idx}, '${escHtml(nid)}')}" class="w-full text-left p-2.5 rounded-xl border transition-colors space-y-1 cursor-pointer ${
                   isRead
                     ? 'bg-[var(--content)]/45 border-[var(--card-border)] opacity-75 hover:opacity-100'
                     : 'bg-[var(--card)] border-[var(--border)] hover:border-[var(--primary)]'
@@ -538,11 +538,14 @@ export function buildNotificationPopoverHtml(
                       ${!isRead ? `<span class="dash-status-dot" style="background:${n.severity === 'error' ? 'var(--error)' : 'var(--warning)'}"></span>` : ''}
                       <span class="truncate">[${escHtml(n.categoryLabel)}] <span class="font-mono">${escHtml(n.docCode)}</span></span>
                     </span>
-                    <span class="px-1.5 py-0.5 rounded text-[10px] font-semibold shrink-0 ${badgeCls}">${escHtml(n.badge)}</span>
+                    <span class="flex items-center gap-1 shrink-0">
+                      <span class="px-1.5 py-0.5 rounded text-[10px] font-semibold ${badgeCls}">${escHtml(n.badge)}</span>
+                      <button type="button" onclick="event.stopPropagation(); dismissHeaderNotif('${escHtml(nid)}')" aria-label="이 알림 삭제" title="이 알림 삭제" class="w-5 h-5 rounded inline-flex items-center justify-center text-[var(--muted-foreground)] hover:text-[var(--error)] hover:bg-[var(--error)]/10">✕</button>
+                    </span>
                   </div>
                   <div class="font-medium leading-snug">${escHtml(n.title)}</div>
                   <div class="text-[11px] text-[var(--muted-foreground)] truncate">${escHtml(n.detail)}</div>
-                </button>`;
+                </div>`;
               })
               .join('')}
           </div>`

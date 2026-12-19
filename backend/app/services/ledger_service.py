@@ -36,7 +36,32 @@ def serialize_ledger_row(r: TxLedger) -> dict[str, Any]:
         "projectCode": getattr(r, "project_code", "") or "",
         "vehicleNo": getattr(r, "vehicle_no", "") or "",
         "sourceDocType": getattr(r, "source_doc_type", "") or "",
+        "lockReason": ledger_lock_reason(r),
     }
+
+
+# 다른 화면의 문서나 결산 반영에서 만들어진 전표는 금액·거래처를 원장에서 바꾸면 원천 문서와 어긋난다
+LINKED_SOURCE_LABELS = {
+    "SO": "영업 수주",
+    "PO": "구매 발주",
+    "ETAX": "전자세금계산서",
+    "ETAX_CANCEL": "수정세금계산서",
+    "EXPENSE_CLAIM": "경비 지출결의",
+    "RETURN": "반품",
+    "AS_RMA": "AS 유상수리",
+    "FX_REVAL": "외화 환산",
+}
+
+
+def ledger_lock_reason(r: Any) -> str:
+    src = str(getattr(r, "source_doc_type", "") or "").strip().upper()
+    if src:
+        label = LINKED_SOURCE_LABELS.get(src, src)
+        return f"{label} 화면에서 만든 전표라 그 화면에서 고쳐야 합니다."
+    tid = str(getattr(r, "tx_id", "") or "")
+    if re.match(r"^(PAY|INS)-\d{4}-\d{2}$", tid):
+        return "급여 결산 반영으로 만든 전표라 급여 화면에서 다시 결산 반영해야 합니다."
+    return ""
 
 
 def _next_unique_tx_id(db: Session, prefix: str, seq: int) -> str:
@@ -143,6 +168,20 @@ def update_ledger_entry(db: Session, tx_id: str, patch: dict[str, Any]) -> dict[
     row = db.query(TxLedger).filter(TxLedger.tx_id == tx_id).first()
     if not row:
         return None
+    if patch.get("date"):
+        row.tx_date = _normalize_date(patch["date"])
+    if patch.get("evidence"):
+        row.evidence_type = str(patch["evidence"]).strip()[:64]
+    if patch.get("type"):
+        row.tx_type = str(patch["type"]).strip()[:32]
+    if patch.get("vendor") is not None and str(patch["vendor"]).strip():
+        row.vendor = str(patch["vendor"]).strip()[:200]
+    if patch.get("desc") is not None:
+        row.description = str(patch["desc"]).strip()[:500]
+    if patch.get("supply") is not None:
+        row.supply_amt = int(patch["supply"])
+    if patch.get("vat") is not None:
+        row.vat_amt = int(patch["vat"])
     if "acct" in patch and patch["acct"] is not None:
         clean_acct = str(patch["acct"]).strip()
         if clean_acct:

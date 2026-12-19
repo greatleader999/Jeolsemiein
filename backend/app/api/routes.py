@@ -405,6 +405,7 @@ from app.services.ledger_service import (
     classify_pending_transactions,
     import_csv_transactions,
     import_ledger_file,
+    ledger_lock_reason,
     serialize_ledger_row,
     update_ledger_entry,
 )
@@ -519,6 +520,13 @@ class LedgerCreateRequest(BaseModel):
 
 
 class LedgerPatchRequest(BaseModel):
+    date: str | None = None
+    evidence: str | None = None
+    type: Literal["매출", "매입", "비용", "경비", "매출취소", "매입취소"] | None = None
+    vendor: str | None = None
+    desc: str | None = None
+    supply: int | None = None
+    vat: int | None = None
     acct: str | None = None
     deduct: Literal["Y", "N", "y", "n"] | None = None
     confirmed: Literal["Y", "N", "y", "n"] | None = None
@@ -1554,10 +1562,72 @@ def patch_ledger(
     if not existing:
         raise HTTPException(status_code=404, detail="전표를 찾을 수 없습니다.")
     _assert_period_unlocked(db, existing.tx_date)
-    updated = update_ledger_entry(db, tx_id, req.model_dump(exclude_none=True))
+    patch = req.model_dump(exclude_none=True)
+    core_keys = {"date", "evidence", "type", "vendor", "supply", "vat"}
+    changed_core = [
+        k
+        for k in core_keys & patch.keys()
+        if str(patch[k]).strip()
+        != str(
+            {
+                "date": existing.tx_date,
+                "evidence": existing.evidence_type,
+                "type": existing.tx_type,
+                "vendor": existing.vendor,
+                "supply": existing.supply_amt,
+                "vat": existing.vat_amt,
+            }[k]
+        ).strip()
+    ]
+    lock_reason = ledger_lock_reason(existing)
+    if changed_core and lock_reason:
+        raise HTTPException(status_code=409, detail=f"{lock_reason} 일자·구분·증빙·거래처·금액은 여기서 바꿀 수 없습니다.")
+    if "date" in patch:
+        try:
+            date.fromisoformat(str(patch["date"]).strip()[:10])
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail="거래일자는 YYYY-MM-DD 형식이어야 합니다.") from exc
+        _assert_period_unlocked(db, patch["date"])
+    if "vendor" in patch and not str(patch["vendor"]).strip():
+        raise HTTPException(status_code=400, detail="거래처명을 입력하세요.")
+    updated = update_ledger_entry(db, tx_id, patch)
     if not updated:
         raise HTTPException(status_code=404, detail="전표를 찾을 수 없습니다.")
+    record_audit_log(
+        db,
+        actor_email=_user.email,
+        actor_name=_user.name,
+        module="LEDGER",
+        action="UPDATE",
+        entity_type="TX_LEDGER",
+        entity_id=tx_id,
+        summary=f"전표 수정 ({', '.join(sorted(patch.keys()))})",
+    )
     return {"row": updated}
+
+
+@router.delete("/ledger/{tx_id}")
+def delete_ledger(
+    tx_id: str,
+    _user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _require_permission(db, _user, "ledger_edit", "매입·매출·비용 입력 및 수정")
+    try:
+        res = bulk_action_ledger(db, [tx_id], "DELETE", _user)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    record_audit_log(
+        db,
+        actor_email=_user.email,
+        actor_name=_user.name,
+        module="LEDGER",
+        action="DELETE",
+        entity_type="TX_LEDGER",
+        entity_id=tx_id,
+        summary="전표 삭제",
+    )
+    return {"ok": True, "deletedIds": res.get("deletedIds", [])}
 
 
 @router.post("/ledger/import-csv")

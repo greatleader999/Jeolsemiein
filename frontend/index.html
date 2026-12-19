@@ -747,10 +747,10 @@
               <div class="space-y-2">
                 <div class="text-xs text-[var(--muted-foreground)]">배분 기준</div>
                 <div class="grid grid-cols-2 gap-2">
-                  <button onclick="setBonusMode('PROPORTIONAL')" id="bmode-PROPORTIONAL" data-tip-title="기본급 비례 배분" data-tip="각 직원의 월 기본급 비중에 맞춰 전 직원에게 보너스를 나눕니다." class="bmode-btn px-2 py-2 rounded-lg text-xs font-medium flex items-center justify-center gap-1 focus-ring">
+                  <button onclick="setBonusMode('PROPORTIONAL')" id="bmode-PROPORTIONAL" data-tip-title="기본급 비례 배분" data-tip="입력한 보너스 총액을 각 직원의 월 기본급 비중에 맞춰 나눕니다." class="bmode-btn px-2 py-2 rounded-lg text-xs font-medium flex items-center justify-center gap-1 focus-ring">
                     <span data-icon="sliders"></span><span>급여 비례</span>
                   </button>
-                  <button onclick="setBonusMode('INDIVIDUAL')" id="bmode-INDIVIDUAL" data-tip-title="개인별 배분" data-tip="임직원 행을 클릭해 개인별로 입력한 보너스 금액을 그대로 적용합니다." class="bmode-btn px-2 py-2 rounded-lg text-xs font-medium flex items-center justify-center gap-1 focus-ring">
+                  <button onclick="setBonusMode('INDIVIDUAL')" id="bmode-INDIVIDUAL" data-tip-title="개인별 배분" data-tip="당월 상여를 모두 0원으로 비운 뒤, 아래 표의 당월 상여 칸에 사람마다 금액을 입력합니다." class="bmode-btn px-2 py-2 rounded-lg text-xs font-medium flex items-center justify-center gap-1 focus-ring">
                     <span data-icon="user"></span><span>개인별 배분</span>
                   </button>
                 </div>

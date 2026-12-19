@@ -3050,6 +3050,7 @@ function setPayrollMonth(m: number): void {
   const targetMode = (saved?.mode as typeof bonusMode) || (bonusMode === 'INDIVIDUAL' ? 'INDIVIDUAL' : 'PROPORTIONAL');
   const targetTotal = saved ? Number(saved.total || 0) : 0;
   if (slider) setBonusSliderValue(targetTotal);
+  if (targetMode !== 'INDIVIDUAL') proportionalBonusTotal[String(month)] = targetTotal;
   setBonusMode(targetMode, false);
 }
 
@@ -3059,8 +3060,10 @@ function onBonusMonthChange(val: string): void {
 
 function onBonusSliderInput(val: string, exact = false): void {
   if (bonusMode === 'INDIVIDUAL') {
-    // 개인별 배분 중 총액을 고치면 개인별 금액을 새 총액에 맞춰 다시 나눈다
-    distributeBonusToIndividuals(Math.max(0, Math.round(Number(val) || 0)));
+    // 개인별 배분의 총액은 사람별 입력의 합계라서 여기서 바꾸지 않는다
+    showToast('개인별 배분에서는 아래 표의 당월 상여 칸에 사람마다 금액을 입력하세요.');
+    renderPayrollSim();
+    return;
   }
   const slider = document.getElementById('bonus-slider') as HTMLInputElement | null;
   // 끌 때는 10만원 단위로 맞추고, 직접 입력한 금액은 원 단위 그대로 쓴다
@@ -3133,43 +3136,59 @@ function editBonusAmount(): void {
   input.onblur = () => finish(true);
 }
 
-// 개인별 배분으로 바꾸거나 개인별 배분 중 총액을 고치면, 입력한 총액을 개인별 금액으로 나눠 저장한다
-// (기존 개인별 금액이 있으면 그 비율대로, 없으면 기본급 비례로)
-function distributeBonusToIndividuals(total: number): void {
+// 급여 비례 배분에 입력한 월별 총액 (개인별 배분을 다녀와도 되돌리기 위해 보관)
+const proportionalBonusTotal: Record<string, number> = {};
+
+function saveEmployeeCustomBonus(e: any, amount: number): Promise<void> {
   const yearNum = Number(dashYear) || 2026;
-  const emps = getMonthActiveEmployees(yearNum, payrollMonth);
-  if (!emps.length) return;
-  const cur = emps.map((e) => Number(e.customBonus) || 0);
-  const curSum = cur.reduce((s, v) => s + v, 0);
-  if (curSum === total) return;
-  const weights = curSum > 0 ? cur : emps.map((e) => Number(e.base) || 0);
-  const alloc = allocateByWeights(Math.max(0, Math.round(total)), weights.some((w) => w > 0) ? weights : emps.map(() => 1));
-  emps.forEach((e, i) => {
-    if ((Number(e.customBonus) || 0) === alloc[i]) return;
-    e.customBonus = alloc[i];
-    apiPut(`/api/employees/${encodeURIComponent(e.id)}`, {
-      name: e.name,
-      rawType: e.rawType,
-      youth: e.youth,
-      dep: Number(e.dep) || 1,
-      base: Number(e.base) || 0,
-      meal: Number(e.meal) || 0,
-      carAllowance: Number(e.carAllowance) || 0,
-      childcareAllowance: Number(e.childcareAllowance) || 0,
-      childcareKids: Number(e.childcareKids ?? 1),
-      researchAllowance: Number(e.researchAllowance) || 0,
-      customBonus: alloc[i],
-      hireDate: e.hireDate || `${yearNum}-01-01`,
-      resignDate: e.resignDate || ''
-    }).catch(() => showToast(`${e.name} 개인별 보너스 저장 실패`));
+  e.customBonus = amount;
+  return apiPut(`/api/employees/${encodeURIComponent(e.id)}`, {
+    name: e.name,
+    rawType: e.rawType,
+    youth: e.youth,
+    dep: Number(e.dep) || 1,
+    base: Number(e.base) || 0,
+    meal: Number(e.meal) || 0,
+    carAllowance: Number(e.carAllowance) || 0,
+    childcareAllowance: Number(e.childcareAllowance) || 0,
+    childcareKids: Number(e.childcareKids ?? 1),
+    researchAllowance: Number(e.researchAllowance) || 0,
+    customBonus: amount,
+    hireDate: e.hireDate || `${yearNum}-01-01`,
+    resignDate: e.resignDate || ''
+  })
+    .then(() => undefined)
+    .catch(() => showToast(`${e.name} 개인별 상여 저장 실패`));
+}
+
+// 개인별 배분을 누르면 당월 재직자의 개인별 상여를 0원으로 비우고, 표의 당월 상여 칸에서 사람마다 입력한다
+function resetIndividualBonuses(): void {
+  const yearNum = Number(dashYear) || 2026;
+  getMonthActiveEmployees(yearNum, payrollMonth).forEach((e) => {
+    if ((Number(e.customBonus) || 0) !== 0) void saveEmployeeCustomBonus(e, 0);
   });
+}
+
+function onIndividualBonusInput(empId: string, raw: string): void {
+  const e = employeesSample.find((x) => x.id === empId);
+  if (!e) return;
+  const amount = Math.max(0, Math.round(Number(String(raw).replace(/[^0-9]/g, '')) || 0));
+  void saveEmployeeCustomBonus(e, amount).then(() => {
+    syncBonusScheduleCurrentMonth();
+    apiPut('/api/payroll/bonus-schedule', { month: payrollMonth, mode: bonusMode, total: Number(payrollBonusSchedule[String(payrollMonth)]?.total || 0) }).catch(() => {});
+  });
+  syncBonusScheduleCurrentMonth();
+  renderPayrollSim();
 }
 
 function setBonusMode(mIn: 'PROPORTIONAL' | 'EQUAL' | 'STAFF_ONLY' | 'INDIVIDUAL', persist = true): void {
   // 균등·직원만 배분은 없앴다. 예전에 저장된 값은 급여 비례로 본다
   const m: 'PROPORTIONAL' | 'INDIVIDUAL' = mIn === 'INDIVIDUAL' ? 'INDIVIDUAL' : 'PROPORTIONAL';
-  const enteredTotal = Number((document.getElementById('bonus-slider') as HTMLInputElement | null)?.value || 0);
-  if (persist && m === 'INDIVIDUAL' && bonusMode !== 'INDIVIDUAL') distributeBonusToIndividuals(enteredTotal);
+  const sliderEl = document.getElementById('bonus-slider') as HTMLInputElement | null;
+  const monthKey = String(payrollMonth);
+  if (bonusMode === 'PROPORTIONAL' && m === 'INDIVIDUAL') proportionalBonusTotal[monthKey] = Number(sliderEl?.value || 0);
+  if (persist && m === 'INDIVIDUAL' && bonusMode !== 'INDIVIDUAL') resetIndividualBonuses();
+  if (bonusMode === 'INDIVIDUAL' && m === 'PROPORTIONAL' && proportionalBonusTotal[monthKey] !== undefined) setBonusSliderValue(proportionalBonusTotal[monthKey]);
   bonusMode = m;
   document.querySelectorAll<HTMLElement>('.bmode-btn').forEach((btn) => {
     const on = btn.id === 'bmode-' + m;
@@ -4070,7 +4089,11 @@ function renderPayrollSim(): void {
         <td class="py-2.5 px-3 whitespace-nowrap">${escHtml(typeDisplayLabel)}</td>
         <td class="py-2.5 px-3 text-right tabular-nums whitespace-nowrap" title="${isProrated ? escHtml(`일할계산: ${fmt(rawBase)} × ${workedDays}/${daysInMonth}일`) : ''}">${fmt(base)}${ot > 0 ? `<div class="text-[10px] text-[var(--muted-foreground)]">+ 연장수당 ${fmt(ot)}</div>` : ''}</td>
         <td class="py-2.5 px-3 text-right tabular-nums whitespace-nowrap text-[var(--primary)]" title="${escHtml(nonTaxTitle)}">${fmt(nonTaxTotal)}</td>
-        <td class="py-2.5 px-3 text-right tabular-nums font-medium whitespace-nowrap">${fmt(monthBonus)}</td>
+        <td class="py-2.5 px-3 text-right tabular-nums font-medium whitespace-nowrap">${
+          bonusMode === 'INDIVIDUAL'
+            ? `<input type="text" inputmode="numeric" value="${monthBonus ? monthBonus.toLocaleString('ko-KR') : ''}" placeholder="0" aria-label="${escHtml(e.name)} 당월 상여 입력" onclick="event.stopPropagation()" onkeydown="if(event.key==='Enter'){this.blur()}" onchange="onIndividualBonusInput('${escHtml(e.id)}', this.value)" class="w-28 h-7 px-2 rounded-md bg-[var(--content)] border border-[var(--primary)] text-right tabular-nums focus-ring" />`
+            : fmt(monthBonus)
+        }</td>
         <td class="py-2.5 px-3 text-right tabular-nums whitespace-nowrap text-[var(--muted-foreground)] align-top">${fmt(empDeductTotal)}${
           payrollDeductDetail
             ? `<div class="mt-1 space-y-0.5 text-[10px] font-normal">${deductions.map((d) => `<div class="flex justify-between gap-3"><span>${escHtml(d.label)}</span><span>${fmt(d.amount)}</span></div>`).join('')}</div>`
@@ -16750,6 +16773,7 @@ Object.assign(window, {
   onNewUserEmpChange,
   prefillAccountForEmployee,
   autoLinkAccountsToEmployees,
+  onIndividualBonusInput,
   onNewUserAccessLevelChange,
   syncNewUserAccessLevelFromRole,
   setNewUserPermPreset,

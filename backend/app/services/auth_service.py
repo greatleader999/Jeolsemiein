@@ -31,7 +31,7 @@ ASSIGNABLE_PERMISSIONS: list[dict[str, str]] = [
     {"key": "dashboard", "label": "경영 대시보드 조회", "group": "조회", "desc": "손익 KPI, 월별 차트, 세무조정 점검 및 재무제표 열람"},
     {"key": "ledger_view", "label": "매입·매출·비용 조회", "group": "전표", "desc": "세금계산서·법인카드·현금영수증 원장 목록 열람"},
     {"key": "ledger_edit", "label": "매입·매출·비용 입력·수정", "group": "전표", "desc": "신규 전표 등록, CSV·엑셀 업로드, 계정과목·공제여부 변경"},
-    {"key": "payroll", "label": "급여·보너스 관리", "group": "경영·세무·회계", "desc": "직원 급여명세·4대보험·인원 변동·보너스 배분 및 결산 반영"},
+    {"key": "payroll", "label": "급여·보너스 관리", "group": "경영·세무·회계", "desc": "직원 급여명세·4대보험·인원 변동·보너스 배분 및 원장 반영"},
     {"key": "hr_self", "label": "인사 셀프서비스 (ESS·본인)", "group": "경영·세무·회계", "desc": "인사·HR 메뉴 열람, 조직도 확인 및 본인 출퇴근·휴가·증명서 신청"},
     {"key": "hr_team", "label": "팀·부서 인사 결재 (MSS·팀장)", "group": "경영·세무·회계", "desc": "소속 부서·팀원 근태·휴가 조회 및 1차 승인·반려"},
     {"key": "hr_admin", "label": "전사 인사·조직·직무 관리 (HR)", "group": "경영·세무·회계", "desc": "회사별 직무 역할 편집, 부서 조직도, 전사 인사기록·발령 관리"},

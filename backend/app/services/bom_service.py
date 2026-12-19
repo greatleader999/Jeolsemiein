@@ -182,7 +182,7 @@ def check_effectivity_overlap(
     policy: str = "WARN",
 ) -> list[str]:
     if serial_from is not None and serial_to is not None and serial_from > serial_to:
-        raise ValueError("시리얼 유효 구간 시작 번호(serialFromNo)가 종료 번호보다 클 수 없습니다.")
+        raise ValueError("시리얼 적용 구간의 시작 번호가 종료 번호보다 클 수 없습니다.")
 
     candidates = (
         db.query(ErpBomBaseline)
@@ -217,12 +217,12 @@ def check_effectivity_overlap(
 def create_bom_baseline(db: Session, payload: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
     product_code = str(payload.get("productItemCode") or "").strip().upper()
     if not product_code:
-        raise ValueError("대상 품목코드(productItemCode)를 입력하세요.")
+        raise ValueError("대상 품목코드를 입력하세요.")
     item = db.query(ErpItem).filter(ErpItem.item_code == product_code).first()
     product_name = str(payload.get("productName") or (item.name if item else product_code)).strip()
     view_kind = str(payload.get("viewKind") or "EBOM").strip().upper()
     if view_kind not in {"EBOM", "MBOM", "SBOM"}:
-        raise ValueError("viewKind는 EBOM, MBOM, SBOM 중 하나여야 합니다.")
+        raise ValueError("BOM 유형은 EBOM·MBOM·SBOM 중 하나여야 합니다.")
     variant_key = str(payload.get("variantKey") or "STANDARD").strip()
     label = str(payload.get("baselineLabel") or "Rev.A").strip()
     eff_type = str(payload.get("effectivityType") or "DATE").strip().upper()
@@ -243,7 +243,7 @@ def create_bom_baseline(db: Session, payload: dict[str, Any]) -> tuple[dict[str,
 
     occ_inputs = list(payload.get("occurrences") or [])
     if not occ_inputs:
-        raise ValueError("최소 1개 이상의 BOM 구성 품목(occurrences)이 필요합니다.")
+        raise ValueError("BOM 구성 품목이 1개 이상 필요합니다.")
 
     item_map = {it.item_code: it for it in db.query(ErpItem).all()}
     b_id = str(uuid4())
@@ -258,7 +258,7 @@ def create_bom_baseline(db: Session, payload: dict[str, Any]) -> tuple[dict[str,
         okey = str(raw.get("occurrenceKey") or f"{b_id[:8]}-{idx+1:03d}")
         pkey = str(raw.get("parentKey") or "").strip() or None
         if pkey == okey:
-            raise ValueError(f"BOM 순환 참조 오류: occurrenceKey '{okey}'가 자기 자신을 상위 노드로 참조합니다.")
+            raise ValueError(f"BOM 순환 참조: 구성 '{okey}'가 자기 자신을 상위 품목으로 가리킵니다.")
         norm_occs.append(
             {
                 "occurrenceKey": okey,
@@ -676,7 +676,7 @@ def serialize_eco(eco: ErpEcoChangeOrder) -> dict[str, Any]:
 def create_eco_order(db: Session, payload: dict[str, Any], actor: User) -> dict[str, Any]:
     kind = str(payload.get("changeKind") or "ECO").strip().upper()
     if kind not in {"ECR", "ECO", "ECN"}:
-        raise ValueError("changeKind는 ECR, ECO, ECN 중 하나여야 합니다.")
+        raise ValueError("설계변경 유형은 ECR·ECO·ECN 중 하나여야 합니다.")
     title = str(payload.get("title") or "").strip()
     target_code = str(payload.get("targetItemCode") or "").strip().upper()
     if not title or not target_code:
@@ -970,7 +970,7 @@ def sync_bom_with_techmentor(
         db.commit()
         return {"direction": "INBOUND", "alreadySynced": False, "outboxId": ev.id, "warnings": warnings, "bundle": baseline_bundle}
 
-    raise ValueError("direction은 OUTBOUND 또는 INBOUND 이어야 합니다.")
+    raise ValueError("전송 방향은 보내기 또는 받기여야 합니다.")
 
 
 def get_engineering_overview(db: Session) -> dict[str, Any]:

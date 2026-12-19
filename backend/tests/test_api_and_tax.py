@@ -1107,9 +1107,17 @@ def test_employee_edit_and_delete(monkeypatch):
             )
             assert missing_put.status_code == 404
 
-            deleted = client.delete(f"/api/employees/{emp_id}")
+            # 급여를 바꾼 직원은 발령 이력이 남아 삭제 대신 퇴직 처리해야 한다
+            blocked = client.delete(f"/api/employees/{emp_id}")
+            assert blocked.status_code == 409
+            fresh = client.post(
+                "/api/employees",
+                json={"name": "이삭제", "rawType": "REGULAR", "youth": "N", "dep": 1, "base": 3000000, "meal": 200000},
+            ).json()["employee"]["id"]
+            deleted = client.delete(f"/api/employees/{fresh}")
             assert deleted.status_code == 200
             assert deleted.json()["ok"] is True
+            emp_id = fresh
 
             re_delete = client.delete(f"/api/employees/{emp_id}")
             assert re_delete.status_code == 404

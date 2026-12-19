@@ -58,7 +58,7 @@ def _assert_bom_editable(db: Session, baseline_id: str, expected_version: int | 
     if not baseline:
         raise ValueError("BOM 베이스라인을 찾을 수 없습니다.")
     if baseline.state in {"RELEASED", "SUPERSEDED"}:
-        raise ValueError(f"{baseline.state} 상태의 BOM 베이스라인은 직접 수정할 수 없습니다. 'DRAFT 복제'를 먼저 실행하세요.")
+        raise ValueError("확정된 BOM은 직접 수정할 수 없습니다. '편집본 만들기'를 먼저 실행하세요.")
     if expected_version is not None and int(baseline.version or 1) != int(expected_version):
         raise ValueError("버전 충돌: 다른 사용자가 BOM을 수정했습니다. 새로고침 후 다시 시도하세요.")
     return baseline

@@ -347,7 +347,7 @@ def bill_as_ticket(db: Session, *, ticket_id: str, bill_date: str, invoice_no: s
     if not t:
         raise ValueError("AS 티켓을 찾을 수 없습니다.")
     if t.warranty_type != "PAID":
-        raise ValueError("유상 수리(PAID) 티켓만 매출 확정할 수 있습니다.")
+        raise ValueError("유상 수리 건만 매출 확정할 수 있습니다.")
     if float(t.total_charge_krw) <= 0:
         raise ValueError("청구 금액이 0원이어서 매출 확정할 수 없습니다.")
 
@@ -374,6 +374,10 @@ def bill_as_ticket(db: Session, *, ticket_id: str, bill_date: str, invoice_no: s
     linked_other = {
         x.linked_tx_id for x in db.query(ErpAsTicket).filter(ErpAsTicket.id != t.id, ErpAsTicket.linked_tx_id != "").all()
     }
+    # 수주·발주에 연결된 전표와 취소된 세금계산서 전표는 이 청구의 중복 전표가 아니다
+    from app.services.ledger_service import tx_ids_unavailable_for_dedupe
+
+    linked_other |= tx_ids_unavailable_for_dedupe(db) - ({t.linked_tx_id} if t.linked_tx_id else set())
     matched = next(
         (
             row

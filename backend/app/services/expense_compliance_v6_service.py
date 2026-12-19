@@ -363,6 +363,12 @@ def delete_vehicle_log(db: Session, log_id: str, actor: User, is_admin: bool = F
         raise ValueError("운행일지를 찾을 수 없습니다.")
     if not is_admin and row.owner_email != actor.email:
         raise PermissionError("본인이 작성한 운행일지만 삭제할 수 있습니다.")
+    # 승인된 차량비의 운행기록부 근거가 사라지지 않게 막고, 상신 중인 지출결의는 함께 지운다
+    linked = db.query(ErpExpenseClaim).filter(ErpExpenseClaim.id == row.claim_id).first() if row.claim_id else None
+    if linked is not None and linked.state == "APPROVED":
+        raise ValueError("승인된 차량비의 운행일지는 삭제할 수 없습니다. 지출결의 승인을 먼저 취소하세요.")
+    if linked is not None and linked.state in {"SUBMITTED", "DRAFT"}:
+        db.delete(linked)
     log_no = row.log_no
     db.delete(row)
     db.commit()
@@ -537,6 +543,9 @@ def delete_trip_settlement(db: Session, trip_id: str, actor: User, is_admin: boo
     linked = db.query(ErpExpenseClaim).filter(ErpExpenseClaim.id == row.claim_id).first() if row.claim_id else None
     if row.state == "APPROVED" or (linked is not None and linked.state == "APPROVED"):
         raise ValueError("승인 완료된 출장 정산서는 삭제할 수 없습니다.")
+    if linked is not None and linked.state in {"SUBMITTED", "DRAFT"}:
+        # 상신 중인 지출결의만 남으면 나중에 승인되어 근거 없이 원장에 오르므로 함께 지운다
+        db.delete(linked)
     trip_no = row.trip_no
     db.delete(row)
     db.commit()

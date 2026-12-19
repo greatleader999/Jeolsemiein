@@ -842,6 +842,9 @@ def cancel_sales_quote(db: Session, quote_id: str) -> dict[str, Any]:
     if qt.state != "OPEN":
         raise ValueError(f"현재 상태({qt.state})의 견적서는 취소할 수 없습니다.")
     qt.state = "CANCELLED"
+    from app.services.workflow_service import cancel_workflow_case
+
+    cancel_workflow_case(db, qt.workflow_case_id, f"견적 {qt.quote_no} 취소로 결재를 닫았습니다.")
     db.commit()
     return {"ok": True, "quoteNo": qt.quote_no, "state": qt.state}
 
@@ -857,6 +860,23 @@ def cancel_sales_order(db: Session, so_id: str) -> dict[str, Any]:
         raise ValueError("이미 출하된 수량이 있는 수주는 취소할 수 없습니다.")
     if float(so.paid_krw or 0) > 0 or so.linked_tx_id:
         raise ValueError("이미 매출확정 또는 수금 이력이 있는 수주는 취소할 수 없습니다.")
+    from app.models import ErpPurchaseRequest, ErpSalesQuote, ErpWorkOrder
+    from app.services.workflow_service import cancel_workflow_case
+
+    # 진행 중인 작업지시가 있으면 취소할 수 없다. 착수 전 작업지시와 미발주 구매요청은 함께 취소한다
+    wos = db.query(ErpWorkOrder).filter(ErpWorkOrder.so_id == so.id, ErpWorkOrder.state.notin_(["CANCELLED"])).all()
+    running = [w for w in wos if w.state not in {"PLANNED", "RELEASED"} or bool(getattr(w, "materials_issued", False))]
+    if running:
+        raise ValueError(f"진행 중인 작업지시({running[0].wo_no})가 있어 수주를 취소할 수 없습니다. 작업지시를 먼저 정리하세요.")
+    for w in wos:
+        w.state = "CANCELLED"
+    for pr in db.query(ErpPurchaseRequest).filter(ErpPurchaseRequest.so_id == so.id, ErpPurchaseRequest.state == "OPEN").all():
+        pr.state = "CANCELLED"
+    if so.quote_id:
+        qt = db.query(ErpSalesQuote).filter(ErpSalesQuote.id == so.quote_id).first()
+        if qt and qt.state == "CONVERTED":
+            qt.state = "OPEN"
+    cancel_workflow_case(db, so.workflow_case_id, f"수주 {so.so_no} 취소로 결재를 닫았습니다.")
     so.state = "CANCELLED"
     db.commit()
     return {"ok": True, "soNo": so.so_no, "state": so.state}
@@ -873,6 +893,15 @@ def cancel_purchase_order(db: Session, po_id: str) -> dict[str, Any]:
         raise ValueError("이미 입고 처리된 수량이 있는 발주는 취소할 수 없습니다.")
     if po.linked_tx_id:
         raise ValueError("이미 3-Way 매칭 전표가 생성된 발주는 취소할 수 없습니다.")
+    from app.models import ErpPurchaseRequest
+    from app.services.workflow_service import cancel_workflow_case
+
+    for ln in lines:
+        if ln.pr_id:
+            pr = db.query(ErpPurchaseRequest).filter(ErpPurchaseRequest.id == ln.pr_id).first()
+            if pr and pr.state == "ORDERED":
+                pr.state = "OPEN"
+    cancel_workflow_case(db, po.workflow_case_id, f"발주 {po.po_no} 취소로 결재를 닫았습니다.")
     po.state = "CANCELLED"
     db.commit()
     return {"ok": True, "poNo": po.po_no, "state": po.state}

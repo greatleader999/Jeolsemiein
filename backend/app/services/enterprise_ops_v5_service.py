@@ -320,6 +320,16 @@ def delete_project(db: Session, project_id: str) -> dict[str, Any]:
     row = db.query(ErpProject).filter(ErpProject.id == project_id).first()
     if not row:
         raise ValueError("프로젝트를 찾을 수 없습니다.")
+    # 전표·지출결의·출장정산이 이 프로젝트를 가리키면 지울 때 프로젝트 손익에서 원가가 사라진다
+    from app.models import ErpExpenseClaim, ErpTripSettlement
+
+    n_refs = (
+        db.query(TxLedger).filter(TxLedger.project_code == row.project_code).count()
+        + db.query(ErpExpenseClaim).filter(ErpExpenseClaim.project_code == row.project_code).count()
+        + db.query(ErpTripSettlement).filter(ErpTripSettlement.project_code == row.project_code).count()
+    )
+    if n_refs:
+        raise ValueError(f"전표·지출결의 {n_refs}건이 이 프로젝트에 연결되어 있어 삭제할 수 없습니다. 종료 상태로 바꾸세요.")
     db.delete(row)
     db.commit()
     return {"deleted": True, "id": project_id}
@@ -815,6 +825,12 @@ def decide_expense_claim(
                 tx_obj.source_doc_type = "EXPENSE_CLAIM"
                 tx_obj.source_doc_id = row.claim_no
                 tx_obj.project_code = row.project_code
+                # 운행일지에서 올린 차량비는 차량번호를 전표에 넣어 차량별 손금 한도에 잡히게 한다
+                from app.models import ErpVehicleLog
+
+                vlog = db.query(ErpVehicleLog).filter(ErpVehicleLog.claim_id == row.id).first()
+                if vlog is not None and vlog.vehicle_no:
+                    tx_obj.vehicle_no = str(vlog.vehicle_no).replace(" ", "")[:20]
             row.linked_tx_id = ledger_row["id"]
         row.state = "APPROVED"
     else:

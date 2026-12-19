@@ -952,7 +952,8 @@ def _propagate_workflow_decision(db: Session, case: ErpWorkflowCase, *, approved
 
     wtr = db.query(ErpWarehouseTransferOrder).filter(ErpWarehouseTransferOrder.workflow_case_id == case.id).first()
     if wtr:
-        if approved and wtr.state == "REQUESTED":
+        # 반려 뒤 재상신해서 승인된 이동도 승인 상태로 돌린다
+        if approved and wtr.state in {"REQUESTED", "REJECTED"}:
             wtr.state = "APPROVED"
             wtr.approved_by = actor
         elif not approved and wtr.state in {"REQUESTED", "APPROVED"}:
@@ -980,6 +981,26 @@ def _propagate_workflow_decision(db: Session, case: ErpWorkflowCase, *, approved
                 actor,
                 auto_commit=False,
             )
+        if approved and cnt.state == "REJECTED" and abs(float(cnt.diff_qty or 0)) > 1e-9:
+            # 반려로 되돌렸던 실사 차이를 재상신 승인 때 다시 반영한다
+            from app.services.inventory_service import record_inventory_txn
+
+            record_inventory_txn(
+                db,
+                {
+                    "txnType": "ADJUST",
+                    "txnDate": cnt.count_date,
+                    "itemCode": cnt.item_code,
+                    "warehouseCode": cnt.warehouse_code,
+                    "lotNo": cnt.lot_no,
+                    "qty": float(cnt.diff_qty),
+                    "refDocType": "COUNT",
+                    "refDocId": f"{cnt.count_no}-RE{case.cycle}",
+                    "note": f"실사 차이 재상신 승인으로 다시 반영 ({cnt.count_no})",
+                },
+                actor,
+                auto_commit=False,
+            )
         cnt.state = "APPROVED" if approved else "REJECTED"
 
     so = db.query(ErpSalesOrder).filter(ErpSalesOrder.workflow_case_id == case.id).first()
@@ -989,6 +1010,38 @@ def _propagate_workflow_decision(db: Session, case: ErpWorkflowCase, *, approved
     eco = db.query(ErpEcoChangeOrder).filter(ErpEcoChangeOrder.workflow_case_id == case.id).first()
     if eco and approved and eco.state in {"OPEN", "IN_REVIEW"}:
         eco.state = "APPROVED"
+
+
+def cancel_workflow_case(db: Session, case_id: str, reason: str, actor: User | None = None) -> bool:
+    """원천 문서를 취소·삭제하거나 결재 없이 처리했을 때 진행 중인 결재를 닫는다 (커밋은 호출한 쪽이 한다)."""
+    if not case_id:
+        return False
+    case = db.query(ErpWorkflowCase).filter(ErpWorkflowCase.id == case_id).first()
+    if case is None or case.state not in {"ACTIVE", "REWORK"}:
+        return False
+    open_tasks = (
+        db.query(ErpWorkflowCaseTask)
+        .filter(ErpWorkflowCaseTask.case_id == case.id, ErpWorkflowCaseTask.state.in_(["PENDING", "ON_HOLD", "WAITING"]))
+        .all()
+    )
+    for t in open_tasks:
+        t.state = "CANCELLED"
+    case.state = "CANCELLED"
+    case.version += 1
+    db.add(
+        ErpWorkflowCaseEvent(
+            id=str(uuid4()),
+            case_id=case.id,
+            cycle_id=open_tasks[0].cycle_id if open_tasks else "",
+            actor_id=actor.id if actor else 0,
+            actor_name=actor.name if actor else "시스템",
+            task_id="",
+            action="CANCELLED",
+            comment=reason,
+            case_version=case.version,
+        )
+    )
+    return True
 
 
 def act_on_task(
@@ -1053,7 +1106,7 @@ def act_on_task(
         case.version += 1
     elif act == "HOLD":
         if task.state != "PENDING":
-            raise ValueError("진행 중(PENDING)인 태스크만 보류할 수 있습니다.")
+            raise ValueError("결재 대기 중인 단계만 보류할 수 있습니다.")
         task.state = "ON_HOLD"
         task.hold_reason = comment.strip() or "검토 보류"
         task.version += 1
@@ -2025,7 +2078,7 @@ def update_completed_workflow_admin(
     if not case:
         raise ValueError("완료된 워크플로우 케이스를 찾을 수 없습니다.")
     if str(case.state or "").upper() not in COMPLETED_WORKFLOW_STATES:
-        raise ValueError("완료 상태(SUCCEEDED/REJECTED/CANCELLED)인 워크플로우만 완료 보관함에서 수정할 수 있습니다.")
+        raise ValueError("결재가 끝난 문서만 완료 문서함에서 수정할 수 있습니다.")
 
     new_title = str(payload.get("title") or "").strip()
     if new_title:
@@ -2034,8 +2087,9 @@ def update_completed_workflow_admin(
     if new_prio in {"LOW", "NORMAL", "HIGH", "URGENT"}:
         case.priority = new_prio
     new_state = str(payload.get("state") or "").strip().upper()
-    if new_state in COMPLETED_WORKFLOW_STATES:
-        case.state = new_state
+    # 결재 결과(완료·반려·취소)는 보관함에서 바꾸지 않는다. 바꾸면 결재 없이 발주 입고·여신 해제가 열린다
+    if new_state and new_state in COMPLETED_WORKFLOW_STATES and new_state != str(case.state or "").upper():
+        raise ValueError("결재 결과는 완료 문서함에서 바꿀 수 없습니다. 다시 결재가 필요하면 새로 기안하세요.")
 
     cycle_row = (
         db.query(ErpWorkflowCaseCycle)

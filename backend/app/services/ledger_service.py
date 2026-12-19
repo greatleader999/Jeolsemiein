@@ -52,7 +52,23 @@ LINKED_SOURCE_LABELS = {
     "FX_REVAL": "외화 환산",
     "SUBCONTRACT": "외주임가공",
     "DEPRECIATION": "감가상각",
+    "SEVERANCE_ACCRUAL": "퇴직급여충당금 설정",
 }
+
+
+def tx_ids_unavailable_for_dedupe(db: Session) -> set[str]:
+    """매출확정·유상청구·3-Way 매칭이 '이미 있는 전표'로 붙으면 안 되는 전표.
+
+    다른 수주·AS 티켓·발주에 이미 연결된 전표, 그리고 취소된 세금계산서의 원 전표(역전표 -CXL 이 있는 전표)다.
+    """
+    from app.models import ErpAsTicket, ErpEtaxInvoice, ErpPurchaseOrder, ErpSalesOrder
+
+    taken: set[str] = set()
+    for model in (ErpSalesOrder, ErpAsTicket, ErpPurchaseOrder):
+        taken |= {x for (x,) in db.query(model.linked_tx_id).filter(model.linked_tx_id != "").all()}
+    taken |= {x for (x,) in db.query(ErpEtaxInvoice.linked_tx_id).filter(ErpEtaxInvoice.state == "CANCELLED", ErpEtaxInvoice.linked_tx_id != "").all()}
+    taken |= {str(x)[:-4] for (x,) in db.query(TxLedger.tx_id).filter(TxLedger.tx_id.like("%-CXL")).all()}
+    return taken
 
 
 def ledger_lock_reason(r: Any) -> str:
@@ -62,7 +78,7 @@ def ledger_lock_reason(r: Any) -> str:
         return f"{LINKED_SOURCE_LABELS[src]} 화면에서 만든 전표라 그 화면에서 고쳐야 합니다."
     tid = str(getattr(r, "tx_id", "") or "")
     if re.match(r"^(PAY|INS)-\d{4}-\d{2}$", tid):
-        return "급여 결산 반영으로 만든 전표라 급여 화면에서 다시 결산 반영해야 합니다."
+        return "급여 원장 반영으로 만든 전표라 급여 화면에서 다시 결산 반영해야 합니다."
     return ""
 
 

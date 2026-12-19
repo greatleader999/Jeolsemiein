@@ -412,7 +412,7 @@ def get_closing_cockpit(db: Session, period_ym: str) -> dict[str, Any]:
         {
             "stepNo": 5,
             "key": "payroll_post",
-            "title": "당월 급여 · 4대보험 결산 반영",
+            "title": "당월 급여 · 4대보험 원장 반영",
             "status": "DONE" if payroll_cnt > 0 else "ACTION_REQUIRED",
             "pendingCount": 0 if payroll_cnt > 0 else 1,
             "detail": f"{ym} 급여/인건비 전표 {payroll_cnt}건 반영" if payroll_cnt else f"{ym} 급여 결산 전표 미확인",

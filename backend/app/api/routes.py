@@ -1982,6 +1982,25 @@ def update_employee(
         _lock_account_of_resigned(db, emp)
     emp.is_youth = req.youth.upper()
     emp.dependents_count = req.dep
+    if int(req.base or 0) != int(emp.base_salary or 0) and int(emp.base_salary or 0) > 0:
+        # 급여 화면에서 바꾼 급여도 발령 이력(이번 달 1일 시행)으로 남겨, 지난 달 급여가 새 급여로 바뀌지 않게 한다
+        from app.services.hr_profile_doc_service import create_hr_appointment
+
+        try:
+            create_hr_appointment(
+                db,
+                {
+                    "empId": emp.emp_id,
+                    "appType": "SALARY",
+                    "effectiveDate": f"{today_s[:7]}-01",
+                    "newSalaryKrw": int(req.base),
+                    "reason": "급여·보너스 화면에서 급여 변경",
+                    "syncUserRole": False,
+                },
+                _user,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
     emp.base_salary = req.base
     emp.non_tax_meal = req.meal
     emp.non_tax_car = req.carAllowance
@@ -2004,6 +2023,32 @@ def delete_employee(
     emp = db.query(MasterEmployee).filter(MasterEmployee.emp_id == emp_id).first()
     if not emp:
         raise HTTPException(status_code=404, detail="임직원을 찾을 수 없습니다.")
+    # 근태·휴가·발령·경비 등 이력이 있거나 급여가 원장에 반영된 직원은 지우면 이력이 끊긴다. 퇴직 처리로 남긴다
+    from sqlalchemy import func as _f
+
+    from app.database import Base
+
+    refs: list[str] = []
+    for table in Base.metadata.sorted_tables:
+        if table.name == MasterEmployee.__tablename__:
+            continue
+        for col_name in ("emp_id", "manager_emp_id", "employee_id"):
+            col = table.c.get(col_name)
+            if col is None:
+                continue
+            n = db.query(_f.count()).select_from(table).filter(col == emp_id).scalar() or 0
+            if n:
+                refs.append(f"{table.name} {n}건")
+    if db.query(MasterEmployee).filter(MasterEmployee.manager_emp_id == emp_id).count():
+        refs.append("보고 대상 직원")
+    hire_ym = str(emp.hire_date or "")[:7]
+    if hire_ym and db.query(TxLedger).filter(TxLedger.tx_id.like("PAY-%"), TxLedger.tx_id >= f"PAY-{hire_ym}").count():
+        refs.append("원장에 반영된 급여")
+    if refs:
+        raise HTTPException(
+            status_code=409,
+            detail=f"{emp.name} 님은 이력({', '.join(refs[:3])}{' 외' if len(refs) > 3 else ''})이 있어 삭제할 수 없습니다. 퇴사일을 넣어 퇴직 처리하세요.",
+        )
     db.delete(emp)
     db.commit()
     return {"ok": True, "id": emp_id}
@@ -2670,11 +2715,14 @@ async def ai_chat(
         )
 
     if _is_admin_user(db, _user) or user_has_permission(db, _user, "payroll"):
-        emps = db.query(MasterEmployee).all()
+        # 재직자만 센다 (휴직자는 인원에 넣되 급여 합계에서는 뺀다)
+        emps_all = db.query(MasterEmployee).filter(MasterEmployee.status.in_(["ACTIVE", "ON_LEAVE"])).all()
+        emps = [e for e in emps_all if str(e.status or "ACTIVE").upper() == "ACTIVE"]
         enriched_context.setdefault(
             "payrollSummary",
             {
-                "employeeCount": len(emps),
+                "employeeCount": len(emps_all),
+                "onLeaveCount": len(emps_all) - len(emps),
                 "youthCount": sum(1 for e in emps if str(e.is_youth or "N").upper() == "Y"),
                 "monthlyBaseTotal": sum(int(e.base_salary or 0) for e in emps),
             },
@@ -6355,7 +6403,7 @@ def post_inv_transfer_approve(
 ):
     _require_permission(db, current_user, "inv_edit", "창고 이동 승인")
     try:
-        return approve_transfer_order(db, transfer_id, current_user)
+        return approve_transfer_order(db, transfer_id, current_user, is_admin=_is_admin_user(db, current_user))
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -7230,7 +7278,7 @@ def delete_project_route(
     try:
         return delete_project(db, project_id)
     except ValueError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
+        raise HTTPException(status_code=404 if "찾을 수 없" in str(exc) else 409, detail=str(exc)) from exc
 
 
 @router.get("/payroll/month-basis")

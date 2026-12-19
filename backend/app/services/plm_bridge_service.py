@@ -278,7 +278,7 @@ def receive_techmentor_handoff(
 async def retry_outbox_event(db: Session, outbox_id: str) -> dict[str, Any]:
     ev = db.query(ErpPlmSyncOutbox).filter(ErpPlmSyncOutbox.id == outbox_id).first()
     if not ev:
-        raise ValueError("Outbox 이벤트를 찾을 수 없습니다.")
+        raise ValueError("전송 대기 항목을 찾을 수 없습니다.")
     binding = get_or_create_binding(db)
     ev.attempts += 1
     ev.fencing_generation += 1

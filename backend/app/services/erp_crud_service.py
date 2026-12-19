@@ -483,6 +483,9 @@ def delete_sales_order(db: Session, so_id: str) -> dict[str, Any]:
             qt.state = "OPEN"
 
     so_no = so.so_no
+    from app.services.workflow_service import cancel_workflow_case
+
+    cancel_workflow_case(db, so.workflow_case_id, f"수주 {so_no} 삭제로 결재를 닫았습니다.")
     db.query(ErpSalesOrderLine).filter(ErpSalesOrderLine.so_id == so.id).delete(synchronize_session=False)
     db.delete(so)
     db.commit()
@@ -634,6 +637,9 @@ def delete_sales_quote(db: Session, quote_id: str) -> dict[str, Any]:
     if q.state == "CONVERTED":
         raise ValueError("이미 수주(SO)로 전환된 견적서는 삭제할 수 없습니다.")
     q_no = q.quote_no
+    from app.services.workflow_service import cancel_workflow_case
+
+    cancel_workflow_case(db, q.workflow_case_id, f"견적 {q_no} 삭제로 결재를 닫았습니다.")
     db.delete(q)
     db.commit()
     return {"ok": True, "deletedQuoteNo": q_no}
@@ -737,6 +743,9 @@ def delete_purchase_order(db: Session, po_id: str) -> dict[str, Any]:
             if pr and pr.state == "ORDERED":
                 pr.state = "OPEN"
     po_no = po.po_no
+    from app.services.workflow_service import cancel_workflow_case
+
+    cancel_workflow_case(db, po.workflow_case_id, f"발주 {po_no} 삭제로 결재를 닫았습니다.")
     db.query(ErpPurchaseOrderLine).filter(ErpPurchaseOrderLine.po_id == po.id).delete(synchronize_session=False)
     db.delete(po)
     db.commit()

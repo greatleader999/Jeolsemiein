@@ -100,7 +100,8 @@ def test_sprint53_budget_bva_project_pnl_hr_leave_and_expense_claim_e2e(monkeypa
             assert any(n["categoryLabel"] == "예산 초과" and n["docCode"] == "소모품비" for n in notifs)
 
             assert client.delete(f"/api/erp/budgets/{b_id}").status_code == 200
-            assert client.delete(f"/api/erp/projects/{target_prj['id']}").status_code == 200
+            # 전표가 연결된 프로젝트는 지우지 않는다 (프로젝트 손익에서 원가가 사라지므로)
+            assert client.delete(f"/api/erp/projects/{target_prj['id']}").status_code == 409
 
             # 3. HR Attendance overtime pay + Legal Annual Leave request/approval & balance guard
             att_res = client.post(

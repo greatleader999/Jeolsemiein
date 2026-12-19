@@ -359,6 +359,14 @@ def create_sales_order(db: Session, payload: dict[str, Any], actor: User) -> dic
             raise ValueError("견적서(Quote)를 찾을 수 없습니다.")
         if q_row.state == "CONVERTED":
             raise ValueError("이미 수주서(SO)로 전환된 견적서입니다.")
+        if q_row.state != "OPEN":
+            raise ValueError("진행 중인 견적서만 수주로 전환할 수 있습니다.")
+        if q_row.workflow_case_id:
+            from app.models import ErpWorkflowCase
+
+            qcase = db.query(ErpWorkflowCase).filter(ErpWorkflowCase.id == q_row.workflow_case_id).first()
+            if qcase is not None and qcase.state != "SUCCEEDED":
+                raise ValueError("견적 결재(특별 단가·마진 미달)가 승인된 뒤에 수주로 전환할 수 있습니다.")
 
     partner_code = str(payload.get("partnerCode") or (q_row.partner_code if q_row else "")).strip().upper()
     partner = db.query(ErpPartner).filter(ErpPartner.partner_code == partner_code).first()
@@ -478,7 +486,11 @@ def approve_so_credit_hold(db: Session, so_id: str) -> dict[str, Any]:
     if not so:
         raise ValueError("수주서(SO)를 찾을 수 없습니다.")
     if so.state != "HOLD_CREDIT":
-        raise ValueError("여신 보류(HOLD_CREDIT) 상태의 수주서만 해제할 수 있습니다.")
+        raise ValueError("여신 보류 상태의 수주서만 해제할 수 있습니다.")
+    from app.services.workflow_service import cancel_workflow_case
+
+    # 관리자가 결재 없이 직접 해제하면 남은 여신 결재는 닫는다
+    cancel_workflow_case(db, so.workflow_case_id, f"수주 {so.so_no} 여신 보류를 관리자가 직접 해제해 결재를 닫았습니다.")
     so.state = "CONFIRMED"
     db.commit()
     lines = db.query(ErpSalesOrderLine).filter(ErpSalesOrderLine.so_id == so.id).all()
@@ -499,7 +511,7 @@ def ship_sales_order(
     if not so:
         raise ValueError("수주서(SO)를 찾을 수 없습니다.")
     if so.state == "HOLD_CREDIT":
-        raise ValueError("여신한도 초과 보류(HOLD_CREDIT) 상태입니다. 여신 승인 후 출하할 수 있습니다.")
+        raise ValueError("여신한도를 넘어 보류된 수주입니다. 여신 결재가 승인된 뒤 출하할 수 있습니다.")
     if so.state in {"CANCELLED", "CLOSED", "BILLED"}:
         raise ValueError("현재 상태에서는 출하할 수 없습니다.")
 
@@ -636,6 +648,10 @@ def bill_sales_order(db: Session, *, so_id: str, bill_date: str, invoice_no: str
     linked_elsewhere = {
         x.linked_tx_id for x in db.query(ErpSalesOrder).filter(ErpSalesOrder.id != so.id, ErpSalesOrder.linked_tx_id != "").all()
     }
+    # AS 티켓·발주에 연결된 전표와 취소된 세금계산서 전표도 뺀다 (자기 수주 연결은 아래에서 다시 넣는다)
+    from app.services.ledger_service import tx_ids_unavailable_for_dedupe
+
+    linked_elsewhere |= tx_ids_unavailable_for_dedupe(db) - ({so.linked_tx_id} if so.linked_tx_id else set())
     # 이 수주로 이미 매출 확정한 전표는 추가 청구분의 중복 후보에서 뺀다
     linked_elsewhere |= {t.tx_id for t in billed_rows}
     if so.linked_tx_id:

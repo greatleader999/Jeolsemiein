@@ -86,6 +86,17 @@ def test_phase3_sales_quote_credit_ship_bill_dedup_and_ar(monkeypatch):
             assert dup_so["state"] == "HOLD_CREDIT"
             assert dup_so["workflowCaseId"] and dup_so["workflowCaseId"] != hold_so["workflowCaseId"]
 
+            # 보류 수주를 취소하면 진행 중인 여신 결재도 닫힌다
+            assert client.post(f"/api/sales/orders/{dup_so['id']}/cancel").status_code == 200
+            from app.database import get_session_factory
+            from app.models import ErpWorkflowCase
+
+            _db = get_session_factory()()
+            try:
+                assert _db.query(ErpWorkflowCase).filter(ErpWorkflowCase.id == dup_so["workflowCaseId"]).first().state == "CANCELLED"
+            finally:
+                _db.close()
+
             # 3. Single Posting Rule on SO-2026-001 (SHIPPED 20 EA @ 480,000 = 9,600,000)
             so1 = next(o for o in ov["orders"] if o["soNo"] == "SO-2026-001")
             before_cnt = len(client.get("/api/bootstrap").json()["ledgerRows"])

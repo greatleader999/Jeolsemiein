@@ -411,11 +411,12 @@ def match_po_invoice_3way(
         db.query(TxLedger)
         .filter(
             TxLedger.tx_type == "매입",
-            TxLedger.tx_date == inv_date,
             TxLedger.vendor == po.partner_name,
         )
         .all()
     )
+    # 같은 날 입력한 전표, 또는 입고 전에 먼저 등록한 매입 세금계산서 전표(날짜 무관)를 같은 매입으로 본다
+    existing_tx = [t for t in existing_tx if t.tx_date == inv_date or t.source_doc_type == "ETAX"]
     # 다른 문서(수주·다른 발주·반품 등)에 이미 연결된 전표는 이 발주의 중복 전표로 보지 않는다
     linked_elsewhere = {
         x.linked_tx_id for x in db.query(ErpPurchaseOrder).filter(ErpPurchaseOrder.id != po.id, ErpPurchaseOrder.linked_tx_id != "").all()
@@ -425,6 +426,9 @@ def match_po_invoice_3way(
         t.tx_id
         for t in db.query(TxLedger).filter(TxLedger.source_doc_type == "PO", TxLedger.source_doc_id == po.po_no).all()
     }
+    from app.services.ledger_service import tx_ids_unavailable_for_dedupe
+
+    linked_elsewhere |= tx_ids_unavailable_for_dedupe(db) - ({po.linked_tx_id} if po.linked_tx_id else set())
     if po.linked_tx_id:
         linked_elsewhere.add(po.linked_tx_id)
     matched_existing = next(
@@ -433,7 +437,7 @@ def match_po_invoice_3way(
             for t in existing_tx
             if abs(int(t.supply_amt) - inv_supply_int) <= 10
             and t.tx_id not in linked_elsewhere
-            and not (t.source_doc_type and str(t.source_doc_id or "") != po.po_no)
+            and (t.source_doc_type == "ETAX" or not (t.source_doc_type and str(t.source_doc_id or "") != po.po_no))
         ),
         None,
     )

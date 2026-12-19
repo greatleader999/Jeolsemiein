@@ -146,7 +146,7 @@ def get_quality_overview(db: Session) -> dict[str, Any]:
 def create_ncr_report(db: Session, payload: dict[str, Any], actor: User, *, auto_commit: bool = True) -> ErpNcrReport:
     item_code = str(payload.get("itemCode") or "").strip().upper()
     if not item_code:
-        raise ValueError("부적합 대상 품목코드(itemCode)를 입력하세요.")
+        raise ValueError("부적합 대상 품목코드를 입력하세요.")
     item = db.query(ErpItem).filter(ErpItem.item_code == item_code).first()
     item_name = str(payload.get("itemName") or (item.name if item else item_code))
     src_type = str(payload.get("sourceType") or "IQC").strip().upper()
@@ -202,7 +202,7 @@ def create_ncr_report(db: Session, payload: dict[str, Any], actor: User, *, auto
 def record_qc_inspection(db: Session, payload: dict[str, Any], actor: User) -> dict[str, Any]:
     insp_type = str(payload.get("inspType") or "IQC").strip().upper()
     if insp_type not in {"IQC", "IPQC", "OQC"}:
-        raise ValueError("검사 구분(inspType)은 IQC, IPQC, OQC 중 하나여야 합니다.")
+        raise ValueError("검사 구분은 수입검사(IQC)·공정검사(IPQC)·출하검사(OQC) 중 하나여야 합니다.")
     item_code = str(payload.get("itemCode") or "").strip().upper()
     item = db.query(ErpItem).filter(ErpItem.item_code == item_code).first()
     if not item:
@@ -320,7 +320,7 @@ def dispose_ncr(
         raise ValueError("부적합 보고서(NCR)를 찾을 수 없습니다.")
     disp = disposition.strip().upper()
     if disp not in {"USE_AS_IS", "REWORK", "RETURN_VENDOR", "SCRAP"}:
-        raise ValueError("처분 구분은 USE_AS_IS, REWORK, RETURN_VENDOR, SCRAP 중 하나여야 합니다.")
+        raise ValueError("처분은 특채·재작업·공급사 반품·폐기 중 하나여야 합니다.")
     if ncr.state == "CLOSED":
         raise ValueError("이미 처분이 끝난 NCR입니다.")
 

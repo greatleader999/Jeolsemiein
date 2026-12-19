@@ -441,7 +441,7 @@ def list_return_orders(db: Session) -> dict[str, Any]:
 def create_return_order(db: Session, payload: dict[str, Any], actor_email: str) -> dict[str, Any]:
     kind = str(payload.get("returnKind") or "SALES_RETURN").strip().upper()
     if kind not in {"SALES_RETURN", "PURCHASE_RETURN"}:
-        raise ValueError("반품 유형은 SALES_RETURN 또는 PURCHASE_RETURN 이어야 합니다.")
+        raise ValueError("반품 유형은 매출 반품 또는 매입 반품이어야 합니다.")
 
     ret_date = str(payload.get("returnDate") or datetime.now(timezone.utc).date().isoformat())[:10]
     assert_period_unlocked(db, ret_date)

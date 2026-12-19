@@ -87,6 +87,22 @@ def _row_recognized_cost(row: dict[str, Any]) -> int:
     return sup
 
 
+def _compact_context_json(context: dict[str, Any], limit: int) -> str:
+    """ERP 근거(erpIntelligence)와 원장 집계(liveLedger)를 앞에 두고, 길이를 넘으면 뒤쪽 섹션부터 통째로 뺀다.
+
+    문자열 중간을 자르면 JSON 이 깨지고 맨 뒤에 붙은 ERP 근거부터 사라지므로 섹션 단위로 줄인다.
+    """
+    priority = ["erpIntelligence", "liveLedger"]
+    ordered = {k: context[k] for k in priority if k in context}
+    ordered.update({k: v for k, v in context.items() if k not in ordered})
+    keys = list(ordered.keys())
+    text = json.dumps(ordered, ensure_ascii=False)
+    while len(text) > limit and len(keys) > 1:
+        keys.pop()
+        text = json.dumps({k: ordered[k] for k in keys}, ensure_ascii=False)
+    return text[:limit]
+
+
 def _summarize_period_rows(rows: list[dict[str, Any]]) -> dict[str, Any]:
     revenue = 0
     total_cost = 0
@@ -96,12 +112,17 @@ def _summarize_period_rows(rows: list[dict[str, Any]]) -> dict[str, Any]:
     group_totals: dict[str, int] = defaultdict(int)
     acct_totals: dict[tuple[str, str], list[int]] = {}  # (acct, group) -> [amount, count]
 
+    # 대시보드와 같은 기준: 미확정 전표와 영업외 계정(외화환산·외환차손익·이자)은 영업 손익에서 뺀다
+    non_op_accts = {"외화환산이익", "외화환산손실", "외환차익", "외환차손", "이자수익", "이자비용"}
     for r in rows:
         t = str(r.get("type") or "")
         sup = int(r.get("supply") or 0)
         v = int(r.get("vat") or 0)
         if str(r.get("confirmed") or "N").upper() != "Y":
             unconfirmed += 1
+            continue
+        if str(r.get("acct") or "") in non_op_accts:
+            continue
         if t == "매출":
             revenue += sup
             vat_out += v
@@ -764,7 +785,7 @@ async def answer_jeolse_ai(
         "'관리비' 질문 시에는 `focusedPeriod.adminExpenseSummary`를 활용해 순수 `관리비` 계정 내역과 `일반관리비·지급수수료` 그룹 내역을 구분해 설명하고, "
         "후속 질문(대명사) 시 대화 이력과 `inheritedEntity`의 엔티티를 자연스럽게 이어서 답변하세요."
     )
-    compact_ctx = json.dumps(context or {}, ensure_ascii=False)[:32000]
+    compact_ctx = _compact_context_json(context or {}, 32000)
     history_turns = _normalize_history_turns(history)
     history_lines = [
         f"- {'사용자' if t['role'] == 'user' else '절세AI'}: {t['text'][:500]}"

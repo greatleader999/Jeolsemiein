@@ -978,7 +978,7 @@ export class WorkflowStudioController {
     const newBpModalHtml = this.showNewModal
       ? `<div class="shrink-0 p-3.5 rounded-xl bg-[var(--card)] border border-[var(--primary)] space-y-2.5 text-xs">
           <div class="flex items-center justify-between">
-            <span class="font-semibold">새 워크플로우 블루프린트 생성</span>
+            <span class="font-semibold">새 결재 양식 만들기</span>
             <button type="button" id="wf-studio-new-cancel" class="text-[var(--muted-foreground)] hover:text-[var(--foreground)]">닫기</button>
           </div>
           <div class="grid grid-cols-1 md:grid-cols-3 gap-2">
@@ -1053,7 +1053,7 @@ export class WorkflowStudioController {
           </div>
         </div>`
       : `<div class="shrink-0 flex items-center justify-between px-3 py-2 rounded-xl bg-[var(--warning)]/10 border border-[var(--warning)]/30 text-xs text-[var(--warning)]">
-          <span>이 블루프린트는 종료(RETIRED) 상태라 읽기 전용으로 표시됩니다.</span>
+          <span>이 결재 양식은 종료되어 읽기 전용입니다.</span>
           <button type="button" id="wf-studio-toggle-insp" class="btn-secondary h-7 px-2.5 rounded text-[11px]">${this.inspectorOpen ? '속성 접기' : '속성 열기'}</button>
         </div>`;
 
@@ -1079,7 +1079,7 @@ export class WorkflowStudioController {
     root.innerHTML = `<div class="grid grid-cols-1 lg:grid-cols-12 gap-3 items-stretch lg:h-[calc(var(--app-dvh,100vh)-192px)] min-h-[600px]">
       <aside class="lg:col-span-3 flex flex-col min-h-0 max-h-[300px] lg:max-h-none lg:h-full p-3 rounded-xl bg-[var(--card)] border border-[var(--card-border)] space-y-2.5">
         <div class="shrink-0 flex items-center justify-between gap-2">
-          <div class="text-xs font-semibold">워크플로우 블루프린트 <span class="text-[var(--muted-foreground)] font-normal">(${filteredBps.length})</span></div>
+          <div class="text-xs font-semibold">결재 양식 <span class="text-[var(--muted-foreground)] font-normal">(${filteredBps.length})</span></div>
           <button type="button" id="wf-studio-open-new" class="btn-primary h-7 px-2.5 rounded-lg text-xs font-medium">+ 신규 작성</button>
         </div>
         <input id="wf-studio-bp-filter" type="search" value="${e(this.bpFilter)}" placeholder="코드·프로세스명 검색..." class="shrink-0 w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] text-xs" />
@@ -2444,7 +2444,7 @@ export class WorkflowStudioController {
       await this.host.apiFetch(`/workflow/blueprints/${encodeURIComponent(bp.id)}/retire`, {
         method: 'POST',
       });
-      this.host.showToast(`${bp.code} 블루프린트를 종료(RETIRED)했습니다.`);
+      this.host.showToast(`${bp.code} 결재 양식을 종료했습니다.`);
       this.dirty = false;
       await this.host.onBlueprintsChanged();
       await this.mount(bp.id);
@@ -2460,7 +2460,7 @@ export class WorkflowStudioController {
       await this.host.apiFetch(`/workflow/blueprints/${encodeURIComponent(bp.id)}`, {
         method: 'DELETE',
       });
-      this.host.showToast(`${bp.code} 블루프린트를 삭제했습니다.`);
+      this.host.showToast(`${bp.code} 결재 양식을 삭제했습니다.`);
       this.activeId = '';
       this.dirty = false;
       await this.host.onBlueprintsChanged();

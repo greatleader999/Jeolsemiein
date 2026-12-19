@@ -196,7 +196,7 @@ const TABS = [
   { id: 'purchasing', group: 'ERP', label: '구매', meta: '구매요청(PR) · 발주(PO) · 입고(GR) · 3-Way 매칭 원장 자동반영', icon: 'purchasing', tip: '자재 발주와 입고를 처리하고 3-Way Matching 검증 후 매입 전표를 원장에 자동 반영합니다.' },
   { id: 'inventory', group: 'ERP', label: '자재 · 재고', meta: '다중 창고 · Lot 추적 · 이동평균 원가 · DDMRP 안전재고 경보', icon: 'inventory', tip: '창고별 Lot 재고, 이동평균 원가, DDMRP 안전재고 경보 및 부족자재 PR 생성을 처리합니다.' },
   { id: 'quality', group: 'ERP', label: '품질 · QM', meta: '수입·공정·출하 검사 · NCR · CAPA 8D · 계측기 교정', icon: 'quality', tip: 'IQC/IPQC/OQC 검사, 부적합 MRB 처분, CAPA 8D, 계측기 교정 및 설계 ECR 승격을 관리합니다.' },
-  { id: 'as', group: 'ERP', label: 'AS · 서비스', meta: '시리얼 · 보증 · RMA · S-BOM 부품 출고 · 유상 정산', icon: 'asService', tip: '출하 시리얼 보증 관리, S-BOM 부품 출고 수리, 유상 AS 매출 확정 및 품질 NCR 연계를 처리합니다.' },
+  { id: 'as', group: 'ERP', label: 'AS · 서비스', meta: '시리얼 · 보증 · RMA · SBOM 부품 출고 · 유상 정산', icon: 'asService', tip: '출하 시리얼 보증 관리, SBOM 부품 출고 수리, 유상 AS 매출 확정 및 품질 NCR 연계를 처리합니다.' },
   { id: 'mdm', group: 'ERP', label: '기준정보 · MDM', meta: '품목·거래처·다중통화·회계월마감', icon: 'mdm', tip: 'ERP 공용 품목·거래처 마스터, 환율 및 회계 기간 잠금을 관리합니다.' },
   { id: 'settings', group: 'SYS', label: '설정', meta: '기업 프로필·DB서버·AI·PLM 연계', icon: 'settings', tip: '사업자 정보, AI 공급자, 계정 권한 및 TechMentor PLM 연계를 관리합니다.' },
   { id: 'accounts', group: 'SYS', label: '계정 관리', meta: '로그인 계정 · 접근 권한 · 인사 임직원 연결 (관리자 전용)', icon: 'lock', tip: '사용자 계정을 추가·잠금하고 메뉴 권한과 인사 임직원 연결을 관리합니다. 관리자만 볼 수 있습니다.' }
@@ -257,7 +257,7 @@ let PERMISSION_CATALOG: PermissionDef[] = [
   { key: 'dashboard', label: '경영 대시보드 조회', group: '조회', desc: '손익 KPI, 월별 차트, 세무조정 점검 및 재무제표 열람' },
   { key: 'ledger_view', label: '매입·매출·비용 조회', group: '전표', desc: '세금계산서·법인카드·현금영수증 원장 목록 열람' },
   { key: 'ledger_edit', label: '매입·매출·비용 입력·수정', group: '전표', desc: '신규 전표 등록, CSV·엑셀 업로드, 계정과목·공제여부 변경' },
-  { key: 'payroll', label: '급여·보너스 관리', group: '경영·세무·회계', desc: '직원 급여명세·4대보험·인원 변동·보너스 배분 및 결산 반영' },
+  { key: 'payroll', label: '급여·보너스 관리', group: '경영·세무·회계', desc: '직원 급여명세·4대보험·인원 변동·보너스 배분 및 원장 반영' },
   { key: 'hr_self', label: '인사 셀프서비스 (ESS·본인)', group: '경영·세무·회계', desc: '인사·HR 메뉴 열람, 조직도 확인 및 본인 출퇴근·휴가·증명서 신청' },
   { key: 'hr_team', label: '팀·부서 인사 결재 (MSS·팀장)', group: '경영·세무·회계', desc: '소속 부서·팀원 근태·휴가 조회 및 1차 승인·반려' },
   { key: 'hr_admin', label: '전사 인사·조직·직무 관리 (HR)', group: '경영·세무·회계', desc: '회사별 직무 역할 편집, 부서 조직도, 전사 인사기록·발령 관리' },
@@ -279,11 +279,11 @@ let PERMISSION_CATALOG: PermissionDef[] = [
   { key: 'sales_view', label: '영업·견적·수주·채권 조회', group: 'ERP', desc: '견적·수주 잔고, 가용재고(ATP) 및 매출채권 현황 열람' },
   { key: 'sales_edit', label: '견적·수주·출하·매출확정·수금', group: 'ERP', desc: '견적·수주 등록, 출하, 매출확정 원장 반영 및 수금 처리' },
   { key: 'prod_view', label: '생산·MRP·작업지시 조회', group: 'ERP', desc: 'MRP 자재소요 전개, 작업지시 및 공정실적(MES) 현황 열람' },
-  { key: 'prod_edit', label: 'MRP 전개·작업지시·공정실적·완료입고', group: 'ERP', desc: '작업지시 생성, 자재불출, MES 보고 및 완제품 입고' },
+  { key: 'prod_edit', label: 'MRP 전개·작업지시·공정실적·생산입고', group: 'ERP', desc: '작업지시 생성, 자재불출, MES 보고 및 완제품 입고' },
   { key: 'qc_view', label: '품질·검사·NCR·CAPA 조회', group: 'ERP', desc: '수입/공정/출하 검사, NCR, CAPA 8D 및 계측기 교정 현황 열람' },
   { key: 'qc_edit', label: '품질검사·NCR·CAPA·교정 처리', group: 'ERP', desc: '품질검사 등록, NCR 처분, CAPA 조치 및 설계 ECR 승격' },
-  { key: 'as_view', label: 'AS·시리얼·보증·RMA 조회', group: 'ERP', desc: '고객 시리얼 자산, 보증 기간, RMA 접수 및 S-BOM 부품 현황 열람' },
-  { key: 'as_edit', label: 'AS 접수·S-BOM 부품출고·유상정산', group: 'ERP', desc: '시리얼 등록, RMA 수리 부품 출고, 유상 매출확정 및 NCR 연계' }
+  { key: 'as_view', label: 'AS·시리얼·보증·RMA 조회', group: 'ERP', desc: '고객 시리얼 자산, 보증 기간, RMA 접수 및 SBOM 부품 현황 열람' },
+  { key: 'as_edit', label: 'AS 접수·SBOM 부품출고·유상정산', group: 'ERP', desc: '시리얼 등록, RMA 수리 부품 출고, 유상 매출확정 및 NCR 연계' }
 ];
 let DEFAULT_USER_PERMISSIONS: string[] = [
   'dashboard',
@@ -1652,7 +1652,7 @@ function computeTaxAdjustments(stats: any, taxableBase: number, grantIncomeAdd =
   return [
     {
       id: 'ENT',
-      title: `접대비 한도 (${companyProfile.isSme ? '중소' : '일반'} · 매출 연동)`,
+      title: `기업업무추진비 한도 (${companyProfile.isSme ? '중소' : '일반'} · 매출 연동)`,
       valueText: `${fmt(entUsed)} / 한도 ${fmt(ent.periodLimit)}`,
       pct: ent.periodLimit > 0 ? clampPct((qualifiedEntUsed / ent.periodLimit) * 100) : entUsed > 0 ? 100 : 0,
       colorVar: entDisallowed > 0 ? 'var(--error)' : qualifiedEntUsed > ent.periodLimit * 0.8 ? 'var(--warning)' : 'var(--success)',
@@ -1690,18 +1690,18 @@ function computeTaxAdjustments(stats: any, taxableBase: number, grantIncomeAdd =
         ? `운행기록부 작성 적용: 차량 렌트 감가상각 상당액(70%, ${fmt(carEvalUsed)}) 기준 연 800만 × ${car.count}대 한도 적용`
         : `운행기록부 미작성 적용: 차량유지·렌트 합계(${fmt(carUsed)}) 기준 대당 연 1,500만 × ${car.count}대 한도 적용`,
       formula: `총 한도 = 보유 대수(${car.count}대) × 대당 ${companyProfile.vehicleLogWritten ? '800만(감가상각)' : '1,500만'} × (조회월/12)`,
-      actionHint: '차량별 연간 비용이 1,500만원을 넘으면 운행기록부 작성 및 임직원 전용보험 가입으로 전액 손금 인정을 받으세요.'
+      actionHint: '임직원 전용보험에 가입하고 운행기록부를 작성하면 업무사용비율만큼 손금으로 인정됩니다 (감가상각비는 연 800만원 한도).'
     },
     {
       id: 'BRACKET',
-      title: isIndivMode ? '종소세 8,800만 구간' : '법인세 2억원 구간',
+      title: isIndivMode ? '종합소득세 8,800만원 구간' : '법인세 2억원 구간',
       valueText: `${fmt(taxableBase)} / ${isIndivMode ? '8,800만' : '2억'}`,
       pct: Math.min(100, (Math.max(0, taxableBase) / threshold) * 100),
       colorVar: taxableBase > threshold ? 'var(--warning)' : 'var(--success)',
       status: taxableBase > threshold ? '상위 세율 구간' : '저율 구간 유지',
       law: isIndivMode ? '소득세법 제55조' : '법인세법 제55조',
       desc: isIndivMode ? '과세표준 8,800만원 초과 시 세율이 24% → 35%로 상승합니다.' : `과세표준 2억원 이하 ${Math.round(corpTaxRates()[0] * 100)}%(지방세 포함 ${(corpTaxRates()[0] * 110).toFixed(1)}%), 초과분 ${Math.round(corpTaxRates()[1] * 100)}%가 적용됩니다.`,
-      formula: '과세표준 = 영업이익 + 손금불산입(접대비·차량·기부금·인정이자·퇴직급여충당금) + 익금산입 지원금',
+      formula: '과세표준(추정) = 영업이익 + 영업외손익 + 손금불산입(기업업무추진비·차량·기부금·인정이자·퇴직급여충당금) + 익금산입 지원금',
       actionHint: '성과급 지급·R&D 공제로 저율 구간 유지 여부를 시뮬레이션하세요.'
     },
     {
@@ -1710,10 +1710,10 @@ function computeTaxAdjustments(stats: any, taxableBase: number, grantIncomeAdd =
       valueText: `${nonQualRows.length}건 · ${fmt(nonQualSum)}`,
       pct: nonQualRows.length > 0 ? Math.min(100, nonQualRows.length * 25) : 0,
       colorVar: nonQualEntSum > 0 ? 'var(--error)' : nonQualRows.length > 0 ? 'var(--warning)' : 'var(--success)',
-      status: nonQualEntSum > 0 ? '접대비 불산입 + 가산세 주의' : nonQualRows.length > 0 ? `가산세 위험 ${fmt(nonQualPenalty)}` : '이상 없음',
+      status: nonQualEntSum > 0 ? '기업업무추진비 불산입 + 가산세 주의' : nonQualRows.length > 0 ? `가산세 위험 ${fmt(nonQualPenalty)}` : '이상 없음',
       law: isIndivMode ? '소득세법 제160조의2 / 제81조의6' : '법인세법 제116조 / 제75조의5',
-      desc: '인건비·4대보험 등 법정 제외 항목 외 3만원 초과 비적격 일반경비는 2% 가산세, 접대비는 전액 손금불산입됩니다.',
-      formula: '일반경비 가산세 = (미수취 총액 − 접대비 미수취액) × 2%',
+      desc: '인건비·4대보험 등 법정 제외 항목 외 3만원 초과 비적격 일반경비는 2% 가산세, 기업업무추진비는 전액 손금불산입됩니다.',
+      formula: '일반경비 가산세 = (미수취 총액 − 기업업무추진비 미수취액) × 2%',
       actionHint: '계좌이체 내역·청첩장 보관 및 법인카드·현금영수증 전환으로 가산세를 예방하세요.'
     },
     {
@@ -2037,7 +2037,7 @@ const DEFAULT_DASHBOARD_GAUGES = ['op_margin', 'corp_tax_200m', 'ent_limit'];
 const DASHBOARD_GAUGES: Array<{ id: string; label: string; desc: string }> = [
   { id: 'op_margin', label: '영업이익률 계기판', desc: '목표 영업이익률 대비 실적' },
   { id: 'corp_tax_200m', label: '과세표준 세율 구간', desc: '법인 2억(2026년 10%·20%) / 개인 8,800만' },
-  { id: 'ent_limit', label: '접대비 한도 소진율', desc: '중소·일반 매출 한도 대비 사용률' },
+  { id: 'ent_limit', label: '기업업무추진비 한도 소진율', desc: '중소·일반 매출 한도 대비 사용률' },
   { id: 'car_limit', label: '업무용 승용차 한도', desc: '보유 대수·운행일지 기준 한도율' },
   { id: 'gross_margin', label: '매출총이익률', desc: '(매출 − 매출원가) ÷ 매출액' },
   { id: 'labor_ratio', label: '매출 대비 인건비율', desc: '급여·4대보험·복리후생 비중' },
@@ -2217,7 +2217,7 @@ function renderDashboardDials(
       }),
     corp_tax_200m: (idx) =>
       buildDialCard({
-        title: isIndiv ? '종소세 8,800만 구간' : '법인세 2억원 구간',
+        title: isIndiv ? '종합소득세 8,800만원 구간' : '법인세 2억원 구간',
         meta: `${isIndiv ? '개인 24%' : `${Math.round(corpTaxRates()[0] * 100)}%`} vs ${isIndiv ? '35%' : `${Math.round(corpTaxRates()[1] * 100)}%`}`,
         valueText: `${taxBaseMan}만`,
         subText: isLowTax ? '저율 구간 안정' : '상위 세율 구간',
@@ -2235,14 +2235,14 @@ function renderDashboardDials(
       }),
     ent_limit: (idx) =>
       buildDialCard({
-        title: '접대비 한도 소진율',
+        title: '기업업무추진비 한도 소진율',
         meta: `${companyProfile.isSme ? '중소' : '일반'} · 한도 ${Math.round(entLimit / 10000).toLocaleString('ko-KR')}만`,
         valueText: `${(entRatio * 100).toFixed(1)}%`,
         subText: `사용 ${Math.round(entUsed / 10000).toLocaleString('ko-KR')}만 / ${Math.round(entLimit / 10000).toLocaleString('ko-KR')}만`,
         ratio: entRatio,
         zones: [{ from: 0, to: 0.65, color: 'var(--success)' }, { from: 0.65, to: 0.85, color: 'var(--warning)' }, { from: 0.85, to: 1, color: 'var(--error)' }],
         accentColor: entRatio > 0.85 ? 'var(--error)' : 'var(--primary)',
-        tipTitle: '접대비 손금한도 소진율',
+        tipTitle: '기업업무추진비 손금한도 소진율',
         tipBody: `${companyProfile.isSme ? '중소기업 기본 3,600만원' : '일반기업 기본 1,200만원'} + 매출 구간 추가한도 대비 실제 사용률입니다.`,
         onClickExpr: "openKpiDrawer('TAX_LIMITS')",
         animate: doAnim,
@@ -2694,7 +2694,7 @@ function renderDartStatements(_dashStats?: any, _dashTaxSum?: any): void {
         ${row('자본총계', totalEquity, prevEq, true, false, '자산에서 부채를 뺀 순자산입니다.', '자본금 + 자본잉여금 + 이익잉여금 + 기타포괄손익', 'EQUITY')}
         ${row('매출액', rev, prevRev, false, false, '주된 영업활동으로 발생한 공급가액 합계입니다.', '매출 전표 공급가액 합계', 'REV')}
         ${row('영업이익', op, prevOp, true, false, '본업의 수익성 핵심 지표입니다.', '매출액 − 매출원가 − 판매비와관리비', 'OP')}
-        ${row('당기순이익', ni, prevNi, true, false, '영업외손익과 세금을 차감한 최종 순이익입니다.', '영업이익 + 영업외순손익 − 법인세(종소세)비용', 'NI')}
+        ${row('당기순이익', ni, prevNi, true, false, '영업외손익과 세금을 차감한 최종 순이익입니다.', '영업이익 + 영업외순손익 − 법인세비용(개인: 종합소득세)', 'NI')}
         ${row('부채비율 (부채/자본)', debtRatio, prevDebtRatio, false, false, '자기자본 대비 타인자본 비율(200% 이하 양호)입니다.', '(부채총계 ÷ 자본총계) × 100', 'DEBT_RATIO')}
         ${row('영업이익률', opPct, prevOpPct, false, false, '매출 대비 영업이익 비율입니다.', '(영업이익 ÷ 매출액) × 100', 'OP_PCT')}
       </tbody></table>`;
@@ -2710,7 +2710,7 @@ function renderDartStatements(_dashStats?: any, _dashTaxSum?: any): void {
         ${row('II. 비유동자산 (유형·무형·보증금)', nonCurrAsset, prevNonCurrAsset, true, false, '장기 영업용 설비·보증금입니다.', '유형자산 + 무형자산 + 임차보증금', 'NON_CURR_ASSET')}
         ${row('자산총계 (유동 + 비유동)', totalAsset, prevAsset, true, false, '보유 자산 합계입니다.', '유동자산 + 비유동자산', 'ASSETS')}
         ${row('I. 유동부채 (매입채무·미지급법인세 등)', currLiab, prevCurrLiab, true, false, '1년 내 상환할 부채입니다.', '외상매입금 + 미지급세금', 'CURR_LIAB')}
-        ${row('II. 비유동부채 (장기차입·퇴직충당부채)', nonCurrLiab, prevNonCurrLiab, true, false, '1년 이후 상환 부채입니다.', '장기차입금 + 퇴직충당부채', 'NON_CURR_LIAB')}
+        ${row('II. 비유동부채 (장기차입금·퇴직급여충당부채)', nonCurrLiab, prevNonCurrLiab, true, false, '1년 이후 상환 부채입니다.', '장기차입금 + 퇴직급여충당부채', 'NON_CURR_LIAB')}
         ${row('부채총계', totalLiab, prevLiab, true, false, '타인자본 총액입니다.', '유동부채 + 비유동부채', 'LIAB')}
         ${row('자본금', capStock, capStock, false, true, '납입 자본금입니다.', '발행주식수 × 액면가', 'CAP_STOCK')}
         ${row('자본잉여금 및 기타포괄손익누계', capSurplus + oci, capSurplus, false, true, '자본거래 잉여금과 평가손익입니다.', '자본잉여금 + 기타포괄손익', 'CAP_SURPLUS')}
@@ -2730,12 +2730,12 @@ function renderDartStatements(_dashStats?: any, _dashTaxSum?: any): void {
         ${row('IV. 판매비와관리비 합계', sga, prevSga, true, false, '운영 경비 합계입니다.', '인건비 + 관리비 + 판매비 + 렌트', 'SGA')}
         ${row('인건비 · 직원복지비', labor, prevLabor, false, true, '급여·복리후생비입니다.', '인건비·복지 계정 합계', 'LABOR')}
         ${row('일반 관리비 · 지급수수료', admin, prevAdmin, false, true, '사무실 관리비·수수료 등입니다.', '관리비·수수료 합계', 'ADMIN')}
-        ${row('판매비 · 판촉비 · 접대비 · 출장비', sales, prevSales, false, true, '마케팅·접대·출장비입니다.', '판매·판촉·접대·출장비 합계', 'SALES')}
+        ${row('판매비 · 판촉비 · 기업업무추진비 · 출장비', sales, prevSales, false, true, '마케팅·접대·출장비입니다.', '판매·판촉·기업업무추진·출장비 합계', 'SALES')}
         ${row('차량·장비 렌트 및 유지비', rent, prevRent, false, true, '차량·장비 임차/유지비입니다.', '차량·장비 계정 합계', 'RENT')}
         ${row('V. 영업이익', op, prevOp, true, false, '핵심 영업 성과입니다.', '매출총이익 − 판관비', 'OP')}
         ${row('VI. 영업외수익·비용 순액', nonOpNet, prevNonOpNet, false, false, '이자·지원금 등 영업외 순손익입니다.', '영업외수익 − 영업외비용', 'NON_OP')}
         ${row('VII. 법인세비용차감전순이익', ebt, prevEbt, true, false, '세전이익입니다.', '영업이익 + 영업외순손익', 'EBT')}
-        ${row(`VIII. ${taxInfo.taxLabel}비용 (지방소득세 포함)`, tax, prevTax, false, false, '지방소득세 포함 예상 세금입니다.', '산출세액 − 세액공제 + 지방소득세(10%)', 'TAX')}
+        ${row(`VIII. ${taxInfo.taxLabel}비용 (지방소득세 포함)`, tax, prevTax, false, false, '지방소득세 포함 예상 세금입니다.', taxInfo.taxLabel === '법인세' ? '산출세액 − 세액공제 + 법인지방소득세(과세표준 × 지방세율)' : '결정세액 + 지방소득세(결정세액의 10%)', 'TAX')}
         ${row('IX. 당기순이익', ni, prevNi, true, false, '최종 순이익입니다.', '세전순이익 − 세금', 'NI')}
         ${row('X. 기타포괄손익', oci, prevOci, false, false, '자본 직접 반영 평가손익입니다.', '평가손익 합계', 'OCI')}
         ${row('XI. 총포괄이익', totalComp, prevTotalComp, true, false, '전체 포괄성과입니다.', '당기순이익 + 기타포괄손익', 'TOTAL_COMP')}
@@ -2901,11 +2901,18 @@ function renderDashboard(animate = true): void {
 // ==================== 7. 매입·매출·비용 원장 ====================
 const ACCOUNT_GROUPS = [
   { group: '매출 · 매입 · 외주', items: ['용역·상품매출', '원재료·상품매입', '외주용역비', '외주가공비'] },
-  { group: '인건비 · 직원복지', items: ['인건비', '직원복지(복리후생비)'] },
-  { group: '영업 · 판매 · 접대', items: ['판매비', '판촉비(광고선전비)', '접대비', '출장비(여비교통비)'] },
+  // 급여 결산·퇴직충당 전표가 쓰는 계정도 목록에 둔다 (원장 계정 선택·예산과 같은 이름)
+  { group: '인건비 · 직원복지', items: ['인건비', '인건비(급여·상여)', '인건비(퇴직급여충당금 전입)', '직원복지(복리후생비)', '직원복지(4대보험)'] },
+  { group: '영업 · 판매 · 기업업무추진', items: ['판매비', '판촉비(광고선전비)', '접대비', '출장비(여비교통비)'] },
   { group: '차량 · 장비 임차/유지', items: ['차량유지비', '차량 렌트(임차료)', '장비 렌트(리스·임차료)'] },
   { group: '일반 관리비 · 임차 · 경비', items: ['관리비', '임차료(사무실·매장)', '지급수수료', '보험료·세금과공과', '소모품비', '통신·수도광열비', '도서인쇄비', '감가상각비', '기부금', '기타 경비', '미분류'] }
 ];
+// 저장값은 그대로 두고 화면에는 현행 법령 명칭으로 보인다 (법인세법 제25조, 2024년부터 기업업무추진비)
+const ACCOUNT_LABEL: Record<string, string> = { 접대비: '기업업무추진비(접대비)' };
+function acctLabel(a: unknown): string {
+  const s = String(a ?? '');
+  return ACCOUNT_LABEL[s] || s;
+}
 
 function setLedgerFilter(f: string): void {
   ledgerFilter = f;
@@ -2993,7 +3000,7 @@ function renderLedger(): void {
     (selected && !ACCOUNT_GROUPS.some((g) => g.items.includes(selected))
       ? `<optgroup label="현재 계정"><option selected>${escHtml(selected)}</option></optgroup>`
       : '') +
-    ACCOUNT_GROUPS.map((g) => `<optgroup label="${g.group}">${g.items.map((a) => `<option ${a === selected ? 'selected' : ''}>${a}</option>`).join('')}</optgroup>`).join('');
+    ACCOUNT_GROUPS.map((g) => `<optgroup label="${g.group}">${g.items.map((a) => `<option value="${a}" ${a === selected ? 'selected' : ''}>${acctLabel(a)}</option>`).join('')}</optgroup>`).join('');
 
   const canEditLedger = hasPerm('ledger_edit');
   document.getElementById('ledger-tbody')!.innerHTML = filtered
@@ -3957,7 +3964,7 @@ function renderPayslipDrawer(empId: string, keepInput = false): void {
         <div class="flex justify-between"><span class="text-[var(--muted-foreground)]">과세 대상 급여</span><span>${fmt(rec.taxableMonthly)}</span></div>
         <div class="flex justify-between"><span class="text-[var(--muted-foreground)]">비과세 합계</span><span class="text-[var(--primary)]">${fmt(rec.nonTaxTotal)}</span></div>
         <div class="flex justify-between"><span class="text-[var(--muted-foreground)]">공제 대상 가족 수</span><span>${rec.dependents}명</span></div>
-        <p class="text-[var(--muted-foreground)] pt-1">소득세는 간이세액 방식의 연 환산 추정치이며, 연말정산에서 확정됩니다.</p>
+        <p class="text-[var(--muted-foreground)] pt-1">소득세는 연간 환산으로 추정한 금액이라 국세청 간이세액표 금액과 다를 수 있으며, 연말정산에서 확정됩니다.</p>
       </div>
       <div class="p-3 rounded-xl bg-[var(--content)] border border-[var(--card-border)] space-y-1.5 tabular-nums">
         <div class="font-semibold mb-1">회사 부담 4대보험</div>
@@ -4451,6 +4458,8 @@ function renderPayrollSim(): void {
       : isLowBracket
         ? `2억 이하 (${Math.round(corpTaxRates()[0] * 100)}% 구간)`
         : `2억 초과 (${Math.round(corpTaxRates()[1] * 100)}% 구간)`;
+  const hiLabel = document.getElementById('bonus-tax-hi-label');
+  if (hiLabel) hiLabel.textContent = companyProfile.bizType === 'INDIVIDUAL' ? '8,800만 초과 (35%)' : `3억원 (${Math.round(corpTaxRates()[1] * 100)}%)`;
   generateBonusAdvisory(true);
 }
 
@@ -4512,9 +4521,9 @@ async function postMonthlyPayrollToLedger(): Promise<void> {
     renderDashboard();
     const otAmt = Number(res.overtimePayKrw || 0);
     const otNote = otAmt > 0 ? ` + 연장수당(${fmt(otAmt)})` : '';
-    showToast(`${yearNum}년 ${payrollMonth}월(${res.employeeCount}명) 급여·상여(${fmt(res.grossPay)})${otNote} + 4대보험(${fmt(res.employerIns)}) 결산 반영 완료 (대시보드·재무제표 반영)`);
+    showToast(`${yearNum}년 ${payrollMonth}월(${res.employeeCount}명) 급여·상여(${fmt(res.grossPay)})${otNote} + 4대보험(${fmt(res.employerIns)}) 원장 반영 완료 (대시보드·재무제표 반영)`);
   } catch (err: any) {
-    showToast(err?.message || '급여 결산 반영 중 오류가 발생했습니다');
+    showToast(err?.message || '급여 원장 반영 중 오류가 발생했습니다');
   }
 }
 
@@ -4545,7 +4554,7 @@ async function postAnnualPayrollToLedger(): Promise<void> {
     if (
       already.length &&
       window.confirm(
-        `${already.length}개월(${already[0]}~${already[already.length - 1]})은 이미 결산 반영되어 그대로 두었습니다. 지금 급여·인원 기준으로 다시 계산해 덮어쓸까요? 지난 달에 급여 변경이 있었다면 금액이 달라질 수 있습니다.`
+        `${already.length}개월(${already[0]}~${already[already.length - 1]})은 이미 원장에 반영되어 그대로 두었습니다. 지금 급여·인원 기준으로 다시 계산해 덮어쓸까요? 지난 달에 급여 변경이 있었다면 금액이 달라질 수 있습니다.`
       )
     ) {
       const redo = await apiPost<any>('/api/payroll/post-year-ledger', { year: yearNum, overwrite: true });
@@ -4561,9 +4570,9 @@ async function postAnnualPayrollToLedger(): Promise<void> {
     syncYearOptions(String(yearNum));
     renderLedger();
     renderDashboard();
-    showToast(`${yearNum}년 1~12월 급여 결산 반영 완료 (연간 급여 ${fmt(res.annualGrossPay)} · 사업주 4대보험 ${fmt(res.annualEmployerIns)})`);
+    showToast(`${yearNum}년 1~12월 급여 원장 반영 완료 (연간 급여 ${fmt(res.annualGrossPay)} · 사업주 4대보험 ${fmt(res.annualEmployerIns)})`);
   } catch (err: any) {
-    showToast(err?.message || '연간 급여 일괄 결산 반영 실패');
+    showToast(err?.message || '연간 급여 일괄 원장 반영 실패');
   }
 }
 
@@ -4869,7 +4878,7 @@ function openEntryModal(mode: string): void {
 
   if (mode === 'ledger') {
     title.textContent = '매출 · 매입 · 비용 · 취소 개별 입력';
-    const acctOpt = ACCOUNT_GROUPS.map((g) => `<optgroup label="${g.group}">${g.items.filter((i) => i !== '미분류').map((a) => `<option>${a}</option>`).join('')}</optgroup>`).join('');
+    const acctOpt = ACCOUNT_GROUPS.map((g) => `<optgroup label="${g.group}">${g.items.filter((i) => i !== '미분류').map((a) => `<option value="${a}">${acctLabel(a)}</option>`).join('')}</optgroup>`).join('');
     form.innerHTML = `
       <div class="pl-2.5 border-l-2 border-[var(--card-border)] text-[var(--muted-foreground)]">↳ 세금계산서(발행·수신·취소), 법인카드, 은행이체, 현금영수증 개별 입력</div>
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -4923,7 +4932,7 @@ function openEntryModal(mode: string): void {
         </label>
         <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">부가세 공제</span>
           <select name="deduct" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]">
-            <option value="Y">공제 (Y)</option><option value="N">불공제 (N)</option>
+            <option value="Y">공제</option><option value="N">불공제</option>
           </select>
         </label>
       </div>
@@ -4949,7 +4958,7 @@ function openEntryModal(mode: string): void {
           <option value="CASH">현금 · 간이영수증 지출결의서 시트</option>
         </select>
       </label>
-      <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">파일 선택 (.csv, .xls, .xlsx — 미선택 시 출처별 샘플 적재)</span>
+      <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">파일 선택 (.csv, .xls, .xlsx)</span>
         <input name="csvFile" type="file" accept=".csv,.xls,.xlsx,.txt" class="w-full px-2.5 py-2 rounded-lg bg-[var(--content)] border border-[var(--border)]" />
       </label>
       <div class="pt-2 flex justify-end gap-2">
@@ -5011,7 +5020,7 @@ function buildEmployeeModalFieldsHtml(emp?: any): string {
           <option value="REGULAR" ${rawType === 'REGULAR' ? 'selected' : ''}>일반 근로자</option>
           <option value="EXECUTIVE" ${rawType === 'EXECUTIVE' ? 'selected' : ''}>임원</option>
           <option value="CORP_CEO" ${rawType === 'CORP_CEO' ? 'selected' : ''}>법인 대표이사</option>
-          <option value="SOLE_OWNER" ${rawType === 'SOLE_OWNER' ? 'selected' : ''}>개인 대표</option>
+          <option value="SOLE_OWNER" ${rawType === 'SOLE_OWNER' ? 'selected' : ''}>개인사업자 대표(본인)</option>
           <option value="CONTRACT" ${rawType === 'CONTRACT' ? 'selected' : ''}>계약직</option>
         </select>
       </label>
@@ -5194,19 +5203,9 @@ async function submitEntryModal(e: Event): Promise<void> {
         upForm.append('sourceType', src);
         res = await apiPostForm<{ imported: number; rows: any[] }>('/api/ledger/import-file', upForm);
       } else {
-        const samples: Record<string, string> = {
-          HOMETAX_SALES:
-            '작성일자,공급받는자 상호,품목명,공급가액,세액\n2026-12-12,(주)클라우드파트너스,AI 세무 모듈 연간 구독,5000000,500000',
-          HOMETAX_PURCHASE:
-            '작성일자,공급자 상호,품목명,공급가액,세액\n2026-12-12,(주)오피스렌탈,복합기·서버랙 월 장비 렌트,420000,42000\n2026-12-12,메가존클라우드,클라우드 서버 호스팅,850000,85000',
-          HOMETAX_CANCEL:
-            '작성일자,구분,공급받는자 상호,품목명,공급가액,세액\n2026-12-12,매출,계약해제거래처,용역 계약 취소 수정세금계산서,-1000000,-100000',
-          CARD: '이용일자,가맹점명,사용내역,공급가액,부가세,승인상태\n2026-12-12,네이버 검색광고,연말 프로모션 판촉비,600000,60000,정상\n2026-12-12,SK렌터카,지방 출장 차량 렌트 취소,-240000,-24000,승인취소',
-          BANK: '거래일자,보낸분/받는분,적요,입금액,출금액\n2026-12-12,(주)한빛솔루션,정기 용역대금 입금,3300000,0\n2026-12-12,강남빌딩관리단,12월 사무실 관리비 이체,0,950000',
-          CASH: '일자,증빙,구분,거래처,적요,공급가액,부가세\n2026-12-12,간이영수증·현금,비용,현금지출(영수증),고객사 방문 퀵서비스·주차비,28000,0'
-        };
-        const csvText = samples[src] || samples.HOMETAX_PURCHASE;
-        res = await apiPost<{ imported: number; rows: any[] }>('/api/ledger/import-csv', { csvText, sourceType: src });
+        // 파일 없이 가져오기를 누르면 샘플이 실제 원장에 들어가므로 막는다
+        showToast('가져올 파일을 선택하세요');
+        return;
       }
       res.rows.forEach((r) => ledgerRows.unshift(r));
       const firstYear = res.rows.length > 0 ? String(res.rows[0]?.date || '').slice(0, 4) : undefined;
@@ -5653,7 +5652,7 @@ function renderStatementItemDrawerContent(key: string, stats: any): string {
     },
     SALES: {
       title: `${stats.shortLabel} 판매·판촉·접대·출장비 상세`,
-      sub: '영업활동 판촉비·광고선전비·접대비·여비교통비 전표 내역',
+      sub: '영업활동 판촉비·광고선전비·기업업무추진비·여비교통비 전표 내역',
       rows: periodRows.filter((r: any) => classifyCostBucket(r) === 'SALES'),
       total: m.sales
     },
@@ -6026,11 +6025,11 @@ function renderTaxCheckDrawerContent(checkId: string, stats: any): string {
       { label: `기본 한도 (${companyProfile.isSme ? '중소기업' : '일반기업'})`, value: fmt(chk.ent.base) },
       { label: `수입금액(연 매출 ${fmt(chk.annualRev)}) 추가 한도`, value: `+${fmt(chk.ent.revAdd)}` },
       { label: `조회기간(${stats.monthsCount}개월) 적용 한도`, value: fmt(chk.ent.periodLimit), tone: 'text-[var(--primary)] font-semibold' },
-      { label: '적격증빙 접대비 지출 합계', value: fmt(chk.qualifiedEntUsed) },
-      { label: '3만원 초과 비적격 접대비 (전액 손금불산입)', value: fmt(chk.nonQualEntDisallowed), tone: chk.nonQualEntDisallowed > 0 ? 'text-[var(--error)]' : '' },
+      { label: '적격증빙 기업업무추진비 지출 합계', value: fmt(chk.qualifiedEntUsed) },
+      { label: '3만원 초과 비적격 기업업무추진비 (전액 손금불산입)', value: fmt(chk.nonQualEntDisallowed), tone: chk.nonQualEntDisallowed > 0 ? 'text-[var(--error)]' : '' },
       { label: '총 세무조정 손금불산입액', value: fmt(chk.entDisallowed), tone: chk.entDisallowed > 0 ? 'text-[var(--error)] font-semibold' : 'text-[var(--success)]' }
     ];
-    tableHeading = '접대비 지출 전표 목록';
+    tableHeading = '기업업무추진비 지출 전표 목록';
     tableRows = chk.entRows;
   } else if (checkId === 'VEHICLE') {
     steps = [
@@ -6052,7 +6051,7 @@ function renderTaxCheckDrawerContent(checkId: string, stats: any): string {
     const threshold = chk.isIndivMode ? 88000000 : 200000000;
     steps = [
       { label: '조회기간 영업이익 (원장 기준)', value: fmt(stats.opProfit) },
-      { label: '+ 손금불산입 (접대비·업무용승용차·기부금·가지급금·퇴직급여충당금)', value: `+${fmt(chk.entDisallowed + chk.carDisallowed + chk.donationDisallowed + chk.provisionalInterest + chk.sevProvisionDisallowed)}` },
+      { label: '+ 손금불산입 (기업업무추진비·업무용승용차·기부금·가지급금·퇴직급여충당금)', value: `+${fmt(chk.entDisallowed + chk.carDisallowed + chk.donationDisallowed + chk.provisionalInterest + chk.sevProvisionDisallowed)}` },
       { label: '+ 익금산입 지원사업 수혜금', value: `+${fmt(taxSum.grantIncomeAdd)}` },
       { label: '= 추정 과세표준', value: fmt(taxSum.taxable), tone: 'text-[var(--primary)] font-semibold' },
       { label: `저율 구간 기준선 (${chk.isIndivMode ? '24% 이하 8,800만' : `${Math.round(corpTaxRates()[0] * 100)}% 구간 2억`})`, value: fmt(threshold) },
@@ -6060,13 +6059,13 @@ function renderTaxCheckDrawerContent(checkId: string, stats: any): string {
     ];
     tableHeading = '세무조정(손금불산입) 영향 전표 목록';
     tableRows = [...chk.entRows, ...chk.carRows, ...chk.donationRows, ...chk.provisionalRows, ...chk.sevProvisionRows];
-    emptyNote = '세무조정 대상(접대비·차량·기부금·가지급금·퇴직급여충당금) 전표가 없습니다.';
+    emptyNote = '세무조정 대상(기업업무추진비·차량·기부금·가지급금·퇴직급여충당금) 전표가 없습니다.';
   } else if (checkId === 'EVIDENCE') {
     steps = [
       { label: '3만원 초과 비적격(간이영수증·현금) 건수', value: `${chk.nonQualRows.length}건` },
       { label: '비적격 지출 총액 (인건비·4대보험·기부금 제외)', value: fmt(chk.nonQualSum) },
-      { label: '이 중 접대비 (3만원 초과 전액 손금불산입)', value: fmt(chk.nonQualEntSum), tone: chk.nonQualEntSum > 0 ? 'text-[var(--error)]' : '' },
-      { label: '일반경비 가산세 대상액 (총액 − 접대비)', value: fmt(Math.max(0, chk.nonQualSum - chk.nonQualEntSum)) },
+      { label: '이 중 기업업무추진비 (3만원 초과 전액 손금불산입)', value: fmt(chk.nonQualEntSum), tone: chk.nonQualEntSum > 0 ? 'text-[var(--error)]' : '' },
+      { label: '일반경비 가산세 대상액 (총액 − 기업업무추진비)', value: fmt(Math.max(0, chk.nonQualSum - chk.nonQualEntSum)) },
       { label: '예상 증빙불비 가산세 (2%)', value: fmt(chk.nonQualPenalty), tone: chk.nonQualPenalty > 0 ? 'text-[var(--warning)] font-semibold' : 'text-[var(--success)]' }
     ];
     tableHeading = '3만원 초과 비적격증빙 전표 목록';
@@ -6318,7 +6317,7 @@ function renderKpiDrawerContent(type: string): void {
       companyProfile.vatType === 'EXEMPT'
         ? '면세사업자 (부가세 신고·납부 면제)'
         : companyProfile.vatType === 'SIMPLIFIED'
-          ? '간이과세자 = (공급대가×부가가치율 30%×10%) − (적격매입×0.5%)'
+          ? '간이과세자 = 공급대가 × 업종별 부가가치율(현재 30% 적용) × 10% − 매입 공급대가 × 0.5%'
           : '매출세액 − 공제가능 매입세액 − 개인 신용카드발행공제(해당 시)';
     const vatAllRows = periodRows.filter((r: any) => r.type !== '매출');
     const filteredVatRows =
@@ -6379,7 +6378,7 @@ function renderKpiDrawerContent(type: string): void {
     const { entDisallowed, carDisallowed, donationDisallowed, provisionalInterest, sevProvisionDisallowed, grantIncomeAdd, totalCreditsApplied, voucherSaving, nonTax, taxable, taxInfo, minTaxFloor, finalNational, finalLocal, finalTaxTotal, net } = taxSum;
     const totalDisallowedSum = entDisallowed + carDisallowed + donationDisallowed + provisionalInterest + (sevProvisionDisallowed || 0);
     titleEl.textContent = `${stats.shortLabel} 세후 순이익 · ${taxInfo.taxLabel} 상세`;
-    subEl.textContent = `세무조정(한도초과) · 지원사업 · ${taxInfo.taxLabel} · 지방소득세(10%) 반영`;
+    subEl.textContent = `세무조정(한도초과) · 지원사업 · ${taxInfo.taxLabel} · 지방소득세 반영`;
     html = `
       <div class="p-4 rounded-xl bg-[var(--content)] border border-[var(--card-border)] flex items-center justify-between">
         <div><div class="text-[var(--muted-foreground)]">예상 세후 순이익</div><div class="text-xl font-semibold tabular-nums text-[var(--primary)] mt-0.5">${fmt(net)}</div></div>
@@ -6391,14 +6390,14 @@ function renderKpiDrawerContent(type: string): void {
           <tbody class="divide-y divide-[var(--card-border)]">
             <tr><td class="py-2 px-3">영업이익 (보너스 전)</td><td class="py-2 px-3 text-right tabular-nums">${fmt(stats.opProfit)}</td></tr>
             <tr><td class="py-2 px-3 pl-6 text-[var(--muted-foreground)]">↳ 익금산입 지원금 가산</td><td class="py-2 px-3 text-right tabular-nums">+${fmt(grantIncomeAdd)}</td></tr>
-            ${totalDisallowedSum > 0 ? `<tr><td class="py-2 px-3 pl-6 text-[var(--warning)]">↳ 한도초과 손금불산입 (접대비·차량·기부금·인정이자·퇴직급여충당금)</td><td class="py-2 px-3 text-right tabular-nums text-[var(--warning)]">+${fmt(totalDisallowedSum)}</td></tr>` : ''}
+            ${totalDisallowedSum > 0 ? `<tr><td class="py-2 px-3 pl-6 text-[var(--warning)]">↳ 한도초과 손금불산입 (기업업무추진비·차량·기부금·인정이자·퇴직급여충당금)</td><td class="py-2 px-3 text-right tabular-nums text-[var(--warning)]">+${fmt(totalDisallowedSum)}</td></tr>` : ''}
             <tr class="font-medium bg-[var(--content)]/50"><td class="py-2 px-3">${taxInfo.taxLabel} 과세표준</td><td class="py-2 px-3 text-right tabular-nums">${fmt(taxable)}</td></tr>
             <tr><td class="py-2 px-3">산출 ${taxInfo.taxLabel}</td><td class="py-2 px-3 text-right tabular-nums">${fmt(taxInfo.national)}</td></tr>
             <tr><td class="py-2 px-3 pl-6 text-[var(--success)]">↳ R&amp;D 등 세액공제 차감</td><td class="py-2 px-3 text-right tabular-nums text-[var(--success)]">-${fmt(totalCreditsApplied)}</td></tr>
             ${minTaxFloor > 0 ? `<tr><td class="py-2 px-3 pl-6 text-[var(--muted-foreground)]">↳ 참고: ${companyProfile.isSme ? '중소기업 최저한세 (7%)' : '일반법인 최저한세 (10~17%)'}</td><td class="py-2 px-3 text-right tabular-nums text-[var(--muted-foreground)]">${fmt(minTaxFloor)}</td></tr>` : ''}
             ${voucherSaving + nonTax > 0 ? `<tr><td class="py-2 px-3 pl-6 text-[var(--success)]">↳ 비용절감·비과세 지원금 가산</td><td class="py-2 px-3 text-right tabular-nums text-[var(--success)]">+${fmt(voucherSaving + nonTax)}</td></tr>` : ''}
             <tr><td class="py-2 px-3">최종 납부 ${taxInfo.taxLabel} (국세)</td><td class="py-2 px-3 text-right tabular-nums text-[var(--error)]">-${fmt(finalNational)}</td></tr>
-            <tr><td class="py-2 px-3">지방소득세 (국세의 10%)</td><td class="py-2 px-3 text-right tabular-nums text-[var(--error)]">-${fmt(finalLocal)}</td></tr>
+            <tr><td class="py-2 px-3">${taxInfo.taxLabel === '법인세' ? '법인지방소득세 (과세표준 × 지방세율)' : '지방소득세 (결정세액의 10%)'}</td><td class="py-2 px-3 text-right tabular-nums text-[var(--error)]">-${fmt(finalLocal)}</td></tr>
             <tr class="font-semibold bg-[var(--content)]"><td class="py-2.5 px-3">최종 세후 순이익</td><td class="py-2.5 px-3 text-right tabular-nums text-[var(--primary)]">${fmt(net)}</td></tr>
           </tbody>
         </table>
@@ -8551,7 +8550,7 @@ async function askJeolseAi(text: string): Promise<void> {
         company: companyProfile.name,
         bizType: companyProfile.bizType,
         isSme: companyProfile.isSme,
-        employeeCount: employeesSample.length,
+        employeeCount: employeesSample.filter((e: any) => String(e.status || 'ACTIVE') !== 'RESIGNED').length,
         selectedYear: Number(dashYear) || new Date().getFullYear(),
         selectedPeriodType: dashPeriodType,
         selectedPeriodLabel: stats.label,
@@ -8782,15 +8781,15 @@ const STATE_LABEL_KO: Record<string, string> = {
   DIAGNOSING: '진단 중', DONE: '완료', DRAFT: '작성 중', DUE_SOON: '기한 임박', ERROR: '오류', EXECUTED_CMS: '이체 실행',
   EXPIRED: '만료', EXPORTED_CSV: '파일 내보냄', FAILED: '실패', HOLD: '보류', HOLD_CREDIT: '여신 보류', IN_PROGRESS: '진행 중',
   IN_REVIEW: '검토 중', IN_TRANSIT: '운송 중', ISSUED: '발행', ISSUED_MANUAL: '수동 발행', LINKED: '연결됨', LOSS: '실주',
-  MATCHED: '대사 완료', ON_HOLD: '보류', ON_LEAVE: '휴직', OPEN: '미결', ORDERED: '발주 완료', OVERLOAD: '과부하',
+  MATCHED: '매칭 완료', ON_HOLD: '보류', ON_LEAVE: '휴직', OPEN: '미결', ORDERED: '발주 완료', OVERLOAD: '과부하',
   PAID: '지급 완료', PARTIAL_RECEIVED: '부분 입고', PARTIAL_SHIPPED: '부분 출하', PAUSED: '일시 중지', PENDING: '결재 대기',
   PENDING_SIGN: '서명 대기', POSTED: '전기 완료', PUBLISHED: '게시', QUOTE: '견적', READY: '준비 완료', READY_MANUAL: '수동 처리 대기',
   READY_SANDBOX: '테스트 준비', RECEIVED: '입고 완료', RECORDED_MANUAL: '수동 기록', REFERENCE: '참조', REGISTERED: '등록',
-  REJECTED: '반려', RELEASED: '확정 배포', REPAIRED: '수리 완료', REPORTED: '신고 완료', REQUESTED: '요청', RESIGNED: '퇴사',
+  REJECTED: '반려', RELEASED: '릴리즈 완료', REPAIRED: '수리 완료', REPORTED: '신고 완료', REQUESTED: '요청', RESIGNED: '퇴사',
   RETIRED: '폐기', REWORK: '반려 (재상신 대기)', RUNNING: '가동 중', SELF_DONE: '본인 평가 완료', LEAD_DONE: '평가자 평가 완료',
   GOALS: '목표 설정', SENT: '발송 완료', SHIPPED: '출하 완료', SIGNED: '서명 완료', SKIPPED_UNCONFIGURED: '설정 없음 (건너뜀)',
   STORED: '보관', SUBMITTED: '상신', SUCCEEDED: '결재 완료', SUCCESS: '성공', SUPERSEDED: '대체됨', TRANSMITTED: '전송 완료',
-  UNPAID: '미지급', VALID: '유효', VARIANCE_HOLD: '차이 보류', WAITING: '선행 대기', WITHDRAWN: '회수'
+  UNPAID: '미지급', VALID: '유효', VARIANCE_HOLD: '매칭 차이 보류', DISPOSITIONED: '처분 완료', PLANNED: '계획', OVERDUE: '기한 경과', SCHEDULED: '예정', WAITING: '선행 대기', WITHDRAWN: '회수'
 };
 // AS 보증 구분·보증 상태
 function warrantyKo(code: unknown): string {
@@ -8802,6 +8801,49 @@ function warrantyKo(code: unknown): string {
 function stateKo(code: unknown): string {
   const raw = String(code ?? '');
   return STATE_LABEL_KO[raw.toUpperCase()] || raw;
+}
+
+// 같은 코드라도 화면마다 쓰는 말이 다른 상태 (작업지시 RELEASED, AS 접수 RECEIVED, 견적·NCR·구매요청 OPEN)
+const STATE_LABEL_BY_SCREEN: Record<string, Record<string, string>> = {
+  prod_wo: { RELEASED: '지시 확정' },
+  as_rma: { RECEIVED: '접수' },
+  sales_qt: { OPEN: '진행 중' },
+  qc_ncr: { OPEN: '미처분' },
+  purch_pr: { OPEN: '미발주' },
+};
+function stateKoFor(screen: string, code: unknown): string {
+  const raw = String(code ?? '').toUpperCase();
+  return STATE_LABEL_BY_SCREEN[screen]?.[raw] || stateKo(code);
+}
+
+// 화면에 보이는 ERP 코드값의 한글 이름
+const CODE_LABEL_KO: Record<string, Record<string, string>> = {
+  ncrDisposition: { PENDING: '처분 대기', USE_AS_IS: '특채(현상태 사용)', REWORK: '재작업', RETURN_VENDOR: '공급사 반품', SCRAP: '폐기' },
+  severity: { CRITICAL: '치명', MAJOR: '중결함', MINOR: '경결함' },
+  inspResult: { PASS: '합격', FAIL: '불합격', CONDITIONAL: '조건부 합격' },
+  txnType: { RECEIPT: '입고', ISSUE: '출고', TRANSFER: '창고 이동', ADJUST: '실사 조정', SCRAP: '폐기' },
+  itemType: { RAW: '원재료', SEMI: '반제품', FINISHED: '제품', SERVICE: 'AS부품', CONSUMABLE: '소모품' },
+  partnerType: { CUSTOMER: '고객사', SUPPLIER: '공급사', BOTH: '겸용' },
+  ecoDisposition: { USE_UP: '소진 후 전환', REWORK: '재작업', SCRAP: '폐기', IMMEDIATE: '즉시 전환' },
+  effectivity: { DATE: '일자 기준', LOT: 'Lot 기준', SERIAL: '시리얼 기준' },
+  mrpAction: { PLANNED_WO: '작업지시 필요', PLANNED_SUB_WO: '하위 작업지시 필요', PLANNED_PR: '구매요청 필요' },
+  wfAction: {
+    STARTED: '기안', SUBMITTED: '상신', APPROVED: '승인', APPROVE: '승인', REJECTED: '반려', REJECT: '반려', RESUBMIT: '재상신',
+    RESUBMITTED: '재상신', RETURN_TO_NODE: '이전 단계 반송', INSERT_NODE: '결재자 추가', SKIP_NODE: '단계 생략', HOLD: '보류',
+    DELEGATED: '위임', DELEGATE: '위임', WITHDRAWN: '회수', CANCELLED: '취소', COMMENT: '의견',
+  },
+  priority: { LOW: '낮음', NORMAL: '보통', HIGH: '높음', URGENT: '긴급' },
+};
+function codeKo(kind: string, code: unknown): string {
+  const raw = String(code ?? '');
+  const up = raw.toUpperCase();
+  const m = CODE_LABEL_KO[kind] || {};
+  if (m[up]) return m[up];
+  if (kind === 'wfAction') {
+    if (up.startsWith('RESUBMIT')) return '재상신';
+    if (up.startsWith('HANDOFF')) return '외부 연계';
+  }
+  return stateKo(raw);
 }
 
 // 결재 문서 상태를 전자결재·ERP에서 쓰는 말로 표시한다
@@ -9005,7 +9047,7 @@ function openCompletedWorkflowModal(caseId: string, editMode = false): void {
     .slice(-8)
     .map(
       (e: any) => `<div class="text-[11px] flex items-center justify-between gap-2 py-1 border-b border-[var(--card-border)]/60">
-        <span><strong>${escHtml(e.actorName || '-')}</strong> · ${escHtml(e.action)} ${e.comment ? `— ${escHtml(e.comment)}` : ''}</span>
+        <span><strong>${escHtml(e.actorName || '-')}</strong> · ${escHtml(codeKo('wfAction', e.action))} ${e.comment ? `— ${escHtml(e.comment)}` : ''}</span>
         <span class="text-[10px] text-[var(--muted-foreground)] tabular-nums">${escHtml(String(e.createdAt || '').slice(0, 16).replace('T', ' '))}</span>
       </div>`
     )
@@ -9137,7 +9179,7 @@ function renderWorkflowRadarView(): void {
   if (listWrap) {
     listWrap.innerHTML =
       filtered.length === 0
-        ? `<div class="p-6 text-center text-[var(--muted-foreground)]">조건에 일치하는 워크플로우 케이스가 없습니다.</div>`
+        ? `<div class="p-6 text-center text-[var(--muted-foreground)]">조건에 맞는 결재가 없습니다.</div>`
         : filtered
             .map((c: any) => {
               const stateBadge =
@@ -9270,7 +9312,7 @@ function renderWorkflowNodeDrawerContent(caseId: string, taskId: string): string
   if (!detail) {
     titleEl.textContent = '워크플로우 상세';
     subEl.textContent = '';
-    return `<div class="p-4 text-[var(--muted-foreground)]">케이스 정보를 불러오는 중입니다.</div>`;
+    return `<div class="p-4 text-[var(--muted-foreground)]">결재 정보를 불러오는 중입니다.</div>`;
   }
   const node: WorkflowNodeItem | undefined = (detail.nodes || []).find((n: WorkflowNodeItem) => n.taskId === taskId) || detail.nodes?.[0];
   if (!node) return '';
@@ -9411,7 +9453,7 @@ function renderWorkflowNodeDrawerContent(caseId: string, taskId: string): string
       <div class="font-semibold">감사 이력 (${(detail.events || []).length}건)</div>
       <div class="rounded-xl border border-[var(--card-border)] divide-y divide-[var(--card-border)] max-h-48 overflow-y-auto">
         ${(detail.events || [])
-          .map((ev: any) => `<div class="px-3 py-2 flex items-start justify-between gap-2"><div><span class="font-medium">${escHtml(ev.action)}</span> · ${escHtml(ev.actorName)}<div class="text-[var(--muted-foreground)]">${escHtml(ev.comment)}</div></div><span class="text-[10px] text-[var(--muted-foreground)] shrink-0">v${ev.caseVersion}</span></div>`)
+          .map((ev: any) => `<div class="px-3 py-2 flex items-start justify-between gap-2"><div><span class="font-medium">${escHtml(codeKo('wfAction', ev.action))}</span> · ${escHtml(ev.actorName)}<div class="text-[var(--muted-foreground)]">${escHtml(ev.comment)}</div></div><span class="text-[10px] text-[var(--muted-foreground)] shrink-0">${ev.caseVersion}차</span></div>`)
           .join('')}
       </div>
     </div>`;
@@ -9559,7 +9601,7 @@ function openWorkflowResubmitModal(): void {
   const modal = document.getElementById('entry-modal')!;
   const title = document.getElementById('modal-title')!;
   const form = document.getElementById('modal-form')!;
-  title.textContent = '반려 케이스 재상신 (Resubmit)';
+  title.textContent = '반려 결재 재상신';
   form.innerHTML = `
     <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">재상신 전략 (TechMentor 호환)</span>
       <select name="strategy" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]">
@@ -10367,7 +10409,7 @@ async function loadExpenseClaims(): Promise<void> {
                 }
                 rowBtns += `<button type="button" onclick="openExpenseClaimEditModal('${escHtml(c.id)}')" class="btn-secondary h-6 px-2 rounded text-[10px]">수정</button><button type="button" onclick="deleteExpenseClaimRow('${escHtml(c.id)}')" class="btn-secondary h-6 px-2 rounded text-[10px] text-[var(--error)]">삭제</button>`;
               } else if (c.state === 'REJECTED') {
-                rowBtns += `<button type="button" onclick="requestExpenseClaimApproval('${escHtml(c.id)}')" class="btn-primary h-6 px-2 rounded text-[10px]">승인요청</button><button type="button" onclick="openExpenseClaimEditModal('${escHtml(c.id)}')" class="btn-secondary h-6 px-2 rounded text-[10px]">수정</button><button type="button" onclick="deleteExpenseClaimRow('${escHtml(c.id)}')" class="btn-secondary h-6 px-2 rounded text-[10px] text-[var(--error)]">삭제</button>`;
+                rowBtns += `<button type="button" onclick="requestExpenseClaimApproval('${escHtml(c.id)}')" class="btn-primary h-6 px-2 rounded text-[10px]">결재 상신</button><button type="button" onclick="openExpenseClaimEditModal('${escHtml(c.id)}')" class="btn-secondary h-6 px-2 rounded text-[10px]">수정</button><button type="button" onclick="deleteExpenseClaimRow('${escHtml(c.id)}')" class="btn-secondary h-6 px-2 rounded text-[10px] text-[var(--error)]">삭제</button>`;
               } else if (c.state === 'APPROVED' && canApprove) {
                 if (c.isReimbursable && c.reimbState !== 'PAID') {
                   rowBtns += `<button type="button" onclick="reimburseExpenseClaimRow('${escHtml(c.id)}')" class="btn-secondary h-6 px-2 rounded text-[10px] text-[var(--primary)]">환급완료</button>`;
@@ -10383,7 +10425,7 @@ async function loadExpenseClaims(): Promise<void> {
                 <td class="p-2.5 min-w-[160px]"><div class="font-medium">${escHtml(c.vendor)}</div><div class="text-[10px] text-[var(--muted-foreground)]">${escHtml(c.description || '-')}</div></td>
                 <td class="p-2.5 whitespace-nowrap"><div>${escHtml(c.accountCode)}</div><div class="text-[10px] text-[var(--muted-foreground)]">부가세 ${c.deduct === 'N' ? '불공제' : '공제'}</div></td>
                 <td class="p-2.5 text-right tabular-nums font-semibold whitespace-nowrap">${fmt((c.supplyAmt || 0) + (c.vatAmt || 0))}</td>
-                <td class="p-2.5 whitespace-nowrap"><span class="px-1.5 py-0.5 rounded text-[10px] font-semibold ${badgeCls}">${escHtml(stateKo(c.state))}</span>${c.linkedTxId ? `<div class="font-mono text-[10px] text-[var(--muted-foreground)] mt-0.5">${escHtml(c.linkedTxId)}</div>` : ''}${reimbTag}</td>
+                <td class="p-2.5 whitespace-nowrap"><span class="px-1.5 py-0.5 rounded text-[10px] font-semibold ${badgeCls}">${escHtml(stateKo(c.state))}</span>${c.linkedTxId ? `<div class="text-[10px] text-[var(--muted-foreground)] mt-0.5">원장 전표 ${escHtml(c.linkedTxId)}</div>` : ''}${reimbTag}</td>
                 <td class="p-2.5 text-right whitespace-nowrap"><div class="table-action-group">${rowBtns || '-'}</div></td>
               </tr>`;
             })
@@ -11401,7 +11443,7 @@ function renderMdmSummary(): void {
         (it: any) => `<tr class="hover:bg-[var(--content)]/60">
           <td class="py-2 px-3 font-mono font-semibold whitespace-nowrap">${escHtml(it.itemCode)}</td>
           <td class="py-2 px-3"><div class="font-medium">${escHtml(it.name)}</div><div class="text-[11px] text-[var(--muted-foreground)]">${escHtml(it.spec || '-')}</div></td>
-          <td class="py-2 px-3 whitespace-nowrap">${escHtml(it.itemType)} · ${escHtml(it.revLabel)}</td>
+          <td class="py-2 px-3 whitespace-nowrap">${escHtml(codeKo('itemType', it.itemType))} · ${escHtml(it.revLabel)}</td>
           <td class="py-2 px-3 text-right tabular-nums whitespace-nowrap">${fmt(it.standardCost)} (${escHtml(it.uom)})</td>
           <td class="py-2 px-3 text-right tabular-nums whitespace-nowrap">${it.safetyStock} / ${it.leadTimeDays}일</td>
           <td class="py-2 px-3 font-mono text-[11px] text-[var(--muted-foreground)]">${escHtml(it.techmentorPartId || '-')}</td>
@@ -11417,7 +11459,7 @@ function renderMdmSummary(): void {
         (p: any) => `<tr class="hover:bg-[var(--content)]/60">
           <td class="py-2 px-3 font-mono font-semibold whitespace-nowrap">${escHtml(p.partnerCode)}</td>
           <td class="py-2 px-3"><div class="font-medium">${escHtml(p.name)}</div><div class="text-[11px] text-[var(--muted-foreground)] tabular-nums">${escHtml(p.bizNo || '-')}</div></td>
-          <td class="py-2 px-3 whitespace-nowrap">${escHtml(p.partnerType)}</td>
+          <td class="py-2 px-3 whitespace-nowrap">${escHtml(codeKo('partnerType', p.partnerType))}</td>
           <td class="py-2 px-3 whitespace-nowrap">${escHtml(p.contactName || '-')} · ${escHtml(p.paymentTerms)} (${escHtml(p.currency)})</td>
           <td class="py-2 px-3 text-right tabular-nums whitespace-nowrap">${fmt(p.creditLimit)}</td>
           <td class="py-2 px-3 text-right">${canEdit ? `<button type="button" onclick="deleteMdmPartner(${p.id})" class="btn-secondary h-7 px-2 rounded text-[var(--error)]">삭제</button>` : '-'}</td>
@@ -11580,7 +11622,7 @@ async function loadPlmBridgeStatus(): Promise<void> {
       const obs: any[] = res.outbox || [];
       obWrap.innerHTML =
         obs.length === 0
-          ? `<div class="p-4 text-center text-[var(--muted-foreground)]">동기화 Outbox 이벤트가 아직 없습니다.</div>`
+          ? `<div class="p-4 text-center text-[var(--muted-foreground)]">전송 이력이 없습니다.</div>`
           : obs
               .map(
                 (ev) => `<div class="p-2.5 flex items-center justify-between gap-2">
@@ -11634,7 +11676,7 @@ async function simulatePlmEcoHandoff(): Promise<void> {
     await loadWorkflowRadar();
     showToast(`ECO 핸드오프 수신 완료 (${res.case.caseNo})`);
   } catch (err: any) {
-    showToast(err?.message || 'ECO 핸드오프 실패');
+    showToast(err?.message || 'ECO 전달 실패');
   }
 }
 
@@ -11821,7 +11863,7 @@ function renderSelectedBomTree(): void {
     badgesEl.innerHTML = [
       `<span class="px-2 py-0.5 rounded font-semibold bg-[var(--content)] border border-[var(--border)]" style="color:${vkColor}">${escHtml(bl.viewKind)}</span>`,
       `<span class="px-2 py-0.5 rounded bg-[var(--content)] border border-[var(--border)]">${escHtml(stateKo(bl.state))}</span>`,
-      `<span class="px-2 py-0.5 rounded bg-[var(--content)] border border-[var(--border)]">${escHtml(bl.effectivityType)} ${
+      `<span class="px-2 py-0.5 rounded bg-[var(--content)] border border-[var(--border)]">${escHtml(codeKo('effectivity', bl.effectivityType))} ${
         bl.serialFromNo != null ? `SN-${bl.serialFromNo}~${bl.serialToNo ?? ''}` : escHtml(bl.effectiveFrom)
       }</span>`,
       bl.techmentorBaselineId
@@ -11945,7 +11987,7 @@ function renderEngineeringOverview(): void {
                 <td class="py-2.5 px-3 font-mono font-semibold whitespace-nowrap">${escHtml(e.ecoNo)}</td>
                 <td class="py-2.5 px-3"><div class="font-medium">${escHtml(e.title)}</div><div class="text-[11px] text-[var(--muted-foreground)]">${escHtml(e.reason)}</div></td>
                 <td class="py-2.5 px-3 font-mono whitespace-nowrap">${escHtml(e.targetItemCode)}</td>
-                <td class="py-2.5 px-3 whitespace-nowrap">${escHtml(e.disposition)} · ${escHtml(e.effectivityMode)} (${escHtml(e.effectivityValue)})</td>
+                <td class="py-2.5 px-3 whitespace-nowrap">${escHtml(codeKo('ecoDisposition', e.disposition))} · ${escHtml(codeKo('effectivity', e.effectivityMode))} (${escHtml(e.effectivityValue)})</td>
                 <td class="py-2.5 px-3 text-right tabular-nums whitespace-nowrap font-medium ${e.estCostDeltaKrw > 0 ? 'text-[var(--warning)]' : 'text-[var(--success)]'}">${e.estCostDeltaKrw >= 0 ? '+' : ''}${fmt(e.estCostDeltaKrw)}</td>
                 <td class="py-2.5 px-3 whitespace-nowrap"><span class="px-2 py-0.5 rounded bg-[var(--content)] border border-[var(--border)] font-medium" style="color:${stColor}">${escHtml(stateKo(e.state))}</span></td>
                 <td class="py-2.5 px-3 text-right whitespace-nowrap space-x-1">
@@ -12089,7 +12131,7 @@ async function releaseEcoOrder(ecoId: string): Promise<void> {
   try {
     const res = await apiPost<any>(`/api/bom/ecos/${encodeURIComponent(ecoId)}/release`, {});
     await loadEngineeringOverview();
-    showToast(`${res.eco.ecoNo} 릴리즈 및 TechMentor Outbox 큐 등록 완료`);
+    showToast(`${res.eco.ecoNo} 릴리즈 완료, TechMentor 전송 대기에 등록했습니다`);
   } catch (err: any) {
     showToast(err?.message || 'ECO 릴리즈 실패');
   }
@@ -12185,7 +12227,7 @@ function renderPurchasingOverview(): void {
                   ${po.workflowCaseId ? `<button type="button" onclick="openEcoWorkflowGraph('${escHtml(po.workflowCaseId)}')" class="btn-secondary h-7 px-2 rounded font-medium">결재</button>` : ''}
                   ${canEdit && (po.state === 'RECEIVED' || po.state === 'PARTIAL_RECEIVED' || po.state === 'MATCHED') ? `<button type="button" onclick="openErpReturnDrawer('PURCHASE_RETURN', '${escHtml(po.id)}')" class="btn-secondary h-7 px-2 rounded font-medium">반품</button>` : ''}
                   ${canEdit && po.state !== 'CANCELLED' ? `<button type="button" onclick="openEditErpDocDrawer('PO', '${escHtml(po.id)}')" class="btn-secondary h-7 px-2 rounded">수정</button><button type="button" onclick="duplicateErpDocNow('PO', '${escHtml(po.id)}')" class="btn-secondary h-7 px-2 rounded">복제</button>` : ''}
-                  <button type="button" onclick="openDocumentFlowDrawer('PO', '${escHtml(po.id)}')" class="btn-secondary h-7 px-2 rounded">흐름</button>
+                  <button type="button" onclick="openDocumentFlowDrawer('PO', '${escHtml(po.id)}')" class="btn-secondary h-7 px-2 rounded">문서 흐름</button>
                   <button type="button" onclick="printErpDocById('PO', '${escHtml(po.id)}')" class="btn-secondary h-7 px-2 rounded">PDF</button>
                   <button type="button" onclick="quickDispatchDoc('PO', '${escHtml(po.poNo)}')" class="btn-secondary h-7 px-2 rounded">발송</button>
                   ${canCancel ? `<button type="button" onclick="cancelErpDocument('PO', '${escHtml(po.id)}')" class="btn-secondary h-7 px-2 rounded text-[var(--error)]">취소</button><button type="button" onclick="deleteErpDocNow('PO', '${escHtml(po.id)}', '${escHtml(po.poNo)}')" class="btn-secondary h-7 px-2 rounded text-[var(--error)]">삭제</button>` : ''}
@@ -12208,7 +12250,7 @@ function renderPurchasingOverview(): void {
                 <td class="py-2.5 px-3"><span class="font-mono font-medium">${escHtml(pr.itemCode)}</span> ${escHtml(pr.itemName)}</td>
                 <td class="py-2.5 px-3 text-right tabular-nums whitespace-nowrap">${pr.qty}</td>
                 <td class="py-2.5 px-3"><div>${escHtml(pr.requiredDate)}</div><div class="text-[11px] text-[var(--muted-foreground)]">${escHtml(pr.sourceRef)} · ${escHtml(pr.reason)}</div></td>
-                <td class="py-2.5 px-3 whitespace-nowrap"><span class="px-2 py-0.5 rounded bg-[var(--content)] border border-[var(--border)]">${escHtml(stateKo(pr.state))}</span></td>
+                <td class="py-2.5 px-3 whitespace-nowrap"><span class="px-2 py-0.5 rounded bg-[var(--content)] border border-[var(--border)]">${escHtml(stateKoFor('purch_pr', pr.state))}</span></td>
                 <td class="py-2.5 px-3 text-right whitespace-nowrap">
                   ${canEdit && pr.state === 'OPEN' ? `<button type="button" onclick="convertPrToPo('${escHtml(pr.id)}', '${escHtml(pr.itemCode)}', ${pr.qty})" class="btn-primary h-7 px-2.5 rounded font-medium">PO 전환</button>` : '-'}
                 </td>
@@ -12436,10 +12478,10 @@ function renderInventoryOverview(): void {
       .map((r) => {
         const badge =
           r.ddmrpStatus === 'RED'
-            ? `<span class="px-2 py-0.5 rounded bg-[var(--error)]/15 text-[var(--error)] font-semibold">RED 부족</span>`
+            ? `<span class="px-2 py-0.5 rounded bg-[var(--error)]/15 text-[var(--error)] font-semibold">부족</span>`
             : r.ddmrpStatus === 'YELLOW'
-              ? `<span class="px-2 py-0.5 rounded bg-[var(--warning)]/15 text-[var(--warning)] font-semibold">YELLOW 주의</span>`
-              : `<span class="px-2 py-0.5 rounded bg-[var(--success)]/15 text-[var(--success)] font-medium">GREEN 정상</span>`;
+              ? `<span class="px-2 py-0.5 rounded bg-[var(--warning)]/15 text-[var(--warning)] font-semibold">주의</span>`
+              : `<span class="px-2 py-0.5 rounded bg-[var(--success)]/15 text-[var(--success)] font-medium">정상</span>`;
         return `<tr class="hover:bg-[var(--content)]/50">
           <td class="py-2.5 px-3"><span class="font-mono font-semibold">${escHtml(r.itemCode)}</span> <span class="ml-1">${escHtml(r.itemName)}</span></td>
           <td class="py-2.5 px-3 text-right tabular-nums">${r.qtyOnHand} / <span class="text-[var(--muted-foreground)]">${r.qtyReserved}</span></td>
@@ -12479,7 +12521,7 @@ function renderInventoryOverview(): void {
       .map(
         (t) => `<tr class="hover:bg-[var(--content)]/50">
           <td class="py-2.5 px-3 whitespace-nowrap"><span class="font-mono font-medium">${escHtml(t.txnNo)}</span><div class="text-[11px] text-[var(--muted-foreground)]">${escHtml(t.txnDate)}</div></td>
-          <td class="py-2.5 px-3 whitespace-nowrap"><span class="px-2 py-0.5 rounded bg-[var(--content)] border border-[var(--border)] font-medium">${escHtml(t.txnType)}</span></td>
+          <td class="py-2.5 px-3 whitespace-nowrap"><span class="px-2 py-0.5 rounded bg-[var(--content)] border border-[var(--border)] font-medium">${escHtml(codeKo('txnType', t.txnType))}</span></td>
           <td class="py-2.5 px-3 whitespace-nowrap"><span class="font-mono">${escHtml(t.itemCode)}</span> · ${escHtml(t.lotNo)}</td>
           <td class="py-2.5 px-3 whitespace-nowrap">${escHtml(t.warehouseCode)}${t.toWarehouseCode ? ` → ${escHtml(t.toWarehouseCode)}` : ''}</td>
           <td class="py-2.5 px-3 text-right tabular-nums font-semibold">${t.qty}</td>
@@ -12514,7 +12556,7 @@ async function searchInventoryLotTrace(): Promise<void> {
         ? `해당 Lot(${escHtml(lotNo)})의 수불 이력이 없습니다.`
         : `<div class="mt-2 divide-y divide-[var(--card-border)] border border-[var(--card-border)] rounded-lg">${hist
             .map(
-              (h) => `<div class="px-3 py-1.5 flex justify-between gap-2"><span>${escHtml(h.txnDate)} · <strong>${escHtml(h.txnType)}</strong> · ${escHtml(h.warehouseCode)}${h.toWarehouseCode ? `→${escHtml(h.toWarehouseCode)}` : ''} (${h.qty})</span><span class="text-[var(--muted-foreground)]">${escHtml(h.refDocType)} ${escHtml(h.refDocId)} · ${escHtml(h.note)}</span></div>`
+              (h) => `<div class="px-3 py-1.5 flex justify-between gap-2"><span>${escHtml(h.txnDate)} · <strong>${escHtml(codeKo('txnType', h.txnType))}</strong> · ${escHtml(h.warehouseCode)}${h.toWarehouseCode ? `→${escHtml(h.toWarehouseCode)}` : ''} (${h.qty})</span><span class="text-[var(--muted-foreground)]">${escHtml(h.refDocType)} ${escHtml(h.refDocId)} · ${escHtml(h.note)}</span></div>`
             )
             .join('')}</div>`;
   } catch (err: any) {
@@ -12642,7 +12684,7 @@ function renderSalesOverview(): void {
                   ${so.workflowCaseId ? `<button type="button" onclick="openEcoWorkflowGraph('${escHtml(so.workflowCaseId)}')" class="btn-secondary h-7 px-2 rounded font-medium">결재</button>` : ''}
                   ${canEdit && ['PARTIAL_SHIPPED', 'SHIPPED', 'BILLED', 'CLOSED'].includes(so.state) ? `<button type="button" onclick="openErpReturnDrawer('SALES_RETURN', '${escHtml(so.id)}')" class="btn-secondary h-7 px-2 rounded font-medium">반품</button>` : ''}
                   ${canEdit && so.state !== 'CANCELLED' ? `<button type="button" onclick="openEditErpDocDrawer('SO', '${escHtml(so.id)}')" class="btn-secondary h-7 px-2 rounded">수정</button><button type="button" onclick="duplicateErpDocNow('SO', '${escHtml(so.id)}')" class="btn-secondary h-7 px-2 rounded">복제</button>` : ''}
-                  <button type="button" onclick="openDocumentFlowDrawer('SO', '${escHtml(so.id)}')" class="btn-secondary h-7 px-2 rounded">흐름</button>
+                  <button type="button" onclick="openDocumentFlowDrawer('SO', '${escHtml(so.id)}')" class="btn-secondary h-7 px-2 rounded">문서 흐름</button>
                   <button type="button" onclick="printErpDocById('SO', '${escHtml(so.id)}')" class="btn-secondary h-7 px-2 rounded">PDF</button>
                   <button type="button" onclick="quickDispatchDoc('SO', '${escHtml(so.soNo)}')" class="btn-secondary h-7 px-2 rounded">발송</button>
                   ${so.state !== 'CANCELLED' ? `<button type="button" onclick="printExportDocById('CI', '${escHtml(so.id)}')" class="btn-secondary h-7 px-2 rounded">CI</button><button type="button" onclick="printExportDocById('PL', '${escHtml(so.id)}')" class="btn-secondary h-7 px-2 rounded">PL</button>` : ''}
@@ -12677,11 +12719,11 @@ function renderSalesOverview(): void {
           <td class="py-2.5 px-3 whitespace-nowrap">${escHtml(q.partnerName)}</td>
           <td class="py-2.5 px-3 text-right tabular-nums whitespace-nowrap">${fmt(q.totalKrw)}</td>
           <td class="py-2.5 px-3 text-right tabular-nums font-medium ${q.marginPct < 15 ? 'text-[var(--error)]' : 'text-[var(--success)]'}">${q.marginPct}%</td>
-          <td class="py-2.5 px-3 whitespace-nowrap"><span class="px-2 py-0.5 rounded bg-[var(--content)] border border-[var(--border)]">${escHtml(stateKo(q.state))}</span></td>
+          <td class="py-2.5 px-3 whitespace-nowrap"><span class="px-2 py-0.5 rounded bg-[var(--content)] border border-[var(--border)]">${escHtml(stateKoFor('sales_qt', q.state))}</span></td>
           <td class="py-2.5 px-3 text-right whitespace-nowrap space-x-1">
             ${canEdit && q.state === 'OPEN' ? `<button type="button" onclick="convertQuoteToSo('${escHtml(q.id)}')" class="btn-primary h-7 px-2 rounded font-medium">SO 전환</button><button type="button" onclick="openEditErpDocDrawer('QUOTE', '${escHtml(q.id)}')" class="btn-secondary h-7 px-2 rounded">수정</button>` : ''}
             ${q.workflowCaseId ? `<button type="button" onclick="openEcoWorkflowGraph('${escHtml(q.workflowCaseId)}')" class="btn-secondary h-7 px-2 rounded font-medium">결재</button>` : ''}
-            <button type="button" onclick="openDocumentFlowDrawer('QUOTE', '${escHtml(q.id)}')" class="btn-secondary h-7 px-2 rounded">흐름</button>
+            <button type="button" onclick="openDocumentFlowDrawer('QUOTE', '${escHtml(q.id)}')" class="btn-secondary h-7 px-2 rounded">문서 흐름</button>
             <button type="button" onclick="printErpDocById('QUOTE', '${escHtml(q.id)}')" class="btn-secondary h-7 px-2 rounded">PDF</button>
             <button type="button" onclick="quickDispatchDoc('QUOTE', '${escHtml(q.quoteNo)}')" class="btn-secondary h-7 px-2 rounded">발송</button>
             ${canEdit && q.state === 'OPEN' ? `<button type="button" onclick="cancelErpDocument('QUOTE', '${escHtml(q.id)}')" class="btn-secondary h-7 px-2 rounded text-[var(--error)]">취소</button><button type="button" onclick="deleteErpDocNow('QUOTE', '${escHtml(q.id)}', '${escHtml(q.quoteNo)}')" class="btn-secondary h-7 px-2 rounded text-[var(--error)]">삭제</button>` : ''}
@@ -12936,7 +12978,7 @@ function renderProductionOverview(): void {
     'prd-wo-toolbar',
     'prod_wo',
     woFilter,
-    ['PLANNED', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED'],
+    ['PLANNED', 'RELEASED', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED'],
     '작업지시번호·품목·수주 검색...'
   );
   const woTbody = document.getElementById('prd-wo-tbody');
@@ -12960,12 +13002,12 @@ function renderProductionOverview(): void {
           <td class="py-2.5 px-3"><span class="font-mono font-medium">${escHtml(wo.productItemCode)}</span> ${escHtml(wo.productName)}${wo.soNo ? `<div class="text-[11px] text-[var(--muted-foreground)]">수주 ${escHtml(wo.soNo)}</div>` : ''}</td>
           <td class="py-2.5 px-3 text-right tabular-nums whitespace-nowrap">${wo.qtyPlanned} / <span class="text-[var(--success)]">${wo.qtyGood}</span> / <span class="text-[var(--error)]">${wo.qtyScrap}</span></td>
           <td class="py-2.5 px-3 text-right tabular-nums whitespace-nowrap"><div>표준 ${fmt(wo.stdTotalCost)}</div><div class="text-[11px] ${wo.costVarianceKrw > 0 ? 'text-[var(--warning)]' : 'text-[var(--success)]'}">실제 ${fmt(wo.actualTotalCost)} (${wo.costVarianceKrw >= 0 ? '+' : ''}${fmt(wo.costVarianceKrw)})</div></td>
-          <td class="py-2.5 px-3 whitespace-nowrap"><span class="px-2 py-0.5 rounded bg-[var(--content)] border border-[var(--border)] font-medium" style="color:${stColor}">${escHtml(stateKo(wo.state))}</span> <span class="text-[11px] text-[var(--muted-foreground)]">${wo.materialsIssued ? '자재불출완료' : '미불출'}</span>${wo.isBomStale ? `<div class="text-[10px] font-semibold text-[var(--warning)] mt-0.5">BOM 갱신됨(v${wo.bomVersion || 1})</div>` : ''}</td>
+          <td class="py-2.5 px-3 whitespace-nowrap"><span class="px-2 py-0.5 rounded bg-[var(--content)] border border-[var(--border)] font-medium" style="color:${stColor}">${escHtml(stateKoFor('prod_wo', wo.state))}</span> <span class="text-[11px] text-[var(--muted-foreground)]">${wo.materialsIssued ? '자재불출완료' : '미불출'}</span>${wo.isBomStale ? `<div class="text-[10px] font-semibold text-[var(--warning)] mt-0.5">BOM 갱신됨(v${wo.bomVersion || 1})</div>` : ''}</td>
           <td class="py-2.5 px-3 text-right whitespace-nowrap space-x-1">
             ${canIssue ? `<button type="button" onclick="issueWorkOrderMaterials('${escHtml(wo.id)}')" class="btn-secondary h-7 px-2 rounded font-medium">자재불출</button>` : ''}
-            ${canAct ? `<button type="button" onclick="openWoMesPanel('${escHtml(wo.id)}')" class="btn-secondary h-7 px-2 rounded font-medium">MES실적</button>` : ''}
-            ${canAct ? `<button type="button" onclick="openWoCompletePanel('${escHtml(wo.id)}')" class="btn-primary h-7 px-2 rounded font-medium">완료입고</button><button type="button" onclick="openEditErpDocDrawer('WO', '${escHtml(wo.id)}')" class="btn-secondary h-7 px-2 rounded">수정</button>` : ''}
-            <button type="button" onclick="openDocumentFlowDrawer('WO', '${escHtml(wo.id)}')" class="btn-secondary h-7 px-2 rounded">흐름</button>
+            ${canAct ? `<button type="button" onclick="openWoMesPanel('${escHtml(wo.id)}')" class="btn-secondary h-7 px-2 rounded font-medium">실적 등록</button>` : ''}
+            ${canAct ? `<button type="button" onclick="openWoCompletePanel('${escHtml(wo.id)}')" class="btn-primary h-7 px-2 rounded font-medium">생산입고</button><button type="button" onclick="openEditErpDocDrawer('WO', '${escHtml(wo.id)}')" class="btn-secondary h-7 px-2 rounded">수정</button>` : ''}
+            <button type="button" onclick="openDocumentFlowDrawer('WO', '${escHtml(wo.id)}')" class="btn-secondary h-7 px-2 rounded">문서 흐름</button>
             <button type="button" onclick="printErpDocById('WO', '${escHtml(wo.id)}')" class="btn-secondary h-7 px-2 rounded">PDF</button>
             ${canCancel ? `<button type="button" onclick="cancelErpDocument('WO', '${escHtml(wo.id)}')" class="btn-secondary h-7 px-2 rounded text-[var(--error)]">취소</button><button type="button" onclick="deleteErpDocNow('WO', '${escHtml(wo.id)}', '${escHtml(wo.woNo)}')" class="btn-secondary h-7 px-2 rounded text-[var(--error)]">삭제</button>` : ''}
           </td>
@@ -13173,7 +13215,7 @@ function renderQualityOverview(): void {
     'qc-ncr-toolbar',
     'qc_ncr',
     ncrFilter,
-    ['OPEN', 'DISPOSED', 'CLOSED'],
+    ['OPEN', 'DISPOSITIONED', 'CLOSED'],
     'NCR 번호·품목·불량내용 검색...'
   );
   const ncrTbody = document.getElementById('qc-ncr-tbody');
@@ -13190,14 +13232,18 @@ function renderQualityOverview(): void {
         (n: any) => `<tr class="hover:bg-[var(--content)]/50">
           <td class="py-2.5 px-3 whitespace-nowrap"><div class="font-mono font-semibold">${escHtml(n.ncrNo)}</div><div class="text-[11px] text-[var(--muted-foreground)]">${escHtml(n.sourceType)} ${escHtml(n.sourceRef)}</div></td>
           <td class="py-2.5 px-3"><span class="font-mono font-medium">${escHtml(n.itemCode)}</span> ${escHtml(n.itemName)}<div class="text-[11px] text-[var(--muted-foreground)]">${escHtml(n.lotNo || '-')} · ${n.defectQty}개</div></td>
-          <td class="py-2.5 px-3"><span class="px-1.5 py-0.5 rounded bg-[var(--error)]/15 text-[var(--error)] text-[10px] font-semibold mr-1">${escHtml(n.severity)}</span>${escHtml(n.defectDesc)}</td>
-          <td class="py-2.5 px-3 whitespace-nowrap"><span class="px-2 py-0.5 rounded bg-[var(--content)] border border-[var(--border)]">${escHtml(n.disposition)} · ${escHtml(stateKo(n.state))}</span></td>
+          <td class="py-2.5 px-3"><span class="px-1.5 py-0.5 rounded bg-[var(--error)]/15 text-[var(--error)] text-[10px] font-semibold mr-1">${escHtml(codeKo('severity', n.severity))}</span>${escHtml(n.defectDesc)}</td>
+          <td class="py-2.5 px-3 whitespace-nowrap"><span class="px-2 py-0.5 rounded bg-[var(--content)] border border-[var(--border)]">${escHtml(codeKo('ncrDisposition', n.disposition))} · ${escHtml(stateKoFor('qc_ncr', n.state))}</span></td>
           <td class="py-2.5 px-3 text-right whitespace-nowrap space-x-1">
-            ${canEdit && n.state === 'OPEN' ? `<button type="button" onclick="disposeNcrOrder('${escHtml(n.id)}', 'REWORK')" class="btn-secondary h-7 px-2 rounded font-medium">재작업</button>` : ''}
+            ${
+              canEdit && n.state === 'OPEN'
+                ? `<select aria-label="부적합 처분" onchange="if(this.value){disposeNcrOrder('${escHtml(n.id)}', this.value); this.value='';}" class="h-7 px-1.5 rounded border border-[var(--border)] bg-[var(--content)] text-xs"><option value="">처분 선택</option><option value="REWORK">재작업</option><option value="USE_AS_IS">특채(현상태 사용)</option><option value="RETURN_VENDOR">공급사 반품</option><option value="SCRAP">폐기</option></select>`
+                : ''
+            }
             ${canEdit && !n.capaId ? `<button type="button" onclick="createCapaFromNcr('${escHtml(n.id)}')" class="btn-secondary h-7 px-2 rounded font-medium">CAPA</button>` : ''}
-            ${(canEdit || hasPerm('eng_edit')) && !n.ecrId ? `<button type="button" onclick="escalateNcrToEcr('${escHtml(n.id)}')" class="btn-primary h-7 px-2 rounded font-medium">ECR승격</button>` : ''}
+            ${(canEdit || hasPerm('eng_edit')) && !n.ecrId ? `<button type="button" onclick="escalateNcrToEcr('${escHtml(n.id)}')" class="btn-primary h-7 px-2 rounded font-medium">ECR 발행</button>` : ''}
             ${n.workflowCaseId ? `<button type="button" onclick="openEcoWorkflowGraph('${escHtml(n.workflowCaseId)}')" class="btn-secondary h-7 px-2 rounded font-medium">결재</button>` : ''}
-            <button type="button" onclick="openDocumentFlowDrawer('NCR', '${escHtml(n.id)}')" class="btn-secondary h-7 px-2 rounded">흐름</button>
+            <button type="button" onclick="openDocumentFlowDrawer('NCR', '${escHtml(n.id)}')" class="btn-secondary h-7 px-2 rounded">문서 흐름</button>
           </td>
         </tr>`
       )
@@ -13214,7 +13260,7 @@ function renderQualityOverview(): void {
           <td class="py-2.5 px-3 whitespace-nowrap">${escHtml(c.ownerName)} · ${escHtml(c.dueDate)}</td>
           <td class="py-2.5 px-3 whitespace-nowrap"><span class="px-2 py-0.5 rounded bg-[var(--content)] border border-[var(--border)]">${escHtml(stateKo(c.state))}</span></td>
           <td class="py-2.5 px-3 text-right whitespace-nowrap space-x-1">
-            ${canEdit && c.state !== 'CLOSED' ? `<button type="button" onclick="closeCapaOrder('${escHtml(c.id)}')" class="btn-primary h-7 px-2 rounded font-medium">유효성종결</button>` : ''}
+            ${canEdit && c.state !== 'CLOSED' ? `<button type="button" onclick="closeCapaOrder('${escHtml(c.id)}')" class="btn-primary h-7 px-2 rounded font-medium">효과성 확인 후 종결</button>` : ''}
             ${c.workflowCaseId ? `<button type="button" onclick="openEcoWorkflowGraph('${escHtml(c.workflowCaseId)}')" class="btn-secondary h-7 px-2 rounded font-medium">결재</button>` : ''}
           </td>
         </tr>`
@@ -13246,7 +13292,7 @@ function renderQualityOverview(): void {
           <td class="py-2.5 px-3 whitespace-nowrap">${escHtml(i.inspType)} ${escHtml(i.refDocId)}</td>
           <td class="py-2.5 px-3"><span class="font-mono">${escHtml(i.itemCode)}</span> · ${escHtml(i.lotNo)}</td>
           <td class="py-2.5 px-3 text-right tabular-nums">${i.sampleQty} / <span class="${i.defectQty > 0 ? 'text-[var(--error)] font-semibold' : ''}">${i.defectQty}</span></td>
-          <td class="py-2.5 px-3 whitespace-nowrap"><span class="px-2 py-0.5 rounded font-medium ${i.result === 'PASS' ? 'bg-[var(--success)]/15 text-[var(--success)]' : 'bg-[var(--error)]/15 text-[var(--error)]'}">${escHtml(i.result)}</span></td>
+          <td class="py-2.5 px-3 whitespace-nowrap"><span class="px-2 py-0.5 rounded font-medium ${i.result === 'PASS' ? 'bg-[var(--success)]/15 text-[var(--success)]' : 'bg-[var(--error)]/15 text-[var(--error)]'}">${escHtml(codeKo('inspResult', i.result))}</span></td>
           <td class="py-2.5 px-3 flex items-center justify-between gap-2"><span>${escHtml(i.inspectorName)} · <span class="text-[var(--muted-foreground)]">${escHtml(i.notes)}</span></span><button type="button" onclick="printErpDocById('INSP', '${escHtml(i.id)}')" class="btn-secondary h-7 px-2 rounded shrink-0">PDF</button></td>
         </tr>`
       )
@@ -13301,7 +13347,7 @@ async function disposeNcrOrder(ncrId: string, disposition: string): Promise<void
   try {
     const res = await apiPost<any>(`/api/quality/ncrs/${encodeURIComponent(ncrId)}/dispose`, { disposition });
     await loadQualityOverview();
-    showToast(`${res.ncr.ncrNo} 처분 완료 (${res.ncr.disposition})`);
+    showToast(`${res.ncr.ncrNo} 처분 완료 (${codeKo('ncrDisposition', res.ncr.disposition)})`);
   } catch (err: any) {
     showToast(err?.message || 'NCR 처분 실패');
   }
@@ -13415,13 +13461,13 @@ function renderAsOverview(): void {
           <td class="py-2.5 px-3 w-[28%] min-w-[14rem] max-w-[28rem]" title="${escHtml(t.symptom)}${t.diagnosis ? ' / ' + escHtml(t.diagnosis) : ''}"><div style="display:-webkit-box;-webkit-line-clamp:${t.diagnosis ? 2 : 4};-webkit-box-orient:vertical;overflow:hidden">${escHtml(t.symptom)}</div>${t.diagnosis ? `<div class="text-[11px] text-[var(--muted-foreground)]" style="display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden">${escHtml(t.diagnosis)}</div>` : ''}</td>
           <td class="py-2.5 px-3 whitespace-nowrap"><span class="px-2 py-0.5 rounded bg-[var(--content)] border border-[var(--border)]">${escHtml(warrantyKo(t.warrantyType))}</span></td>
           <td class="py-2.5 px-3 text-right tabular-nums whitespace-nowrap font-medium">${fmt(t.totalChargeKrw)}</td>
-          <td class="py-2.5 px-3 whitespace-nowrap"><span class="px-2 py-0.5 rounded bg-[var(--content)] border border-[var(--border)]">${escHtml(stateKo(t.state))}${t.linkedTxId ? ` (${escHtml(t.linkedTxId)})` : ''}</span></td>
+          <td class="py-2.5 px-3 whitespace-nowrap"><span class="px-2 py-0.5 rounded bg-[var(--content)] border border-[var(--border)]">${escHtml(stateKoFor('as_rma', t.state))}</span>${t.linkedTxId ? `<div class="text-[10px] text-[var(--muted-foreground)]">전표 ${escHtml(t.linkedTxId)}</div>` : ''}</td>
           <td class="py-2.5 px-3 text-right whitespace-nowrap space-x-1">
-            ${(canEdit || hasPerm('inv_edit')) && t.state !== 'BILLED' && t.state !== 'CLOSED' ? `<button type="button" onclick="openAsRepairPanel('${escHtml(t.id)}')" class="btn-secondary h-7 px-2 rounded font-medium">S-BOM수리</button>` : ''}
+            ${(canEdit || hasPerm('inv_edit')) && t.state !== 'BILLED' && t.state !== 'CLOSED' ? `<button type="button" onclick="openAsRepairPanel('${escHtml(t.id)}')" class="btn-secondary h-7 px-2 rounded font-medium">SBOM수리</button>` : ''}
             ${canEdit && t.warrantyType === 'PAID' && t.totalChargeKrw > 0 && !t.linkedTxId ? `<button type="button" onclick="billAsTicketNow('${escHtml(t.id)}')" class="btn-primary h-7 px-2 rounded font-medium">유상매출확정</button>` : ''}
-            ${(canEdit || hasPerm('qc_edit')) && !t.ncrId ? `<button type="button" onclick="escalateAsToNcr('${escHtml(t.id)}')" class="btn-secondary h-7 px-2 rounded font-medium">NCR연계</button>` : ''}
+            ${(canEdit || hasPerm('qc_edit')) && !t.ncrId ? `<button type="button" onclick="escalateAsToNcr('${escHtml(t.id)}')" class="btn-secondary h-7 px-2 rounded font-medium">부적합(NCR) 발행</button>` : ''}
             ${t.workflowCaseId ? `<button type="button" onclick="openEcoWorkflowGraph('${escHtml(t.workflowCaseId)}')" class="btn-secondary h-7 px-2 rounded font-medium">결재</button>` : ''}
-            <button type="button" onclick="openDocumentFlowDrawer('RMA', '${escHtml(t.id)}')" class="btn-secondary h-7 px-2 rounded">흐름</button>
+            <button type="button" onclick="openDocumentFlowDrawer('RMA', '${escHtml(t.id)}')" class="btn-secondary h-7 px-2 rounded">문서 흐름</button>
             <button type="button" onclick="printErpDocById('RMA', '${escHtml(t.id)}')" class="btn-secondary h-7 px-2 rounded">PDF</button>
           </td>
         </tr>`
@@ -13501,7 +13547,7 @@ function openAsRepairPanel(ticketId: string): void {
   if (!t || !panel) return;
   panel.classList.remove('hidden');
   panel.innerHTML = `
-    <div class="flex items-center justify-between"><div class="font-semibold text-sm">[${escHtml(t.ticketNo)}] S-BOM 서비스 부품 출고 · 수리 완료 (${escHtml(warrantyKo(t.warrantyType))})</div><button type="button" onclick="closeAsActionPanel()" class="btn-icon w-7 h-7">✕</button></div>
+    <div class="flex items-center justify-between"><div class="font-semibold text-sm">[${escHtml(t.ticketNo)}] SBOM 서비스 부품 출고 · 수리 완료 (${escHtml(warrantyKo(t.warrantyType))})</div><button type="button" onclick="closeAsActionPanel()" class="btn-icon w-7 h-7">✕</button></div>
     <div class="grid grid-cols-2 sm:grid-cols-6 gap-2.5 items-end">
       <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">수리일자</span><input id="as-rep-date" type="date" value="2026-12-15" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)]" /></label>
       <label class="space-y-1 block"><span class="text-[var(--muted-foreground)]">교체 부품코드</span><input id="as-rep-item" type="text" value="SVC-KIT-06" class="w-full px-2.5 py-1.5 rounded-lg bg-[var(--content)] border border-[var(--border)] uppercase" /></label>
@@ -14129,7 +14175,7 @@ function renderPeggingTreeRows(nodes: any[], depth = 0): string {
       const actBadge =
         n.actionType === 'SUFFICIENT'
           ? '<span class="px-1.5 py-0.5 rounded bg-[var(--success)]/15 text-[var(--success)] text-[10px]">재고충분</span>'
-          : `<span class="px-1.5 py-0.5 rounded bg-[var(--warning)]/15 text-[var(--warning)] text-[10px] font-semibold">${escHtml(n.actionType)}</span>`;
+          : `<span class="px-1.5 py-0.5 rounded bg-[var(--warning)]/15 text-[var(--warning)] text-[10px] font-semibold">${escHtml(codeKo('mrpAction', n.actionType))}</span>`;
       const rowHtml = `<tr class="hover:bg-[var(--content)]/50">
         <td class="py-1.5 px-3"><div style="padding-left:${pad}px"><span class="text-[var(--muted-foreground)]">${prefix}</span><span class="font-mono font-semibold">${escHtml(n.itemCode)}</span> ${escHtml(n.itemName)} <span class="text-[10px] text-[var(--muted-foreground)]">(${escHtml(n.soNo || '-')})</span></div></td>
         <td class="py-1.5 px-3 text-right tabular-nums">${n.grossQty}</td>
@@ -14151,7 +14197,7 @@ async function runMultilevelMrpPegging(): Promise<void> {
     wrap.classList.remove('hidden');
     wrap.innerHTML = `<div class="flex flex-wrap items-center justify-between gap-2">
       <div><strong>다단계 MRP 페깅 결과 (${escHtml(res.runNo)})</strong> <span class="text-[var(--muted-foreground)] ml-2">수요 ${res.demandCount}건 · 계획 오더 ${res.shortageCount}건 (중간 반제품 재고 차감 반영)</span></div>
-      ${res.runId && hasPerm('prod_edit') ? `<button type="button" onclick="executeMrpPlannedOrdersNow('${escHtml(res.runId)}')" class="btn-primary h-7 px-3 rounded font-medium">계획 Sub-WO · PR 일괄생성</button>` : ''}
+      ${res.runId && hasPerm('prod_edit') ? `<button type="button" onclick="executeMrpPlannedOrdersNow('${escHtml(res.runId)}')" class="btn-primary h-7 px-3 rounded font-medium">하위 작업지시·구매요청 일괄 생성</button>` : ''}
     </div>
     <div class="overflow-x-auto rounded-lg border border-[var(--card-border)]">
       <table class="w-full text-left border-collapse">
@@ -14174,7 +14220,7 @@ async function executeMrpPlannedOrdersNow(runId: string): Promise<void> {
     await loadProductionOverview();
     if (hasPerm('purch_view')) await loadPurchasingOverview();
   } catch (err: any) {
-    showToast(err?.message || 'MRP 계획 오더 실행 실패');
+    showToast(err?.message || 'MRP 계획 반영 실패');
   }
 }
 
@@ -17281,7 +17327,7 @@ const TOOLBAR_EL_BY_KEY: Record<string, string> = {
 function mountErpToolbar(elId: string, key: string, filter: TableFilterState, states: string[], placeholder: string): void {
   const el = document.getElementById(elId);
   if (!el || el.dataset.rendered === '1') return;
-  el.innerHTML = renderTableToolbarHtml(key, filter, states, placeholder);
+  el.innerHTML = renderTableToolbarHtml(key, filter, states, placeholder, (s) => stateKoFor(key, s));
   el.dataset.rendered = '1';
 }
 
@@ -17820,8 +17866,8 @@ function renderErpReturnDrawer(
 ): void {
   const isSales = kind === 'SALES_RETURN';
   titleEl.textContent = isSales ? '매출 반품 등록 (수정세금계산서 연동)' : '매입 반품 등록 (수정세금계산서 연동)';
-  subEl.textContent = '창고 Lot 재고 자동 반영 및 음수(-) 원장 전표 생성';
-  badgeEl.textContent = isSales ? 'Sales Return' : 'Purchase Return';
+  subEl.textContent = '재고와 마이너스 전표(수정세금계산서)가 함께 반영됩니다';
+  badgeEl.textContent = isSales ? '매출 반품' : '매입 반품';
 
   const doc = isSales
     ? (salesOverviewData?.orders || []).find((x: any) => x.id === docId)
@@ -18167,7 +18213,7 @@ async function loadSubcontracts(): Promise<void> {
                 <td class="py-2.5 px-3 whitespace-nowrap"><span class="px-2 py-0.5 rounded bg-[var(--content)] border border-[var(--border)]">${escHtml(stateKo(s.state))}</span> ${s.linkedTxId ? `<span class="font-mono text-[var(--success)]">${escHtml(s.linkedTxId)}</span>` : ''}</td>
                 <td class="py-2.5 px-3 text-right whitespace-nowrap space-x-1">
                   ${canEdit && s.state === 'OPEN' ? `<button type="button" onclick="issueSubcontractMaterials('${escHtml(s.id)}')" class="btn-secondary h-7 px-2 rounded">사급출고</button><button type="button" onclick="deleteErpDocNow('SUB', '${escHtml(s.id)}', '${escHtml(s.subNo)}')" class="btn-secondary h-7 px-2 rounded text-[var(--error)]">삭제</button>` : ''}
-                  ${canEdit && s.state !== 'COMPLETED' ? `<button type="button" onclick="completeSubcontractOrder('${escHtml(s.id)}', ${Number(s.qtyOrdered)})" class="btn-primary h-7 px-2 rounded font-medium">완료입고</button>` : ''}
+                  ${canEdit && s.state !== 'COMPLETED' ? `<button type="button" onclick="completeSubcontractOrder('${escHtml(s.id)}', ${Number(s.qtyOrdered)})" class="btn-primary h-7 px-2 rounded font-medium">외주 입고</button>` : ''}
                 </td>
               </tr>`
             )
@@ -18485,7 +18531,7 @@ function renderQuickPartnerDrawer(
 ): void {
   titleEl.textContent = defaultType === 'SUPPLIER' ? '신규 공급사 즉시 등록' : '신규 고객사(거래처) 즉시 등록';
   subEl.textContent = '거래처 코드를 비우면 자동 채번되며 저장 즉시 선택됩니다.';
-  badgeEl.textContent = 'Quick Partner';
+  badgeEl.textContent = '거래처 빠른 등록';
   bodyEl.innerHTML = `<div class="space-y-3 text-xs">
     <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
       <label class="space-y-1"><span class="text-[var(--muted-foreground)] block">거래처명 *</span><input id="qp-name" type="text" placeholder="예: (주)미래테크" class="w-full px-2.5 py-2 rounded-lg bg-[var(--content)] border border-[var(--border)]" /></label>
@@ -18568,7 +18614,7 @@ function renderQuickItemDrawer(
 ): void {
   titleEl.textContent = '신규 품목(제품) 즉시 등록';
   subEl.textContent = '품목코드를 비우면 자동 채번되며 저장 즉시 품목·단가가 채워집니다.';
-  badgeEl.textContent = 'Quick Item';
+  badgeEl.textContent = '품목 빠른 등록';
   const defType = mode === 'PO' ? 'RAW' : 'FINISHED';
   bodyEl.innerHTML = `<div class="space-y-3 text-xs">
     <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -18681,7 +18727,7 @@ async function renderEditErpDocDrawer(
     };
     titleEl.textContent = `견적서 수정 (${doc.quoteNo})`;
     subEl.textContent = '고객사, 유효일, 품목·단가를 수정합니다.';
-    badgeEl.textContent = 'Quote 수정';
+    badgeEl.textContent = '견적서 수정';
     drawEditDocForm(bodyEl, focusField);
   } else if (kind === 'PO') {
     if (!purchOverviewData) await loadPurchasingOverview();

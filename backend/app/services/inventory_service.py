@@ -193,7 +193,7 @@ def get_inventory_overview(db: Session) -> dict[str, Any]:
 def record_inventory_txn(db: Session, payload: dict[str, Any], actor_name: str, *, auto_commit: bool = True) -> dict[str, Any]:
     txn_type = str(payload.get("txnType") or "RECEIPT").strip().upper()
     if txn_type not in {"RECEIPT", "ISSUE", "TRANSFER", "ADJUST", "SCRAP"}:
-        raise ValueError("txnType은 RECEIPT, ISSUE, TRANSFER, ADJUST, SCRAP 중 하나여야 합니다.")
+        raise ValueError("수불 구분은 입고·출고·창고 이동·실사 조정·폐기 중 하나여야 합니다.")
 
     txn_date = str(payload.get("txnDate") or datetime.now(timezone.utc).date().isoformat()).strip()[:10]
     assert_period_unlocked(db, txn_date)
@@ -668,12 +668,19 @@ def create_transfer_order(db: Session, payload: dict[str, Any], actor: User) -> 
     return {"transfer": _serialize_transfer(tr)}
 
 
-def approve_transfer_order(db: Session, transfer_id: str, actor: User) -> dict[str, Any]:
+def approve_transfer_order(db: Session, transfer_id: str, actor: User, is_admin: bool = False) -> dict[str, Any]:
     tr = db.query(ErpWarehouseTransferOrder).filter(ErpWarehouseTransferOrder.id == transfer_id).first()
     if not tr:
         raise ValueError("창고 이동 지시서를 찾을 수 없습니다.")
     if tr.state not in {"REQUESTED", "APPROVED"}:
-        raise ValueError(f"현재 상태({tr.state})에서는 승인할 수 없습니다.")
+        raise ValueError("요청 상태의 창고 이동만 승인할 수 있습니다.")
+    # 결재가 걸린 이동은 결재 승인으로 풀린다. 결재 없이 직접 승인하는 것은 관리자만 하고, 남은 결재는 닫는다
+    if tr.require_approval and tr.workflow_case_id and tr.state == "REQUESTED":
+        if not is_admin:
+            raise ValueError("결재가 필요한 창고 이동입니다. 워크플로우에서 결재가 승인되면 자동으로 승인됩니다.")
+        from app.services.workflow_service import cancel_workflow_case
+
+        cancel_workflow_case(db, tr.workflow_case_id, f"창고 이동 {tr.transfer_no} 을 관리자가 직접 승인해 결재를 닫았습니다.", actor)
     tr.state = "APPROVED"
     tr.approved_by = actor.email
     db.commit()
@@ -686,7 +693,7 @@ def ship_transfer_order(db: Session, transfer_id: str, actor: User) -> dict[str,
     if not tr:
         raise ValueError("창고 이동 지시서를 찾을 수 없습니다.")
     if tr.state != "APPROVED":
-        raise ValueError("승인(APPROVED) 완료된 이동 지시서만 출고(IN_TRANSIT)할 수 있습니다.")
+        raise ValueError("승인된 이동 지시서만 출고할 수 있습니다.")
     lot = (
         db.query(ErpStockLot)
         .filter(

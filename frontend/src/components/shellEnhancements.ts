@@ -293,14 +293,14 @@ export const MENU_HELP_CATALOG: MenuHelpEntry[] = [
   {
     tabId: 'engineering',
     title: '설계 · BOM',
-    subtitle: 'E-BOM · M-BOM/S-BOM 파생 · ECR/ECO · TechMentor PLM',
-    summary: 'E-BOM 불변성을 유지하며 제조(M-BOM)·서비스(S-BOM) 뷰를 파생하고, 설계변경(ECO)과 TechMentor PLM을 양방향 연계합니다.',
+    subtitle: 'EBOM · MBOM/SBOM 파생 · ECR/ECO · TechMentor PLM',
+    summary: 'EBOM 불변성을 유지하며 제조(MBOM)·서비스(SBOM) 뷰를 파생하고, 설계변경(ECO)과 TechMentor PLM을 양방향 연계합니다.',
     steps: [
-      'E-BOM을 선택한 뒤 M-BOM 또는 S-BOM 파생 버튼으로 현장용 BOM을 만드세요.',
+      'EBOM을 선택한 뒤 MBOM 또는 SBOM 파생 버튼으로 현장용 BOM을 만드세요.',
       '설계 변경 시 변경 영향(Impact) 분석 후 ECO를 등록하고 릴리즈하세요.',
-      '상단 PLM Outbox 일괄 전송으로 TechMentor 연계 이벤트를 동기화할 수 있습니다.'
+      '상단 일괄 전송 버튼으로 TechMentor에 변경 내용을 보낼 수 있습니다.'
     ],
-    tip: '상위 E-BOM이 ECO로 개정되면 파생 BOM과 미완료 작업지시에 갱신 필요 알림이 자동 표시됩니다.',
+    tip: '상위 EBOM이 ECO로 개정되면 파생 BOM과 미완료 작업지시에 갱신 필요 알림이 자동 표시됩니다.',
     aiPrompt: '현재 진행 중인 ECO 설계변경과 영향 품목 정리해줘'
   },
   {
@@ -358,10 +358,10 @@ export const MENU_HELP_CATALOG: MenuHelpEntry[] = [
   {
     tabId: 'as',
     title: 'AS · 서비스',
-    subtitle: '납품 시리얼 · S-BOM 추적 · 유/무상 RMA · 정기점검',
-    summary: '출하된 제품의 시리얼 자산(Installed Base), S-BOM 구성 이력, 무상/유상 수리 청구 및 정기점검(PM)을 추적합니다.',
+    subtitle: '납품 시리얼 · SBOM 추적 · 유/무상 RMA · 정기점검',
+    summary: '출하된 제품의 시리얼 자산(Installed Base), SBOM 구성 이력, 무상/유상 수리 청구 및 정기점검(PM)을 추적합니다.',
     steps: [
-      '시리얼 자산 등록 시 작업지시·M-BOM/S-BOM 계보가 자동 연결됩니다.',
+      '시리얼 자산 등록 시 작업지시·MBOM/SBOM 계보가 자동 연결됩니다.',
       'RMA 접수 후 무상/유상 수리 판정 및 교체 부품·공임을 청구하세요.',
       '시리얼 생애주기 타임라인에서 생산→품질→출하→AS 전체 이력을 조회하세요.'
     ],

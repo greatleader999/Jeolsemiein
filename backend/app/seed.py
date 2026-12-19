@@ -473,7 +473,7 @@ def seed_phase2_erp_data(db: Session) -> None:
             db.add(ErpBomOccurrence(id=str(uuid4()), baseline_id=b_b_id, **{("child_item_code" if k == "childItemCode" else "child_item_name" if k == "childItemName" else "occurrence_key" if k == "occurrenceKey" else "parent_key" if k == "parentKey" else "position_no" if k == "positionNo" else "share_numerator" if k == "shareNumerator" else "share_denominator" if k == "shareDenominator" else "is_view_only" if k == "isViewOnly" else "unit_cost_snapshot" if k == "unitCostSnapshot" else k): v for k, v in o.items()}))
         db.flush()
 
-        # Derive MBOM and SBOM views preserving E-BOM immutability
+        # Derive MBOM and SBOM views preserving EBOM immutability
         derive_view_baseline(
             db,
             source_baseline_id=b_b_id,
@@ -878,7 +878,7 @@ def seed_phase4_erp_data(db: Session) -> None:
                     partner_name="(주)한빛솔루션",
                     received_date="2026-12-13",
                     symptom="고부하 운전 중 전원부 간헐 재부팅 발생",
-                    diagnosis="S-BOM 현장 교체 키트(SVC-KIT-06) 교체 예정",
+                    diagnosis="SBOM 현장 교체 키트(SVC-KIT-06) 교체 예정",
                     warranty_type="WARRANTY",
                     state="DIAGNOSING",
                     technician="이서비스",

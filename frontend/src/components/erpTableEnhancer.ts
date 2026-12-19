@@ -41,12 +41,13 @@ export function renderTableToolbarHtml(
   key: string,
   filter: TableFilterState,
   states: string[],
-  placeholder = '문서번호·품목·거래처 검색...'
+  placeholder = '문서번호·품목·거래처 검색...',
+  labelOf: (state: string) => string = (s) => s
 ): string {
   const stateOpts = ['ALL', ...states]
     .map(
       (s) =>
-        `<option value="${s}" ${filter.state === s ? 'selected' : ''}>${s === 'ALL' ? '전체 상태' : s}</option>`
+        `<option value="${s}" ${filter.state === s ? 'selected' : ''}>${s === 'ALL' ? '전체 상태' : labelOf(s)}</option>`
     )
     .join('');
 

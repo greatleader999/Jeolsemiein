@@ -3901,7 +3901,7 @@ function renderPayrollSim(): void {
     // 개인별 배분: 입력한 총액에서 사람별로 넣은 금액을 뺀 남은 금액
     const budget = Number(slider.value || 0);
     const remain = budget - B;
-    bonusDisp.textContent = `남은 금액 ${fmt(remain)}`;
+    bonusDisp.textContent = fmt(remain);
     bonusDisp.title = `보너스 총액 ${fmt(budget)} 중 개인별 입력 ${fmt(B)}. 눌러서 총액을 바꿀 수 있습니다`;
     bonusDisp.style.color = remain < 0 ? 'var(--error)' : '';
   } else {

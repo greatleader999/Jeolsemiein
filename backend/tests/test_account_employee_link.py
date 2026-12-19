@@ -271,6 +271,11 @@ def test_payroll_month_uses_salary_and_leave_in_effect():
             assert sep_e["base"] == old and sep_e["status"] == "ACTIVE"
             assert oct_e["status"] == "ON_LEAVE"
             assert dec_e["base"] == old + 500000 and dec_e["status"] == "ACTIVE"
+            from app.api.routes import get_payroll_month_basis_route
+
+            basis = get_payroll_month_basis_route(year=2026, month=9, current_user=actor, db=s)["employees"]
+            assert basis[emp.emp_id]["base"] == old
+            assert emp.emp_id not in get_payroll_month_basis_route(year=2026, month=12, current_user=actor, db=s)["employees"]
         finally:
             s.rollback()
             s.close()

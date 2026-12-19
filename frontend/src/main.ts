@@ -3250,8 +3250,41 @@ function calcMonthProration(e: any, year: number, month: number): { workedDays: 
   return { workedDays, daysInMonth, ratio };
 }
 
+// 발령 이력으로 되돌린 그 달의 기본급·휴직 여부 (서버 급여 결산과 같은 기준). 현재 값과 다른 직원만 들어 있다
+const payrollMonthBasisCache: Record<string, Record<string, { base: number; status: string }>> = {};
+const payrollMonthBasisLoading = new Set<string>();
+
+function payrollBasisYm(year: number, month: number): string {
+  return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}`;
+}
+
+function ensurePayrollMonthBasis(year: number, month: number): void {
+  const ym = payrollBasisYm(year, month);
+  if (payrollMonthBasisCache[ym] || payrollMonthBasisLoading.has(ym) || !hasPerm('payroll_view')) return;
+  payrollMonthBasisLoading.add(ym);
+  apiGet<any>(`/api/payroll/month-basis?year=${year}&month=${month}`)
+    .then((res) => {
+      payrollMonthBasisCache[ym] = res?.employees || {};
+      if (Object.keys(payrollMonthBasisCache[ym]).length) renderPayrollSim();
+    })
+    .catch(() => {
+      payrollMonthBasisCache[ym] = {};
+    })
+    .finally(() => payrollMonthBasisLoading.delete(ym));
+}
+
+function invalidatePayrollMonthBasis(): void {
+  Object.keys(payrollMonthBasisCache).forEach((k) => delete payrollMonthBasisCache[k]);
+}
+
+function monthBasisOf(e: any, year: number, month: number): { base: number; status: string } {
+  const b = payrollMonthBasisCache[payrollBasisYm(year, month)]?.[String(e.id)];
+  return { base: b ? Number(b.base) || 0 : Number(e.base) || 0, status: b ? String(b.status) : String(e.status || 'ACTIVE') };
+}
+
 function getMonthActiveEmployees(year: number, month: number): any[] {
-  return employeesSample.filter((e) => isEmpActiveInMonth(e, year, month));
+  ensurePayrollMonthBasis(year, month);
+  return employeesSample.filter((e) => isEmpActiveInMonth({ ...e, status: monthBasisOf(e, year, month).status }, year, month));
 }
 
 function syncBonusScheduleCurrentMonth(): void {
@@ -4156,7 +4189,8 @@ function renderPayrollSim(): void {
   const isIndiv = companyProfile.bizType === 'INDIVIDUAL';
   const monthCalc = monthEmps.map((e) => {
     const isOwner = e.rawType === 'CORP_CEO' || e.rawType === 'SOLE_OWNER';
-    const rawBase = Number(e.base) || 0;
+    // 지난 달을 볼 때는 그 달에 시행 중이던 급여(발령의 변경 전 급여)로 계산한다
+    const rawBase = monthBasisOf(e, yearNum, payrollMonth).base;
     // 소득세법 시행령 제12조·제17조의2: 식대·자가운전보조금·연구보조비는 월 20만원까지만 비과세
     const rawNonTax =
       Math.min(200000, Number(e.meal) || 0) +
@@ -5197,6 +5231,7 @@ async function submitEntryModal(e: Event): Promise<void> {
         resignDate: String(fd.get('resignDate') || '')
       });
       employeesSample.unshift(res.employee);
+      invalidatePayrollMonthBasis();
       renderPayrollSim();
       showToast(`${res.employee.name} 님이 ${String(res.employee.hireDate).slice(0, 7)}부터 급여 마스터에 반영되었습니다`);
     } else if (modalMode === 'employee_edit' && editingEmployeeId) {
@@ -5217,6 +5252,7 @@ async function submitEntryModal(e: Event): Promise<void> {
       });
       const idx = employeesSample.findIndex((emp) => emp.id === editingEmployeeId);
       if (idx >= 0) employeesSample[idx] = res.employee;
+      invalidatePayrollMonthBasis();
       renderPayrollSim();
       showToast(`${res.employee.name} 님 급여 정보가 수정되었습니다`);
     } else if (modalMode === 'user_edit' && editingUserId !== null) {
@@ -16167,6 +16203,8 @@ function populateHrAppointmentAndDocSelectors(): void {
 
 async function loadHrAppointmentsAndDocs(): Promise<void> {
   if (!canAccessTab('hr')) return;
+  // 발령이 바뀌었을 수 있으므로 급여 화면의 월별 기준을 다시 받게 한다
+  invalidatePayrollMonthBasis();
   try {
     const [appRes, docRes] = await Promise.all([
       apiGet<any>('/api/hr/appointments'),

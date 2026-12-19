@@ -337,8 +337,11 @@ def quick_update_item(db: Session, item_id: int, payload: dict[str, Any]) -> dic
 # ==================== 2. Sales Order & Quote CRUD ====================
 
 
-def _apply_credit_hold(db: Session, so: ErpSalesOrder) -> None:
-    """수주 금액·거래처가 바뀌거나 복제될 때도 여신한도를 다시 확인해 넘으면 여신 보류로 돌린다."""
+def _apply_credit_hold(db: Session, so: ErpSalesOrder, actor: Any = None) -> None:
+    """수주 금액·거래처가 바뀌거나 복제될 때도 여신한도를 다시 확인해 넘으면 여신 보류로 돌린다.
+
+    보류가 되면 여신 결재(SAL-01)를 올린다. 진행 중인 결재가 이미 있으면 그대로 쓴다.
+    """
     if so.state not in {"CONFIRMED", "HOLD_CREDIT"}:
         return
     partner = db.query(ErpPartner).filter(ErpPartner.partner_code == so.partner_code).first()
@@ -353,9 +356,26 @@ def _apply_credit_hold(db: Session, so: ErpSalesOrder) -> None:
     )
     if exposure + float(so.total_krw or 0) > limit:
         so.state = "HOLD_CREDIT"
+        from app.models import ErpWorkflowCase
+        from app.services.workflow_service import create_workflow_case
+
+        cur = db.query(ErpWorkflowCase).filter(ErpWorkflowCase.id == so.workflow_case_id).first() if so.workflow_case_id else None
+        if cur is not None and cur.state in {"ACTIVE", "REWORK"}:
+            return
+        total = exposure + float(so.total_krw or 0)
+        wf = create_workflow_case(
+            db=db,
+            blueprint_code="SAL-01",
+            title=f"[{so.so_no}] {partner.name} 여신한도 초과 수주 승인 ({round(total):,}원)",
+            author=actor,
+            body=f"여신한도 {round(limit):,}원 대비 누적 채권+수주 {round(total):,}원 (수주 수정·복제)",
+            facts={"soNo": so.so_no, "partner": partner.name, "creditLimit": round(limit), "exposure": round(total)},
+            priority="URGENT",
+        )
+        so.workflow_case_id = wf.id
 
 
-def update_sales_order(db: Session, so_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+def update_sales_order(db: Session, so_id: str, payload: dict[str, Any], actor: Any = None) -> dict[str, Any]:
     so = db.query(ErpSalesOrder).filter(ErpSalesOrder.id == so_id).first()
     if not so:
         raise ValueError("수주서(SO)를 찾을 수 없습니다.")
@@ -439,7 +459,7 @@ def update_sales_order(db: Session, so_id: str, payload: dict[str, Any]) -> dict
             so.total_vat = round(tot_vat, 2)
             so.total_krw = round((tot_supply + tot_vat) * float(so.exchange_rate or 1.0))
             lines = new_lines
-        _apply_credit_hold(db, so)
+        _apply_credit_hold(db, so, actor)
 
     db.commit()
     db.refresh(so)
@@ -519,7 +539,9 @@ def duplicate_sales_order(db: Session, so_id: str, actor_email: str) -> dict[str
         db.add(cln)
         new_lines.append(cln)
     db.flush()
-    _apply_credit_hold(db, copy_so)
+    from app.models import User as _User
+
+    _apply_credit_hold(db, copy_so, db.query(_User).filter(_User.email == actor_email).first())
     db.commit()
     db.refresh(copy_so)
     return {"order": _serialize_order(copy_so, new_lines, [])}

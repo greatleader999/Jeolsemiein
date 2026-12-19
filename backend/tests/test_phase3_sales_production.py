@@ -79,6 +79,13 @@ def test_phase3_sales_quote_credit_ship_bill_dedup_and_ar(monkeypatch):
             assert apv.status_code == 200
             assert apv.json()["so"]["state"] == "CONFIRMED"
 
+            # 복제로 다시 한도를 넘으면 여신 보류가 되고 새 여신 결재가 올라간다
+            dup = client.post(f"/api/sales/orders/{hold_so['id']}/duplicate")
+            assert dup.status_code == 200
+            dup_so = dup.json().get("so") or dup.json().get("order")
+            assert dup_so["state"] == "HOLD_CREDIT"
+            assert dup_so["workflowCaseId"] and dup_so["workflowCaseId"] != hold_so["workflowCaseId"]
+
             # 3. Single Posting Rule on SO-2026-001 (SHIPPED 20 EA @ 480,000 = 9,600,000)
             so1 = next(o for o in ov["orders"] if o["soNo"] == "SO-2026-001")
             before_cnt = len(client.get("/api/bootstrap").json()["ledgerRows"])

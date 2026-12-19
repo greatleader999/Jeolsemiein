@@ -4344,7 +4344,7 @@ def patch_sales_order(
 ):
     _require_permission(db, current_user, "sales_edit", "수주서 수정")
     try:
-        res = update_sales_order(db, so_id, req.model_dump(exclude_none=True))
+        res = update_sales_order(db, so_id, req.model_dump(exclude_none=True), actor=current_user)
         so_info = res.get("order") or res.get("so") or {}
         record_audit_log(
             db,
@@ -7231,6 +7231,23 @@ def delete_project_route(
         return delete_project(db, project_id)
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.get("/payroll/month-basis")
+def get_payroll_month_basis_route(
+    year: int = Query(...),
+    month: int = Query(..., ge=1, le=12),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """급여 결산과 같은 기준으로 그 달의 기본급·휴직 여부를 돌려준다 (발령 이력 반영). 현재 값과 다른 직원만 담는다."""
+    _require_permission(db, current_user, "payroll_view", "월별 급여 기준 조회")
+    emps = [_serialize_employee(e) for e in db.query(MasterEmployee).all()]
+    out: dict[str, dict[str, Any]] = {}
+    for cur, adj in zip(emps, _emps_as_of_month(db, emps, int(year), int(month))):
+        if adj.get("base") != cur.get("base") or adj.get("status") != cur.get("status"):
+            out[str(cur.get("id"))] = {"base": adj.get("base"), "status": adj.get("status")}
+    return {"year": int(year), "month": int(month), "employees": out}
 
 
 @router.get("/payroll/attendance")
